@@ -28,7 +28,7 @@ import CoreGraphics
 /// `current` until the P3 flip and is threaded through the neutral baseline, measurement buffers and
 /// fit rather than pinned.
 ///
-/// See `docs/ENGINEERING_GUIDE.md`
+/// See `docs/architecture/engineering.md`
 enum WorkingSpace: String, Codable, Sendable, Equatable, CaseIterable {
     case sRGB
     case displayP3

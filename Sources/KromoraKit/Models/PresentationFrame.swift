@@ -301,7 +301,7 @@ enum FrameFidelity: Int, Sendable, Comparable {
 /// a large display is not pinned to 1.5 MP while a slow one is not pushed past the next tick.
 ///
 /// Not yet wired into request construction: that needs release-time measurements (see
-/// `docs/TESTING.md`), because changing the interactive pixel count also changes the cache key
+/// `docs/research/measurements.md`), because changing the interactive pixel count also changes the cache key
 /// and the stored-frame comparison.
 struct InteractiveBudgetAdapter: Sendable, Equatable {
     static let range: ClosedRange<Double> = 1.0...2.5

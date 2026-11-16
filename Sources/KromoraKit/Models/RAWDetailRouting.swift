@@ -6,7 +6,7 @@ import Foundation
 /// where the file's decoder supports it. The decoder denoises sensor data before the tone curve and
 /// the Look. Measured 1:1 on four Sony ARWs at matched flat-field noise it keeps 98–100% of edge
 /// contrast where `CINoiseReduction` keeps 53–83% on the files where both reach the match, and it
-/// shows no overshoot (`docs/TESTING.md`). A routed channel is **removed from the RGB stage
+/// shows no overshoot (`docs/research/measurements.md`). A routed channel is **removed from the RGB stage
 /// entirely** (its Amount, Detail and Contrast are reset on the derived document), so it is applied
 /// once.
 ///
@@ -34,7 +34,7 @@ import Foundation
 /// noise reduction, so the equivalent intent is to smooth less (×1.0 at the default 50, ×0.5 at 100,
 /// ×1.5 at 0). `strength` is clamped to 1. This is a stable, monotonic mapping into the decoder's
 /// remaining headroom, **not** a claim that decoder and RGB amounts are equivalent — the matched
-/// comparison in `docs/TESTING.md` shows they are not. The Apple default is the floor and the control
+/// comparison in `docs/research/measurements.md` shows they are not. The Apple default is the floor and the control
 /// scales the same decoder parameter, so the two never stack.
 ///
 /// Like exposure routing this happens on a derived document; the stored document, undo history,

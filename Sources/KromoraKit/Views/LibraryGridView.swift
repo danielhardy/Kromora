@@ -82,7 +82,7 @@ struct LibraryGridView: View {
                         // Every row is declared; LazyVStack realizes only those near the viewport.
                         // Swapping rows for gap spacers as the scroll position changed made the
                         // pane's hosting view re-invalidate its constraints until AppKit aborted
-                        // (see the Library grid note in docs/ENGINEERING_GUIDE.md).
+                        // (see the Library grid note in docs/architecture/engineering.md).
                         LazyVStack(alignment: .leading, spacing: spacing) {
                             ForEach(rows) { row in
                                 LibraryGridRow(

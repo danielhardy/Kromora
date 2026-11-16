@@ -4,7 +4,7 @@ import XCTest
 
 /// KRMA-1179: which global Color controls reach the RAW decoder, and which do not.
 ///
-/// The decision (`docs/RAW_PIPELINE_INSPECTION.md`, "RAW colour headroom"): only global white balance
+/// The decision (`docs/research/raw-pipeline.md`, "RAW colour headroom"): only global white balance
 /// is decoder-based, as before. Saturation, Vibrance, the HSL mixer and colour grading stay on
 /// developed RGB because `CIRAWFilter` has no equivalent, and decoder gamut mapping / EDR stay at the
 /// decoder defaults because neither measurably preserves more colour at delivery. These tests pin

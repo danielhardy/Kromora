@@ -1,0 +1,205 @@
+# Kromora storage policy
+
+> Current contract. What is canonical, what is a cache, and what a backup must keep.
+
+This document is the current runtime authority for package ownership and data safety; historical format proposals do not override
+the behavior described here or in the shipped code.
+
+This is the runtime storage contract for the portable library cutover. A path is not authoritative
+because it happens to be under a familiar directory: the owner and lifecycle below determine what a
+backup must preserve.
+
+The portable package is the only production library source of truth. Folder selection, Photos, and
+removable-volume selection are import sources. The local index and device caches are projections.
+Existing standalone `EditStore*.store` files and legacy standalone locations are left untouched and
+are not opened as a fallback or alternate authority.
+
+| Artifact | Canonical owner | Location | Lifecycle | Backup / restore |
+| --- | --- | --- | --- | --- |
+| Package manifest, membership/catalog summaries, asset records | `PortableLibraryPackage` | `~/Pictures/Kromora Library.kromoralibrary/manifest.json`, `Catalog/`, `Assets/` | Durable; transactionally committed | Required and checksum-verified; restored before the local index is rebuilt |
+| Managed originals | `PortableLibraryPackage` | Package `Assets/<shard>/<asset>/Original/` | Durable; copied on import | Required and checksum-verified |
+| Supported metadata and XMP foreign packets | `PortableLibraryPackage` | Package `Assets/<shard>/<asset>/Metadata/` | Durable, revisioned when interoperable metadata changes | Required and checksum-verified; malformed sidecars are a critical validation finding |
+| Edit revisions and embedded Look bytes | `PortableLibraryPackage` | Package `Assets/<shard>/<asset>/Edits/` and content-addressed `Looks/` blobs | Durable and immutable by revision | Required and checksum-verified; an edit never depends on the external Look browser |
+| Latest presentation frame (one 2048 px preview per asset) | `LatestPreviewFrameStore` | Package `Derived/Previews/<asset-hash>.kframe` | Optional package-derived cache; one atomically replaced envelope per asset, 1 GB LRU cap, safe to delete and regenerate | Optional; omitted from verified backup and reported only as a rebuildable gap |
+| Packed thumbnails | `ThumbnailFrameStore` (actor facade over `PortablePackagePackedThumbnailStore`) | Package `Derived/Thumbnails/` | Optional package-derived cache; at most two live records per asset (`original` and latest `edited`) under stable asset-UUID keys; a replacement appends bytes and moves the index pointer; compacted during maintenance | Optional; missing, stale, or corrupt records regenerate from originals and never block open |
+| Recovery journals, transaction staging, quarantine and audit | `PortableLibraryPackage` | Package `Recovery/` | Package-local recovery boundary; journals/staging are removed after commit, while quarantine remains until reclaim/restore | Recovery is resolved before open; the built-in backup omits transient `Recovery/` internals and restore starts with a clean recovery boundary |
+| Library query/index projection | `LibraryIndexProjection` | `~/Library/Application Support/Kromora/Indexes/<library-id>/LibraryIndex.store` | Rebuildable projection; never package truth | Optional; restore rebuilds it from membership shards |
+| Launch hints | `LaunchHintsStore` | `~/Library/Application Support/Kromora/LaunchHints.json` | Device-local, bounded, atomically replaced operational hint; safe to delete and regenerate | Excluded from backup; never required to open or navigate the package |
+| Edit revision cache | `EditDocumentStore` (bounded in-memory cache) | In memory; no production standalone edit database is authoritative | Disposable cache updated after the package commit | Not required; edits are restored from package sidecars |
+| GPU/Core Image/Metal render caches and transient render intermediates | `RenderEngine` | Process memory and system cache boundary as applicable | Device-specific and disposable | Never required; recreated on demand |
+| Mask rasters | `MaskStore` | `~/Library/Caches/Kromora/Masks/<asset-hash>/` | Rebuildable device cache; mask recipes remain in edit revisions. One directory per asset (deleting an asset or a batch is one directory delete each, no scan); 2 GiB / 30-day cap with LRU eviction, superseded provider/source variants dropped after 24 h unused, interrupted two-file writes reclaimed after 1 h; trimmed in the background at low priority | Optional; missing or stale rasters are cache misses |
+| Photo analysis and incomplete analysis | `PhotoAnalysisCache` | `~/Library/Caches/Kromora/PhotoAnalysis/<asset-hash>/` | Rebuildable and source-keyed; same per-asset layout and background trim as masks, 128 MiB / 90-day cap, entries from any other `AnalysisVersion` dropped | Optional; stale analysis is discarded/recomputed |
+| Current-edit measurements | `CurrentEditMeasurementCache` | `~/Library/Caches/Kromora/CurrentEditMeasurement/` | Rebuildable, edit-specific device cache | Optional; recomputed from the current edit |
+| User-visible exported images | `ExportCoordinator` | Configured folder, otherwise `~/Pictures/Kromora Exports/` (created when the export panel opens) | User-owned output; never hidden Application Support | Finder/Time Machine/iCloud behavior follows the chosen folder; Kromora does not claim it as package data |
+| User-created/imported reusable Looks | `LUTLibrary` | Configured folder, otherwise `~/Pictures/Kromora Looks/` | User-owned output; visible and independently reusable | Finder/Time Machine/iCloud behavior follows the chosen folder; edits remain safe through embedded Look bytes |
+| Active library choice | `ActiveLibrarySelection` (`KromoraSettings`) | `UserDefaults` security-scoped bookmark (`Kromora.settings.activeLibraryBookmark`) | Selects which package the next launch opens; absent means `~/Pictures/Kromora Library.kromoralibrary`. Never moves, copies or deletes a package | Not required; reselect the package on another Mac |
+| Preferences and security-scoped bookmarks | `KromoraSettings` / workflow owners | `UserDefaults` | Operational configuration, not library content | Not required for package portability; users may need to reselect external folders on another Mac |
+| Import/save scratch files and partial export files | Coordinating workflow | System temporary directory or destination-adjacent `.partial` file | Transient; removed on completion/failure | Never required; cancellation cleanup is best-effort |
+
+Both frame stores accept and retain frames only when the frame identity and its signature refer to
+resolved source identities. A browsing placeholder contains no source-byte fingerprint, so writes
+with one are skipped; legacy placeholder records become misses and are removed when read or during
+bounded, background-priority idle sweeps. Sweeps inspect at most eight records per tick and yield
+to visible frame work. These records are optional presentation caches and are never package truth.
+
+## Latest presentation frame
+
+`Derived/Previews/` holds at most one `<asset-hash>.kframe` per asset, named from the portable asset
+UUID only (never a path, URL, or source fingerprint), so a replaced source overwrites its
+predecessor. Each file is one envelope — magic, `storageFormatVersion`, bounded header length, JSON
+metadata, JPEG — written atomically, so a crash can never pair new metadata with an old raster.
+Every length is validated against the file size before any buffer is allocated.
+
+- **Two independent versions.** `RenderPipeline.pixelEpoch` changes when identical inputs would
+  render different pixels; it is stored in each frame's `FrameSignature`, and a mismatch makes the
+  frame *stale-compatible* (shown, then refined once). `PresentationFrameEnvelope.storageFormatVersion`
+  changes only when the container cannot be decoded; a mismatch is a per-entry miss. Neither value
+  ever wipes the directory.
+- **Working space.** `FrameSignature.workingSpace` is part of the frame's identity, and the Display
+  P3 release (KRMA-1121) raised `pixelEpoch` to 37. A frame or packed thumbnail written by an
+  sRGB-era build therefore classifies as stale rather than exact: an sRGB raster is still
+  presentable inside P3 and is shown once while the P3 frame is rendered, and a P3 raster is never
+  shown under an sRGB working space. No file is rewritten or wiped by the flip. KRMA-1174 raised the
+  epoch to 40 the same way, because global Exposure on a RAW now renders through the decoder. KRMA-1175 raised it to 41 for the
+  same reason: global Luminance noise reduction on a RAW now renders through the decoder. KRMA-1180 raised
+  it to 42 because Apple ProRAW Exposure now maps one slider stop to one decoder stop.
+- **Prerelease reset procedure.** Saved edit revisions are value documents and are not re-rendered or
+  converted; prerelease libraries are not guaranteed to look the same under Display P3 (slider math
+  now runs in extended linear P3, and every raster is P3). When that matters, quit Kromora and
+  create a new library package, or delete just the package's `Derived/` caches (previews and
+  thumbnails rebuild from originals). Kromora never deletes a library or originals automatically.
+- **Damage is per entry.** A corrupt or truncated file is removed and reported as a miss; an
+  unsupported container version is ignored until the next write replaces it. No error reaches
+  presentation.
+- **Budget.** The 1 GB cap is enforced incrementally from an in-memory index loaded off the main
+  actor on first use (construction performs no I/O). Eviction is strict LRU except for pinned assets
+  (the active photo). Writes coalesce per asset and run at user-initiated task priority. The named
+  `LatestPreviewFrameStore.maxSettleToDiskDelay` is two seconds from the first queued frame; a newer
+  settle replaces the queued frame without moving that deadline. With successful local storage, the
+  newest canonical frame therefore reaches disk within two seconds of entering the store's queue.
+- **Replacement.** The complete envelope is staged beside its destination and published with an
+  atomic rename. Interruption during staging leaves the previous file intact; interruption during
+  rename leaves either the previous complete frame or the new complete frame readable.
+- **Legacy files.** `preview-*.jpg` and the old `version` file are never read. They are deleted a few
+  at a time after the index loads, off the main actor.
+- **Truth.** A frame is a hint for presentation only. It is never used for export, masks, analysis,
+  or full-resolution work, and deleting all of `Derived/Previews/` costs render time, never
+  correctness.
+
+## Packed thumbnail frames
+
+`Derived/Thumbnails/` stores at most the live original and latest edited frame per asset. Writes
+coalesce by stable asset key and rewrite the packed index once per batch: after 250 ms with no new
+write, at 32 pending records, on an explicit flush, or at the two-second maximum pending age
+measured from the first write in the batch. The age deadline is fixed while the batch receives more
+writes, so continuous activity cannot keep settled frames in memory indefinitely. Under a successful
+cache write, the newest batch has a two-second maximum in-memory loss window; count-triggered writes
+may publish it earlier. A failed append keeps the batch pending for retry and leaves the last
+published index as the readable state. These frames remain disposable cache data and can always be
+regenerated from package originals.
+
+Packed thumbnail keys embed the raster long edge (`<asset hash>-o1200` / `-e1200`). The Library
+grid's square `.fill` cells of up to 300 pt need 600 px on the short side at 2×; supporting a 2:1
+frame therefore requires a 1200 px long edge. This retains the whole frame for fitted/editor first
+frames while providing enough pixels across the square crop for wide and tall source ratios. Small
+sources and crops remain at their available dimensions and are never enlarged by thumbnail decode or
+rendering. Records under older `-o900` / `-e900` keys are never read under the new keys: they behave
+as cache misses and regenerate from package originals. Their bytes may linger until the pack is
+rebuilt. The `originalThumbnail480` / `editedThumbnail480` kind names remain persisted identifiers;
+no package format version changes.
+
+## Moving or backing up a library
+
+Verified backup/restore is post-MVP (ADR-936). The supported path is manual:
+
+1. Quit Kromora so no writer holds the package.
+2. Copy the `.kromoralibrary` package in Finder. Time Machine already covers `~/Pictures`.
+3. To use a copy, place it at the default path (`~/Pictures/Kromora Library.kromoralibrary`) or
+   choose it in Settings > Choose Library…; the choice applies on the next launch. Kromora does not
+   register as a Finder opener for the package, so double-clicking it does not open it.
+
+Restoring is the same copy in reverse. The local index and caches rebuild from the package.
+
+## Backup and restore semantics (unwired model code)
+
+> **Not shipped.** This section describes `PortableLibraryBackup` / `PortableLibraryRestore`, which
+> are tested but not wired to any menu, command, or UI. The "Backup / restore" column in the matrix
+> above likewise describes that dormant model, not a user-visible feature.
+
+The built-in verified backup copies the manifest, catalog, originals, metadata, edit revisions, and
+Look blobs, then writes its own verified `Recovery/Backup/` metadata. It excludes transient package
+recovery internals and may omit `Derived/` because previews and thumbnails are optional. Validation
+therefore has two explicit buckets: `criticalFailures` for package truth and
+`rebuildableGaps` for derived/package caches and supplied local projections. A missing cache, stale
+index, or incomplete analysis must never make a package fail to open.
+
+Finder and Time Machine see the package as an ordinary Pictures package and therefore copy whatever
+package-derived files happen to be present. iCloud Documents sync is out of scope; if a user puts a
+package or an export/Look folder in an iCloud-managed directory, macOS/iCloud owns that behavior and
+Kromora still treats only the package's canonical components as required. On restore to a clean
+profile, the package is validated and the local index is rebuilt from membership shards; GPU,
+preview, thumbnail, mask, analysis, and current-edit caches are regenerated as needed.
+
+No production package operation reads or writes the legacy Application Support library folder,
+standalone edit store, or hidden standalone Look folder as an authoritative copy. Those paths remain
+untouched for support/disposition purposes.
+
+## Membership summary source identity
+
+Each live membership summary stores the complete `PortablePhotoSourceFingerprint` from its asset
+record: content hash, source revision, decoder version, and optional decoded geometry. This field is
+denormalized package truth for browsing, not a second authority. It lets the launch index and grid
+construct the exact same `PortablePhotoIdentity` as Edit without opening every asset record. The
+membership shard and asset record are updated in one package transaction when import or source
+replacement changes identity.
+
+Older packages decode a missing fingerprint as `nil`; the package format version does not change.
+After the library index is published, a background, resumable repair reads missing records with at
+most two concurrent reads and commits fingerprints in small transactions. Each committed batch is
+valid on its own, and a later launch resumes the remaining summaries. Within one package session,
+three consecutive failed attempts stop the repair from retrying the same unreadable record; a
+committed batch resets that failure count. The disposable local index round-trips this optional
+field and can always be rebuilt from the membership shards. The summary field is rebuildable from
+`asset.json`, so a missing or stale summary remains safe and is repaired without making the package
+unavailable.
+
+## Membership summary presented geometry
+
+Older packages also decode a missing `presentedAspectRatio` as `nil`. Once the package index is
+published, Kromora checks that already-loaded projection and schedules a lowest-priority,
+background repair only for shards with live summaries missing this field. The repair reads each
+current edit sidecar, merges only the ratio into a fresh membership shard, and commits one shard per
+transaction. Each committed shard is valid on its own; cancellation or interruption leaves the
+remaining summaries for the next package open. Successful batches update the disposable index and
+current grid cells through ratio-only deltas, without reopening asset records or requesting new
+thumbnails. The repair is automatic and idempotent: once all live summaries have the field, later
+opens skip the work.
+
+## Membership summary capture metadata
+
+Older packages also lack the optional `captureSettings` (focal length, ISO, aperture),
+`coarseLocation`, and `captureDateISO` summary fields that back the Library facet sidebar. Import
+fills them for new photos; for existing packages a resumable, background-priority pass runs after
+the other summary repairs, one membership shard per job, merging into a freshly read shard under the
+writer lock. A still-missing field is the durable resume marker, unreadable originals stay missing,
+and an interrupted open continues at the remaining shards. Coarse location is a one-degree grid cell
+rounded on-device; precise GPS is never copied into the index. The field definitions are in
+[Package format](package-format.md). The package format version does not change.
+
+## Virtual copy originals
+
+A virtual copy stores its own full copy of the original under its own `Assets/<shard>/<asset>/Original/`,
+so each copy adds the original's size to the package. Shared originals between a source and its
+virtual copies are not planned for the MVP.
+
+## Photos originals
+
+Photos import reads the original `PHAssetResource` (`.alternatePhoto` RAW for RAW+JPEG pairs, else
+`.photo`) through `PHAssetResourceManager` with network access allowed; it never uses the edited
+`.fullSizePhoto` rendition. `OriginalFileTypeCheck` compares the filename extension with the bytes'
+magic number: a mismatch (for example JPEG bytes named `.ARW`) is flagged in the review sheet and
+skipped at import with a per-item message, never stored as an original. Files imported before this
+check can be re-imported from Photos; originals are not rewritten automatically.
+`PortableLibraryPackage.scanOriginalFileTypes()` is the read-only diagnostic for them: it reads each
+embedded original's leading bytes (the whole file only for a RAW-named TIFF header), and lists the
+affected asset, the detected format, and re-import guidance. It never hashes, rewrites, or deletes.

@@ -253,7 +253,7 @@ final class ExportCutoverTests: TempDirectoryTestCase {
     ///
     /// Compared against a graph built independently through `RenderPipeline`, **not** against the
     /// preview. Preview/export parity is asserted in `RenderEngineTests`, and on its own it cannot
-    /// catch both halves being wrong together — the failure mode `docs/ENGINEERING_GUIDE.md` names.
+    /// catch both halves being wrong together — the failure mode `docs/architecture/engineering.md` names.
     func testExportedFileIsTheDocumentAtFullResolution() async throws {
         let coordinator = ExportCoordinator(engine: RenderEngine())
         coordinator.onError = { XCTFail("unexpected error: \($0)") }

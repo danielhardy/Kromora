@@ -168,7 +168,7 @@ struct HistogramData: Equatable, Sendable {
     /// engine tally, presented delivery space for the live sample), nominally 0...1 but allowed to
     /// leave that range (extended and out-of-gamut values).
     ///
-    /// Semantics (see `docs/ENGINEERING_GUIDE.md`, "Histogram and scope semantics"):
+    /// Semantics (see `docs/architecture/engineering.md`, "Histogram and scope semantics"):
     /// - A channel bins at `round(clamp(v, 0, 1) * 255)`, so in-range values match the 8-bit tally.
     /// - A channel is clipped high when `v >= 1 - 0.5/255`, which is exactly where the 8-bit tally
     ///   reaches 255, and also when `v > 1`, so above-range values are counted rather than hidden.

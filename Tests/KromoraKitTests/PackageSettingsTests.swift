@@ -203,7 +203,7 @@ final class PackageSettingsTests: XCTestCase {
             ceiling,
             """
             AppViewModel.swift has \(lineCount) lines (ceiling \(ceiling)). Extract the new workflow into \
-            a focused coordinator instead of growing the composition root; see docs/APP_ARCHITECTURE.md.
+            a focused coordinator instead of growing the composition root; see docs/architecture/application.md.
             """
         )
     }

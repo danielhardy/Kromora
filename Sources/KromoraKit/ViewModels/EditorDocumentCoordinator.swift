@@ -14,7 +14,7 @@ import Observation
 @MainActor
 @Observable
 final class EditorDocumentCoordinator {
-    /// Named working-set defaults (docs/EDITOR_SESSION_RETENTION.md). Only clean, inactive,
+    /// Named working-set defaults (docs/architecture/editor-sessions.md). Only clean, inactive,
     /// unpinned sessions are ever evicted, so the resident set may exceed these under pressure.
     static let defaultMaximumResidentSessions = 32
     static let defaultMaximumResidentSessionBytes = 192 * 1024 * 1024

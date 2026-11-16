@@ -4,10 +4,10 @@
 > and it is not a release commitment. Filing those tickets, after the Phase 0 product decision, is
 > what would move it to `.context/plans/`. Cloud sync is a listed limit in the [README](../../README.md#important-limits),
 > so Phase 0 below starts with a product decision. Current storage authority remains
-> [`STORAGE_POLICY.md`](../../docs/STORAGE_POLICY.md) until a phase ships and that document is updated.
+> [`../../docs/architecture/storage.md`](../../docs/architecture/storage.md) until a phase ships and that document is updated.
 >
 > **Prerequisite (since shipped):** the Mac App Store packaging described in
-> [`PACKAGING.md`](../../docs/PACKAGING.md) (sandbox audit, Xcode app target, xcconfig, usage strings,
+> [`../../docs/operations/packaging.md`](../../docs/operations/packaging.md) (sandbox audit, Xcode app target, xcconfig, usage strings,
 > entitlements). Mac App
 > Store and TestFlight are the only binary distribution channels, so this plan assumes no Developer ID,
 > DMG or notarization path. The CloudKit entitlements land in that plan's `App/Kromora.entitlements`.
@@ -50,7 +50,7 @@ or SwiftData.**
 - Two safety rules are non-negotiable. Sync never permanently deletes a local original outside the
   user-confirmed reclaim flow. An original is never evicted locally until iCloud has a verified copy.
 
-The repository already anticipated this direction. [`LIBRARY_PACKAGE_PLAN.md` §2](../../docs/LIBRARY_PACKAGE_PLAN.md)
+The repository already anticipated this direction. [`../../docs/architecture/package-format.md` §2](../../docs/architecture/package-format.md)
 rejected iCloud Documents over the package and said: *"If sync is ever revisited it should be a
 CloudKit record design over this format, scoped as its own project with its own scale spike run
 first."* This plan follows that instruction.
@@ -91,7 +91,7 @@ first."* This plan follows that instruction.
    they need explicit cross-device meaning: what happens when Mac A reclaims space while Mac B is
    offline and editing the same photo.
 6. **Duplicate detection is O(library) and record-backed.** `PortablePackageImportCatalog` opens every
-   asset record to build its hash map (known follow-up in `LIBRARY_SCALE_REGRESSION.md`). Sync needs a
+   asset record to build its hash map (known follow-up in `../../docs/research/library-scale.md`). Sync needs a
    content-hash index that is cheap to query, both for import convergence and for dedupe review.
 7. **There is no concept of an original that is not present locally.** `PortablePackageSourceReference`
    has `embedded` and a reserved `referenced`. Optimize Storage needs a third state, "present in iCloud,
@@ -106,7 +106,7 @@ first."* This plan follows that instruction.
    staging downloaded originals on the package volume, the persistent bookmark to the package
    location, and device-local sync state under the sandbox container's Application Support.
 10. **Product scope.** The README lists cloud sync as a product limit, and
-    `STORAGE_POLICY.md` says iCloud Documents sync is out of scope. Both need an explicit, recorded
+    `../../docs/architecture/storage.md` says iCloud Documents sync is out of scope. Both need an explicit, recorded
     decision (ADR) before implementation.
 
 ## 4. Approaches considered
@@ -522,7 +522,7 @@ Phase 1, before any CloudKit code, so the format is stable when sync arrives.
 
 ## 10. Entitlements, signing and environments
 
-- **Distribution is Mac App Store and TestFlight only** (see `docs/PACKAGING.md`). There is no
+- **Distribution is Mac App Store and TestFlight only** (see `../../docs/operations/packaging.md`). There is no
   Developer ID, DMG or notarization path, so none of that signing work is needed here.
 - Add to `App/Kromora.entitlements` (owned by the Xcode app target, not the SwiftPM launcher):
   `com.apple.developer.icloud-container-identifiers = [iCloud.com.last8.kromora.photo]`,
@@ -675,13 +675,13 @@ Each phase ships independently and leaves the product in a coherent state.
 ## 14. Documentation to update when phases ship
 
 - `README.md`: move cloud sync out of the product limits and into the capabilities, with stated limits.
-- `STORAGE_POLICY.md`: add rows for engine state, ledger, device identity, binding, media journal,
+- `../../docs/architecture/storage.md`: add rows for engine state, ledger, device identity, binding, media journal,
   and CloudKit records. Revise the "iCloud Documents sync is out of scope" paragraph to say a
   package placed in iCloud Drive is still unsupported and CloudKit sync is the mechanism.
-- `LIBRARY_PACKAGE_FORMAT.md`: new fields (§7.1) and edit revision schema 2.
-- `APP_ARCHITECTURE.md`: the `LibrarySyncCoordinator` boundary row and shutdown order.
-- `PACKAGING.md`: entitlements in `App/Kromora.entitlements`, container, automatic signing, schema
+- `../../docs/architecture/package-format.md`: new fields (§7.1) and edit revision schema 2.
+- `../../docs/architecture/application.md`: the `LibrarySyncCoordinator` boundary row and shutdown order.
+- `../../docs/operations/packaging.md`: entitlements in `App/Kromora.entitlements`, container, automatic signing, schema
   deploy step (Development to Production) before TestFlight.
-- `TESTING.md`: new lanes (convergence simulation, opt-in live CloudKit, two-Mac matrix).
+- `../../docs/operations/testing.md`: new lanes (convergence simulation, opt-in live CloudKit, two-Mac matrix).
 - A new durable `docs/ICLOUD_SYNC.md` contract once Phase 3 ships. Retire this proposal to historical
-  status in `DOCUMENTATION_AUDIT.md`.
+  status in `../../docs/README.md`.

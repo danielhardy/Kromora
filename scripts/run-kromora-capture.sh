@@ -33,7 +33,7 @@ fixture. It is intentionally opt-in and is not a CI gate.
 These captures need an unlocked, awake display and take minutes, so they are release-time
 qualification evidence, not a per-ticket check (see CLAUDE.md). A repeat run on a tree that
 was already captured for the same benchmark and source is refused unless --force is given;
-cite the existing numbers in docs/TESTING.md instead.
+cite the existing numbers in docs/research/measurements.md instead.
 USAGE
 }
 
@@ -197,7 +197,7 @@ if [[ -f "$stamp_path" && "$force_repeat" != 1 ]] && [[ "$(head -1 "$stamp_path"
     print -u2 "  tree:    $tree_id"
     print -u2 "  previous: $(sed -n 2p "$stamp_path")"
     print -u2 "These captures need an unlocked display and are release-time evidence (CLAUDE.md)."
-    print -u2 "Cite the existing numbers in docs/TESTING.md, or pass --force if the tree is not"
+    print -u2 "Cite the existing numbers in docs/research/measurements.md, or pass --force if the tree is not"
     print -u2 "actually the one measured (for example a different machine state)."
     exit 3
 fi

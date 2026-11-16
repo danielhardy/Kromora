@@ -11,7 +11,7 @@ import ImageIO
 /// graph, and `actor RenderEngine` (Step 4) evaluates that graph at one of two scales. **Preview and
 /// export call this same function and differ only in `scale`**, which is what makes their agreement
 /// structural rather than a coincidence that two code paths currently maintain. See
-/// `docs/ENGINEERING_GUIDE.md`.
+/// `docs/architecture/engineering.md`.
 ///
 /// Nothing here is rasterized. Every stage hands the next a lazy `CIImage`, so no pixels are produced
 /// until the engine renders the graph. How many GPU passes that takes is Core Image's decision (it may

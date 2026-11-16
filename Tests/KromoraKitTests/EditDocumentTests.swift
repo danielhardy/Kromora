@@ -171,7 +171,7 @@ final class EditDocumentTests: XCTestCase {
 
     /// The adjustments array is a pipeline, not a set. `[exposure, saturation]` is a different render
     /// from the reverse, so both the value and its serialized form have to preserve the sequence
-    /// exactly — including duplicates, which stack (`docs/ENGINEERING_GUIDE.md`).
+    /// exactly — including duplicates, which stack (`docs/architecture/engineering.md`).
     func testAdjustmentOrderIsSignificantAndSurvivesEncoding() throws {
         let ordered: [AdjustmentNode] = [
             .exposure(ev: 1),

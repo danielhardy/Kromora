@@ -15,7 +15,7 @@ import XCTest
 /// display capture, and separates state publication, view mounting plus layout, and frame
 /// hydration. Drawable presentation needs a window and a compositor, so it is deliberately not
 /// measured here; it is the remainder between these numbers and the supervised capture in
-/// `docs/TESTING.md`. Uses the exact stored frame so the warm Edit path admits zero renders.
+/// `docs/research/measurements.md`. Uses the exact stored frame so the warm Edit path admits zero renders.
 ///
 /// Opt in with `KROMORA_WARM_NAVIGATION_PROFILE=1` and run in Release. Optional lane only
 /// (`scripts/ci-tests.sh optional`); it never runs `scripts/run-kromora-capture.sh`.

@@ -693,7 +693,7 @@ enum ShareCopyPolicy {
     static func options(for space: WorkingSpace) -> ExportOptions {
         ShareExportPolicy.options(format: format, space: space)
     }
-    /// Cap on encoded bytes held at once for a multi-photo Copy. Measured (docs/TESTING.md, KRMA-1048):
+    /// Cap on encoded bytes held at once for a multi-photo Copy. Measured (docs/research/measurements.md, KRMA-1048):
     /// peak footprint is about 4.6 GB regardless of selection size, set by one RAW render, and 32
     /// mixed photos copy while larger selections are rejected. The cap bounds only the part that
     /// grows with the selection, plus the pasteboard server's equal-sized copy.

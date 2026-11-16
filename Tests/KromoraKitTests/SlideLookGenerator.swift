@@ -5,7 +5,7 @@ import Foundation
 ///
 /// A Look is a value of `SlideLookParameters`; `SlideLookGenerator.cubeText` turns it into a 33^3
 /// `.cube` that is byte-for-byte reproducible. The values are best-guess approximations of publicly
-/// described qualitative character (see `docs/FILM_SIMULATION_LOOKS_RESEARCH.md`); nothing here claims
+/// described qualitative character (see `docs/research/film-simulation-looks.md`); nothing here claims
 /// fidelity to any camera or stock.
 ///
 /// All work happens in a perceptual domain: node coordinates are encoded values in the authoring

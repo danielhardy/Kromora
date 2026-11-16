@@ -35,7 +35,7 @@ struct RenderMaskComponentDigests: Sendable, Equatable {
 ///
 /// This is deliberately a distinct, non-`Codable` type. It is session-only by contract, so it can
 /// never be stored in a persisted structure or passed where a durable `EditDocument.editHash` is
-/// expected. See `docs/RENDER_KEY_PLAN.md`.
+/// expected. See `docs/architecture/engineering.md`.
 struct RenderDocumentIdentity: Sendable, Equatable {
     /// `RAWDevelopSettings`, the developed-source key.
     let rawDevelop: String

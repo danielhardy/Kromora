@@ -7,7 +7,7 @@ import XCTest
 /// KRMA-954 baseline: how much of a repeated preview request is spent JSON-encoding and SHA-256
 /// hashing the edit document, mask recipes, and RAW-develop settings for cache identity.
 ///
-/// Not an assertion — a measurement for `docs/RENDER_KEY_PLAN.md`. It drives a real `RenderEngine`
+/// Not an assertion — a measurement recorded in `docs/research/measurements.md`. It drives a real `RenderEngine`
 /// (no `NSWindow`) for warm per-request wall time, and times the exact `RenderCacheHash.digest`
 /// inputs the engine derives for one warm masked interactive request. It also measures the extra
 /// default-resolver digest work on a cache miss. The digest sets are mirrored from `RenderEngine`

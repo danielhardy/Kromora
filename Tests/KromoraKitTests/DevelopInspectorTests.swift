@@ -34,7 +34,7 @@ final class DevelopInspectorTests: TempDirectoryTestCase {
         // `FakeRenderEngine.stubbedCapabilities`' own field default, so an `AppViewModel` that
         // hardcoded it and never called the engine would pass this test just as happily, and the
         // first is a named constant in the module under test. This is the "wrote a value that
-        // equals the default" weakness (`docs/ENGINEERING_GUIDE.md`) — use a value built here, with a
+        // equals the default" weakness (`docs/architecture/engineering.md`) — use a value built here, with a
         // mixed set of flags and non-round seeds, so the test can only pass if the engine's answer
         // actually made it through.
         let distinctiveCapabilities = RAWCapabilities(

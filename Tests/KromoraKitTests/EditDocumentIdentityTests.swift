@@ -37,7 +37,7 @@ final class EditDocumentIdentityTests: XCTestCase {
     func testEditHashGoldenIsStable() {
         XCTAssertEqual(
             fixture().editHash,
-            "41715f91641cbe0a84a4e25f63bc295843c05380451d9328d60909d333335b70", "the durable editHash scheme changed; see docs/RENDER_KEY_PLAN.md")
+            "41715f91641cbe0a84a4e25f63bc295843c05380451d9328d60909d333335b70", "the durable editHash scheme changed; see docs/architecture/engineering.md")
     }
 
     func testEditHashExcludesAutoFingerprint() {

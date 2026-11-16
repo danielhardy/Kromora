@@ -1,7 +1,7 @@
 import Foundation
 import Synchronization
 
-/// Session-tier digests for brush strokes (KRMA-1102, `docs/RENDER_KEY_PLAN.md`).
+/// Session-tier digests for brush strokes (KRMA-1102, `docs/architecture/engineering.md`).
 ///
 /// A stroke's digest is the stable `RenderCacheHash.digest(stroke)`. The memo reuses a remembered
 /// digest when the incoming stroke is `==` to the stroke it was computed from, which is O(1) for

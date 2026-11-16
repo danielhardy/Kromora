@@ -2,7 +2,7 @@ import XCTest
 
 @testable import KromoraKit
 
-/// KRMA-910: the transition table in `docs/APP_ARCHITECTURE.md`, expressed as value tests, plus
+/// KRMA-910: the transition table in `docs/architecture/application.md`, expressed as value tests, plus
 /// lifecycle checks through the real `AppViewModel` boundary.
 final class SourcePresentationStateTests: XCTestCase {
     func testSelectionRestartsEveryStageAndKeepsToolbarAvailability() {

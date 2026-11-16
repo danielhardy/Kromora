@@ -6,7 +6,7 @@ import XCTest
 /// KRMA-1059 evidence: how much `EditorDocumentCoordinator` retains as the number of edited
 /// photos grows. The probe is window-independent and uses generated documents only. Byte figures
 /// are *estimates of value payload* (encoded document size and brush/retouch sample storage), not
-/// a process RSS measurement or a device-wide guarantee. See `docs/EDITOR_SESSION_RETENTION.md`.
+/// a process RSS measurement or a device-wide guarantee. See `docs/architecture/editor-sessions.md`.
 @MainActor
 final class EditorSessionRetentionProbeTests: XCTestCase {
     private static let layersPerDocument = 6

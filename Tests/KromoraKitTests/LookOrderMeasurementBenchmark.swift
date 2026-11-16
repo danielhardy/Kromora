@@ -4,8 +4,8 @@ import XCTest
 @testable import KromoraKit
 
 /// KRMA-1178 measurements, window-independent (real engine and RAW, no `NSWindow`). Optional lane;
-/// it needs local camera files (`Fixtures.localRAWURLs`) and prints numbers for `docs/LOOKS.md` and
-/// `docs/TESTING.md` rather than asserting on them, apart from sanity checks.
+/// it needs local camera files (`Fixtures.localRAWURLs`) and prints numbers for `docs/product/looks.md` and
+/// `docs/research/measurements.md` rather than asserting on them, apart from sanity checks.
 ///
 /// Run: `swift test --filter LookOrderMeasurementBenchmark`.
 final class LookOrderMeasurementBenchmark: TempDirectoryTestCase {

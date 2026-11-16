@@ -174,7 +174,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     }
 
     /// **The look, as a value.** Phase 2's spine: everything the user has chosen lives here, and the
-    /// preview is rebuilt from it rather than from a baked image (`docs/ENGINEERING_GUIDE.md`).
+    /// preview is rebuilt from it rather than from a baked image (`docs/architecture/engineering.md`).
     ///
     /// Stored in a per-photo session keyed by stable source identity. Navigation restores the active
     /// photo's Light, other edits, and history without carrying them onto a different frame.

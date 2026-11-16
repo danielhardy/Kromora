@@ -167,7 +167,7 @@ earlier October 14 assessment, not just closed ticket labels.
 **Retouch acceptance remains permissive.** The shipping floor for automatic Heal on hair/fibre is
 zero successful rows out of six; manual Heal and Clone each require two. The fixtures are 96×72.
 This protects a measured baseline but cannot establish convincing repair quality on camera-sized
-images. The [retouch guide](../../docs/RETOUCH.md) is candid about the limits, and camera-scale inspection
+images. The [retouch guide](../../docs/product/retouch.md) is candid about the limits, and camera-scale inspection
 remains in KRMA-1016. Review supported dust/speck and hair repairs at 100% before making strong
 quality claims. Do not interpret these synthetic results as a measured real-photo failure rate.
 

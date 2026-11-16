@@ -2,7 +2,7 @@
 
 Kromora targets **macOS 26 (Tahoe) and later on Apple Silicon only**. Prefer current-platform APIs and simplicity over backwards compatibility. Do not implement fallbacks for earlier macOS releases or Intel hardware. Focus on exceptional code quality using the modern API, and recommend current best practices.
 
-Kromora is a native RAW photo editor (**Swift 6 language mode**, SwiftUI + Core Image, **zero third-party dependencies**) with a package-backed Library/Edit/Export workflow. The open package owns library membership, originals, metadata, and edit revisions; folder, Photos, and removable-volume choices are import sources. Local indexes and caches are projections. Existing `EditStore*.store` files remain untouched and are not read as a library fallback. See the [`README`](README.md) for audience, workflow, and limits, [`docs/APP_ARCHITECTURE.md`](docs/APP_ARCHITECTURE.md) for current coordinator ownership, [`docs/STORAGE_POLICY.md`](docs/STORAGE_POLICY.md) for durable storage, and [`docs/LIBRARY_PACKAGE_PLAN.md`](docs/LIBRARY_PACKAGE_PLAN.md) for format history.
+Kromora is a native RAW photo editor (**Swift 6 language mode**, SwiftUI + Core Image, **zero third-party dependencies**) with a package-backed Library/Edit/Export workflow. The open package owns library membership, originals, metadata, and edit revisions; folder, Photos, and removable-volume choices are import sources. Local indexes and caches are projections. Existing `EditStore*.store` files remain untouched and are not read as a library fallback. See the [`README`](README.md) for audience, workflow, and limits, [`docs/architecture/application.md`](docs/architecture/application.md) for current coordinator ownership, [`docs/architecture/storage.md`](docs/architecture/storage.md) for durable storage, and [`docs/architecture/package-format.md`](docs/architecture/package-format.md) for the on-disk format.
 
 ## Build architecture
 
@@ -67,7 +67,7 @@ minutes. It is **release-qualification evidence, not a per-ticket check**:
 - Do not run it to verify an ordinary change, a refactor, a fix, or a test. Use the deterministic
   lanes (`scripts/ci-tests.sh fast|serial|identity`) and structural assertions, and prefer a
   window-independent test (real engine and RAW, no `NSWindow`) when a number is needed.
-- Cite the numbers already in `docs/TESTING.md` (the measured-state section) instead of re-measuring.
+- Cite the numbers already in `docs/research/measurements.md` instead of re-measuring.
   The harness fails fast on a locked or asleep display; that is not a defect to chase.
 - Run it only when the ticket is an explicitly supervised performance task that must produce new
   numbers, at most one series of three runs per ticket, with `caffeinate -dimu`, one capture at a
@@ -109,7 +109,7 @@ Prefer Swift Observation for new UI-facing state: a `@MainActor @Observable fina
 Combine or `ObservableObject`. A view holds the model as a plain stored reference, uses `@Bindable`
 where it needs `$model.property` bindings, and owns view-local models with `@State`. Mark stored
 implementation details that views never read (tasks, caches, closures, injected collaborators) with
-`@ObservationIgnored`. See [`docs/ENGINEERING_GUIDE.md`](docs/ENGINEERING_GUIDE.md#observation)
+`@ObservationIgnored`. See [`docs/architecture/engineering.md`](docs/architecture/engineering.md#observation)
 for the complete rules and rationale.
 
 ## Layout
@@ -162,7 +162,8 @@ remove it with `scripts/agent-worktree.sh remove <path>` after its work has been
 
 - Default branch is `main`; work on the branch already checked out unless the user or task workflow says otherwise. Keep commits focused and describe the change accurately. Do not add an agent-specific co-author trailer unless requested.
 - Build artifacts (`.build/`, ~hundreds of MB), `.DS_Store`, and `.claude/` are gitignored. `CLAUDE.md` is the canonical source for shared project guidance; root `AGENTS.md` points agents to it so tools that discover `AGENTS.md` load the same source rather than maintaining a duplicate.
-- `docs/ENGINEERING_GUIDE.md` records the current architecture, render/resource boundaries, persistence, masking, and contributor invariants. It is durable guidance, not an implementation plan; per-change transcripts belong in the PR or DispatchGraph issue.
-- `docs/APP_ARCHITECTURE.md` records the current application ownership boundaries and coordinator extraction.
-- `docs/AUTO_EXPOSURE_POLICY.md`, `docs/AUTO_PERFORMANCE.md`, and `docs/COMPARISON_MODE.md` record the current Auto and comparison contracts; performance numbers in the Auto guide are dated baseline evidence, not universal product claims.
-- `docs/LOOKS.md`, `docs/PACKAGING.md`, and `docs/TESTING.md` are the current workflow guides for Looks/LUTs, release packaging, and verification/profiling.
+- [`docs/README.md`](docs/README.md) is the map. Current contracts live in `docs/architecture/` and `docs/product/`. How to build, test, and ship lives in `docs/operations/`. Dated measurements live in `docs/research/` and are not release promises.
+- [`docs/architecture/engineering.md`](docs/architecture/engineering.md) records render, resource, persistence, masking, and contributor invariants. Per-change transcripts belong in the PR or DispatchGraph issue.
+- [`docs/architecture/application.md`](docs/architecture/application.md) records coordinator ownership. [`docs/architecture/storage.md`](docs/architecture/storage.md) records what a backup must keep.
+- [`docs/product/auto.md`](docs/product/auto.md) is the Auto contract. [`docs/research/auto-performance.md`](docs/research/auto-performance.md) is a dated baseline, not a speed promise. [`docs/product/comparison.md`](docs/product/comparison.md) is the comparison contract.
+- [`docs/product/looks.md`](docs/product/looks.md), [`docs/operations/packaging.md`](docs/operations/packaging.md), and [`docs/operations/testing.md`](docs/operations/testing.md) are the Looks, release, and verification guides.

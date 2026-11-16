@@ -1,7 +1,7 @@
 # Working notes
 
 These notes are not current product contracts. Current behavior is the source tree, the tests, and
-the guides in [`docs/`](../docs/DOCUMENTATION_AUDIT.md).
+the guides in [`docs/`](../docs/README.md).
 
 | Folder | What belongs here |
 | --- | --- |
@@ -9,4 +9,4 @@ the guides in [`docs/`](../docs/DOCUMENTATION_AUDIT.md).
 | [`audits/`](audits/) | A code review. Each finding is a DispatchGraph ticket, or is explicitly owned by one that already exists. |
 | [`ideas/`](ideas/) | A proposal or historical brief that has not been filed as tickets. An unticketed roadmap stays here. |
 
-[`docs/DOCUMENTATION_AUDIT.md`](../docs/DOCUMENTATION_AUDIT.md) lists every file in this tree.
+[`../docs/README.md`](../docs/README.md) lists every file in this tree.

@@ -22,7 +22,7 @@ struct ImageSourcePreparation: Sendable, Equatable {
 ///
 /// It is also the reason this type carries a URL or `Data` and never a live `CIImage`: `CIImage` is
 /// not `Sendable`, and the whole point of the value-state spine is that nothing non-`Sendable` enters
-/// app state. See `docs/ENGINEERING_GUIDE.md`.
+/// app state. See `docs/architecture/engineering.md`.
 struct ImageSource: Sendable, Equatable {
 
     /// Where the bytes are.

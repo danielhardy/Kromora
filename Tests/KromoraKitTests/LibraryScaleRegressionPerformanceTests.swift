@@ -194,7 +194,7 @@ final class LibraryScaleRegressionPerformanceTests: TempDirectoryTestCase {
         let report = Report(
             schemaVersion: 2,
             benchmark: "package-backed-library-scale-regression",
-            baseline: "docs/LIBRARY_PACKAGE_BASELINE.md (KRMA-389)",
+            baseline: "docs/research/library-baseline.md (KRMA-389)",
             sampleCount: sampleCount,
             firstPageSize: Self.firstPageSize,
             mutationTimingBoundary: Self.mutationTimingBoundary,

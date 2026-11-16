@@ -56,14 +56,14 @@ features.
 
 ## Evidence and limits
 
-- I read the render-path source listed under scope, the presentation shader, `docs/ENGINEERING_GUIDE.md`
+- I read the render-path source listed under scope, the presentation shader, `../../docs/architecture/engineering.md`
   (render path, presentation frames, budget), and the measured-state sections of
-  `docs/TESTING.md`. I also read the relevant tests (`PreviewCoordinatorTests`, `CropROITests`,
+  `../../docs/research/measurements.md`. I also read the relevant tests (`PreviewCoordinatorTests`, `CropROITests`,
   `EffectsPipelineTests`, `MetalKernelParityTests`, `RAWDetailRoutingRenderTests`) to see what
   they cover.
 - **No code was run for this audit.** No test lane, probe, Instruments trace, or display-bound
   capture was run; per `CLAUDE.md`, capture benchmarks are release-time evidence. Timings quoted
-  below come from `docs/TESTING.md` (KRMA-738, Apple M1 Pro, macOS 27.0, `DSC01019.ARW`, 1280×800
+  below come from `../../docs/research/measurements.md` (KRMA-738, Apple M1 Pro, macOS 27.0, `DSC01019.ARW`, 1280×800
   drawable, 2026-09-30). I make no new latency or memory claims.
 - **Confidence labels.** **Code-confirmed** means I traced the control flow or math end to end and
   the behavior follows from the code as written. **Code-indicated** means the code strongly
@@ -175,7 +175,7 @@ Consequences:
 - An idle-warmer or prefetch RAW decode that is cancelled after it enters the actor still delays
   the first interactive frame by one full decode.
 
-The `concurrent-export-editing` capture exists, but `docs/TESTING.md` records no result for it.
+The `concurrent-export-editing` capture exists, but `../../docs/research/measurements.md` records no result for it.
 
 **Recommendation.**
 1. Move export to its own `RenderEngine` instance (its own `CIContext` and queue), or at least run

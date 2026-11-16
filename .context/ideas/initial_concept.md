@@ -5,7 +5,7 @@
 > are superseded by the current source, tests, `README.md`, and the durable guides in `docs/`.
 > In particular, masking, Auto/photo analysis, comparison, culling/deletion, coordinator-based
 > application ownership, RAW develop, and the current SwiftData edit store are already implemented;
-> the portable-library design is tracked separately in [`docs/LIBRARY_PACKAGE_PLAN.md`](../../docs/LIBRARY_PACKAGE_PLAN.md).
+> the portable-library design is tracked separately in [`../../docs/architecture/package-format.md`](../../docs/architecture/package-format.md).
 
 ## Product Goal
 

@@ -59,7 +59,7 @@ finds 3,041 `func test` declarations, which is not a discovered-test or executed
   This distinguishes missing behavioral coverage from a general failure to build or pass tests.
 - No full test lane, Release timing benchmark, real-window capture, Instruments trace, Photos
   authorization flow, licensed RAW evaluation, or signed-app qualification was run. Existing
-  numbers in [TESTING.md](../../docs/TESTING.md) remain dated evidence for their recorded methods.
+  numbers in [Measured state](../../docs/research/measurements.md) remain dated evidence for their recorded methods.
   No new frame-rate, peak-RSS, camera-quality, or macOS 26 runtime claim is made here.
 
 Probe source, exact outputs, and reproduction commands are retained in the
@@ -510,7 +510,7 @@ defer when WindowServer is unavailable, and the build/test runner uses a newer O
 deployment floor. A green status is therefore not evidence that the shipping sandbox/Photos/UI
 path ran on the minimum supported system. The current documentation acknowledges this distinction.
 
-The [retouch guide](../../docs/RETOUCH.md) likewise distinguishes tiny synthetic shipping floors,
+The [retouch guide](../../docs/product/retouch.md) likewise distinguishes tiny synthetic shipping floors,
 camera-scale generated diagnostics, and human acceptance. Some of its measurements are historical;
 they must not be presented as a fresh failure rate or as proof of current real-photo quality.
 Auto's generated corpus and candidate guards are useful, but cannot independently establish

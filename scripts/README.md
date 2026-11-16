@@ -2,7 +2,7 @@
 
 The scripts in this directory are the supported entry points for CI, packaging, and opt-in local
 measurements. Current requirements and verification limits are summarized in
-[`docs/TESTING.md`](../docs/TESTING.md) and [`docs/PACKAGING.md`](../docs/PACKAGING.md).
+[`docs/operations/testing.md`](../docs/operations/testing.md) and [`docs/operations/packaging.md`](../docs/operations/packaging.md).
 
 | Lifecycle | Script | Purpose | Requirements / inputs |
 | --- | --- | --- | --- |
@@ -26,7 +26,7 @@ measurements. Current requirements and verification limits are summarized in
 Kromora is distributed through the Mac App Store, with prerelease builds tested through TestFlight;
 developers can build the source with SwiftPM. Xcode Organizer handles archive validation and the
 interactive App Store Connect upload. Distribution requires the configured App Store signing assets
-and account access; there is no automated upload script. See [`docs/PACKAGING.md`](../docs/PACKAGING.md)
+and account access; there is no automated upload script. See [`docs/operations/packaging.md`](../docs/operations/packaging.md)
 for the full release workflow.
 
 The capture wrapper replaces the former issue-specific wrappers. Use explicit benchmark modes so the
