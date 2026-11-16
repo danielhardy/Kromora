@@ -1418,6 +1418,12 @@ structural. The `createCGImage` readback itself is not
 gated (it is not injectable); its isolation is structural. The `concurrent-export-editing` capture is deferred to a
 supervised performance session; no new numbers are claimed here.
 
+## Test suite execution duration
+
+`PresentationBudgetTests` took 6.3 seconds to execute on an Apple M4 Pro running macOS 27.2 when the
+suite had ten tests (targeted serialized run, excluding build time). The suite has since grown to 17
+tests and has not been re-timed.
+
 ## Share Copy peak memory (KRMA-1048, 2026-10-19)
 
 Measured on an Apple Silicon host in a debug build, using a private local RAW/DNG fixture set at the

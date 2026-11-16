@@ -22,8 +22,8 @@ properties hold:
   work is not described as a pass.
 - Distribution follows the signed-app and entitlement process in [`packaging.md`](packaging.md).
 
-Performance numbers in the dated diagnostics below are evidence for their recorded machines and
-methods, not universal release claims.
+Performance measurements are recorded in [Measured state](../research/measurements.md); they are
+evidence for their recorded machines and methods, not universal release claims.
 
 The required checks are deterministic build/test lanes. Hardware, AppKit, RAW, and Instruments
 work is opt-in because it needs a logged-in display or licensed local fixtures.
@@ -77,8 +77,7 @@ the tests and are not committed; the photo-intelligence resource exception is do
 
 `PresentationBudgetTests` is part of `serial`. It uses generated package fixtures and two distinct
 `AppViewModel` lifetimes for the exact-frame relaunch cases; the cold canonical-write case uses the
-real renderer. When the suite had ten tests it took 6.3 seconds to execute on an Apple M4 Pro running macOS 27.2
-(targeted serialized run, excluding build time); it has since grown to 17 and has not been re-timed.
+real renderer.
 
 Keyboard routing is tested at three levels (KRMA-920): `KeyboardCommandRouterTests` covers the
 dispatch table and focus ownership without AppKit, `KeyboardShortcutCatalogTests` keeps the menu
