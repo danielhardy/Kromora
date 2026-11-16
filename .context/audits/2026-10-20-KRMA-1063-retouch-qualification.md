@@ -1,6 +1,7 @@
 # Retouch qualification execution — 2026-10-20
 
-Historical execution record for KRMA-1063. Codex prepared and ran camera-scale comparisons at the
+Historical execution record for KRMA-1063, kept with the audits because that review filed the
+ticket. It is not a new code review and it does not open further tickets. Codex prepared and ran camera-scale comparisons at the
 user's request. **Human review is recorded: 23 Pass, 4 Fail; skin detail Not run.** The foliage Manual Heal finding keeps
 KRMA-1016's retouch release gate open; skin coverage is explicitly omitted.
 
@@ -27,7 +28,7 @@ viewer. Its 46 review images and supplied decisions are embedded in the HTML, so
 needs no server or build cache. Keep the adjacent `exports/` and `ui-exports/` folders for the optional
 full-resolution links. `human-review.json`, `reviewed-results.json`, and `archive-manifest.json` preserve
 the supplied verdicts and provenance. The raw, photo-free review export is also committed as
-[human-review.json](../.dg/assets/KRMA-1063/human-review.json).
+[human-review.json](../../.dg/assets/KRMA-1063/human-review.json).
 Open the local viewer at `http://127.0.0.1:8765/review.html` while its loopback-only server is running,
 or open `.build/krma1063-evidence/review.html` in a browser. To restart the viewer:
 

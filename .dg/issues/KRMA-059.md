@@ -9,18 +9,18 @@ labels:
   - epic:quality
   - phase:10
 created: 2026-08-30T18:30:37.650Z
-updated: 2026-10-24T14:25:58.055Z
+updated: 2026-11-16T21:57:24.769Z
 depends_on:
   - KRMA-056
   - KRMA-1016
   - KRMA-1066
 blockers: []
 estimate: 5
-order: 4p1kcis6
+order: 2mtuqcai
 board: product
 context:
   files:
-    - .context/2026-10-19-release-readiness-review.md
+    - .context/audits/2026-10-19-release-readiness-review.md
   docs:
     - docs/PRODUCT_SCOPE.md
     - docs/APP_STORE_ACCEPTANCE.md
@@ -37,7 +37,7 @@ Verify the core MVP workflow and a focused set of data-safety failures before re
 
 ## Context
 
-Part of **Epic 10 — Image quality, performance, and MVP release gate**. The source product brief is `.context/initial_concept.md`. Work from the existing LUTzy-derived implementation; preserve working behavior and inspect only the smallest relevant file set before changing code.
+Part of **Epic 10 — Image quality, performance, and MVP release gate**. The source product brief is `.context/ideas/initial_concept.md`. Work from the existing LUTzy-derived implementation; preserve working behavior and inspect only the smallest relevant file set before changing code.
 
 ## Scope
 

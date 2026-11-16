@@ -4,7 +4,7 @@ Historical assessment of `main` at `b7e46d5c01dcc8057f48c8872e069801e3e30af9`.
 The working tree was clean at the start. This audit adds this report and disposable-probe
 evidence under this directory; it changes no application code, shipping resources, tests,
 configuration, or issue records. `.context/audits/` did not exist in this checkout. The format
-follows the existing [October 19 review](../2026-10-19-release-readiness-review.md).
+follows the existing [October 19 review](2026-10-19-release-readiness-review.md).
 
 ## Assessment
 
@@ -71,7 +71,7 @@ establishes the implementation behavior, not its measured frequency or runtime c
 
 ## Findings
 
-Tickets for findings 01–15 were created on 2026-11-03 as KRMA-1155 through KRMA-1169 (finding N maps to KRMA-(1154+N)). Findings 16 and S01–S14 have no tickets yet.
+Tickets for findings 01–15 were created on 2026-11-03 as KRMA-1155 through KRMA-1169 (finding N maps to KRMA-(1154+N)); those fifteen are done. Finding 16 is the existing signed-candidate qualification [KRMA-1016](../../.dg/issues/KRMA-1016.md); it was not re-filed. Simplifications S01–S14 were filed on 2026-11-16 as [KRMA-1226](../../.dg/issues/KRMA-1226.md) through [KRMA-1239](../../.dg/issues/KRMA-1239.md), tracked by [KRMA-1225](../../.dg/issues/KRMA-1225.md).
 
 ### 01. P1 — Saving a named snapshot can replace a newer durable edit without changing the live editor
 
@@ -501,6 +501,8 @@ export. Keep existing neutral/no-op and unsupported-capability behavior intact.
 
 ### 16. P2 — Release performance and photographic-quality claims need executed candidate evidence
 
+**Ticket:** [KRMA-1016](../../.dg/issues/KRMA-1016.md). This gap already had an owner, so it was not re-filed. Sleep/wake, full disk, a read-only package, package copy, and rapid edit/export overlap are extra rows for that pass.
+
 **Verification gap, not a new measured renderer regression.**
 
 The required CI lanes provide useful deterministic evidence. The workflow's UI smoke can explicitly
@@ -529,7 +531,9 @@ performance tooling emphasizes this causal approach.
 ## Simplification and smaller improvements
 
 These are actionable opportunities, not reasons to defer the reproduced defects. The benefit and
-verification should stay proportional to the change.
+verification should stay proportional to the change. S01 is [KRMA-1226](../../.dg/issues/KRMA-1226.md),
+and each following row is the next ticket through S14 / [KRMA-1239](../../.dg/issues/KRMA-1239.md).
+[KRMA-1225](../../.dg/issues/KRMA-1225.md) tracks the set.
 
 | ID / priority | Evidence and opportunity | Improvement and completion criterion |
 | --- | --- | --- |
@@ -590,7 +594,8 @@ newest syntax:
 4. **Tighten coherence and diagnostics:** 11–15, starting with small sequence tests for history and
    facet publication, and a bounded cache policy. Apply S01/S06/S07 alongside their owning changes
    when they reduce work without adding another state authority.
-5. **Qualify the product:** execute 16 on the signed candidate and the macOS 26 baseline. Record
+5. **Qualify the product:** execute 16 on the signed candidate and the macOS 26 baseline through
+   KRMA-1016. Record
    actual p50/p95/p99 interaction latency, peak memory, cache/disk growth, and visual acceptance
    using the repository's established methods; do not label deferred checks as passes.
 

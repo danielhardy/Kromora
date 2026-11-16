@@ -21,7 +21,7 @@ Apply one explicit rename map across targets, modules, source/test directories, 
 
 ## Context
 
-Part of **Epic 0 — Product identity and clean baseline**. The source product brief is `.context/initial_concept.md`. Work from the existing LUTzy-derived implementation; preserve working behavior and inspect only the smallest relevant file set before changing code.
+Part of **Epic 0 — Product identity and clean baseline**. The source product brief is `.context/ideas/initial_concept.md`. Work from the existing LUTzy-derived implementation; preserve working behavior and inspect only the smallest relevant file set before changing code.
 
 ## Scope
 
@@ -61,7 +61,7 @@ declared checks.
 
 **Identifier sweep:** grep for `LUTzy` (case-insensitive) across the tree, excluding `.git`/`.dg`/`.build`.
 Remaining hits are confined to:
-- `.context/initial_concept.md` — the source product brief, describes the pre-rename starting point (historical).
+- `.context/ideas/initial_concept.md` — the source product brief, describes the pre-rename starting point (historical).
 - `docs/DOCUMENTATION_AUDIT.md` — dated planning transcripts for already-completed steps (historical).
 - `docs/ENGINEERING_GUIDE.md`, `docs/ENGINEERING_GUIDE.md` — living reference docs per CLAUDE.md, not attribution/history. Filed as **KRMA-060** (backlog, `verification` label, non-blocking) rather than fixed inline, since it's doc-only cleanup outside this issue's declared scope (Package.swift/imports/paths/entry point/entitlements/test target/user-visible strings).
 - `LICENSE` — unchanged; copyright is "Tim", never referenced LUTzy by name. No fork-acknowledgment text exists in README before or after the rename — pre-existing gap, not introduced by this change.
@@ -103,7 +103,7 @@ products/targets, `Sources/Lumo`/`Sources/LumoKit`, `Tests/LumoKitTests`, entry 
 remains. No compatibility shims.
 
 Remaining `LUTzy` hits from the sweep are all pre-existing and out of this issue's scope:
-- `.context/initial_concept.md`, `docs/DOCUMENTATION_AUDIT.md`, `docs/DOCUMENTATION_AUDIT.md` —
+- `.context/ideas/initial_concept.md`, `docs/DOCUMENTATION_AUDIT.md`, `docs/DOCUMENTATION_AUDIT.md` —
   historical/dated transcripts, correctly left alone.
 - `docs/ENGINEERING_GUIDE.md`, `docs/ENGINEERING_GUIDE.md` — the living-doc gap already filed as **KRMA-060**
   and fixed there (commits `b936c0b`, `669268c`). Those commits live on branch `agent/lumo-060`,
@@ -178,7 +178,7 @@ entitlements, `Notification.Name` constants, and `PackageSettingsTests` remain c
 application- or package-facing `LUTzy` identifier exists. No compatibility shims.
 
 Remaining `LUTzy` hits are unchanged from prior passes and out of scope:
-- `.context/initial_concept.md`, `docs/DOCUMENTATION_AUDIT.md`, `docs/DOCUMENTATION_AUDIT.md` —
+- `.context/ideas/initial_concept.md`, `docs/DOCUMENTATION_AUDIT.md`, `docs/DOCUMENTATION_AUDIT.md` —
   historical/dated transcripts, correctly left alone.
 - `docs/ENGINEERING_GUIDE.md`, `docs/ENGINEERING_GUIDE.md` — already filed and fixed under **KRMA-060**
   (status=done, commits `b936c0b`/`669268c` on `agent/lumo-060`, not required on this branch).

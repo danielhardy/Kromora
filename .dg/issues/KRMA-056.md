@@ -9,10 +9,10 @@ labels:
   - epic:quality
   - phase:10
 created: 2026-08-30T18:30:36.467Z
-updated: 2026-10-24T14:25:58.011Z
+updated: 2026-11-16T21:57:24.722Z
 blockers: []
 estimate: 5
-order: 34p1kcis
+order: 1r7whk70
 board: product
 ---
 
@@ -22,7 +22,7 @@ Create a small, repeatable image-quality check for representative inputs and the
 
 ## Context
 
-Part of **Epic 10 — Image quality, performance, and MVP release gate**. Use the current README and render/storage contracts as product context. `.context/initial_concept.md` is historical provenance, not a current feature checklist. Preserve existing image behavior unless a reproducible defect is found.
+Part of **Epic 10 — Image quality, performance, and MVP release gate**. Use the current README and render/storage contracts as product context. `.context/ideas/initial_concept.md` is historical provenance, not a current feature checklist. Preserve existing image behavior unless a reproducible defect is found.
 
 ## Scope
 

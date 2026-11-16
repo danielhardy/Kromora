@@ -1,6 +1,7 @@
 # Kromora release readiness and code quality review — 2026-10-19
 
-Historical dated review, not a roadmap or current product guidance. Reviewed `main` at `bb01e0c374fb`, including the pre-existing working-tree changes to
+Historical dated audit, not a roadmap or current product guidance. Its findings are KRMA-1051 and
+the children listed at the end. Reviewed `main` at `bb01e0c374fb`, including the pre-existing working-tree changes to
 `ExportWorkflowCoordinator.swift` and its tests. This is a review, not a product implementation
 or a DispatchGraph handoff. Product source, tests, issue records, and existing local changes were
 left untouched. This report is the only repository file added by the review.
@@ -19,8 +20,8 @@ These are focused corrective tasks; this review does not recommend a broad archi
 Passing model and renderer tests is valuable evidence. A public release still needs the exact
 Apple-signed candidate exercised on macOS 26 through import, editing, export, quit, and relaunch,
 including real Photos authorization and external file grants. That qualification is already tracked
-in [KRMA-1016](../.dg/issues/KRMA-1016.md); the reported Photos-import issue also retains a live
-confirmation requirement in [KRMA-1040](../.dg/issues/KRMA-1040.md).
+in [KRMA-1016](../../.dg/issues/KRMA-1016.md); the reported Photos-import issue also retains a live
+confirmation requirement in [KRMA-1040](../../.dg/issues/KRMA-1040.md).
 
 ## Findings
 
@@ -28,7 +29,7 @@ confirmation requirement in [KRMA-1040](../.dg/issues/KRMA-1040.md).
 
 **Reproduced against the compiled production transaction implementation using disposable files.**
 
-[`PortablePackageTransaction.rollback`](../Sources/KromoraKit/Models/PortablePackageTransaction.swift#L1251)
+[`PortablePackageTransaction.rollback`](../../Sources/KromoraKit/Models/PortablePackageTransaction.swift#L1251)
 moves a backup over its target. It does not durably record that this file has been rolled back.
 If recovery stops after that move, or the journal survives cleanup, the next attempt sees a
 `.published` file whose backup is absent and deletes the target at lines 1259–1260.
@@ -59,7 +60,7 @@ establish that rollback itself can be interrupted safely.
 
 **Reproduced through the production package opener and expired-writer recovery path.**
 
-[`recover(at:)`](../Sources/KromoraKit/Models/PortablePackageTransaction.swift#L1214) removes
+[`recover(at:)`](../../Sources/KromoraKit/Models/PortablePackageTransaction.swift#L1214) removes
 `packageRoot.appendingPathComponent(journal.stagingDirectory)` without validating that the path is
 the expected transaction staging directory. The decoder accepts an arbitrary string. Rollback also
 uses journal `backupPath` values as absolute filesystem paths at lines 1252 and 1272.
@@ -85,8 +86,8 @@ malformed journal tests using only disposable fixtures.
 
 **Reproduced by running `scripts/app-store-build.sh`.** Xcode reports `BUILD SUCCEEDED`; resource
 and metadata checks pass; the enclosing script exits 1 because
-[`verify-app-signature.sh`](../scripts/verify-app-signature.sh#L29) still expects five sandbox
-entitlements. [`App/Kromora.entitlements`](../App/Kromora.entitlements) now declares six.
+[`verify-app-signature.sh`](../../scripts/verify-app-signature.sh#L29) still expects five sandbox
+entitlements. [`App/Kromora.entitlements`](../../Kromora/Kromora.entitlements) now declares six.
 
 Exact failure:
 
@@ -105,15 +106,15 @@ rejected the app. `codesign --verify --deep --strict` itself succeeded before th
 
 **Confirmed by tracing the current command route; not run interactively.**
 
-[`smoke-macos-app.sh`](../scripts/smoke-macos-app.sh#L169) presses Command-S, waits for a window
+[`smoke-macos-app.sh`](../../scripts/smoke-macos-app.sh#L169) presses Command-S, waits for a window
 named `Export`, edits a `Save As:` field, and clicks `Save`. The current export workflow sends one
 photo as well as multiple photos through
-[`ExportCoordinator.batchExportDialog`](../Sources/KromoraKit/ViewModels/ExportCoordinator.swift#L484):
+[`ExportCoordinator.batchExportDialog`](../../Sources/KromoraKit/ViewModels/ExportCoordinator.swift#L484):
 an `Export 1 Photo` setup step followed by a folder chooser with `Export Here`. There is no matching
 single-file Save panel in that path.
 
 On an interactive runner, the script will not complete the current workflow as written. CI also
-[treats an unavailable UI session as a successful deferred smoke job](../.github/workflows/ci.yml#L128),
+[treats an unavailable UI session as a successful deferred smoke job](../../.github/workflows/ci.yml#L128),
 so a green job can mean that the UI path never ran. That environment policy should remain explicit
 in release evidence.
 
@@ -126,7 +127,7 @@ single-file export/collision instructions also need alignment with the new workf
 
 **Reproduced by running `scripts/ci-tests.sh warning-gate`.** The command exits 0, but reports two
 warnings in
-[`PhotosReviewTransferCacheTests.swift`](../Tests/KromoraKitTests/PhotosReviewTransferCacheTests.swift#L9):
+[`PhotosReviewTransferCacheTests.swift`](../../Tests/KromoraKitTests/PhotosReviewTransferCacheTests.swift#L9):
 the nonisolated XCTest setup mutates the main-actor `directory` property, and teardown reads it.
 The lane invokes `swift build --build-tests -Xswiftc -warnings-as-errors`, yet these diagnostics
 remain warnings on the current Xcode-backed SwiftPM build.
@@ -166,12 +167,12 @@ earlier October 14 assessment, not just closed ticket labels.
 **Retouch acceptance remains permissive.** The shipping floor for automatic Heal on hair/fibre is
 zero successful rows out of six; manual Heal and Clone each require two. The fixtures are 96×72.
 This protects a measured baseline but cannot establish convincing repair quality on camera-sized
-images. The [retouch guide](../docs/RETOUCH.md) is candid about the limits, and camera-scale inspection
+images. The [retouch guide](../../docs/RETOUCH.md) is candid about the limits, and camera-scale inspection
 remains in KRMA-1016. Review supported dust/speck and hair repairs at 100% before making strong
 quality claims. Do not interpret these synthetic results as a measured real-photo failure rate.
 
 **Total editor-session retention is not bounded.**
-[`EditorDocumentCoordinator`](../Sources/KromoraKit/ViewModels/EditorDocumentCoordinator.swift#L18)
+[`EditorDocumentCoordinator`](../../Sources/KromoraKit/ViewModels/EditorDocumentCoordinator.swift#L18)
 retains a session for every opened or edited photo. Each history is capped at 100 entries, but the
 number of sessions has no eviction budget. Value types and copy-on-write help; they do not provide
 a whole-process memory ceiling. This is a risk to measure in a long editing session with substantial
@@ -229,29 +230,29 @@ workflows in the shipped sandboxed app.
 ## Follow-up ticket map
 
 Created after the review at the user's request. Parent tracker:
-[KRMA-1051](../.dg/issues/KRMA-1051.md). Each child contains its own reproduction/context,
+[KRMA-1051](../../.dg/issues/KRMA-1051.md). Each child contains its own reproduction/context,
 acceptance criteria, implementation boundaries, verification commands, and machine-readable context.
 Dependencies sequence overlapping fixes and keep hands-on evidence separate from implementation.
 
 | Ticket | Scope |
 | --- | --- |
-| [KRMA-1052](../.dg/issues/KRMA-1052.md) | Validate recovery journal paths before any package mutation |
-| [KRMA-1053](../.dg/issues/KRMA-1053.md) | Make transaction rollback safe after interruption and retry |
-| [KRMA-1054](../.dg/issues/KRMA-1054.md) | Reconcile the Photos entitlement with strict production verification |
-| [KRMA-1055](../.dg/issues/KRMA-1055.md) | Update packaged-app smoke coverage for export setup and folder selection |
-| [KRMA-1056](../.dg/issues/KRMA-1056.md) | Remove XCTest isolation warnings from Photos review cache fixtures |
-| [KRMA-1057](../.dg/issues/KRMA-1057.md) | Make the zero-warning gate reject emitted Swift diagnostics |
-| [KRMA-1058](../.dg/issues/KRMA-1058.md) | Align sandbox acceptance and submission instructions with current export and Photos flows |
-| [KRMA-1059](../.dg/issues/KRMA-1059.md) | Measure editor-session retention and define a finite working-set policy |
-| [KRMA-1060](../.dg/issues/KRMA-1060.md) | Bound clean editor-session retention without evicting unsaved work |
-| [KRMA-1061](../.dg/issues/KRMA-1061.md) | Isolate automatic hair-repair failures with deterministic camera-sized crops |
-| [KRMA-1062](../.dg/issues/KRMA-1062.md) | Improve automatic Heal for supported hair repairs and raise its zero-success floor |
-| [KRMA-1063](../.dg/issues/KRMA-1063.md) | Record camera-scale acceptance of supported retouch repairs |
-| [KRMA-1064](../.dg/issues/KRMA-1064.md) | Qualify long editing sessions on 16 GB Apple Silicon hardware |
-| [KRMA-1065](../.dg/issues/KRMA-1065.md) | Map and verify cross-feature source-switch and shutdown sequencing |
-| [KRMA-1066](../.dg/issues/KRMA-1066.md) | Run a small TestFlight pilot against the frozen release candidate |
+| [KRMA-1052](../../.dg/issues/KRMA-1052.md) | Validate recovery journal paths before any package mutation |
+| [KRMA-1053](../../.dg/issues/KRMA-1053.md) | Make transaction rollback safe after interruption and retry |
+| [KRMA-1054](../../.dg/issues/KRMA-1054.md) | Reconcile the Photos entitlement with strict production verification |
+| [KRMA-1055](../../.dg/issues/KRMA-1055.md) | Update packaged-app smoke coverage for export setup and folder selection |
+| [KRMA-1056](../../.dg/issues/KRMA-1056.md) | Remove XCTest isolation warnings from Photos review cache fixtures |
+| [KRMA-1057](../../.dg/issues/KRMA-1057.md) | Make the zero-warning gate reject emitted Swift diagnostics |
+| [KRMA-1058](../../.dg/issues/KRMA-1058.md) | Align sandbox acceptance and submission instructions with current export and Photos flows |
+| [KRMA-1059](../../.dg/issues/KRMA-1059.md) | Measure editor-session retention and define a finite working-set policy |
+| [KRMA-1060](../../.dg/issues/KRMA-1060.md) | Bound clean editor-session retention without evicting unsaved work |
+| [KRMA-1061](../../.dg/issues/KRMA-1061.md) | Isolate automatic hair-repair failures with deterministic camera-sized crops |
+| [KRMA-1062](../../.dg/issues/KRMA-1062.md) | Improve automatic Heal for supported hair repairs and raise its zero-success floor |
+| [KRMA-1063](../../.dg/issues/KRMA-1063.md) | Record camera-scale acceptance of supported retouch repairs |
+| [KRMA-1064](../../.dg/issues/KRMA-1064.md) | Qualify long editing sessions on 16 GB Apple Silicon hardware |
+| [KRMA-1065](../../.dg/issues/KRMA-1065.md) | Map and verify cross-feature source-switch and shutdown sequencing |
+| [KRMA-1066](../../.dg/issues/KRMA-1066.md) | Run a small TestFlight pilot against the frozen release candidate |
 
-Existing [KRMA-1016](../.dg/issues/KRMA-1016.md) remains the signed-app qualification owner;
-[KRMA-1040](../.dg/issues/KRMA-1040.md) retains the real Photos confirmation and Human blocker;
-[KRMA-059](../.dg/issues/KRMA-059.md) consumes their evidence as the broad MVP gate. These were
+Existing [KRMA-1016](../../.dg/issues/KRMA-1016.md) remains the signed-app qualification owner;
+[KRMA-1040](../../.dg/issues/KRMA-1040.md) retains the real Photos confirmation and Human blocker;
+[KRMA-059](../../.dg/issues/KRMA-059.md) consumes their evidence as the broad MVP gate. These were
 updated in place rather than duplicated. No completed prior fix was reopened.

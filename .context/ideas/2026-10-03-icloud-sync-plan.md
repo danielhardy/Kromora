@@ -1,12 +1,13 @@
 # iCloud library sync — evaluation and plan (2026-10-03)
 
-> **Status: proposal.** This is a design and sequencing plan, not current behavior or a release
-> commitment. Cloud sync is a listed limit in the [README](../README.md#important-limits),
+> **Status: idea.** This is a feature roadmap with no DispatchGraph tickets, so it is not a plan
+> and it is not a release commitment. Filing those tickets, after the Phase 0 product decision, is
+> what would move it to `.context/plans/`. Cloud sync is a listed limit in the [README](../../README.md#important-limits),
 > so Phase 0 below starts with a product decision. Current storage authority remains
-> [`STORAGE_POLICY.md`](../docs/STORAGE_POLICY.md) until a phase ships and that document is updated.
+> [`STORAGE_POLICY.md`](../../docs/STORAGE_POLICY.md) until a phase ships and that document is updated.
 >
 > **Prerequisite (since shipped):** the Mac App Store packaging described in
-> [`PACKAGING.md`](../docs/PACKAGING.md) (sandbox audit, Xcode app target, xcconfig, usage strings,
+> [`PACKAGING.md`](../../docs/PACKAGING.md) (sandbox audit, Xcode app target, xcconfig, usage strings,
 > entitlements). Mac App
 > Store and TestFlight are the only binary distribution channels, so this plan assumes no Developer ID,
 > DMG or notarization path. The CloudKit entitlements land in that plan's `App/Kromora.entitlements`.
@@ -49,7 +50,7 @@ or SwiftData.**
 - Two safety rules are non-negotiable. Sync never permanently deletes a local original outside the
   user-confirmed reclaim flow. An original is never evicted locally until iCloud has a verified copy.
 
-The repository already anticipated this direction. [`LIBRARY_PACKAGE_PLAN.md` §2](../docs/LIBRARY_PACKAGE_PLAN.md)
+The repository already anticipated this direction. [`LIBRARY_PACKAGE_PLAN.md` §2](../../docs/LIBRARY_PACKAGE_PLAN.md)
 rejected iCloud Documents over the package and said: *"If sync is ever revisited it should be a
 CloudKit record design over this format, scoped as its own project with its own scale spike run
 first."* This plan follows that instruction.

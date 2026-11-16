@@ -62,7 +62,7 @@ Generalize the inherited export path into current/selected full-resolution outpu
 
 ## Sequencing
 
-The dependency graph is authoritative. This epic is a tracking issue and depends on every required child ticket; KRMA-054 is a non-blocking stretch ticket. Close the epic only after the outcome above is verified. Start from `.context/initial_concept.md` and preserve existing working LUTzy-derived behavior until its replacement is proven.
+The dependency graph is authoritative. This epic is a tracking issue and depends on every required child ticket; KRMA-054 is a non-blocking stretch ticket. Close the epic only after the outcome above is verified. Start from `.context/ideas/initial_concept.md` and preserve existing working LUTzy-derived behavior until its replacement is proven.
 
 ## Non-goals
 

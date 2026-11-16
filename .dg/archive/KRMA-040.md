@@ -33,7 +33,7 @@ Preserve LUTzy's mature cube tooling while making a LUT an optional, durable ope
 
 ## Sequencing
 
-The dependency graph is authoritative. This epic is a tracking issue and depends on every child ticket; close it only after the outcome above is verified. Start from `.context/initial_concept.md` and preserve existing working LUTzy-derived behavior until its replacement is proven.
+The dependency graph is authoritative. This epic is a tracking issue and depends on every child ticket; close it only after the outcome above is verified. Start from `.context/ideas/initial_concept.md` and preserve existing working LUTzy-derived behavior until its replacement is proven.
 
 ## Non-goals
 

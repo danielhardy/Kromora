@@ -34,7 +34,7 @@ Complete the fork cleanup before feature expansion, with Lumo identity, preserve
 
 ## Sequencing
 
-The dependency graph is authoritative. This epic is a tracking issue and depends on every child ticket; close it only after the outcome above is verified. Start from `.context/initial_concept.md` and preserve existing working LUTzy-derived behavior until its replacement is proven.
+The dependency graph is authoritative. This epic is a tracking issue and depends on every child ticket; close it only after the outcome above is verified. Start from `.context/ideas/initial_concept.md` and preserve existing working LUTzy-derived behavior until its replacement is proven.
 
 ## Non-goals
 
@@ -57,7 +57,7 @@ Reviewed independently after human review, with all declared checks re-run from 
 - `dg validate` — OK (pre-existing unrelated warnings: agents.pickup.runner model name, KRMA-005 context completeness — out of scope for this issue).
 
 **MVP outcome checklist verified against repo state:**
-- Product/package identifiers use Lumo except historical attribution: confirmed. No `lutzy` hits under Sources/Tests; Package.swift targets are Lumo/LumoKit/LumoKitTests; entitlements file is Lumo.entitlements. Remaining `lutzy` matches are all intentional historical references (README fork/attribution section, docs/ENGINEERING_GUIDE.md, .context/initial_concept.md, archived docs/superpowers design notes).
+- Product/package identifiers use Lumo except historical attribution: confirmed. No `lutzy` hits under Sources/Tests; Package.swift targets are Lumo/LumoKit/LumoKitTests; entitlements file is Lumo.entitlements. Remaining `lutzy` matches are all intentional historical references (README fork/attribution section, docs/ENGINEERING_GUIDE.md, .context/ideas/initial_concept.md, archived docs/superpowers design notes).
 - README explains product intent and the agent-led/DispatchGraph methodology: confirmed, present and substantive.
 - Debug + release builds and test suite pass: confirmed via independent re-run above.
 - Existing RAW/LUT/thumbnail/Photos/metadata/histogram/export capabilities intact: covered by the passing 308-test suite (RenderPipelineTests, ThumbnailTests, WorkingSpaceTests, RenderStackTests, etc.), consistent with docs/ENGINEERING_GUIDE.md's retained-capabilities list.

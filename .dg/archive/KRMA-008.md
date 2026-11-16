@@ -23,7 +23,7 @@ Implement the simplest local edit store that safely survives relaunch without mo
 
 ## Context
 
-Part of **Epic 1 — Durable per-photo edit domain**. The source product brief is `.context/initial_concept.md`. Work from the existing LUTzy-derived implementation; preserve working behavior and inspect only the smallest relevant file set before changing code.
+Part of **Epic 1 — Durable per-photo edit domain**. The source product brief is `.context/ideas/initial_concept.md`. Work from the existing LUTzy-derived implementation; preserve working behavior and inspect only the smallest relevant file set before changing code.
 
 ## Scope
 

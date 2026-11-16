@@ -24,7 +24,7 @@ Retain nested folders, search, intensity, and keyboard browsing in an optional L
 
 ## Context
 
-Part of **Epic 7 — LUTs as an optional Look stage**. The source product brief is `.context/initial_concept.md`. Work from the existing LUTzy-derived implementation; preserve working behavior and inspect only the smallest relevant file set before changing code.
+Part of **Epic 7 — LUTs as an optional Look stage**. The source product brief is `.context/ideas/initial_concept.md`. Work from the existing LUTzy-derived implementation; preserve working behavior and inspect only the smallest relevant file set before changing code.
 
 ## Scope
 

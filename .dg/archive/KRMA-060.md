@@ -38,14 +38,14 @@ reference the old module/paths:
 - `docs/ENGINEERING_GUIDE.md` — "records the standing review findings: what was fixed, and what is
   still open" (CLAUDE.md), still titled "LUTzy — code review" and references `LUTzyKit`.
 
-These are distinct from `.context/initial_concept.md` and `docs/DOCUMENTATION_AUDIT.md`, which are
+These are distinct from `.context/ideas/initial_concept.md` and `docs/DOCUMENTATION_AUDIT.md`, which are
 dated historical transcripts of already-completed steps and were correctly left alone.
 
 ## Scope
 
 - Update `docs/ENGINEERING_GUIDE.md` and `docs/ENGINEERING_GUIDE.md`: replace `LUTzy`/`LUTzyKit` module/path
   references with `Lumo`/`LumoKit` where they describe current/ongoing state.
-- Leave `.context/initial_concept.md` and `docs/DOCUMENTATION_AUDIT.md` untouched (historical).
+- Leave `.context/ideas/initial_concept.md` and `docs/DOCUMENTATION_AUDIT.md` untouched (historical).
 
 ## Acceptance criteria
 
@@ -54,12 +54,12 @@ dated historical transcripts of already-completed steps and were correctly left 
 
 ## Out of scope
 
-- Editing `.context/initial_concept.md` or `docs/DOCUMENTATION_AUDIT.md`.
+- Editing `.context/ideas/initial_concept.md` or `docs/DOCUMENTATION_AUDIT.md`.
 
 
 ### Comment — codex @ 2026-08-31T02:28:29.677Z
 
-Implemented in b936c0b: updated the living reference docs docs/ENGINEERING_GUIDE.md and docs/ENGINEERING_GUIDE.md to use Lumo/LumoKit names. Historical .context/initial_concept.md and docs/DOCUMENTATION_AUDIT.md were left untouched. Verification: dg validate passed; swift test passed (308 tests, 20 expected skips, 0 failures).
+Implemented in b936c0b: updated the living reference docs docs/ENGINEERING_GUIDE.md and docs/ENGINEERING_GUIDE.md to use Lumo/LumoKit names. Historical .context/ideas/initial_concept.md and docs/DOCUMENTATION_AUDIT.md were left untouched. Verification: dg validate passed; swift test passed (308 tests, 20 expected skips, 0 failures).
 
 
 ### Comment — claude @ 2026-08-31T02:29:49.780Z
@@ -76,7 +76,7 @@ Implemented in b936c0b: updated the living reference docs docs/ENGINEERING_GUIDE
 ### Independent review
 Confirmed the prior implementation (commit b936c0b) correctly retitled `docs/ENGINEERING_GUIDE.md`
 and replaced the prose/path references in `docs/ENGINEERING_GUIDE.md`, and correctly left
-`.context/initial_concept.md`, `README.md` (explicitly marked historical), and
+`.context/ideas/initial_concept.md`, `README.md` (explicitly marked historical), and
 `docs/DOCUMENTATION_AUDIT.md` untouched.
 
 Found one miss: `docs/ENGINEERING_GUIDE.md:296` still read `LUTZY_BENCH=1` in the benchmark

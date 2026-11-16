@@ -25,7 +25,7 @@ Add shadows, midtones, and highlights hue/saturation wheels plus Blending and Ba
 
 ## Context
 
-Part of **Epic 5 — White balance, mixer, and color grading**. The source product brief is `.context/initial_concept.md`. Work from the existing LUTzy-derived implementation; preserve working behavior and inspect only the smallest relevant file set before changing code.
+Part of **Epic 5 — White balance, mixer, and color grading**. The source product brief is `.context/ideas/initial_concept.md`. Work from the existing LUTzy-derived implementation; preserve working behavior and inspect only the smallest relevant file set before changing code.
 
 ## Scope
 

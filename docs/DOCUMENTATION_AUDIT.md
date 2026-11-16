@@ -6,7 +6,8 @@ the guides marked current below. The [README](../README.md) is the concise descr
 running product and carries the audience, workflow, capabilities, and limits; each guide owns the
 detailed contract named in its role. [`CLAUDE.md`](../CLAUDE.md) owns build, toolchain, and
 contributor constraints. Historical files say so in their first paragraph and never define current
-behavior or a roadmap.
+behavior or a roadmap. Working notes under [`.context/`](../.context/README.md) are plans, audits,
+or ideas, and they are not current product contracts.
 
 ## Current guides
 
@@ -50,16 +51,44 @@ behavior or a roadmap.
 | [`AUTO_PERFORMANCE.md`](AUTO_PERFORMANCE.md) | Auto measurement method and a dated machine-specific baseline, not a speed promise. |
 | [`APP_STORE_SANDBOX_AUDIT.md`](APP_STORE_SANDBOX_AUDIT.md) | Sandbox entitlement and file-access review of an earlier checkout; re-verify line references before relying on them. |
 | [`EDIT_STORE_IDENTITY_DISPOSITION.md`](EDIT_STORE_IDENTITY_DISPOSITION.md) | Superseded record of the old standalone edit stores; `STORAGE_POLICY.md` is current. |
-| [`.context/2026-10-19-release-readiness-review.md`](../.context/2026-10-19-release-readiness-review.md) | Dated release-readiness review; findings became DispatchGraph issues. |
-| [`.context/2026-10-20-KRMA-1063-retouch-qualification.md`](../.context/2026-10-20-KRMA-1063-retouch-qualification.md) | Execution record of the camera-scale retouch qualification; cited by `RETOUCH.md`. |
-| [`.context/initial_concept.md`](../.context/initial_concept.md) | Pre-fork project brief, kept as provenance. |
 | [`.dg/decisions/`](../.dg/decisions/), [`.dg/issues/`](../.dg/issues/) | Decision records and canonical issue history. |
 
-## Deferred ideas
+## Working notes in `.context/`
 
 | Document | Role |
 | --- | --- |
-| [`.context/2026-10-03-icloud-sync-plan.md`](../.context/2026-10-03-icloud-sync-plan.md) | iCloud library sync proposal. Sync is a product limit today; `STORAGE_POLICY.md` stays authoritative until a phase ships. |
+| [`.context/README.md`](../.context/README.md) | Index of the three folders below. |
+
+A **plan** is a roadmap for a feature or a set of features, and its work is filed as DispatchGraph
+tickets. An **audit** is a code review; each finding is a ticket, or is explicitly owned by a ticket
+that already exists. An **idea** is a proposal or historical brief that has not been ticketed. An
+unticketed roadmap stays an idea until a decision files its tickets and the note moves to `plans/`.
+
+### Plans
+
+| Document | Role |
+| --- | --- |
+| [`.context/plans/README.md`](../.context/plans/README.md) | States the rule. No feature roadmap is ticketed and open. |
+
+### Audits
+
+| Document | Role |
+| --- | --- |
+| [`.context/audits/2026-10-19-release-readiness-review.md`](../.context/audits/2026-10-19-release-readiness-review.md) | Release-readiness review. Findings are KRMA-1051 and its children. |
+| [`.context/audits/2026-10-20-KRMA-1063-retouch-qualification.md`](../.context/audits/2026-10-20-KRMA-1063-retouch-qualification.md) | Execution record for KRMA-1063. Cited by `RETOUCH.md`. Not a new review. |
+| [`.context/audits/2026-11-03-code-quality-audit.md`](../.context/audits/2026-11-03-code-quality-audit.md) | Code-quality audit. Findings 01–15 are KRMA-1155–KRMA-1169. Finding 16 is KRMA-1016. S01–S14 are KRMA-1226–KRMA-1239, tracked by KRMA-1225. |
+| [`.context/audits/2026-11-12-rendering-audit.md`](../.context/audits/2026-11-12-rendering-audit.md) | Rendering audit. Findings 01–20 are KRMA-1197–KRMA-1216. |
+| [`.context/audits/evidence/2026-11-03/README.md`](../.context/audits/evidence/2026-11-03/README.md) | How to rerun the November 3 probes. |
+| [`.context/audits/evidence/2026-11-03/code-quality-probes.swift`](../.context/audits/evidence/2026-11-03/code-quality-probes.swift) | Probe source for findings 01, 03, and 05. |
+| [`.context/audits/evidence/2026-11-03/additional-quality-probes.swift`](../.context/audits/evidence/2026-11-03/additional-quality-probes.swift) | Probe source for findings 02, 04, and 06. |
+| [`.context/audits/evidence/2026-11-03/results.txt`](../.context/audits/evidence/2026-11-03/results.txt) | Recorded probe output for the November 3 audit. |
+
+### Ideas
+
+| Document | Role |
+| --- | --- |
+| [`.context/ideas/initial_concept.md`](../.context/ideas/initial_concept.md) | Pre-fork product brief. The early epics consumed it. It is not an open roadmap. |
+| [`.context/ideas/2026-10-03-icloud-sync-plan.md`](../.context/ideas/2026-10-03-icloud-sync-plan.md) | iCloud library sync proposal with no tickets. Sync stays a product limit; `STORAGE_POLICY.md` is authoritative until a phase ships. |
 
 ## Retention
 

@@ -64,7 +64,7 @@ Radically reorganize and rewrite Kromora's documentation so it describes the pro
 
 ## Context
 
-The documentation has accumulated several layers: current product behavior, historical plans, architectural contracts, evaluation notes, and DispatchGraph proposals. Some current capabilities and recent work are not reflected consistently in the top-level product story, while `.context/initial_concept.md` and `.context/2026-09-22-professional-polish-evaluation.md` can be mistaken for active plans despite their historical/gap-analysis framing.
+The documentation has accumulated several layers: current product behavior, historical plans, architectural contracts, evaluation notes, and DispatchGraph proposals. Some current capabilities and recent work are not reflected consistently in the top-level product story, while `.context/ideas/initial_concept.md` and `.context/2026-09-22-professional-polish-evaluation.md` can be mistaken for active plans despite their historical/gap-analysis framing.
 
 Use this issue to establish a coherent documentation hierarchy and update the docs to match the current app and selected MVP scope. Preserve technically important architecture and storage contracts; retire or clearly label stale implementation detail instead of flattening everything into the README. The professional-polish proposals preserved in the evaluation document are idea storage, not MVP commitments.
 
@@ -81,7 +81,7 @@ Use this issue to establish a coherent documentation hierarchy and update the do
 
 ## Implementation notes
 
-- Begin from the live README, source, tests, and durable architecture/storage guides. Treat `.context/initial_concept.md` as project provenance, not a requirements source.
+- Begin from the live README, source, tests, and durable architecture/storage guides. Treat `.context/ideas/initial_concept.md` as project provenance, not a requirements source.
 - Avoid a broad code change or rewriting useful architecture references just to reduce document count.
 - Keep product-facing prose direct and specific. Put implementation detail in the relevant guide and ideas in the deferred-proposal section.
 - Preserve provenance where historical files remain useful; do not delete context needed to recover decisions or deferred proposals.

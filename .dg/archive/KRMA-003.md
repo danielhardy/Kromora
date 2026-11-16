@@ -25,7 +25,7 @@ Retain the MIT license and an explicit fork notice while replacing the LUT-centr
 
 ## Context
 
-Part of **Epic 0 — Product identity and clean baseline**. The source product brief is `.context/initial_concept.md`. Work from the existing LUTzy-derived implementation; preserve working behavior and inspect only the smallest relevant file set before changing code.
+Part of **Epic 0 — Product identity and clean baseline**. The source product brief is `.context/ideas/initial_concept.md`. Work from the existing LUTzy-derived implementation; preserve working behavior and inspect only the smallest relevant file set before changing code.
 
 ## Scope
 
@@ -105,7 +105,7 @@ removed after verification and this branch's own tree is unchanged.
 - `grep -rn "LUTzy\|lutzy" Sources Tests Package.swift .github` → no matches (clean rename).
 - Remaining "LUTzy" hits repo-wide are confined to historical planning docs
   (`docs/ENGINEERING_GUIDE.md`, `docs/ENGINEERING_GUIDE.md`, `docs/DOCUMENTATION_AUDIT.md`) and the source brief
-  (`.context/initial_concept.md`) — expected historical/out-of-scope references, not stale product
+  (`.context/ideas/initial_concept.md`) — expected historical/out-of-scope references, not stale product
   identity.
 - Spot-checked every file/symbol path named in the README (entitlements, asset catalog,
   `EditDocument`, `RenderPipeline`, `RenderEngine`, `WorkingSpace`, `AppViewModel`,

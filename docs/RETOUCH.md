@@ -308,7 +308,7 @@ claimed until KRMA-1063 is recorded.
 ## Camera-scale acceptance run sheet (KRMA-1063)
 
 Status: **Human review recorded: 23 Pass, 4 Fail; skin detail Not run.** The
-[2026-10-20 execution record](../.context/2026-10-20-KRMA-1063-retouch-qualification.md) records the
+[2026-10-20 execution record](../.context/audits/2026-10-20-KRMA-1063-retouch-qualification.md) records the
 supplied verdicts and notes, mechanical export/persistence checks, controlled-fixture limitations,
 and the durable local archive at `artifacts/retouch-review-2026-10-20/Kromora Retouch Review.html`.
 All nine auto-source Heal cases passed. KRMA-1077 tracks the failed foliage Manual Heal case;

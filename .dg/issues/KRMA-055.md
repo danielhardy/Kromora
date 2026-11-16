@@ -10,12 +10,12 @@ labels:
   - epic:quality
   - phase:10
 created: 2026-08-30T18:30:36.260Z
-updated: 2026-10-24T14:25:57.964Z
+updated: 2026-11-16T21:57:24.677Z
 depends_on:
   - KRMA-056
   - KRMA-059
 blockers: []
-order: 1kcis69e
+order: 0vly8s3i
 board: product
 ---
 
@@ -39,7 +39,7 @@ Define and pass a proportionate MVP release gate for the shipped import → cull
 
 ## Sequencing
 
-This is a tracking issue for KRMA-056–059. Keep those checks focused on release risks and measurements relevant to the current product. Use the current product description and architecture docs; `.context/initial_concept.md` is historical provenance, not the current implementation plan. Close this epic once the acceptance criteria above are verified.
+This is a tracking issue for KRMA-056–059. Keep those checks focused on release risks and measurements relevant to the current product. Use the current product description and architecture docs; `.context/ideas/initial_concept.md` is historical provenance, not the current implementation plan. Close this epic once the acceptance criteria above are verified.
 
 ## Non-goals
 

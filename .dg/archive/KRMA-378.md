@@ -9,7 +9,7 @@ verification_report:
   acceptance_criteria:
     - criterion: Every tracked documentation file inventoried and classified
       result: pass
-      notes: docs/DOCUMENTATION_AUDIT.md carries a full current documentation map plus disposition table covering README, CLAUDE.md, BRANDING.md, docs/, scripts/README.md, realworldtest/README.md, .dg/ guidance, and .context/initial_concept.md.
+      notes: docs/DOCUMENTATION_AUDIT.md carries a full current documentation map plus disposition table covering README, CLAUDE.md, BRANDING.md, docs/, scripts/README.md, realworldtest/README.md, .dg/ guidance, and .context/ideas/initial_concept.md.
     - criterion: User/developer docs accurately describe current product
       result: pass
       notes: "Spot-checked claims against source: PhotoAnalysisCoordinator (actor, Models/PhotoAnalysis/), ContentAwareAutoEngine, AutoEnhancementCoordinator, EditorDocumentCoordinator, PhotosImportCoordinator, ComparisonFramePolicy all exist as described; render stage order (orientation -> Light/Color -> ordered adjustments -> Look -> local adjustments -> crop -> vignette -> grain) matches RenderPipeline.swift; test count '1,338 XCTest methods' matches `swift test list`."
@@ -81,7 +81,7 @@ Implemented and committed documentation reconciliation in 59657fc. Updated READM
 - 2026-09-12T19:07:16.531Z: Verification report
 Verdict: PASS
 Acceptance criteria:
-- [x] Every tracked documentation file inventoried and classified (pass) — docs/DOCUMENTATION_AUDIT.md carries a full current documentation map plus disposition table covering README, CLAUDE.md, BRANDING.md, docs/, scripts/README.md, realworldtest/README.md, .dg/ guidance, and .context/initial_concept.md.
+- [x] Every tracked documentation file inventoried and classified (pass) — docs/DOCUMENTATION_AUDIT.md carries a full current documentation map plus disposition table covering README, CLAUDE.md, BRANDING.md, docs/, scripts/README.md, realworldtest/README.md, .dg/ guidance, and .context/ideas/initial_concept.md.
 - [x] User/developer docs accurately describe current product (pass) — Spot-checked claims against source: PhotoAnalysisCoordinator (actor, Models/PhotoAnalysis/), ContentAwareAutoEngine, AutoEnhancementCoordinator, EditorDocumentCoordinator, PhotosImportCoordinator, ComparisonFramePolicy all exist as described; render stage order (orientation -> Light/Color -> ordered adjustments -> Look -> local adjustments -> crop -> vignette -> grain) matches RenderPipeline.swift; test count '1,338 XCTest methods' matches `swift test list`.
 - [x] Roadmaps/plans/architecture/status reflect completed work and gaps (pass) — LIBRARY_PACKAGE_PLAN.md and initial_concept.md explicitly marked as future/superseded with pointers to current implementation; new APP_ARCHITECTURE.md documents current coordinator ownership boundaries.
 - [x] Obsolete instructions/paths/claims removed or marked historical (pass) — .dg/README.md LUMO-001 -> KRMA-001 example fixed; initial_concept.md given a superseded-provenance banner; stale JSON-catalog/backup persistence description replaced with current SwiftData EditRecord description.
