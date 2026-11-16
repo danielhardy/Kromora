@@ -1417,3 +1417,91 @@ RAW cache-miss development is not exercised there (the fake engine returns no im
 structural. The `createCGImage` readback itself is not
 gated (it is not injectable); its isolation is structural. The `concurrent-export-editing` capture is deferred to a
 supervised performance session; no new numbers are claimed here.
+
+## Share Copy peak memory (KRMA-1048, 2026-10-19)
+
+Measured on an Apple Silicon host in a debug build, using a private local RAW/DNG fixture set at the
+4096-pixel JPEG share size. Fixture names and source metadata are omitted. `phys_footprint` peak:
+
+| Photos | Peak footprint | Result |
+| ---: | ---: | --- |
+| 1 | 3,720.75 MiB | copied |
+| 8 | 3,889.35 MiB | copied |
+| 24 | 4,373.02 MiB | copied |
+| 32 | 4,635.14 MiB | copied |
+| 48 | 4,437.30 MiB | rejected, clipboard untouched |
+
+The peak is set by one RAW render's Core Image intermediates and does not grow with the selection;
+retained encoded JPEGs add at most the 256 MiB cap, and the pasteboard server's copy is the same size
+again outside the app. The cap therefore bounds the part that scales with selection size. The
+production cap is also exercised deterministically by `ShareCopyMemoryTests`.
+
+## Folder import memory (KRMA-1139/1140, 2026-10-27)
+
+The importer runs through copy, hash, metadata, and commit with no window or grid, one process per
+batch size. The measurements used an Apple M1 Pro with 16 GB, macOS 27.0.1, a debug build, and four
+real ARW sources (47 to 122 MB) repeated with unique trailing bytes. `phys_footprint` at the end of
+the import:
+
+| RAW files | Before | After |
+| ---: | ---: | ---: |
+| 40 | 7,480 MiB (still climbing) | 40 MiB |
+| 120 | not run | 75 MiB |
+| 240 | about 38,000 MiB | 124 MiB |
+
+`FileHandle.read(upToCount:)` returns autoreleased chunks, and the importer reads every source inside
+a single worker job, so no autorelease pool drained until the whole batch finished. Footprint rose by
+about 2× the batch size (one read to stage or hash, one to verify), about 185 MB per real RAW. Each
+chunk loop on the import path now drains its own pool, and each source is processed inside its own
+autorelease pool. On a 16 GB Mac the target for a 240-file batch is under 1 GiB.
+
+After the chunk fix, footprint still rose about 0.45 MiB per imported file (12 to 124 MiB over 240
+files, linear). Each importer stage was run alone over 240 unique-path clones of the same four ARWs,
+one process per stage. Last-half slope per file:
+
+| Stage | Slope |
+| --- | ---: |
+| clone, metadata read, source fingerprint | 1 KiB |
+| begin and abort a transaction | 26 KiB |
+| stage a RAW and abort | 60 KiB |
+| stage a RAW and commit | 140 KiB |
+| full importer | 447 KiB |
+
+The stage probe is `PortablePackageImportMemoryTests/testAttributeResidualFootprintByStage`, with
+`KROMORA_IMPORT_MEMORY_PHASE=clone|metadata|fingerprint|begin|stage|commit|full`; set
+`KROMORA_IMPORT_MEMORY_VMMAP=1` and `MallocStackLogging=1` to dump `vmmap`, `heap`, and
+`malloc_history` at the end. The full 240-file `heap` output listed 108,000 live `NSPathStore2`
+(43 MB), 78,000 `CFString`, 54,000 Swift string storages and 3,200 10 KB `NSConcreteData` blocks,
+plus autorelease-pool pages. `malloc_history` put the path strings under `PackagePath.url(in:)`
+(`standardizedFileURL`, `resolvingSymlinks`) in `PortablePackageTransaction.commit` and under the
+catalog and lease work between stages. Those Foundation calls returned autoreleased temporaries and
+the whole batch ran in one worker job, so nothing drained until it returned. This was not live
+per-item state (the catalog, hash index and result arrays were a few KiB per file), ImageIO caching
+(metadata alone was flat), or allocator high-water behavior (footprint flattened once the pool
+drained).
+
+The importer now runs each source inside its own `autoreleasepool`; identity, transaction durability,
+cancellation, and per-item failure handling are unchanged.
+
+After that fix, `phys_footprint` at the end of N commits was:
+
+| RAW files | Before | After |
+| ---: | ---: | ---: |
+| 10 | 27 MiB | 24 MiB |
+| 120 | 71 MiB | 20 MiB |
+| 240 | 124 MiB | 20 MiB |
+| 1,000 | about 450 MiB (projected) | 24 MiB (slope 3 KiB per file) |
+
+The 1,000-file checkpoints were 20, 21, 22, 22 and 24 MiB at 100, 250, 500, 750 and 1,000 files.
+The working set was about 25 MiB plus a few KiB of per-item index and result state. The ceiling is
+enforced by `testImportDoesNotRetainPerItemTemporariesAcrossABatch`, which imports 120 small files
+and fails above 16 MiB of growth (39 MiB without the pool); retention is per item, so file size does
+not matter.
+
+A supervised app-level rerun imported all 240 full-size ARWs; scan peak was 4.1 GB, import peak
+2.8 GB, and footprint settled to 565 MB. It used the unsandboxed development build, and a parallel
+test run overlapped later GUI steps, so this is import evidence rather than completion of the full
+16 GB soak. It predates the per-item pool. The chunk guard is
+`PortablePackageImportMemoryTests/testStagingDoesNotRetainSourceChunksAcrossABatch`, which imports
+16 sparse 48 MiB files in both copy modes and fails if footprint grows by more than a quarter of the
+batch (1,554 MiB before the chunk fix).
