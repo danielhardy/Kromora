@@ -6,6 +6,12 @@
 
 Historical DispatchGraph issues keep the paths they were written with. The old names are at the bottom.
 
+## Documentation map
+
+| Document | Role |
+| --- | --- |
+| [This map](README.md) | Index of the current documentation tree. |
+
 ## Architecture
 
 | Guide | Role |
@@ -53,7 +59,15 @@ These record a method and a result. They do not define current behavior.
 | [Library scale](research/library-scale.md) | Package-backed scale method and named-machine results. |
 | [Library baseline](research/library-baseline.md) | Frozen pre-package measurements. The reproduction steps describe a library mode that is gone. |
 | [Auto performance](research/auto-performance.md) | Dated Auto baseline, not a speed promise. |
-| [Scale samples](research/evidence/) | JSON behind the library-scale note. |
+| [KRMA-829 verification sample](research/evidence/library-scale-krma-829-verification.json) | Verification evidence for the library-scale note. |
+| [KRMA-829 sample](research/evidence/library-scale-krma-829.json) | Library-scale measurement evidence. |
+| [KRMA-831 sample](research/evidence/library-scale-krma-831.json) | Library-scale measurement evidence. |
+
+## Documentation assets
+
+| Asset | Role |
+| --- | --- |
+| [Hero image](images/kromora-hero.jpg) | Product image used by the root README. |
 
 ## Working notes in `.context/`
 
@@ -70,7 +84,10 @@ An **idea** is a proposal or historical brief that has not been ticketed.
 | [Code-quality audit](../.context/audits/2026-11-03-code-quality-audit.md) | Findings 01–15 are KRMA-1155–KRMA-1169. Finding 16 is KRMA-1016. S01–S14 are KRMA-1226–KRMA-1239, tracked by KRMA-1225. |
 | [Rendering audit](../.context/audits/2026-11-12-rendering-audit.md) | Findings 01–20 are KRMA-1197–KRMA-1216. |
 | [App Store sandbox audit](../.context/audits/2026-11-01-app-store-sandbox-audit.md) | 2026-10-04 source review. Re-verify line citations. Current entitlements are in packaging. |
-| [Audit probes](../.context/audits/evidence/2026-11-03/README.md) | How to rerun the November 3 probes, plus their source and recorded output. |
+| [Audit probe instructions](../.context/audits/evidence/2026-11-03/README.md) | How to rerun the November 3 probes and interpret their limits. |
+| [Code-quality probes](../.context/audits/evidence/2026-11-03/code-quality-probes.swift) | Standalone probes for scheduler, undo, and persistence findings. |
+| [Additional quality probes](../.context/audits/evidence/2026-11-03/additional-quality-probes.swift) | Standalone probes for analysis, retouch, and Look findings. |
+| [Probe results](../.context/audits/evidence/2026-11-03/results.txt) | Recorded outputs, toolchain, and focused-test result. |
 | [Initial concept](../.context/ideas/initial_concept.md) | Pre-fork brief. Not an open roadmap. |
 | [iCloud sync](../.context/ideas/2026-10-03-icloud-sync-plan.md) | Unticketed proposal. Storage policy stays authoritative until a phase ships. |
 | [`.dg/decisions/`](../.dg/decisions/), [`.dg/issues/`](../.dg/issues/) | Decision records and issue history. |
