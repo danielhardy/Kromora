@@ -100,10 +100,7 @@ final class KromoraAboutTests: XCTestCase {
 
         XCTAssertTrue(aboutView.contains("Image(nsImage: NSApplication.shared.applicationIconImage)"))
         XCTAssertTrue(aboutView.contains("Text(\"Kromora\")"))
-        XCTAssertTrue(aboutView.contains("All included LUTs are released under the MIT License."))
-        XCTAssertFalse(aboutView.contains("Bundled Starter Looks"))
         XCTAssertFalse(aboutView.contains("look.attribution"))
-        XCTAssertFalse(aboutView.contains("textSelection(.enabled)"))
         XCTAssertTrue(xcodeProject.contains("path = Kromora;"))
         XCTAssertTrue(FileManager.default.fileExists(
             atPath: packageRoot.appendingPathComponent("Kromora/Kromora.icon/icon.json").path
@@ -113,5 +110,38 @@ final class KromoraAboutTests: XCTestCase {
         XCTAssertTrue(appInfoPlist.contains("<string>$(KROMORA_GIT_COMMIT)</string>"))
         XCTAssertTrue(buildLauncher.contains("git rev-parse --short=12 HEAD"))
         XCTAssertTrue(buildLauncher.contains("KROMORA_GIT_COMMIT=$git_commit"))
+    }
+
+    func testAcknowledgementsAndLicenseContent() throws {
+        let acknowledgement = KromoraAboutContent.starterLooksAcknowledgement()
+        XCTAssertTrue(acknowledgement.contains("Starter Looks are original Kromora assets"))
+        XCTAssertTrue(KromoraAboutContent.lutzyCredit.contains("LUTzy by tsvb"))
+        XCTAssertTrue(KromoraAboutContent.copyright.contains("Daniel Hardy"))
+
+        let packageRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let repoLicense = try String(
+            contentsOf: packageRoot.appendingPathComponent("LICENSE"), encoding: .utf8
+        )
+        XCTAssertEqual(KromoraAboutContent.licenseText(), repoLicense)
+    }
+
+    func testAboutOffersBothModalEntryPoints() throws {
+        let packageRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let aboutView = try String(
+            contentsOf: packageRoot.appendingPathComponent("Sources/KromoraKit/Views/KromoraAboutView.swift"),
+            encoding: .utf8
+        )
+        let scene = try String(
+            contentsOf: packageRoot.appendingPathComponent("Sources/KromoraKit/Presentation/KromoraScene.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(aboutView.contains("Button(\"Acknowledgements\")"))
+        XCTAssertTrue(aboutView.contains("Button(\"License Agreement\")"))
+        XCTAssertTrue(aboutView.contains("KromoraAboutModal(title: \"Acknowledgements\")"))
+        XCTAssertTrue(aboutView.contains("KromoraAboutModal(title: \"License Agreement\")"))
+        XCTAssertTrue(aboutView.contains("Button(\"Done\")"))
+        XCTAssertTrue(scene.contains(".frame(minWidth: 460, idealWidth: 520, minHeight: 220, idealHeight: 250)"))
     }
 }

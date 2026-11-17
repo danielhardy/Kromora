@@ -19,7 +19,7 @@ public struct KromoraScene: Scene {
 
         Window("About Kromora", id: KromoraAboutView.windowID) {
             KromoraAboutView()
-                .frame(minWidth: 360, idealWidth: 420, minHeight: 440, idealHeight: 520)
+                .frame(minWidth: 460, idealWidth: 520, minHeight: 220, idealHeight: 250)
         }
         .windowResizability(.contentSize)
         .commands {
