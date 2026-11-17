@@ -14,10 +14,9 @@ import Darwin
 /// engine would buy nothing and cost something: thumbnails for a folder would then queue behind
 /// every preview render on the actor's single execution context.
 ///
-/// What Step 7 *did* change is what they hang off. Both `ImageCollection` call sites captured
-/// `ImageProcessor.shared` — a non-`Sendable` class — into a `Task.detached`, which is the hazard
-/// `docs/architecture/engineering.md` flags and the thing that kept strict concurrency red. These are
-/// stateless statics on a caseless `enum`, so nothing crosses the boundary but a `URL` or a `Data`.
+/// The providers are stateless statics on a caseless `enum`, so a detached task captures no
+/// non-`Sendable` object and nothing crosses the boundary but a `URL` or a `Data`
+/// (see `docs/architecture/engineering.md`).
 ///
 /// `NSImage` is the return type because the filmstrip is AppKit and that is where these land. It is
 /// not `Sendable`, so the *call* belongs off the main actor and the result is published on it —

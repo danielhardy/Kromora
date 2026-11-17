@@ -43,7 +43,7 @@ actor PhotoAnalysisCoordinator {
     let maskStore: MaskStore
     private let assembler: PhotoAnalysisAssembler
     private let cache: PhotoAnalysisCache
-    /// Optional Vision scene labels for KRMA-344 scene evidence. Classification failures yield
+    /// Optional Vision scene labels used as scene evidence. Classification failures yield
     /// `nil` and only reduce scene confidence; they never fail the analysis.
     private let sceneClassifier: any SceneClassifierProviding
     private let stages: [PhotoAnalysisLevel: [PhotoAnalysisStage]]

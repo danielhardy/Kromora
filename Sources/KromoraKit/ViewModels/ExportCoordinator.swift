@@ -15,19 +15,13 @@ import Darwin
 /// being written here: the status bar and the alert belong to `AppViewModel`,
 /// and this type has no business deciding how a failure is presented.
 ///
-/// **Step 6 cut both paths over to `RenderEngine`.** Neither one takes a `CIImage` any more: they
+/// **Both the single and batch paths render through `RenderEngine`.** Neither takes a `CIImage`: they
 /// take the `ImageSource` and the `EditDocument` and ask the engine to encode at `.full`. That is
-/// what makes an export honour develop and adjustments — before, the single path graded a
-/// full-resolution neutral decode with only the LUT, and the batch path independently reproduced the
-/// same omission with its own `loadImage` + `apply`. Two places to forget the same thing is exactly
-/// why the fix is "hand the document to the one funnel" rather than "remember to grade twice".
+/// what makes an export honour develop and adjustments, and it keeps grading in one funnel instead
+/// of two loops that could each forget a step. No non-`Sendable` object is captured into a detached
+/// task; the work happens inside the actor that owns the context.
 ///
-/// It also removes the `[processor]` capture into `Task.detached` that §2 of the spec flags: the
-/// non-`Sendable` singleton is gone from both loops, and the work now happens inside the actor that
-/// owns the context.
-///
-/// Migrated to Observation (KRMA-521): batch progress publishes through this object's own
-/// boundary. The status bar observes the coordinator directly through `@Bindable` so export
+/// Batch progress publishes through this object's own Observation boundary. The status bar observes the coordinator directly through `@Bindable` so export
 /// progress never passes through AppViewModel's former root notification fan-in.
 @MainActor
 @Observable
