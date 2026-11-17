@@ -42,6 +42,10 @@ final class ExportOptionsTests: TempDirectoryTestCase {
             try XCTUnwrap(views.compactMap { $0 as? NSButton }.first { $0.title == title })
         }
         let field = try XCTUnwrap(views.compactMap { $0 as? NSTextField }.first { $0.isEditable })
+        let metadataButton = try button("Preserve camera metadata")
+        let locationButton = try button("Include location metadata")
+        XCTAssertEqual(metadataButton.accessibilityLabel(), metadataButton.title)
+        XCTAssertEqual(locationButton.accessibilityLabel(), locationButton.title)
         let folder = URL(fileURLWithPath: "/tmp/out", isDirectory: true)
 
         var options = accessory.exportOptions(destination: .folder(folder))
@@ -54,12 +58,12 @@ final class ExportOptionsTests: TempDirectoryTestCase {
         try button("Also add to Photos").performClick(nil)
         XCTAssertTrue(field.isEnabled)
         field.stringValue = "Edits"
-        try button("Include location metadata (GPS)").performClick(nil)
+        locationButton.performClick(nil)
         options = accessory.exportOptions(destination: .folder(folder))
         XCTAssertEqual(options.photos, PhotosExportOptions(albumName: "Edits"))
         XCTAssertEqual(options.location, .include)
 
-        try button("Preserve camera metadata (EXIF/TIFF)").performClick(nil)
+        metadataButton.performClick(nil)
         options = accessory.exportOptions(destination: .folder(folder))
         XCTAssertEqual(options.metadata, .strip)
         XCTAssertEqual(options.location, .exclude)

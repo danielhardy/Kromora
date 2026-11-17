@@ -1127,10 +1127,10 @@ final class ExportFormatAccessoryView: NSView {
             action: nil
         )
         metadataCheckbox = NSButton(
-            checkboxWithTitle: "Preserve camera metadata (EXIF/TIFF)", target: nil, action: nil
+            checkboxWithTitle: "Preserve camera metadata", target: nil, action: nil
         )
         locationCheckbox = NSButton(
-            checkboxWithTitle: "Include location metadata (GPS)", target: nil, action: nil
+            checkboxWithTitle: "Include location metadata", target: nil, action: nil
         )
         photosCheckbox = NSButton(
             checkboxWithTitle: "Also add to Photos", target: nil, action: nil
