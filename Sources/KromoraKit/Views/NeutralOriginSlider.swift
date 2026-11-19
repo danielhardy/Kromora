@@ -550,16 +550,21 @@ final class NeutralOriginSliderCell: NSSliderCell {
         // AppKit's draw input is not the same geometry as its public barRect on every control
         // size. Use the native bar's centre as the vertical reference so our replacement track
         // and the knob below agree even when AppKit applies a size-specific offset.
-        let bar = Self.barRect(in: rect, alignedTo: barRect(flipped: flipped))
-        let radius = bar.height / 2
+        let fullBar = Self.barRect(in: rect, alignedTo: barRect(flipped: flipped))
+        let radius = fullBar.height / 2
         guard minValue < maxValue else { return }
 
         // Measure the travel from the knob rather than assuming an inset: the knob centre sits at
         // the bar's left edge plus half a knob at the minimum, and half a knob short of the right
         // edge at the maximum.
-        let knobWidth = knobRect(flipped: flipped).width
-        let travel = max(bar.width - knobWidth, 0)
-        let origin = bar.minX + knobWidth / 2
+        let nativeKnob = knobRect(flipped: flipped)
+        let knobWidth = nativeKnob.width
+        let travel = max(fullBar.width - knobWidth, 0)
+        let origin = fullBar.minX + knobWidth / 2
+        // The drawn disc is smaller than the native knob, so the full bar would protrude past it
+        // at both ends. The visible track ends where the disc does at the extremes; travel and
+        // hit testing keep using the native geometry.
+        let bar = Self.visualTrack(in: fullBar, nativeKnob: nativeKnob)
         let range = minValue...maxValue
         let neutralFraction = CGFloat((neutral - minValue) / (maxValue - minValue))
         // The visual track belongs to the full bar. Only the value-to-position calculation uses
@@ -692,6 +697,14 @@ final class NeutralOriginSliderCell: NSSliderCell {
         let marker = NSRect(x: position - 0.5, y: bar.minY - 1, width: 1, height: bar.height + 2)
         NSColor.labelColor.withAlphaComponent(isEnabled ? 0.72 : 0.35).setFill()
         NSBezierPath(roundedRect: marker, xRadius: 0.5, yRadius: 0.5).fill()
+    }
+
+    /// The bar trimmed horizontally to the extent of the drawn disc at the minimum and maximum.
+    static func visualTrack(in bar: NSRect, nativeKnob: NSRect) -> NSRect {
+        let diameter = min(nativeKnob.width, nativeKnob.height)
+        let inset = max((nativeKnob.width - diameter * knobVisualScale) / 2, 0)
+        guard bar.width > inset * 2 else { return bar }
+        return bar.insetBy(dx: inset, dy: 0)
     }
 
     private static func barRect(in rect: NSRect, alignedTo nativeBar: NSRect) -> NSRect {

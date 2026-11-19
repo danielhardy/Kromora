@@ -305,6 +305,106 @@ final class NeutralOriginSliderTests: XCTestCase {
         )
     }
 
+    func testVisualTrackEndsExactlyAtTheDiscAtBothExtremesAndStaysUnderItBetween() {
+        let scenarios: [(ClosedRange<Double>, Double, [Double])] = [
+            (0...100, 0, [0, 50, 100]),
+            (-100...100, 0, [-100, 0, 100]),
+            (0...100, 100, [0, 50, 100]),
+        ]
+
+        for width in [64.0, 120.0, 200.0, 360.0] {
+            for (range, neutral, values) in scenarios {
+                let slider = makeSlider(range: range, neutral: neutral, value: values[0])
+                slider.setFrameSize(NSSize(width: width, height: size.height))
+                guard let cell = slider.cell as? NeutralOriginSliderCell else {
+                    return XCTFail("the slider is not using the neutral-origin cell")
+                }
+
+                for value in values {
+                    slider.doubleValue = value
+                    let nativeKnob = cell.knobRect(flipped: false)
+                    let disc = NeutralOriginSliderCell.circularKnobRect(in: nativeKnob)
+                    let track = NeutralOriginSliderCell.visualTrack(
+                        in: slider.bounds, nativeKnob: nativeKnob
+                    )
+
+                    XCTAssertGreaterThanOrEqual(
+                        disc.minX, track.minX - 0.001, "width \(width), value \(value)"
+                    )
+                    XCTAssertLessThanOrEqual(
+                        disc.maxX, track.maxX + 0.001, "width \(width), value \(value)"
+                    )
+                    if value == range.lowerBound {
+                        XCTAssertEqual(
+                            disc.minX, track.minX, accuracy: 0.5,
+                            "no track nub left of the disc at width \(width)"
+                        )
+                    }
+                    if value == range.upperBound {
+                        XCTAssertEqual(
+                            disc.maxX, track.maxX, accuracy: 0.5,
+                            "no track nub right of the disc at width \(width)"
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    func testRenderedTrackHasNoEndpointNubAtDifferentWidthsAndEnabledStates() {
+        for width in [64.0, 200.0, 360.0] {
+            for enabled in [true, false] {
+                let slider = makeSlider(range: 0...100, neutral: 0, value: 0)
+                slider.setFrameSize(NSSize(width: width, height: size.height))
+                slider.isEnabled = enabled
+                guard let cell = slider.cell as? NeutralOriginSliderCell,
+                    let rep = slider.bitmapImageRepForCachingDisplay(in: slider.bounds),
+                    let context = NSGraphicsContext(bitmapImageRep: rep)
+                else {
+                    return XCTFail("could not build a drawing context for width \(width)")
+                }
+
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = context
+                NSColor.black.setFill()
+                slider.bounds.fill()
+                cell.drawBar(inside: slider.bounds, flipped: false)
+                NSGraphicsContext.restoreGraphicsState()
+
+                let nativeKnob = cell.knobRect(flipped: false)
+                let track = NeutralOriginSliderCell.visualTrack(
+                    in: slider.bounds, nativeKnob: nativeKnob
+                )
+                let scale = CGFloat(rep.pixelsWide) / slider.bounds.width
+                let y = Int(cell.barRect(flipped: false).midY * scale)
+                let leftProbe = slider.bounds.minX + (track.minX - slider.bounds.minX) / 2
+                let rightProbe = slider.bounds.maxX - (slider.bounds.maxX - track.maxX) / 2
+                let interiorProbe = slider.bounds.midX
+
+                func sample(_ point: CGFloat) -> NSColor? {
+                    rep.colorAt(x: Int(point * scale), y: y)?.usingColorSpace(.deviceRGB)
+                }
+
+                for (point, edge) in [(leftProbe, "left"), (rightProbe, "right")] {
+                    let color = sample(point)
+                    XCTAssertNotNil(color, "missing \(edge) edge pixel at width \(width)")
+                    XCTAssertLessThan(
+                        color?.redComponent ?? 1, 0.05,
+                        "the \(edge) endpoint nub must be absent at width \(width), "
+                            + "enabled \(enabled)"
+                    )
+                }
+
+                let interior = sample(interiorProbe)
+                XCTAssertNotNil(interior, "missing track pixel at width \(width)")
+                XCTAssertGreaterThan(
+                    interior?.redComponent ?? 0, 0.05,
+                    "the track must remain visible at width \(width), enabled \(enabled)"
+                )
+            }
+        }
+    }
+
     func testColorControlsUseDocumentedSemanticTracks() {
         XCTAssertEqual(ColorGlobalControl.saturation.trackStyle, .saturation)
         XCTAssertEqual(ColorGlobalControl.vibrance.trackStyle, .vibrance)
@@ -565,7 +665,9 @@ final class NeutralOriginSliderTests: XCTestCase {
         cell.drawBar(inside: slider.bounds, flipped: false)
         NSGraphicsContext.restoreGraphicsState()
 
-        let point = slider.bounds.minX + slider.bounds.width * fraction
+        let track = NeutralOriginSliderCell.visualTrack(
+            in: slider.bounds, nativeKnob: cell.knobRect(flipped: false))
+        let point = track.minX + track.width * fraction
         let scale = CGFloat(rep.pixelsWide) / slider.bounds.width
         let x = min(max(Int(point * scale), 0), rep.pixelsWide - 1)
         let y = rep.pixelsHigh / 2
