@@ -17,6 +17,8 @@ final class FakeSheets: SheetPresenting {
     private(set) var setupCalls = 0
     private(set) var lastSetupAccessory: ExportSetupAccessoryView?
     private(set) var lastSetupTitle: String?
+    /// Runs when the setup step is shown, to type into its controls as a user would.
+    var onSetup: (@MainActor (ExportSetupAccessoryView) -> Void)?
     private(set) var saveCalls = 0
     private(set) var openCalls = 0
     private(set) var confirmCalls = 0
@@ -45,6 +47,7 @@ final class FakeSheets: SheetPresenting {
         setupCalls += 1
         lastSetupTitle = title
         lastSetupAccessory = accessory as? ExportSetupAccessoryView
+        if let setup = lastSetupAccessory { onSetup?(setup) }
         return setupResults.isEmpty ? true : setupResults.removeFirst()
     }
 

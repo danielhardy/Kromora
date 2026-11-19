@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import UniformTypeIdentifiers
 
 /// The precision requested from an export encoder.
 enum ExportBitDepth: Int, Codable, CaseIterable, Sendable, Equatable {
@@ -86,6 +87,33 @@ struct ExportFilenamePolicy: Codable, Sendable, Equatable {
         result = result.trimmingCharacters(in: .whitespacesAndNewlines)
         while result.hasPrefix(".") { result.removeFirst() }
         return result.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The source's name without its file extension: `DSC001.ARW` -> `DSC001`.
+    ///
+    /// Only a real source extension is removed: one matching the source URL's own extension, or
+    /// one that names an image type. A dotted name such as `Trip.2024 Day 1` keeps its dots.
+    static func sourceStem(name: String, url: URL? = nil) -> String {
+        let ext = (name as NSString).pathExtension
+        guard !ext.isEmpty else { return name }
+        let matchesURL = url.map { $0.pathExtension.caseInsensitiveCompare(ext) == .orderedSame } ?? false
+        let isImage = UTType(filenameExtension: ext)?.conforms(to: .image) ?? false
+        guard matchesURL || isImage else { return name }
+        let stem = (name as NSString).deletingPathExtension
+        return stem.isEmpty ? name : stem
+    }
+
+    /// The base name for a user-typed single-photo name: sanitized, and without a trailing
+    /// extension that is just the chosen format's own (it is appended on write). Returns nil when
+    /// nothing usable remains, so the caller falls back to the default name.
+    static func userBaseName(_ text: String, format: ExportFormat) -> String? {
+        var name = sanitized(text)
+        let ext = (name as NSString).pathExtension.lowercased()
+        let formatExtensions: Set<String> = format == .jpeg
+            ? ["jpg", "jpeg"] : format == .tiff ? ["tif", "tiff"] : [format.fileExtension.lowercased()]
+        if formatExtensions.contains(ext) { name = (name as NSString).deletingPathExtension }
+        name = sanitized(name)
+        return name.isEmpty ? nil : name
     }
 
     func baseName(source: String, look: String?) -> String {

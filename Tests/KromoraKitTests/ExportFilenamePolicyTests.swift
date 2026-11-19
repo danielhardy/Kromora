@@ -129,7 +129,57 @@ final class ExportFilenamePolicyTests: TempDirectoryTestCase {
         XCTAssertEqual(sheets.openCalls, 1)
         let accessory = try XCTUnwrap(sheets.lastSetupAccessory?.settings)
         let lookComponent = firstLook.name.replacingOccurrences(of: " ", with: "_")
-        XCTAssertEqual(accessory.namingExample, "DSC01305_\(lookComponent).jpg")
+        // One photo gets an editable name rather than batch prefix/suffix controls.
+        XCTAssertNil(accessory.namingExample)
+        XCTAssertEqual(accessory.singleNameDisplay, "DSC01305_\(lookComponent).jpg")
+    }
+
+    // MARK: - Source extension and single-name (KRMA-1195)
+
+    func testSourceStemStripsRealSourceExtensionsOnly() {
+        for name in ["DSC001.ARW", "DSC001.arw", "DSC001.CR3", "DSC001.jpg", "DSC001.HEIC", "DSC001.dng"] {
+            XCTAssertEqual(ExportFilenamePolicy.sourceStem(name: name), "DSC001", name)
+        }
+        XCTAssertEqual(ExportFilenamePolicy.sourceStem(name: "DSC001"), "DSC001")
+        XCTAssertEqual(ExportFilenamePolicy.sourceStem(name: "Trip.2024 Day 1"), "Trip.2024 Day 1")
+        XCTAssertEqual(ExportFilenamePolicy.sourceStem(name: "Trip.2024.ARW"), "Trip.2024")
+        // An extension unknown to the system is still stripped when it is the source URL's own.
+        XCTAssertEqual(
+            ExportFilenamePolicy.sourceStem(name: "A.xyz9", url: URL(fileURLWithPath: "/tmp/A.xyz9")), "A"
+        )
+        XCTAssertEqual(ExportFilenamePolicy.sourceStem(name: ".ARW"), ".ARW")
+    }
+
+    func testSourceStemFeedsPolicyWithLookAndAffixes() {
+        let policy = ExportFilenamePolicy(appendsLook: true, prefix: "P_", suffix: "_S")
+        let stem = ExportFilenamePolicy.sourceStem(name: "DSC001.ARW")
+        XCTAssertEqual(policy.baseName(source: stem, look: "Warm Look"), "P_DSC001_Warm_Look_S")
+    }
+
+    func testUserBaseNameKeepsDotsDropsOnlyFormatExtension() {
+        XCTAssertEqual(ExportFilenamePolicy.userBaseName("Trip.2024", format: .jpeg), "Trip.2024")
+        XCTAssertEqual(ExportFilenamePolicy.userBaseName("Final.JPG", format: .jpeg), "Final")
+        XCTAssertEqual(ExportFilenamePolicy.userBaseName("Final.jpeg", format: .jpeg), "Final")
+        XCTAssertEqual(ExportFilenamePolicy.userBaseName("Final.jpg", format: .png), "Final.jpg")
+        XCTAssertEqual(ExportFilenamePolicy.userBaseName("a/b:c", format: .tiff), "abc")
+        XCTAssertNil(ExportFilenamePolicy.userBaseName("  ", format: .jpeg))
+        XCTAssertNil(ExportFilenamePolicy.userBaseName("///", format: .jpeg))
+        XCTAssertEqual(ExportFilenamePolicy.userBaseName(".jpg", format: .jpeg), "jpg")
+    }
+
+    @MainActor
+    func testSingleNameAccessoryFollowsFormatAndFallsBackWhenEmpty() {
+        let accessory = ExportFormatAccessoryView(selectedFormat: .jpeg, singleName: "DSC001")
+        XCTAssertEqual(accessory.singleNameDisplay, "DSC001.jpg")
+        accessory.setSingleName("Portrait.v2")
+        accessory.select(format: .png)
+        XCTAssertEqual(accessory.singleNameDisplay, "Portrait.v2.png")
+        accessory.setSingleName("   ")
+        XCTAssertEqual(accessory.singleOutputName, "DSC001")
+        // A batch accessory never carries a single name.
+        let batch = ExportFormatAccessoryView(
+            selectedFormat: .jpeg, batchNaming: (.sourceName, "A", nil), singleName: "ignored")
+        XCTAssertNil(batch.singleOutputName)
     }
 
     @MainActor

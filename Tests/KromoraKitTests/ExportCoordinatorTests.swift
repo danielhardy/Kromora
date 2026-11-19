@@ -996,7 +996,7 @@ final class ExportCoordinatorTests: TempDirectoryTestCase {
         }
         let coordinator = ExportCoordinator(sheets: sheets)
         coordinator.batchExportDialog(
-            items: try makeSources(["one"]), document: EditDocument(), lut: nil)
+            items: try makeSources(["one", "two"]), document: EditDocument(), lut: nil)
         try await waitUntil { visits == 2 }
         await Task.yield()
         XCTAssertEqual(sheets.setupCalls, 2)
@@ -1004,9 +1004,50 @@ final class ExportCoordinatorTests: TempDirectoryTestCase {
         XCTAssertTrue(seenSetups[0] === seenSetups[1])
         XCTAssertEqual(seenSetups[1].settings.filenamePolicy.prefix, "P_")
         XCTAssertEqual(seenSetups[1].settings.filenamePolicy.suffix, "_S")
-        XCTAssertEqual(seenSetups[1].entries.count, 1)
+        XCTAssertEqual(seenSetups[1].entries.count, 2)
         // The second Step 2 visit is a plain cancel: nothing starts.
         XCTAssertFalse(coordinator.isExporting)
+    }
+
+    func testSingleExportWritesTypedNameAndAvoidsOverwrite() async throws {
+        let folder = try destinationFolder()
+        // A name already on disk must not be overwritten: the export gets " 2".
+        try Data("keep".utf8).write(to: folder.appendingPathComponent("My.Edit.jpg"))
+        let sheets = FakeSheets()
+        sheets.openURLs = [folder]
+        sheets.onSetup = { setup in setup.settings.setSingleName("My.Edit.jpg") }
+        let coordinator = ExportCoordinator(sheets: sheets)
+        let url = try Fixtures.writeJPEG(
+            width: 32, height: 24, orientation: 1, named: "DSC001.ARW.jpg", in: tempDirectory)
+        let item = ExportCoordinator.BatchItem(url: url, data: nil, name: "DSC001.ARW")
+
+        coordinator.batchExportDialog(items: [item], document: EditDocument(), lut: nil)
+        try await waitUntil { sheets.openCalls == 1 }
+        XCTAssertEqual(sheets.lastSetupAccessory?.settings.singleNameDisplay, "My.Edit.jpg")
+        try await waitUntil {
+            !coordinator.isExporting
+                && FileManager.default.fileExists(atPath: folder.appendingPathComponent("My.Edit 2.jpg").path)
+        }
+        XCTAssertEqual(
+            try String(contentsOf: folder.appendingPathComponent("My.Edit.jpg"), encoding: .utf8), "keep")
+        // The one-off name did not become the remembered batch rule.
+        XCTAssertEqual(coordinator.lastUsedFilenamePolicy, ExportCoordinator(sheets: FakeSheets()).lastUsedFilenamePolicy)
+    }
+
+    func testDefaultOutputNameDropsSourceRawExtensionForSingleAndBatch() async throws {
+        let folder = try destinationFolder()
+        let coordinator = ExportCoordinator(sheets: FakeSheets())
+        let items = try ["DSC001.ARW", "DSC002.ARW", "DSC001.ARW"].enumerated().map { index, name in
+            let url = try Fixtures.writeJPEG(
+                width: 32, height: 24, orientation: 1, named: "src\(index).jpg", in: tempDirectory)
+            return ExportCoordinator.BatchItem(url: url, data: nil, name: name)
+        }
+        await coordinator.performBatchExport(
+            items, document: EditDocument(), lut: nil,
+            options: ExportOptions(format: .jpeg, filenamePolicy: .sourceName, destination: .folder(folder)),
+            to: folder)
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+        XCTAssertEqual(names, ["DSC001 2.jpg", "DSC001.jpg", "DSC002.jpg"])
     }
 
     func testCancellingFolderStepStartsNothing() async throws {

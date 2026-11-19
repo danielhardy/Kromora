@@ -497,11 +497,17 @@ final class ExportCoordinator {
             } catch {
                 exampleLook = nil
             }
+            let exampleStem = ExportFilenamePolicy.sourceStem(name: firstItem.name, url: firstItem.url)
+            let isSingle = items.count == 1
             let formatPicker = ExportFormatAccessoryView(
                 selectedFormat: self.lastUsedFormat,
                 quality: self.lastUsedQuality,
                 photosAvailable: self.photosDelivery != nil,
-                batchNaming: (self.lastUsedFilenamePolicy, firstItem.name, exampleLook)
+                batchNaming: isSingle ? nil : (self.lastUsedFilenamePolicy, exampleStem, exampleLook),
+                // The default honors the remembered prefix/suffix/Look rule, but the typed name
+                // itself is one-off and never becomes the batch rule.
+                singleName: isSingle
+                    ? self.lastUsedFilenamePolicy.baseName(source: exampleStem, look: exampleLook) : nil
             )
             let setup = ExportSetupAccessoryView(
                 entries: items.map { ExportSetupEntry(name: $0.name, url: $0.url, data: $0.data) },
@@ -558,7 +564,9 @@ final class ExportCoordinator {
         lastUsedFormat = format
         lastUsedQuality = formatPicker.quality
         let options = formatPicker.exportOptions(destination: .folder(folder))
-        lastUsedFilenamePolicy = options.filenamePolicy
+        // A single photo's typed name is one-off; only a batch rule is remembered.
+        let singleOutputName = formatPicker.singleOutputName
+        if singleOutputName == nil { lastUsedFilenamePolicy = options.filenamePolicy }
         let task = Task { [weak self, access] in
             guard let self else {
                 access.release()
@@ -566,7 +574,7 @@ final class ExportCoordinator {
             }
             return await self.performBatchExport(
                 items, document: document, lut: lut, options: options, to: folder,
-                access: access, jobID: jobID
+                access: access, jobID: jobID, singleOutputName: singleOutputName
             )
         }
         attach(task, to: jobID)
@@ -646,7 +654,8 @@ final class ExportCoordinator {
         options: ExportOptions,
         to folder: URL,
         access: SecurityScopedResourceAccess? = nil,
-        jobID admittedJob: ExportJobID? = nil
+        jobID admittedJob: ExportJobID? = nil,
+        singleOutputName: String? = nil
     ) async -> BatchOutcome {
         defer { access?.release() }
         do {
@@ -723,7 +732,13 @@ final class ExportCoordinator {
                     break
                 }
                 let itemDocument = documentResolution.document
-                let base = options.filenamePolicy.baseName(source: item.name, look: itemLUT?.name)
+                // A typed single-photo name is used as written; otherwise derive it from the source
+                // name without its file extension (`DSC001.ARW` -> `DSC001`).
+                let base = (operationItems.count == 1 ? singleOutputName : nil)
+                    ?? options.filenamePolicy.baseName(
+                        source: ExportFilenamePolicy.sourceStem(name: item.name, url: item.url),
+                        look: itemLUT?.name
+                    )
                 let dest = uniqueExportURL(
                     in: folder, base: base, ext: options.format.fileExtension,
                     reservedPaths: reservedPaths
@@ -1048,8 +1063,10 @@ final class ExportFormatAccessoryView: NSView {
     private var qualityGridRow: NSGridRow?
     private let sharpeningMedium: NSPopUpButton
     private let sharpeningStrength: NSPopUpButton
-    /// Batch-only naming controls; nil for single export, which has its own Save As name field.
+    /// Batch-only naming controls; nil for a single photo, which has `singleName` instead.
     private let naming: NamingControls?
+    /// Single-photo output name field (the format extension is appended on write); nil for batches.
+    private let singleName: SingleNameControls?
     var onSelectionChanged: ((ExportFormat) -> Void)?
 
     /// Prefix/suffix/Look controls with a live example built from the first batch item.
@@ -1108,11 +1125,37 @@ final class ExportFormatAccessoryView: NSView {
         func controlTextDidChange(_ notification: Notification) { refreshExample() }
     }
 
+    /// The editable output name for exactly one photo. The text excludes the extension, which
+    /// follows the selected format.
+    @MainActor
+    private final class SingleNameControls {
+        let field = NSTextField(string: "")
+        let extensionLabel = NSTextField(labelWithString: "")
+        let defaultName: String
+
+        init(defaultName: String) {
+            self.defaultName = defaultName
+            field.stringValue = defaultName
+            field.placeholderString = defaultName
+            field.translatesAutoresizingMaskIntoConstraints = false
+            field.widthAnchor.constraint(greaterThanOrEqualToConstant: 220).isActive = true
+            field.setAccessibilityLabel("Output filename")
+            extensionLabel.textColor = .secondaryLabelColor
+            extensionLabel.setContentHuggingPriority(.required, for: .horizontal)
+            extensionLabel.setAccessibilityLabel("Filename extension")
+        }
+
+        func resolvedName(format: ExportFormat) -> String {
+            ExportFilenamePolicy.userBaseName(field.stringValue, format: format) ?? defaultName
+        }
+    }
+
     init(
         selectedFormat: ExportFormat,
         quality: Double = 0.95,
         photosAvailable: Bool = true,
-        batchNaming: (policy: ExportFilenamePolicy, exampleSource: String, exampleLook: String?)? = nil
+        batchNaming: (policy: ExportFilenamePolicy, exampleSource: String, exampleLook: String?)? = nil,
+        singleName defaultSingleName: String? = nil
     ) {
         qualitySlider = NSSlider(value: quality, minValue: 0.5, maxValue: 1, target: nil, action: nil)
         qualityValueLabel = NSTextField(labelWithString: "")
@@ -1145,6 +1188,7 @@ final class ExportFormatAccessoryView: NSView {
                 }
             )
         }
+        singleName = batchNaming == nil ? defaultSingleName.map { SingleNameControls(defaultName: $0) } : nil
         super.init(frame: .zero)
 
         picker.translatesAutoresizingMaskIntoConstraints = false
@@ -1156,6 +1200,7 @@ final class ExportFormatAccessoryView: NSView {
         // Naming controls are created before the picker selection is applied. Refresh now so the
         // initial example uses the remembered format's extension as soon as the panel opens.
         naming?.refreshExample()
+        singleName?.extensionLabel.stringValue = "." + selectedFormat.fileExtension
 
         metadataCheckbox.state = .on
         metadataCheckbox.target = self
@@ -1232,6 +1277,14 @@ final class ExportFormatAccessoryView: NSView {
                 [Self.rowLabel("Example:"), naming.exampleLabel],
             ]
         }
+        if let singleName {
+            let nameRow = NSStackView(views: [singleName.field, singleName.extensionLabel])
+            nameRow.spacing = 2
+            rows += [
+                [Self.separator()],
+                [Self.rowLabel("Name:"), nameRow],
+            ]
+        }
         let grid = NSGridView(views: rows)
         grid.translatesAutoresizingMaskIntoConstraints = false
         grid.columnSpacing = 8
@@ -1297,6 +1350,18 @@ final class ExportFormatAccessoryView: NSView {
     }
 
     var namingExample: String? { naming?.exampleLabel.stringValue }
+
+    /// The base name (no extension) the single photo will be written with, or nil for a batch.
+    /// Invalid or empty text falls back to the default name; collisions are resolved at write time.
+    var singleOutputName: String? { singleName?.resolvedName(format: selectedFormat) }
+
+    /// Test seam: type into the single-photo name field.
+    func setSingleName(_ text: String) { singleName?.field.stringValue = text }
+
+    /// The full filename shown in setup for a single photo, e.g. `DSC001.jpg`.
+    var singleNameDisplay: String? {
+        singleOutputName.map { $0 + "." + selectedFormat.fileExtension }
+    }
 
     /// The compression quality; ignored by lossless formats.
     var quality: Double { qualitySlider.doubleValue }
@@ -1376,6 +1441,7 @@ final class ExportFormatAccessoryView: NSView {
     @objc private func selectionChanged() {
         updateQualityControls()
         naming?.refreshExample()
+        singleName?.extensionLabel.stringValue = "." + selectedFormat.fileExtension
         onSelectionChanged?(selectedFormat)
     }
 
