@@ -101,7 +101,8 @@ struct LightInspectorView: View {
                 onEditingChanged: { editing in
                     if editing { viewModel.beginPreviewInteraction() }
                     else { viewModel.endPreviewInteraction() }
-                }
+                },
+                onReset: { viewModel.resetLight(control) }
             )
             .accessibilityLabel(control.title)
             .accessibilityValue(readout(for: control))

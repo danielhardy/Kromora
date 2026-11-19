@@ -445,6 +445,69 @@ final class NeutralOriginSliderTests: XCTestCase {
     /// caps antialias at each end. Which side of the baseline it falls on is not a rounding matter.
     private let tolerance: CGFloat = 2
 
+    // MARK: - Thumb double-click reset
+
+    func testOnlyASecondPressOnTheThumbAfterAThumbPressIsAReset() {
+        typealias Cell = NeutralOriginSliderCell
+        XCTAssertTrue(Cell.isThumbReset(clickCount: 2, pressOnThumb: true, previousPressOnThumb: true))
+        XCTAssertFalse(Cell.isThumbReset(clickCount: 1, pressOnThumb: true, previousPressOnThumb: true))
+        XCTAssertFalse(Cell.isThumbReset(clickCount: 3, pressOnThumb: true, previousPressOnThumb: true))
+        XCTAssertFalse(
+            Cell.isThumbReset(clickCount: 2, pressOnThumb: false, previousPressOnThumb: true),
+            "a double-click on the track is not a reset")
+        XCTAssertFalse(
+            Cell.isThumbReset(clickCount: 2, pressOnThumb: true, previousPressOnThumb: false),
+            "a track click that moved the thumb under the pointer must not make its second press a reset")
+    }
+
+    func testDoubleClickingTheThumbResetsOnceAndDeclinesTheDrag() throws {
+        let slider = makeSlider(range: -100...100, neutral: 0, value: 40)
+        let cell = try XCTUnwrap(slider.cell as? NeutralOriginSliderCell)
+        var resets = 0
+        cell.hasThumbReset = true
+        cell.thumbDoubleClicked = { _ in resets += 1 }
+        let thumb = cell.knobRect(flipped: slider.isFlipped)
+        let center = NSPoint(x: thumb.midX, y: thumb.midY)
+
+        XCTAssertFalse(cell.consumesPress(at: center, in: slider, clickCount: 1))
+        XCTAssertTrue(cell.consumesPress(at: center, in: slider, clickCount: 2))
+        XCTAssertEqual(resets, 1)
+        XCTAssertFalse(
+            cell.consumesPress(at: center, in: slider, clickCount: 3), "a triple-click resets once")
+        XCTAssertEqual(slider.doubleValue, 40, "the gesture itself never writes a value")
+    }
+
+    func testDoubleClickingTheTrackOrADisabledResetNeverResets() throws {
+        let slider = makeSlider(range: -100...100, neutral: 0, value: 40)
+        let cell = try XCTUnwrap(slider.cell as? NeutralOriginSliderCell)
+        var resets = 0
+        cell.thumbDoubleClicked = { _ in resets += 1 }
+        let thumb = cell.knobRect(flipped: slider.isFlipped)
+        let center = NSPoint(x: thumb.midX, y: thumb.midY)
+        let track = NSPoint(x: 10, y: thumb.midY)
+
+        cell.hasThumbReset = true
+        XCTAssertFalse(cell.consumesPress(at: track, in: slider, clickCount: 1))
+        XCTAssertFalse(cell.consumesPress(at: track, in: slider, clickCount: 2))
+
+        cell.hasThumbReset = false
+        XCTAssertFalse(cell.consumesPress(at: center, in: slider, clickCount: 1))
+        XCTAssertFalse(cell.consumesPress(at: center, in: slider, clickCount: 2))
+        XCTAssertEqual(resets, 0)
+    }
+
+    func testCoordinatorRunsTheCallersResetAction() {
+        var resets = 0
+        var value = 40.0
+        let slider = makeSlider(range: -100...100, neutral: 0, value: value)
+        let coordinator = NeutralOriginSlider.Coordinator(
+            value: Binding(get: { value }, set: { value = $0 }),
+            step: nil, onEditingChanged: { _ in }, onReset: { resets += 1; value = 0 }
+        )
+        coordinator.performReset(on: slider)
+        XCTAssertEqual(resets, 1)
+    }
+
     private func makeSlider(
         range: ClosedRange<Double>, neutral: Double, value: Double,
         trackStyle: SliderTrackStyle = .neutral

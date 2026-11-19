@@ -180,7 +180,8 @@ struct DevelopInspectorView: View {
                                 } else {
                                     viewModel.endPreviewInteraction()
                                 }
-                            }
+                            },
+                            onReset: { viewModel.resetWhiteBalance() }
                         )
                     } else {
                         NeutralOriginSlider(
@@ -198,7 +199,8 @@ struct DevelopInspectorView: View {
                                 } else {
                                     viewModel.endPreviewInteraction()
                                 }
-                            }
+                            },
+                            onReset: { viewModel.resetDevelop(control) }
                         )
                     }
                 }
@@ -235,7 +237,8 @@ struct DevelopInspectorView: View {
                                 } else {
                                     viewModel.endPreviewInteraction()
                                 }
-                            }
+                            },
+                            onReset: { viewModel.resetWhiteBalance(.tint) }
                         )
                         .accessibilityLabel("White Balance Tint")
                         .accessibilityValue(tintReadout(viewModel.developTintBinding().wrappedValue))

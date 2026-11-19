@@ -447,7 +447,8 @@ private struct EffectsValueRow<Accessory: View>: View {
                 onEditingChanged: { editing in
                     if editing { beginInteraction() }
                     else { endInteraction() }
-                }
+                },
+                onReset: reset
             )
             .accessibilityLabel(title)
             .accessibilityValue(readout(value))

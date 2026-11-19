@@ -273,7 +273,8 @@ struct CropInspectorView: View {
                 accessibilityReadout: String(format: "%.1f degrees", straightenAngle),
                 onEditingChanged: { editing in
                     if editing { onBeginInteraction() } else { onEndInteraction() }
-                }
+                },
+                onReset: onResetStraighten
             )
             .accessibilityLabel("Straighten angle")
             .accessibilityValue("\(straightenAngle, specifier: "%.1f") degrees")
@@ -344,7 +345,8 @@ struct CropInspectorView: View {
                 ),
                 onEditingChanged: { editing in
                     if editing { onBeginInteraction() } else { onEndInteraction() }
-                }
+                },
+                onReset: reset
             )
             .accessibilityLabel("\(title) perspective")
             .accessibilityValue("\(value.wrappedValue * 100, specifier: "%.0f") percent")

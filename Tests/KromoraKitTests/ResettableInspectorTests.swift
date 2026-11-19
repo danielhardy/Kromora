@@ -75,6 +75,32 @@ final class ResettableInspectorTests: TempDirectoryTestCase {
         XCTAssertEqual(viewModel.grainValue(for: .size), 20)
     }
 
+    /// The thumb gesture hands the slider the row's own reset closure, so a nonzero or image-specific
+    /// default and its undo behave exactly as the label's reset does.
+    func testThumbResetPathwayIsUndoableAndANoOpResetRecordsNothing() {
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine())
+        viewModel.updateDocument { $0.light = LightAdjustments(shadows: 30) }
+        let coordinator = NeutralOriginSlider.Coordinator(
+            value: viewModel.lightBinding(for: .shadows), step: nil, onEditingChanged: { _ in },
+            onReset: { viewModel.resetLight(.shadows) }
+        )
+        let slider = NSSlider(
+            value: 30, minValue: LightControl.shadows.range.lowerBound,
+            maxValue: LightControl.shadows.range.upperBound, target: nil, action: nil
+        )
+
+        coordinator.performReset(on: slider)
+        XCTAssertEqual(viewModel.lightValue(for: .shadows), LightControl.shadows.neutral)
+        viewModel.undo()
+        XCTAssertEqual(viewModel.lightValue(for: .shadows), 30)
+        viewModel.redo()
+        XCTAssertEqual(viewModel.lightValue(for: .shadows), LightControl.shadows.neutral)
+
+        coordinator.performReset(on: slider)
+        viewModel.undo()
+        XCTAssertEqual(viewModel.lightValue(for: .shadows), 30, "the no-op reset added no entry")
+    }
+
     func testResetEndsAnActiveSliderGroupBeforeRecordingItsOwnUndoEntry() {
         let viewModel = makeAppViewModel(engine: FakeRenderEngine())
         viewModel.updateDocument { $0.adjustments = [.exposure(ev: 0.5)] }

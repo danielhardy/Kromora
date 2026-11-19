@@ -1041,7 +1041,8 @@ private struct LocalAdjustmentValueRow: View {
                         onEditingChanged: { editing in
                             if editing { beginInteraction() } else { endInteraction() }
                         },
-                        step: control.step
+                        step: control.step,
+                        onReset: reset
                     )
                 } else {
                     NeutralOriginSlider(
@@ -1054,7 +1055,8 @@ private struct LocalAdjustmentValueRow: View {
                         accessibilityReadout: control.readout(value),
                         onEditingChanged: { editing in
                             if editing { beginInteraction() } else { endInteraction() }
-                        }
+                        },
+                        onReset: reset
                     )
                 }
             }

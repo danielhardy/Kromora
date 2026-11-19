@@ -94,10 +94,14 @@ struct NeutralOriginSlider: NSViewRepresentable {
     private let accessibilityTitle: String?
     private let accessibilityReadout: String?
     private let onEditingChanged: (Bool) -> Void
+    private let onReset: (() -> Void)?
 
     /// - Parameters:
     ///   - neutral: The value at which this control does nothing, **in slider space** — the same
     ///     space `value` and `range` are in. Pass `range.lowerBound` for a unipolar control.
+    ///   - onReset: Invoked once when the user double-clicks the thumb. Pass the same action the
+    ///     row's label and accessibility reset use so undo, grouping and image-specific defaults
+    ///     stay in one place. `nil` leaves the thumb without a reset gesture.
     ///   - accessibilityTitle: Mirrored onto the `NSSlider` itself, alongside whatever
     ///     `.accessibilityLabel` the caller applies to this view. Belt and braces: a representable's
     ///     SwiftUI accessibility modifiers and the wrapped view's own attributes are two different
@@ -110,7 +114,8 @@ struct NeutralOriginSlider: NSViewRepresentable {
         trackStyle: SliderTrackStyle = .neutral,
         accessibilityTitle: String? = nil,
         accessibilityReadout: String? = nil,
-        onEditingChanged: @escaping (Bool) -> Void = { _ in }
+        onEditingChanged: @escaping (Bool) -> Void = { _ in },
+        onReset: (() -> Void)? = nil
     ) {
         self._value = value
         self.range = range
@@ -120,10 +125,13 @@ struct NeutralOriginSlider: NSViewRepresentable {
         self.accessibilityTitle = accessibilityTitle
         self.accessibilityReadout = accessibilityReadout
         self.onEditingChanged = onEditingChanged
+        self.onReset = onReset
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(value: $value, step: step, onEditingChanged: onEditingChanged)
+        Coordinator(
+            value: $value, step: step, onEditingChanged: onEditingChanged, onReset: onReset
+        )
     }
 
     func makeNSView(context: Context) -> NSSlider {
@@ -142,10 +150,14 @@ struct NeutralOriginSlider: NSViewRepresentable {
         cell.trackingDidChange = { [weak coordinator = context.coordinator] isTracking in
             coordinator?.trackingChanged(isTracking)
         }
+        cell.thumbDoubleClicked = { [weak coordinator = context.coordinator] slider in
+            coordinator?.performReset(on: slider)
+        }
         _ = context.coordinator.updateAnimationAssetID(
             context.environment.sliderSourceAnimation.assetID,
             isAwaitingDocument: context.environment.sliderSourceAnimation.isAwaitingDocument
         )
+        cell.hasThumbReset = onReset != nil
         apply(to: slider, coordinator: context.coordinator, animated: false)
         return slider
     }
@@ -154,6 +166,8 @@ struct NeutralOriginSlider: NSViewRepresentable {
         context.coordinator.value = $value
         context.coordinator.step = step
         context.coordinator.onEditingChanged = onEditingChanged
+        context.coordinator.onReset = onReset
+        (slider.cell as? NeutralOriginSliderCell)?.hasThumbReset = onReset != nil
         _ = context.coordinator.updateAnimationAssetID(
             context.environment.sliderSourceAnimation.assetID,
             isAwaitingDocument: context.environment.sliderSourceAnimation.isAwaitingDocument
@@ -197,6 +211,7 @@ struct NeutralOriginSlider: NSViewRepresentable {
         var value: Binding<Double>
         var step: Double?
         var onEditingChanged: (Bool) -> Void
+        var onReset: (() -> Void)?
         private(set) var isTracking = false
         private var valueAnimation: Task<Void, Never>?
         private var valueAnimationTarget: Double?
@@ -233,11 +248,19 @@ struct NeutralOriginSlider: NSViewRepresentable {
         init(
             value: Binding<Double>,
             step: Double?,
-            onEditingChanged: @escaping (Bool) -> Void
+            onEditingChanged: @escaping (Bool) -> Void,
+            onReset: (() -> Void)? = nil
         ) {
             self.value = value
             self.step = step
             self.onEditingChanged = onEditingChanged
+            self.onReset = onReset
+        }
+
+        /// Runs the caller's reset action for the consumed thumb double-click.
+        func performReset(on slider: NSSlider) {
+            cancelValueAnimation()
+            onReset?()
         }
 
         @objc func sliderMoved(_ sender: NSSlider) {
@@ -480,6 +503,36 @@ final class NeutralOriginSliderCell: NSSliderCell {
     /// are not a drag and must not open a preview interaction that nothing closes.
     var trackingDidChange: (@MainActor (Bool) -> Void)?
 
+    /// Called for the second press of a double-click that began and ended on the thumb.
+    var thumbDoubleClicked: (@MainActor (NSSlider) -> Void)?
+    /// Whether a thumb double-click has anything to do. Without a reset the gesture is inert and
+    /// the press tracks like any other.
+    var hasThumbReset = false
+    private var previousPressWasOnThumb = false
+
+    /// Decides whether a press is the reset gesture. Both presses must land on the thumb: a
+    /// double-click on the track moves the thumb under the pointer with its first press, so the
+    /// second press would otherwise look like a thumb hit.
+    static func isThumbReset(
+        clickCount: Int, pressOnThumb: Bool, previousPressOnThumb: Bool
+    ) -> Bool {
+        clickCount == 2 && pressOnThumb && previousPressOnThumb
+    }
+
+    /// Returns `true` when the press was consumed as a reset and tracking must not begin.
+    func consumesPress(at point: NSPoint, in controlView: NSView, clickCount: Int) -> Bool {
+        let onThumb = knobRect(flipped: controlView.isFlipped).contains(point)
+        let isReset = hasThumbReset
+            && Self.isThumbReset(
+                clickCount: clickCount, pressOnThumb: onThumb,
+                previousPressOnThumb: previousPressWasOnThumb
+            )
+        // A consumed press resets the chain so a triple-click cannot reset twice.
+        previousPressWasOnThumb = onThumb && !isReset
+        if isReset, let slider = controlView as? NSSlider { thumbDoubleClicked?(slider) }
+        return isReset
+    }
+
     /// The drawn bar's thickness. `drawBar(inside:)` is handed a rect taller than the groove for a
     /// regular-size slider; the system bar is a 4pt centred stripe, so ours is too.
     private static let barThickness: CGFloat = 4
@@ -566,6 +619,8 @@ final class NeutralOriginSliderCell: NSSliderCell {
     }
 
     override func startTracking(at startPoint: NSPoint, in controlView: NSView) -> Bool {
+        let clickCount = NSApp.currentEvent?.clickCount ?? 1
+        if consumesPress(at: startPoint, in: controlView, clickCount: clickCount) { return false }
         let started = super.startTracking(at: startPoint, in: controlView)
         if started { trackingDidChange?(true) }
         return started

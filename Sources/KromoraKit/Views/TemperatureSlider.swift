@@ -14,6 +14,7 @@ struct TemperatureSlider: View {
     private let accessibilityTitle: String?
     private let accessibilityReadout: String?
     private let onEditingChanged: (Bool) -> Void
+    private let onReset: (() -> Void)?
 
     init(
         value: Binding<Double>,
@@ -23,7 +24,8 @@ struct TemperatureSlider: View {
         accessibilityTitle: String? = nil,
         accessibilityReadout: String? = nil,
         onEditingChanged: @escaping (Bool) -> Void = { _ in },
-        step: Double? = nil
+        step: Double? = nil,
+        onReset: (() -> Void)? = nil
     ) {
         self._value = value
         self.range = range
@@ -33,6 +35,7 @@ struct TemperatureSlider: View {
         self.accessibilityTitle = accessibilityTitle
         self.accessibilityReadout = accessibilityReadout
         self.onEditingChanged = onEditingChanged
+        self.onReset = onReset
     }
 
     var body: some View {
@@ -60,7 +63,8 @@ struct TemperatureSlider: View {
             trackStyle: trackStyle,
             accessibilityTitle: accessibilityTitle,
             accessibilityReadout: accessibilityReadout,
-            onEditingChanged: onEditingChanged
+            onEditingChanged: onEditingChanged,
+            onReset: onReset
         )
     }
 }

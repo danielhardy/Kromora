@@ -495,7 +495,8 @@ private struct ColorValueRow: View {
                         accessibilityReadout: readout(value),
                         onEditingChanged: { editing in
                             if editing { beginInteraction() } else { endInteraction() }
-                        }
+                        },
+                        onReset: reset
                     )
                 } else {
                     NeutralOriginSlider(
@@ -508,7 +509,8 @@ private struct ColorValueRow: View {
                         accessibilityReadout: readout(value),
                         onEditingChanged: { editing in
                             if editing { beginInteraction() } else { endInteraction() }
-                        }
+                        },
+                        onReset: reset
                     )
                 }
             }
