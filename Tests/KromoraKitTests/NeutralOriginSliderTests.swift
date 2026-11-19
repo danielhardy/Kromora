@@ -606,6 +606,210 @@ final class NeutralOriginSliderTests: XCTestCase {
         )
         coordinator.performReset(on: slider)
         XCTAssertEqual(resets, 1)
+        XCTAssertEqual(slider.doubleValue, 0)
+    }
+
+    // MARK: - Native event dispatch
+
+    /// Everything an event-driven scenario observes: the real `NSSlider` in an offscreen window,
+    /// with counters wired through the same cell callbacks the coordinator uses.
+    @MainActor private final class EventRig {
+        let window: NSWindow
+        let slider: NSSlider
+        let cell: NeutralOriginSliderCell
+        var resets = 0
+        var trackingChanges: [Bool] = []
+        var actions = 0
+        var actionHandler: (() -> Void)?
+        private let target = ActionCounter()
+
+        init(slider: NSSlider, cell: NeutralOriginSliderCell) {
+            self.slider = slider
+            self.cell = cell
+            window = NSWindow(
+                contentRect: slider.frame, styleMask: [.borderless], backing: .buffered,
+                defer: true)
+            window.isReleasedWhenClosed = false
+            window.contentView = slider
+            window.orderFrontRegardless()
+            cell.hasThumbReset = true
+            cell.thumbDoubleClicked = { [unowned self] _ in resets += 1 }
+            cell.trackingDidChange = { [unowned self] in trackingChanges.append($0) }
+            target.onAction = { [unowned self] in
+                actions += 1
+                actionHandler?()
+            }
+            slider.target = target
+            slider.action = #selector(ActionCounter.fire)
+            slider.isContinuous = true
+        }
+
+        func close() {
+            window.close()
+        }
+
+        var thumbCenter: NSPoint {
+            let thumb = cell.knobRect(flipped: slider.isFlipped)
+            return NSPoint(x: thumb.midX, y: thumb.midY)
+        }
+
+        /// Dequeues a real mouse-down so `NSApp.currentEvent` is that event, pre-posts the
+        /// mouse-up (and any drag) the cell's tracking loop will consume, then delivers the
+        /// press through the view the way `NSWindow.sendEvent` does.
+        func click(
+            at point: NSPoint, clickCount: Int, dragTo dragPoint: NSPoint? = nil
+        ) throws {
+            func event(_ type: NSEvent.EventType, _ location: NSPoint) throws -> NSEvent {
+                try XCTUnwrap(
+                    NSEvent.mouseEvent(
+                        with: type, location: location, modifierFlags: [],
+                        timestamp: ProcessInfo.processInfo.systemUptime,
+                        windowNumber: window.windowNumber, context: nil,
+                        eventNumber: 0, clickCount: clickCount, pressure: 1))
+            }
+            let down = try event(.leftMouseDown, point)
+            NSApp.postEvent(down, atStart: false)
+            var dequeued: NSEvent?
+            for _ in 0..<50 {
+                dequeued = NSApp.nextEvent(
+                    matching: .leftMouseDown, until: Date(timeIntervalSinceNow: 0.05),
+                    inMode: .default, dequeue: true)
+                if dequeued?.type == .leftMouseDown || dequeued == nil { break }
+            }
+            XCTAssertEqual(dequeued?.type, .leftMouseDown)
+            XCTAssertEqual(NSApp.currentEvent?.clickCount, clickCount)
+            let drag = try dragPoint.map { try event(.leftMouseDragged, $0) }
+            let up = try event(.leftMouseUp, drag?.locationInWindow ?? point)
+            window.sendEvent(down)
+            if let drag { window.sendEvent(drag) }
+            window.sendEvent(up)
+        }
+
+    }
+
+    private final class ActionCounter: NSObject {
+        var onAction: (() -> Void)?
+        @objc func fire() { onAction?() }
+    }
+
+    private func makeEventRig(value: Double = 40) -> EventRig {
+        NSApplication.shared.finishLaunching()
+        let slider = makeSlider(range: -100...100, neutral: 0, value: value)
+        return EventRig(slider: slider, cell: slider.cell as! NeutralOriginSliderCell)
+    }
+
+    func testNativeThumbDoubleClickResetsOnceWithoutTrackingOrValueChange() throws {
+        let rig = makeEventRig()
+        defer { rig.close() }
+        let center = rig.thumbCenter
+
+        try rig.click(at: center, clickCount: 1)
+        XCTAssertEqual(rig.resets, 0)
+        XCTAssertEqual(rig.trackingChanges, [true, false])
+        let afterFirst = rig.slider.doubleValue
+
+        try rig.click(at: center, clickCount: 2)
+        XCTAssertEqual(rig.resets, 1, "the second native press resets exactly once")
+        XCTAssertEqual(rig.trackingChanges, [true, false], "the consumed press starts no tracking")
+        XCTAssertEqual(rig.slider.doubleValue, afterFirst)
+    }
+
+    func testNativeResetIsNotOverwrittenByTheSliderAction() throws {
+        var boundValue = 40.0
+        let rig = makeEventRig(value: boundValue)
+        defer { rig.close() }
+        let coordinator = NeutralOriginSlider.Coordinator(
+            value: Binding(get: { boundValue }, set: { boundValue = $0 }),
+            step: nil,
+            onEditingChanged: { _ in },
+            onReset: { boundValue = 0 }
+        )
+        rig.cell.thumbDoubleClicked = { slider in coordinator.performReset(on: slider) }
+        rig.actionHandler = { coordinator.sliderMoved(rig.slider) }
+
+        try rig.click(at: rig.thumbCenter, clickCount: 1)
+        try rig.click(at: rig.thumbCenter, clickCount: 2)
+
+        XCTAssertEqual(
+            boundValue, 0,
+            "the consumed double-click must leave the reset binding at neutral"
+        )
+
+        let center = rig.thumbCenter
+        try rig.click(
+            at: center, clickCount: 1,
+            dragTo: NSPoint(x: center.x + 40, y: center.y)
+        )
+        XCTAssertGreaterThan(boundValue, 0, "the following drag action must not be suppressed")
+        XCTAssertEqual(rig.trackingChanges, [true, false, true, false])
+    }
+
+    func testNativeSingleClickOnTheThumbTracksWithoutReset() throws {
+        let rig = makeEventRig()
+        defer { rig.close() }
+        try rig.click(at: rig.thumbCenter, clickCount: 1)
+        XCTAssertEqual(rig.resets, 0)
+        XCTAssertEqual(rig.trackingChanges, [true, false])
+    }
+
+    func testNativeTrackDoubleClickNeverResets() throws {
+        let rig = makeEventRig(value: 40)
+        defer { rig.close() }
+        let track = NSPoint(x: 10, y: rig.thumbCenter.y)
+
+        // The first press moves the thumb under the pointer, so the second lands on the thumb.
+        try rig.click(at: track, clickCount: 1)
+        try rig.click(at: track, clickCount: 2)
+        XCTAssertEqual(rig.resets, 0, "a track press moved the thumb; the follow-up is not a reset")
+    }
+
+    func testNativeDragFromTheThumbTracksAndChangesTheValue() throws {
+        let rig = makeEventRig(value: 0)
+        defer { rig.close() }
+        let center = rig.thumbCenter
+        let target = NSPoint(x: center.x + 40, y: center.y)
+
+        try rig.click(at: center, clickCount: 1, dragTo: target)
+        XCTAssertEqual(rig.resets, 0)
+        XCTAssertEqual(rig.trackingChanges, [true, false])
+        XCTAssertGreaterThan(rig.slider.doubleValue, 0)
+        XCTAssertGreaterThan(rig.actions, 0)
+    }
+
+    func testNativeThumbDoubleClickWithoutAResetActionTracksLikeAnyPress() throws {
+        let rig = makeEventRig()
+        defer { rig.close() }
+        rig.cell.hasThumbReset = false
+        try rig.click(at: rig.thumbCenter, clickCount: 1)
+        try rig.click(at: rig.thumbCenter, clickCount: 2)
+        XCTAssertEqual(rig.resets, 0)
+        XCTAssertEqual(rig.trackingChanges, [true, false, true, false])
+    }
+
+    func testNativeDisabledSliderIgnoresPresses() throws {
+        let rig = makeEventRig()
+        defer { rig.close() }
+        rig.slider.isEnabled = false
+        let before = rig.slider.doubleValue
+        try rig.click(at: rig.thumbCenter, clickCount: 1)
+        try rig.click(at: rig.thumbCenter, clickCount: 2)
+        XCTAssertEqual(rig.resets, 0)
+        XCTAssertTrue(rig.trackingChanges.isEmpty)
+        XCTAssertEqual(rig.slider.doubleValue, before)
+    }
+
+    /// Keyboard and accessibility adjustment never enter pointer tracking: they send the action
+    /// only. A plain `NSSlider` takes arrow keys only under Full Keyboard Access, a system setting
+    /// a test cannot rely on, so this drives the same non-pointer path through the accessibility
+    /// increment, which AppKit routes through the cell's keyboard adjustment.
+    func testNonPointerAdjustmentSendsTheActionWithoutTrackingOrReset() {
+        let rig = makeEventRig(value: 0)
+        defer { rig.close() }
+        _ = rig.slider.accessibilityPerformIncrement()
+        XCTAssertGreaterThan(rig.slider.doubleValue, 0)
+        XCTAssertGreaterThan(rig.actions, 0)
+        XCTAssertEqual(rig.resets, 0)
+        XCTAssertTrue(rig.trackingChanges.isEmpty, "a non-pointer change is not a drag")
     }
 
     private func makeSlider(

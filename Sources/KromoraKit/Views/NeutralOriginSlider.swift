@@ -257,10 +257,12 @@ struct NeutralOriginSlider: NSViewRepresentable {
             self.onReset = onReset
         }
 
-        /// Runs the caller's reset action for the consumed thumb double-click.
+        /// Runs the caller's reset and synchronizes the cell before AppKit sends its trailing
+        /// action for the consumed mouse sequence.
         func performReset(on slider: NSSlider) {
             cancelValueAnimation()
             onReset?()
+            slider.doubleValue = value.wrappedValue
         }
 
         @objc func sliderMoved(_ sender: NSSlider) {
