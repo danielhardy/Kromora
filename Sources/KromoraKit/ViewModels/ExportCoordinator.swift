@@ -1044,6 +1044,8 @@ final class ExportFormatAccessoryView: NSView {
     private let locationCheckbox: NSButton
     private let photosCheckbox: NSButton
     private let albumField: NSTextField
+    /// The Quality grid row; hidden (closing its space) for lossless formats.
+    private var qualityGridRow: NSGridRow?
     private let sharpeningMedium: NSPopUpButton
     private let sharpeningStrength: NSPopUpButton
     /// Batch-only naming controls; nil for single export, which has its own Save As name field.
@@ -1247,6 +1249,8 @@ final class ExportFormatAccessoryView: NSView {
         }
         // Tighten the two checkboxes that belong to one group.
         grid.row(at: 4).topPadding = -4
+        qualityGridRow = grid.row(at: 1)
+        updateQualityControls()
         addSubview(grid)
         NSLayoutConstraint.activate([
             grid.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
@@ -1342,12 +1346,29 @@ final class ExportFormatAccessoryView: NSView {
         }
     }
 
-    /// Lossless formats have no quality; show that rather than a dead-looking control.
+    /// Lossless formats have no quality, so the whole row is hidden. The slider keeps its value
+    /// while hidden, so returning to a lossy format restores the user's choice.
     private func updateQualityControls() {
         let supported = selectedFormat.supportsQuality
         qualitySlider.isEnabled = supported
-        qualityValueLabel.stringValue = supported
-            ? "\(Int((qualitySlider.doubleValue * 100).rounded()))%" : "Lossless"
+        qualityValueLabel.stringValue = "\(Int((qualitySlider.doubleValue * 100).rounded()))%"
+        qualityGridRow?.isHidden = !supported
+    }
+
+    /// Whether the Quality row (label, slider, value) is hidden.
+    var isQualityRowHidden: Bool { qualityGridRow?.isHidden ?? false }
+
+    /// Select a format programmatically, as a user click would (tests).
+    func select(format: ExportFormat) {
+        guard let index = ExportFormat.allCases.firstIndex(of: format) else { return }
+        picker.selectedSegment = index
+        selectionChanged()
+    }
+
+    /// Set the quality as dragging the slider would (tests).
+    func setQuality(_ value: Double) {
+        qualitySlider.doubleValue = value
+        qualityChanged()
     }
 
     @objc private func qualityChanged() { updateQualityControls() }

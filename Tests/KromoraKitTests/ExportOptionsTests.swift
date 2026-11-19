@@ -69,6 +69,36 @@ final class ExportOptionsTests: TempDirectoryTestCase {
         XCTAssertEqual(options.location, .exclude)
     }
 
+    @MainActor
+    func testQualityRowHidesForLosslessFormatsAndRetainsQuality() {
+        for naming in [false, true] {
+            let accessory = ExportFormatAccessoryView(
+                selectedFormat: .jpeg,
+                batchNaming: naming ? (.sourceNameWithLook, "IMG_1", nil) : nil
+            )
+            accessory.layoutSubtreeIfNeeded()
+            let lossyHeight = accessory.fittingSize.height
+            XCTAssertFalse(accessory.isQualityRowHidden)
+
+            accessory.setQuality(0.7)
+            accessory.select(format: .tiff)
+            accessory.layoutSubtreeIfNeeded()
+            XCTAssertTrue(accessory.isQualityRowHidden)
+            XCTAssertLessThan(accessory.fittingSize.height, lossyHeight)
+            accessory.select(format: .png)
+            XCTAssertTrue(accessory.isQualityRowHidden)
+
+            accessory.select(format: .heif)
+            accessory.layoutSubtreeIfNeeded()
+            XCTAssertFalse(accessory.isQualityRowHidden)
+            XCTAssertEqual(accessory.fittingSize.height, lossyHeight, accuracy: 0.5)
+            XCTAssertEqual(accessory.quality, 0.7, accuracy: 0.0001)
+            accessory.select(format: .jpeg)
+            XCTAssertEqual(accessory.exportOptions(destination: .folder(URL(fileURLWithPath: "/tmp"))).quality, 0.7, accuracy: 0.0001)
+        }
+        XCTAssertTrue(ExportFormatAccessoryView(selectedFormat: .png).isQualityRowHidden)
+    }
+
     func testDefaultsAreFullSizeHighQualityAndSessionCompatible() throws {
         let options = ExportOptions.default
 
