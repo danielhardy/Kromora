@@ -4,6 +4,24 @@ import os
 @testable import KromoraKit
 
 @MainActor
+private final class PromiseReceiveGate {
+    var onStart: (() -> Void)?
+    private var continuation: CheckedContinuation<ImageDrop.PromiseReceiveResult, Never>?
+
+    func wait() async -> ImageDrop.PromiseReceiveResult {
+        await withCheckedContinuation { continuation in
+            self.continuation = continuation
+            onStart?()
+        }
+    }
+
+    func resume(with result: ImageDrop.PromiseReceiveResult) {
+        continuation?.resume(returning: result)
+        continuation = nil
+    }
+}
+
+@MainActor
 final class PackageSourceImportCoordinatorTests: XCTestCase {
     private final class Destination: PackageSourceImportDestination {
         var isShuttingDown = false
@@ -15,15 +33,35 @@ final class PackageSourceImportCoordinatorTests: XCTestCase {
         var outcomes: [(summary: ImportOutcomeSummary, prefix: String)] = []
         var statuses: [String] = []
         var openedURLs: [URL] = []
+        var openImageFences: [ImportOpenFence?] = []
         var errors: [String] = []
         var mediaFinishes: [(summary: ImportOutcomeSummary, operationID: UUID)] = []
         var mediaCancels = 0
         var onTerminal: (() -> Void)?
+        var gateReload = false
+        var onReloadStart: (() -> Void)?
+        private var reloadContinuation: CheckedContinuation<Void, Never>?
 
         func reportPackageUnavailable() { unavailableReports += 1 }
         func mergeCommittedImports() { merges += 1 }
-        func reloadCollection() async throws { reloads += 1 }
-        func openAsset(_ assetID: PortablePhotoAssetID) { opened.append(assetID) }
+        var currentFence = ImportOpenFence(loadGeneration: 0, selectedIDs: [], activeID: nil)
+        var duringReload: (() -> Void)?
+        func reloadCollection() async throws {
+            reloads += 1
+            duringReload?()
+            if gateReload {
+                await withCheckedContinuation { continuation in
+                    reloadContinuation = continuation
+                    onReloadStart?()
+                }
+            }
+        }
+        func resumeReload() { reloadContinuation?.resume(); reloadContinuation = nil }
+        func selectionFence() -> ImportOpenFence { currentFence }
+        func openAsset(_ assetID: PortablePhotoAssetID, ifUnchangedSince fence: ImportOpenFence) {
+            guard fence == currentFence else { return }
+            opened.append(assetID)
+        }
         func presentOutcome(_ summary: ImportOutcomeSummary, prefix: String) {
             outcomes.append((summary, prefix))
             onTerminal?()
@@ -35,9 +73,11 @@ final class PackageSourceImportCoordinatorTests: XCTestCase {
         func presentError(_ message: String) { errors.append(message) }
         func openImages(
             urls: [URL], operationID: UUID,
+            selectionFence: ImportOpenFence?,
             completion: @escaping @MainActor (ImportOutcomeSummary?) -> Void
         ) {
             openedURLs.append(contentsOf: urls)
+            openImageFences.append(selectionFence)
             completion(nil)
         }
         func finishMediaImport(_ summary: ImportOutcomeSummary, operationID: UUID) {
@@ -114,6 +154,91 @@ final class PackageSourceImportCoordinatorTests: XCTestCase {
         XCTAssertEqual(h.destination.outcomes.count, 1)
         XCTAssertEqual(h.destination.outcomes[0].prefix, "Folder import")
         XCTAssertEqual(h.destination.outcomes[0].summary.imported, 3)
+    }
+
+    func testFolderImportDoesNotOverrideSelectionMadeDuringRefresh() async throws {
+        let h = try makeHarness()
+        let folder = try makeFolder(in: h.directory, name: "src", count: 2)
+        h.destination.duringReload = { [destination = h.destination] in
+            destination.currentFence = ImportOpenFence(
+                loadGeneration: 1, selectedIDs: [], activeID: nil)
+        }
+
+        await awaitTerminal(h.destination) { h.coordinator.openSourceFolder(url: folder) }
+
+        XCTAssertTrue(h.destination.opened.isEmpty)
+        XCTAssertEqual(h.destination.outcomes.first?.summary.imported, 2)
+    }
+
+    func testFolderImportPreservesSelectionMadeWhileWorkerRuns() async throws {
+        let h = try makeHarness()
+        let folder = try makeFolder(in: h.directory, name: "worker-selection", count: 2)
+        let originalFence = h.destination.currentFence
+
+        h.coordinator.openSourceFolder(url: folder)
+        h.destination.currentFence = ImportOpenFence(
+            loadGeneration: 1, selectedIDs: [], activeID: nil)
+        await awaitTerminal(h.destination) { }
+
+        XCTAssertTrue(h.destination.opened.isEmpty)
+        XCTAssertEqual(h.destination.outcomes.first?.summary.imported, 2)
+        XCTAssertNotEqual(originalFence, h.destination.currentFence)
+    }
+
+    func testFolderImportDoesNotOpenAfterItIsSupersededDuringRefresh() async throws {
+        let h = try makeHarness()
+        let folder = try makeFolder(in: h.directory, name: "superseded-refresh", count: 2)
+        let refreshStarted = expectation(description: "refresh started")
+        let finished = expectation(description: "outcome reported")
+        h.destination.gateReload = true
+        h.destination.onReloadStart = { refreshStarted.fulfill() }
+        h.destination.onTerminal = { finished.fulfill() }
+
+        h.coordinator.openSourceFolder(url: folder)
+        await fulfillment(of: [refreshStarted], timeout: 10)
+        _ = h.imports.beginOperation()
+        h.destination.resumeReload()
+        await fulfillment(of: [finished], timeout: 10)
+
+        XCTAssertTrue(h.destination.opened.isEmpty)
+        XCTAssertEqual(h.destination.outcomes.first?.summary.imported, 2)
+    }
+
+    func testAssetToOpenPrefersFirstRequestedSourceOverImportedOrder() {
+        let a = URL(fileURLWithPath: "/tmp/a.dng"), b = URL(fileURLWithPath: "/tmp/b.dng")
+        let dupID = PortablePhotoAssetID(), newID = PortablePhotoAssetID()
+        let result = PortablePackageImportResult(
+            imported: [
+                .init(
+                    source: .init(url: b), assetID: newID, contentHash: "n", byteCount: 1,
+                    usedClonefile: false)
+            ],
+            duplicates: [
+                .init(
+                    source: .init(url: a), contentHash: "d", existingAssetID: dupID,
+                    importedAssetID: nil)
+            ],
+            failures: [], cancelled: false)
+
+        XCTAssertEqual(
+            PackageSourceImportCoordinator.assetToOpen(from: result, requested: [a, b]), dupID)
+        XCTAssertEqual(
+            PackageSourceImportCoordinator.assetToOpen(from: result, requested: [b, a]), newID)
+        let failed = PortablePackageImportResult(
+            imported: [], duplicates: [],
+            failures: [.init(source: .init(url: a), reason: "x")], cancelled: false)
+        XCTAssertNil(PackageSourceImportCoordinator.assetToOpen(from: failed, requested: [a]))
+        let partial = PortablePackageImportResult(
+            imported: [
+                .init(
+                    source: .init(url: b), assetID: newID, contentHash: "n", byteCount: 1,
+                    usedClonefile: false)
+            ],
+            duplicates: [],
+            failures: [.init(source: .init(url: a), reason: "x")],
+            cancelled: false)
+        XCTAssertEqual(
+            PackageSourceImportCoordinator.assetToOpen(from: partial, requested: [a, b]), newID)
     }
 
     func testDuplicateOnlyFolderImportStillOpensExistingAsset() async throws {
@@ -200,6 +325,23 @@ final class PackageSourceImportCoordinatorTests: XCTestCase {
         XCTAssertEqual(h.destination.opened.count, 1)
     }
 
+    func testRemovableMediaImportDoesNotOverrideSelectionMadeDuringRefresh() async throws {
+        let h = try makeHarness()
+        let folder = try makeFolder(in: h.directory, name: "card-selection", count: 2)
+        let files = Self.supported(in: folder).map { MediaVolumeFile(url: $0) }
+        let request = RemovableMediaImportRequest(
+            volume: MediaVolume(name: "card-selection", url: folder), files: files)
+        h.destination.duringReload = { [destination = h.destination] in
+            destination.currentFence = ImportOpenFence(
+                loadGeneration: 1, selectedIDs: [], activeID: nil)
+        }
+
+        await awaitTerminal(h.destination) { h.coordinator.importRemovableMedia(request) }
+
+        XCTAssertTrue(h.destination.opened.isEmpty)
+        XCTAssertEqual(h.destination.mediaFinishes.first?.summary.imported, 2)
+    }
+
     func testRemovableMediaImportCancelsSelectorWhenPackageUnavailable() throws {
         let h = try makeHarness()
         h.destination.isPackageAvailable = false
@@ -221,6 +363,30 @@ final class PackageSourceImportCoordinatorTests: XCTestCase {
         XCTAssertEqual(
             h.destination.statuses.last,
             "Photos drop complete — 0 imported, 0 duplicate, 0 skipped, 0 failed")
+    }
+
+    func testPhotosDropKeepsSelectionFenceAcrossPromiseRedemption() async throws {
+        let scratch = try Fixtures.makeTempDirectory("PhotosDropFence")
+        addTeardownBlock { try? FileManager.default.removeItem(at: scratch) }
+        let photo = try Fixtures.writeGradientPNG(
+            width: 16, height: 12, named: "promise.png", in: scratch)
+        let gate = PromiseReceiveGate()
+        let receiving = expectation(description: "promise redemption started")
+        gate.onStart = { receiving.fulfill() }
+        let h = try makeHarness(receivePromises: { _, _ in await gate.wait() })
+        let originalFence = h.destination.currentFence
+        let finished = expectation(description: "drop completed")
+        h.destination.onTerminal = { finished.fulfill() }
+
+        h.coordinator.importDroppedPromises([])
+        await fulfillment(of: [receiving], timeout: 10)
+        h.destination.currentFence = ImportOpenFence(
+            loadGeneration: 1, selectedIDs: [], activeID: nil)
+        gate.resume(with: .init(urls: [photo], failures: []))
+        await fulfillment(of: [finished], timeout: 10)
+
+        XCTAssertEqual(h.destination.openedURLs, [photo])
+        XCTAssertEqual(h.destination.openImageFences, [originalFence])
     }
 
     func testPhotosDropRefusesRenderedJPEGUnderRAWName() async throws {

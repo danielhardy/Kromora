@@ -23,6 +23,17 @@ extension AppViewModel {
 @MainActor
 final class OpenImageDialogTests: TempDirectoryTestCase {
 
+    private struct PackageIOGate: Sendable {
+        let started = OSAllocatedUnfairLock(initialState: false)
+        let release = OSAllocatedUnfairLock(initialState: false)
+    }
+
+    private struct SelectionHarness {
+        let viewModel: AppViewModel
+        let scheduler: ImageWorkScheduler
+        let selectedURL: URL
+    }
+
     private func waitUntil(
         _ description: String,
         timeout: TimeInterval = 5,
@@ -37,7 +48,64 @@ final class OpenImageDialogTests: TempDirectoryTestCase {
         }
     }
 
-    func testOpenImagesAddsSortedURLBackedAssetsAndLoadsTheFirst() async throws {
+    private func makeSelectionHarness() async throws -> SelectionHarness {
+        let first = try Fixtures.writeGradientPNG(
+            width: 16, height: 24, named: "aaa-selection.png", in: tempDirectory)
+        let selected = try Fixtures.writeClarityPNG(
+            width: 20, height: 18, named: "bbb-selection.png", in: tempDirectory)
+        let scheduler = ImageWorkScheduler()
+        let packageURL = tempDirectory.appendingPathComponent(
+            "SelectionFence-\(UUID().uuidString).kromoralibrary", isDirectory: true)
+        let session = try PortableLibrarySession(
+            at: packageURL, pageSize: 500, scheduler: scheduler)
+        let viewModel = makeAppViewModel(
+            engine: FakeRenderEngine(), portablePackageURL: packageURL,
+            portableLibrarySession: session)
+        await viewModel.openImagesAndWait(urls: [first, selected])
+        try await waitUntil("the initial photo") {
+            viewModel.sourceName == first.lastPathComponent && viewModel.sourceImage != nil
+        }
+        return SelectionHarness(
+            viewModel: viewModel, scheduler: scheduler, selectedURL: selected)
+    }
+
+    private func blockPackageIO(
+        on scheduler: ImageWorkScheduler, id: String
+    ) async throws -> PackageIOGate {
+        let gate = PackageIOGate()
+        XCTAssertTrue(scheduler.enqueuePackageIO(id: .init(id), lane: .maintenance) {
+            gate.started.withLock { $0 = true }
+            await holdUntilReleased { gate.release.withLock { $0 } }
+        })
+        try await pollUntil("package IO blocker to start") { gate.started.withLock { $0 } }
+        return gate
+    }
+
+    private func selectExistingPhoto(in harness: SelectionHarness) throws -> PortablePhotoAssetID {
+        let index = try XCTUnwrap(harness.viewModel.collection.items.firstIndex {
+            $0.url?.lastPathComponent == harness.selectedURL.lastPathComponent
+        })
+        let assetID = harness.viewModel.collection.items[index]
+            .asset.source.portableIdentity.assetID
+        harness.viewModel.selectCollectionImage(at: index)
+        XCTAssertEqual(harness.viewModel.portableLibrary?.portableActiveID, assetID)
+        return assetID
+    }
+
+    private func assertSelectionSurvivesImport(
+        in harness: SelectionHarness, assetID: PortablePhotoAssetID, expectedCount: Int
+    ) async throws {
+        try await waitUntil("the new package member") {
+            harness.viewModel.collection.portableTotalCount == expectedCount
+        }
+        try await waitUntil("the selected photo preview") {
+            harness.viewModel.sourceName == harness.selectedURL.lastPathComponent
+                && harness.viewModel.sourceImage != nil
+        }
+        XCTAssertEqual(harness.viewModel.portableLibrary?.portableActiveID, assetID)
+    }
+
+    func testOpenImagesAddsSortedURLBackedAssetsAndLoadsTheFirstRequested() async throws {
         let later = try Fixtures.writeGradientPNG(
             width: 24, height: 16, named: "later.png", in: tempDirectory
         )
@@ -54,9 +122,126 @@ final class OpenImageDialogTests: TempDirectoryTestCase {
         })
         XCTAssertTrue(viewModel.collection.items.allSatisfy { $0.imageData == nil })
         XCTAssertTrue(viewModel.navigation.isEdit)
-        try await waitUntil("the first selected image") {
-            viewModel.sourceName == first.lastPathComponent && viewModel.sourceImage != nil
+        try await waitUntil("the first requested image") {
+            viewModel.sourceName == later.lastPathComponent && viewModel.sourceImage != nil
         }
+    }
+
+    func testOpenImagesOpensRequestedFileThatSortsAfterExistingPhoto() async throws {
+        let existing = try Fixtures.writeGradientPNG(
+            width: 16, height: 24, named: "aaa.png", in: tempDirectory)
+        let requested = try Fixtures.writeGradientPNG(
+            width: 24, height: 16, named: "zzz.png", in: tempDirectory)
+        let packageURL = tempDirectory.appendingPathComponent(
+            "SingleItemPages-\(UUID().uuidString).kromoralibrary", isDirectory: true)
+        let scheduler = ImageWorkScheduler()
+        let session = try PortableLibrarySession(
+            at: packageURL, pageSize: 1, scheduler: scheduler)
+        let viewModel = makeAppViewModel(
+            engine: FakeRenderEngine(), portablePackageURL: packageURL,
+            portableLibrarySession: session)
+        await viewModel.openImagesAndWait(urls: [existing])
+        try await waitUntil("the existing image") { viewModel.sourceImage != nil }
+
+        let summary = await viewModel.openImagesAndWait(urls: [requested])
+        XCTAssertEqual(summary?.imported, 1)
+
+        XCTAssertEqual(viewModel.collection.portableTotalCount, 2)
+        XCTAssertEqual(viewModel.collection.portablePageIndex, 1)
+        XCTAssertEqual(viewModel.collection.items.map(\.displayName), ["zzz.png"])
+        XCTAssertEqual(
+            viewModel.portableLibrary?.portableActiveID,
+            viewModel.collection.items.first?.asset.source.portableIdentity.assetID)
+        try await waitUntil("the requested image") {
+            viewModel.sourceName == requested.lastPathComponent && viewModel.sourceImage != nil
+        }
+    }
+
+    func testOpenEntryPointsPreserveSelectionMadeWhileWorkerIsBlocked() async throws {
+        let harness = try await makeSelectionHarness()
+        let requested = [
+            try Fixtures.writeClarityPNG(
+                width: 24, height: 16, named: "zzz-dialog.png", in: tempDirectory),
+            try Fixtures.writeClarityPNG(
+                width: 26, height: 17, named: "zzz-url.png", in: tempDirectory),
+            try Fixtures.writeClarityPNG(
+                width: 28, height: 19, named: "zzz-data.png", in: tempDirectory),
+        ]
+
+        for (index, url) in requested.enumerated() {
+            let gate = try await blockPackageIO(
+                on: harness.scheduler, id: "open-entry-selection-gate-\(index)")
+            do {
+                defer { gate.release.withLock { $0 = true } }
+                var completed = false
+                var summary: ImportOutcomeSummary?
+                switch index {
+                case 0:
+                    harness.viewModel.openImages(urls: [url]) {
+                        summary = $0
+                        completed = true
+                    }
+                case 1:
+                    harness.viewModel.openImage(url: url)
+                default:
+                    harness.viewModel.openImage(
+                        data: try Data(contentsOf: url), name: url.lastPathComponent)
+                }
+                let selectedID = try selectExistingPhoto(in: harness)
+                gate.release.withLock { $0 = true }
+                if index == 0 {
+                    try await waitUntil("the file-open outcome") { completed }
+                    XCTAssertEqual(summary?.imported, 1)
+                }
+                try await assertSelectionSurvivesImport(
+                    in: harness, assetID: selectedID, expectedCount: index + 3)
+            }
+        }
+    }
+
+    func testOpeningDuplicateSelectsExistingAssetNotFirstItem() async throws {
+        let first = try Fixtures.writeGradientPNG(
+            width: 16, height: 24, named: "aaa.png", in: tempDirectory)
+        let second = try Fixtures.writeGradientPNG(
+            width: 24, height: 16, named: "zzz.png", in: tempDirectory)
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine())
+        await viewModel.openImagesAndWait(urls: [first, second])
+        await viewModel.openImagesAndWait(urls: [second])
+
+        XCTAssertEqual(viewModel.collection.items.count, 2)
+        try await waitUntil("the duplicate's existing asset") {
+            viewModel.sourceName == second.lastPathComponent && viewModel.sourceImage != nil
+        }
+    }
+
+    func testOpenImagesOpensRequestedDuplicateBeforeLaterNewFile() async throws {
+        let dup = try Fixtures.writeGradientPNG(
+            width: 16, height: 24, named: "zzz.png", in: tempDirectory)
+        let fresh = try Fixtures.writeGradientPNG(
+            width: 24, height: 16, named: "aaa.png", in: tempDirectory)
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine())
+        await viewModel.openImagesAndWait(urls: [dup])
+
+        await viewModel.openImagesAndWait(urls: [dup, fresh])
+
+        try await waitUntil("the requested duplicate") {
+            viewModel.sourceName == dup.lastPathComponent && viewModel.sourceImage != nil
+        }
+    }
+
+    func testTotalFailureOpensNothingAndKeepsSelection() async throws {
+        let existing = try Fixtures.writeGradientPNG(
+            width: 16, height: 24, named: "aaa.png", in: tempDirectory)
+        let missing = tempDirectory.appendingPathComponent("missing.png")
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine())
+        await viewModel.openImagesAndWait(urls: [existing])
+        try await waitUntil("the existing image") { viewModel.sourceImage != nil }
+        let active = viewModel.portableLibrary?.portableActiveID
+
+        await viewModel.openImagesAndWait(urls: [missing])
+
+        XCTAssertEqual(viewModel.portableLibrary?.portableActiveID, active)
+        XCTAssertEqual(viewModel.collection.items.count, 1)
     }
 
     func testOpenImagesKeepsSingleFileBehaviorAndDeduplicatesRepeatedURLs() async throws {

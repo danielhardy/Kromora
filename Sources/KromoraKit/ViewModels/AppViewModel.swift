@@ -893,7 +893,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     private let previewCoordinator: PreviewCoordinator
     private let previewPresentation: PreviewPresentationCoordinator
     private let firstFrames: FirstFramePresentationCoordinator
-    private var loadRequestGeneration: UInt64 = 0
+    private(set) var loadRequestGeneration: UInt64 = 0
     /// In-flight browsing-placeholder resolutions keyed by their request generation.
     private var placeholderMaterializationTasks: [UInt64: Task<Void, Never>] = [:]
 
@@ -1938,6 +1938,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
             reportPortableLibraryUnavailable()
             return
         }
+        let importOpenFence = importOpenFence()
         do {
             // A direct URL open is a request to keep this source addressable. The collection-aware
             // path above handles reopening an already admitted source, while a new URL must remain
@@ -1967,7 +1968,10 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
                         // owns the package lease. Preserve the caller's URL as the edit locator in
                         // that mode; production remains copy-on-import and opens the embedded
                         // package original through openPortableAsset.
-                        if self.usesInjectedEditStore {
+                        if self.isCurrentImport(operationID),
+                            self.importOpenFence() == importOpenFence,
+                            self.usesInjectedEditStore
+                        {
                             if let item = self.collection.items.first(where: {
                                 $0.asset.source.portableIdentity.assetID == assetID
                             }) {
@@ -1978,7 +1982,9 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
                                     assetID: PhotoAssetID(rawValue: "portable:" + assetID.raw)
                                 )
                             }
-                        } else {
+                        } else if self.isCurrentImport(operationID),
+                            self.importOpenFence() == importOpenFence
+                        {
                             self.openPortableAsset(assetID)
                         }
                         self.presentImportOutcome(
@@ -2712,7 +2718,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         }
     }
 
-    /// Import the selected files through the worker-backed package path and open the first item.
+    /// Import the selected files and open the first requested source that resolves to an asset.
     /// Returns immediately; package I/O runs off the main actor and security-scoped `access` is
     /// owned by that operation until it reaches a terminal state. `completion` receives the
     /// terminal summary exactly once for a current operation. It is not called when a newer import
@@ -2722,6 +2728,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         urls: [URL],
         operationID: UUID? = nil,
         access: [SecurityScopedResourceAccess] = [],
+        selectionFence: ImportOpenFence? = nil,
         completion: (@MainActor (ImportOutcomeSummary?) -> Void)? = nil
     ) {
         guard !urls.isEmpty else {
@@ -2736,6 +2743,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
             completion?(nil)
             return
         }
+        let importOpenFence = selectionFence ?? self.importOpenFence()
         let prefix = "Photo import"
         do {
             let handle = try libraryImportCoordinator.startImportURLs(urls, access: access)
@@ -2747,11 +2755,12 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
                     do {
                         try await self.reloadPortableCollectionPrepared()
                         self.applyDialogNames(from: result)
-                        // Import results retain input order, while the browsing projection is
-                        // sorted by display name. Open the first displayed item so selection
-                        // agrees with what the user sees.
-                        if let firstItem = self.collection.items.first {
-                            self.openPortableAsset(firstItem.asset.source.portableIdentity.assetID)
+                        // Open by identity (see assetToOpen), never the sorted grid's first row.
+                        let targetID = PackageSourceImportCoordinator.assetToOpen(
+                            from: result, requested: urls)
+                        if self.isCurrentImport(operationID), let id = targetID
+                        {
+                            self.openImportedAsset(id, ifUnchangedSince: importOpenFence)
                         }
                         let summary = ImportOutcomeSummary(result: result, total: urls.count)
                         self.presentImportOutcome(summary, prefix: prefix)
@@ -2781,27 +2790,12 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         }
     }
 
-    /// The package keeps each original filename (with extension) so the embedded source stays
-    /// self-describing; Open Image… presents stems, so apply that only to assets this import named.
-    private func applyDialogNames(from result: PortablePackageImportResult) {
-        var names: [PortablePhotoAssetID: String] = [:]
-        func stem(_ name: String) -> String {
-            URL(fileURLWithPath: name).deletingPathExtension().lastPathComponent
-        }
-        for imported in result.imported { names[imported.assetID] = stem(imported.source.name) }
-        for duplicate in result.duplicates {
-            names[duplicate.existingAssetID] = stem(duplicate.source.name)
-        }
-        for item in collection.items {
-            item.setDisplayNameOverride(names[item.asset.source.portableIdentity.assetID])
-        }
-    }
-
     // MARK: - Photo import
 
     func openImage(data: Data, name: String) {
         let operationID = beginImportOperation()
         guard requirePortableLibrary() else { return }
+        let importOpenFence = importOpenFence()
         do {
             let handle = try libraryImportCoordinator.startImportData(data, name: name)
             packageSourceImports.observe(
@@ -2811,10 +2805,11 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
                     Task { @MainActor in
                     do {
                         try await self.reloadPortableCollectionPrepared()
-                        if let assetID = result.imported.first?.assetID
-                            ?? result.duplicates.first?.existingAssetID
+                        if self.isCurrentImport(operationID),
+                            let id = PackageSourceImportCoordinator.assetToOpen(
+                            from: result, requested: [])
                         {
-                            self.openPortableAsset(assetID)
+                            self.openImportedAsset(id, ifUnchangedSince: importOpenFence)
                         }
                         self.presentImportOutcome(
                             ImportOutcomeSummary(result: result, total: 1),
@@ -5097,7 +5092,6 @@ extension AppViewModel: PackageSourceImportDestination {
 
     func reloadCollection() async throws { try await reloadPortableCollectionPrepared() }
 
-    func openAsset(_ assetID: PortablePhotoAssetID) { openPortableAsset(assetID) }
 
     func presentOutcome(_ summary: ImportOutcomeSummary, prefix: String) {
         presentImportOutcome(summary, prefix: prefix)
@@ -5106,10 +5100,12 @@ extension AppViewModel: PackageSourceImportDestination {
     func presentStatus(_ message: String) { statusMessage = message }
 
     func openImages(
-        urls: [URL], operationID: UUID,
+        urls: [URL], operationID: UUID, selectionFence: ImportOpenFence?,
         completion: @escaping @MainActor (ImportOutcomeSummary?) -> Void
     ) {
-        openImages(urls: urls, operationID: operationID, access: [], completion: completion)
+        openImages(
+            urls: urls, operationID: operationID, access: [], selectionFence: selectionFence,
+            completion: completion)
     }
 
     func finishMediaImport(_ summary: ImportOutcomeSummary, operationID: UUID) {

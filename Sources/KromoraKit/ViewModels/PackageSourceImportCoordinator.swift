@@ -11,21 +11,32 @@ protocol PackageSourceImportDestination: AnyObject {
     /// Fold the batches committed so far into the visible Library window.
     func mergeCommittedImports()
     func reloadCollection() async throws
-    func openAsset(_ assetID: PortablePhotoAssetID)
+    /// Snapshot taken when the user starts the import, before package work can suspend.
+    func selectionFence() -> ImportOpenFence
+    /// Opens the asset unless the user's selection changed since `fence`.
+    func openAsset(_ assetID: PortablePhotoAssetID, ifUnchangedSince fence: ImportOpenFence)
     func presentOutcome(_ summary: ImportOutcomeSummary, prefix: String)
     func presentStatus(_ message: String)
     func presentError(_ message: String)
     /// Worker-backed dialog-style open used for URLs redeemed from a Photos drop. `completion`
     /// fires once for the current operation and not at all when it is superseded.
     func openImages(
-        urls: [URL], operationID: UUID,
+        urls: [URL], operationID: UUID, selectionFence: ImportOpenFence?,
         completion: @escaping @MainActor (ImportOutcomeSummary?) -> Void)
     func finishMediaImport(_ summary: ImportOutcomeSummary, operationID: UUID)
     func cancelMediaImport()
 }
 
+/// The user-visible selection at a point in time; an import's auto-open is declined when it differs
+/// after the refresh, so a delayed completion never replaces a newer selection.
+struct ImportOpenFence: Equatable, Sendable {
+    let loadGeneration: UInt64
+    let selectedIDs: Set<PortablePhotoAssetID>
+    let activeID: PortablePhotoAssetID?
+}
+
 /// Owns the shape shared by folder, removable-media and Photos-drop imports: start a package
-/// import, observe it, reload the collection, open the first imported or duplicate asset, and
+/// import, observe it, reload the collection, open the first requested source that resolved, and
 /// report an `ImportOutcomeSummary`. Operation-ID fencing stays in `LibraryImportCoordinator`.
 @MainActor
 final class PackageSourceImportCoordinator {
@@ -70,11 +81,31 @@ final class PackageSourceImportCoordinator {
         )
     }
 
-    private func openFirstAsset(of result: PortablePackageImportResult) {
-        if let assetID = result.imported.first?.assetID
-            ?? result.duplicates.first?.existingAssetID
-        {
-            destination?.openAsset(assetID)
+    /// Deterministic open target: the first *requested* source (input order) that resolved to an
+    /// asset wins, whether newly imported or an existing duplicate. Sources not matched to a
+    /// request (inline data) fall back to the first imported, else first duplicate. Failures-only
+    /// results yield nil, so an unrelated library item is never opened.
+    static func assetToOpen(
+        from result: PortablePackageImportResult, requested: [URL]
+    ) -> PortablePhotoAssetID? {
+        var resolvedByURL: [URL: PortablePhotoAssetID] = [:]
+        for imported in result.imported where resolvedByURL[imported.source.url] == nil {
+            resolvedByURL[imported.source.url] = imported.assetID
+        }
+        for duplicate in result.duplicates where resolvedByURL[duplicate.source.url] == nil {
+            resolvedByURL[duplicate.source.url] = duplicate.existingAssetID
+        }
+        for url in requested {
+            if let assetID = resolvedByURL[url] { return assetID }
+        }
+        return result.imported.first?.assetID ?? result.duplicates.first?.existingAssetID
+    }
+
+    private func openFirstAsset(
+        of result: PortablePackageImportResult, requested: [URL], fence: ImportOpenFence
+    ) {
+        if let assetID = Self.assetToOpen(from: result, requested: requested) {
+            destination?.openAsset(assetID, ifUnchangedSince: fence)
         }
     }
 
@@ -102,6 +133,7 @@ final class PackageSourceImportCoordinator {
             destination.presentStatus("No supported images were found in \(url.lastPathComponent).")
             return nil
         }
+        let selectionFence = destination.selectionFence()
         do {
             let handle = try imports.startImportURLs(files, access: access.map { [$0] } ?? [])
             transferredAccess = access != nil
@@ -112,7 +144,10 @@ final class PackageSourceImportCoordinator {
                         guard let self, let destination = self.destination else { return }
                         do {
                             try await destination.reloadCollection()
-                            self.openFirstAsset(of: result)
+                            if self.imports.isCurrent(operationID) {
+                                self.openFirstAsset(
+                                    of: result, requested: files, fence: selectionFence)
+                            }
                             destination.presentOutcome(
                                 ImportOutcomeSummary(result: result, total: files.count),
                                 prefix: "Folder import"
@@ -168,6 +203,7 @@ final class PackageSourceImportCoordinator {
             destination.cancelMediaImport()
             return
         }
+        let selectionFence = destination.selectionFence()
         func finish(failing error: Error) {
             self.destination?.finishMediaImport(
                 .failure(total: request.totalSelected, reason: error.localizedDescription),
@@ -186,7 +222,10 @@ final class PackageSourceImportCoordinator {
                         guard let self, let destination = self.destination else { return }
                         do {
                             try await destination.reloadCollection()
-                            self.openFirstAsset(of: result)
+                            if self.imports.isCurrent(operationID) {
+                                self.openFirstAsset(
+                                    of: result, requested: files.map(\.url), fence: selectionFence)
+                            }
                             destination.finishMediaImport(
                                 ImportOutcomeSummary(
                                     result: result,
@@ -213,6 +252,7 @@ final class PackageSourceImportCoordinator {
 
     func importDroppedPromises(_ receivers: [NSFilePromiseReceiver]) {
         let operationID = imports.beginOperation()
+        let selectionFence = destination?.selectionFence()
         droppedPromiseTask?.cancel()
         droppedPromiseTask = Task { @MainActor [weak self] in
             guard let self, self.imports.isCurrent(operationID) else { return }
@@ -274,7 +314,8 @@ final class PackageSourceImportCoordinator {
                 // Promise URLs are already known to be files. Use the same durable multi-file
                 // path as other library imports; the drop outcome is reported on completion.
                 destination.openImages(
-                    urls: result.urls, operationID: operationID, completion: finish)
+                    urls: result.urls, operationID: operationID,
+                    selectionFence: selectionFence, completion: finish)
             }
         }
     }

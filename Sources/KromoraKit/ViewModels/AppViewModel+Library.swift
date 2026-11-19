@@ -128,3 +128,50 @@ extension AppViewModel {
         ))
     }
 }
+
+extension AppViewModel {
+    /// Open Image… presents filename stems while the package keeps full original names; apply
+    /// that display-only override to assets named by this import result.
+    func applyDialogNames(from result: PortablePackageImportResult) {
+        var names: [PortablePhotoAssetID: String] = [:]
+        func stem(_ name: String) -> String {
+            URL(fileURLWithPath: name).deletingPathExtension().lastPathComponent
+        }
+        for imported in result.imported { names[imported.assetID] = stem(imported.source.name) }
+        for duplicate in result.duplicates {
+            names[duplicate.existingAssetID] = stem(duplicate.source.name)
+        }
+        for item in collection.items {
+            item.setDisplayNameOverride(names[item.asset.source.portableIdentity.assetID])
+        }
+    }
+
+    /// Snapshot the user-visible selection before import work suspends. Identity-based (library
+    /// selection and the load generation), never row positions, so a reload cannot change it by
+    /// itself.
+    func importOpenFence() -> ImportOpenFence {
+        ImportOpenFence(
+            loadGeneration: loadRequestGeneration,
+            selectedIDs: portableLibrary?.portableSelectedIDs ?? [],
+            activeID: portableLibrary?.portableActiveID)
+    }
+
+    /// Opens an imported asset after the refresh unless the user selected or opened something
+    /// else meanwhile. Declining never affects import outcomes or package membership.
+    @discardableResult
+    func openImportedAsset(_ assetID: PortablePhotoAssetID, ifUnchangedSince fence: ImportOpenFence)
+        -> Bool
+    {
+        guard !isShuttingDown, importOpenFence() == fence else { return false }
+        libraryBrowsingCoordinator.openPortableAsset(assetID)
+        return true
+    }
+}
+
+extension AppViewModel {
+    func selectionFence() -> ImportOpenFence { importOpenFence() }
+
+    func openAsset(_ assetID: PortablePhotoAssetID, ifUnchangedSince fence: ImportOpenFence) {
+        openImportedAsset(assetID, ifUnchangedSince: fence)
+    }
+}
