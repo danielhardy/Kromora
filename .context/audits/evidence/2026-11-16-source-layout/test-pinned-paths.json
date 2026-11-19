@@ -1,0 +1,99 @@
+{
+ "Views/MenuCommands.swift": [
+  "KromoraAboutTests.swift",
+  "MenuCommandTests.swift"
+ ],
+ "Presentation/KromoraScene.swift": [
+  "KromoraAboutTests.swift",
+  "MenuCommandTests.swift"
+ ],
+ "Views/KeyboardSurface.swift": [
+  "MenuCommandTests.swift"
+ ],
+ "Presentation/KromoraAppDelegate.swift": [
+  "KromoraAboutTests.swift",
+  "MenuCommandTests.swift"
+ ],
+ "Views/ContentView.swift": [
+  "LibraryChromeLayoutTests.swift",
+  "MenuCommandTests.swift"
+ ],
+ "Views/CropInspectorView.swift": [
+  "MenuCommandTests.swift"
+ ],
+ "ViewModels/CanvasWorkflowCoordinator.swift": [
+  "MenuCommandTests.swift"
+ ],
+ "ViewModels/AppViewModel.swift": [
+  "MenuCommandTests.swift",
+  "ObservationAuxiliaryStateTests.swift",
+  "PackageSettingsTests.swift"
+ ],
+ "Views/InfoInspectorView.swift": [
+  "ImageLoadingTests.swift",
+  "LibraryChromeLayoutTests.swift",
+  "MenuCommandTests.swift"
+ ],
+ "Models/ImageSource.swift": [
+  "ImageSourceResolutionTests.swift"
+ ],
+ "Views/OnboardingViews.swift": [
+  "OnboardingTests.swift"
+ ],
+ "Views/PreviewSurface.swift": [
+  "PresentationBudgetTests.swift"
+ ],
+ "Models/ImageCollection.swift": [
+  "ModelDependencyTests.swift",
+  "PresentationBudgetTests.swift"
+ ],
+ "Models/RenderEngine.swift": [
+  "RenderEngineProcessingPrefixAcceptanceTests.swift"
+ ],
+ "Models/RAWDevelopSettings.swift": [
+  "RAWDevelopSettingsTests.swift"
+ ],
+ "Models/PhotosDelivery.swift": [
+  "PhotosDeliveryTests.swift"
+ ],
+ "Models/RenderEngine+RAWCapabilities.swift": [
+  "RAWCapabilitiesTests.swift"
+ ],
+ "Models/Thumbnails.swift": [
+  "ModelDependencyTests.swift",
+  "ThumbnailTests.swift"
+ ],
+ "Views/KromoraAboutView.swift": [
+  "KromoraAboutTests.swift"
+ ],
+ "Models/PhotoAsset.swift": [
+  "ModelDependencyTests.swift"
+ ],
+ "Models/EditDocument.swift": [
+  "ModelDependencyTests.swift"
+ ],
+ "Models/AdjustmentNode.swift": [
+  "ModelDependencyTests.swift"
+ ],
+ "Models/ColorAdjustments.swift": [
+  "ModelDependencyTests.swift"
+ ],
+ "Models/LibrarySelection.swift": [
+  "ModelDependencyTests.swift"
+ ],
+ "Models/RenderRequest.swift": [
+  "ModelDependencyTests.swift"
+ ],
+ "Models/PhotosThumbnailLoader.swift": [
+  "ModelDependencyTests.swift"
+ ],
+ "Models/KromoraWindowAppearanceController.swift": [
+  "ModelDependencyTests.swift"
+ ],
+ "Presentation/MaskInteractionPresentationBridge.swift": [
+  "ModelDependencyTests.swift"
+ ],
+ "Platform/PhotoAssetImageMetadataAdapter.swift": [
+  "ModelDependencyTests.swift"
+ ]
+}

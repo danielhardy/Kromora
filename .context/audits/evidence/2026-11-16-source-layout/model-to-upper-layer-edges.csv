@@ -1,0 +1,15 @@
+model_file,depends_on_file,target_role,symbols
+Models/KromoraSettings.swift,Models/KromoraWindowAppearanceController.swift,App,KromoraAppearanceMode
+Models/KromoraStorage.swift,Models/LaunchHints.swift,App,LaunchHints
+Models/Observability.swift,Models/LaunchHints.swift,App,LaunchHints
+Models/OriginalThumbnailLoader.swift,Models/Thumbnails.swift,Platform,PlatformThumbnailProvider
+Models/PhotosImportNaming.swift,ViewModels/PhotosImportCoordinator.swift,ViewModel,PhotosImportSelection PhotosImportProviding
+Models/PortableLibraryBackup.swift,ViewModels/AppViewModel.swift,App,PersistenceFlushResult
+Models/PortableLibrarySession.swift,ViewModels/AppViewModel.swift,App,PersistenceFlushResult
+Models/PortableLibraryValidation.swift,Models/Thumbnails.swift,Platform,Thumbnails
+Models/PortablePackageMaintenance.swift,Models/Thumbnails.swift,Platform,Thumbnails
+Models/PortablePackageTransaction.swift,Models/Thumbnails.swift,Platform,Thumbnails
+Models/RenderEngine.swift,Models/Thumbnails.swift,Platform,Thumbnails
+Models/RenderEngine.swift,ViewModels/EditedThumbnailCoordinator.swift,ViewModel,EditedThumbnailRendering
+Models/ReviewPromptPolicy.swift,ViewModels/ExportCoordinator.swift,ViewModel,ExportCoordinator
+Models/ThumbnailFrameStore.swift,Models/Thumbnails.swift,Platform,PlatformThumbnailProvider Thumbnails
