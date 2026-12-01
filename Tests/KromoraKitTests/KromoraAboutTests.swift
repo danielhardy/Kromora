@@ -116,7 +116,7 @@ final class KromoraAboutTests: XCTestCase {
         let acknowledgement = KromoraAboutContent.starterLooksAcknowledgement()
         XCTAssertTrue(acknowledgement.contains("Starter Looks are original Kromora assets"))
         XCTAssertTrue(KromoraAboutContent.lutzyCredit.contains("LUTzy by tsvb"))
-        XCTAssertTrue(KromoraAboutContent.copyright.contains("Daniel Hardy"))
+        XCTAssertTrue(KromoraAboutContent.copyright.contains("Last8 LLC"))
 
         let packageRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -142,6 +142,7 @@ final class KromoraAboutTests: XCTestCase {
         XCTAssertTrue(aboutView.contains("KromoraAboutModal(title: \"Acknowledgements\")"))
         XCTAssertTrue(aboutView.contains("KromoraAboutModal(title: \"License Agreement\")"))
         XCTAssertTrue(aboutView.contains("Button(\"Done\")"))
-        XCTAssertTrue(scene.contains(".frame(minWidth: 460, idealWidth: 520, minHeight: 220, idealHeight: 250)"))
+        XCTAssertTrue(scene.contains(".frame(width: 532, height: 260)"))
+        XCTAssertTrue(scene.contains(".windowResizability(.contentSize)"))
     }
 }

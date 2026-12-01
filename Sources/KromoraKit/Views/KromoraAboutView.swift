@@ -34,7 +34,7 @@ enum KromoraAboutContent {
     static let lutzyCredit =
         "Kromora began as a fork of LUTzy by tsvb. Original LUTzy copyright attribution to Tim is retained in the license."
 
-    static let copyright = "Copyright © 2026 Daniel Hardy. Developed by Daniel Hardy."
+    static let copyright = "Copyright © 2026 Last8 LLC. Developed by Last8 LLC."
 
     /// The Starter Looks acknowledgement from the bundled manifest.
     static func starterLooksAcknowledgement() -> String {

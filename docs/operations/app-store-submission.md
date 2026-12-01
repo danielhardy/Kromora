@@ -18,7 +18,7 @@ privacy guidance](https://developer.apple.com/help/app-store-connect/manage-app-
 | Primary category | **Photography** — recommended and already represented by the Xcode category setting `public.app-category.photography` ([Base.xcconfig](../../Config/Base.xcconfig#L25)). **Confirm** the matching App Store Connect category before submission; Apple says the App Store Connect primary category should match Xcode ([App information reference](https://developer.apple.com/help/app-store-connect/reference/app-information/app-information)). |
 | Secondary category | Optional; leave unset unless the submitter chooses a relevant second category (**confirm**). Apple permits primary and secondary categories ([Choosing a category](https://developer.apple.com/app-store/categories/)). |
 | Bundle ID | `com.last8.kromora.photo` ([Base.xcconfig](../../Config/Base.xcconfig#L3)). |
-| Copyright | `Copyright © 2026 Tim; Copyright © 2026 Daniel Hardy` ([Xcode-generated copyright](../../Config/Base.xcconfig#L26), consistent with the [license notices](../../LICENSE#L1-L5)). **Confirm** the names and year for the release. |
+| Copyright | `Copyright © 2026 Tim; Copyright © 2026 Last8 LLC` ([Xcode-generated copyright](../../Config/Base.xcconfig#L26), consistent with the [license notices](../../LICENSE#L1-L5)). **Confirm** the names and year for the release. |
 | Support URL | **Human to provide** — public support page URL. |
 | Privacy Policy URL | **Human to provide** — public policy URL. Apple requires a privacy-policy URL for App Store apps ([App Privacy reference](https://developer.apple.com/help/app-store-connect/reference/app-privacy/)). |
 

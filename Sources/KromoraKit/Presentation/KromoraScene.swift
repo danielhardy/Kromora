@@ -19,7 +19,8 @@ public struct KromoraScene: Scene {
 
         Window("About Kromora", id: KromoraAboutView.windowID) {
             KromoraAboutView()
-                .frame(minWidth: 460, idealWidth: 520, minHeight: 220, idealHeight: 250)
+                // Fixed, so a previously saved window frame cannot change the size on reopen.
+                .frame(width: 532, height: 260)
         }
         .windowResizability(.contentSize)
         .commands {
