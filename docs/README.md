@@ -82,6 +82,7 @@ An **idea** is a proposal or historical brief that has not been ticketed.
 | [Release-readiness review](../.context/audits/2026-10-19-release-readiness-review.md) | Findings are KRMA-1051 and its children. |
 | [KRMA-1063 retouch qualification](../.context/audits/2026-10-20-KRMA-1063-retouch-qualification.md) | Execution record. Cited by the retouch camera-scale note. |
 | [Code-quality audit](../.context/audits/2026-11-03-code-quality-audit.md) | Findings 01–15 are KRMA-1155–KRMA-1169. Finding 16 is KRMA-1016. S01–S14 are KRMA-1226–KRMA-1239, tracked by KRMA-1225. |
+| [November 28 code quality, performance, and stability audit](../.context/audits/2026-11-28-code-quality-performance-stability-audit.md) | Findings 01–14 are KRMA-1244–KRMA-1257. Covers package integrity, browsing, caches, export, and verification. |
 | [Rendering audit](../.context/audits/2026-11-12-rendering-audit.md) | Findings 01–20 are KRMA-1197–KRMA-1216. |
 | [App Store sandbox audit](../.context/audits/2026-11-01-app-store-sandbox-audit.md) | 2026-10-04 source review. Re-verify line citations. Current entitlements are in packaging. |
 | [Audit probe instructions](../.context/audits/evidence/2026-11-03/README.md) | How to rerun the November 3 probes and interpret their limits. |
