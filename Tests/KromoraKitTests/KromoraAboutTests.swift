@@ -138,9 +138,9 @@ final class KromoraAboutTests: XCTestCase {
             encoding: .utf8
         )
         XCTAssertTrue(aboutView.contains("Button(\"Acknowledgements\")"))
-        XCTAssertTrue(aboutView.contains("Button(\"License Agreement\")"))
+        XCTAssertTrue(aboutView.contains("Button(\"Open Source License\")"))
         XCTAssertTrue(aboutView.contains("KromoraAboutModal(title: \"Acknowledgements\")"))
-        XCTAssertTrue(aboutView.contains("KromoraAboutModal(title: \"License Agreement\")"))
+        XCTAssertTrue(aboutView.contains("KromoraAboutModal(title: \"Open Source License\")"))
         XCTAssertTrue(aboutView.contains("Button(\"Done\")"))
         XCTAssertTrue(scene.contains(".frame(width: 532, height: 260)"))
         XCTAssertTrue(scene.contains(".windowResizability(.contentSize)"))

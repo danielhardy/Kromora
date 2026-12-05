@@ -29,7 +29,7 @@ struct KromoraAboutMetadata: Equatable {
     }
 }
 
-/// Text shown by the About window's Acknowledgements and License Agreement modals.
+/// Text shown by the About window's Acknowledgements and Open Source License modals.
 enum KromoraAboutContent {
     static let lutzyCredit =
         "Kromora began as a fork of LUTzy by tsvb. Original LUTzy copyright attribution to Tim is retained in the license."
@@ -104,7 +104,7 @@ public struct KromoraAboutView: View {
 
                 HStack {
                     Button("Acknowledgements") { sheet = .acknowledgements }
-                    Button("License Agreement") { sheet = .license }
+                    Button("Open Source License") { sheet = .license }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -125,7 +125,7 @@ public struct KromoraAboutView: View {
                     }
                 }
             case .license:
-                KromoraAboutModal(title: "License Agreement") {
+                KromoraAboutModal(title: "Open Source License") {
                     Text(KromoraAboutContent.licenseText())
                         .font(.body.monospaced())
                 }
