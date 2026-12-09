@@ -2,9 +2,9 @@ import XCTest
 @testable import KromoraKit
 
 final class OnboardingTests: XCTestCase {
-    func testBundledSampleLibraryHasTwoReadablePhotosAndLicenseManifest() throws {
+    func testBundledSampleLibraryHasThreeReadablePhotosAndMatchingManifest() throws {
         let urls = StarterSampleLibrary.urls
-        XCTAssertEqual(urls.count, 2)
+        XCTAssertEqual(urls.count, 3)
         for url in urls {
             XCTAssertTrue(FileManager.default.isReadableFile(atPath: url.path))
             XCTAssertGreaterThan(try Data(contentsOf: url).count, 10_000)
@@ -15,8 +15,8 @@ final class OnboardingTests: XCTestCase {
         let manifest = try XCTUnwrap(manifestURL)
         let json = try XCTUnwrap(
             JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: Any])
-        XCTAssertEqual(json["license"] as? String, "CC0 1.0 Universal Public Domain Dedication")
-        XCTAssertEqual((json["photos"] as? [[String: Any]])?.count, 2)
+        let photos = try XCTUnwrap(json["photos"] as? [[String: Any]])
+        XCTAssertEqual(photos.compactMap { $0["resource"] as? String }, urls.map(\.lastPathComponent))
     }
 
     @MainActor
@@ -72,5 +72,83 @@ final class OnboardingTests: XCTestCase {
         XCTAssertTrue(welcome.contains("Image(nsImage: NSApplication.shared.applicationIconImage)"))
         XCTAssertTrue(welcome.contains(".accessibilityHidden(true)"))
         XCTAssertFalse(welcome.contains("camera.aperture"))
+    }
+}
+
+@MainActor
+final class QuickTourPreparationTests: TempDirectoryTestCase {
+    private func prepareTour(_ viewModel: AppViewModel) async -> Bool {
+        await withCheckedContinuation { continuation in
+            StarterSampleLibrary.prepareTour(viewModel: viewModel) {
+                continuation.resume(returning: $0)
+            }
+        }
+    }
+
+    func testEmptyLibraryImportsSamplesBeforeStartingTour() async throws {
+        let packageURL = tempDirectory.appendingPathComponent("Tour.kromoralibrary")
+        let scheduler = ImageWorkScheduler()
+        let session = try PortableLibrarySession(
+            at: packageURL, indexURL: tempDirectory.appendingPathComponent("index.sqlite"),
+            scheduler: scheduler)
+        let viewModel = makeAppViewModel(portablePackageURL: packageURL, portableLibrarySession: session)
+
+        let ready = await prepareTour(viewModel)
+
+        XCTAssertTrue(ready, viewModel.statusMessage)
+        XCTAssertEqual(viewModel.portableLibrary?.assetCount, StarterSampleLibrary.urls.count)
+        XCTAssertNotNil(viewModel.collection.selectedItem)
+
+        XCTAssertTrue(viewModel.navigate(to: .grid))
+        viewModel.inspectorState.isPresented = false
+        WorkflowTourView.showEdit(viewModel: viewModel)
+        XCTAssertTrue(viewModel.navigation.isEdit)
+        XCTAssertTrue(viewModel.inspectorState.isPresented)
+    }
+
+    func testPopulatedLibraryDoesNotImportSamples() async throws {
+        let packageURL = tempDirectory.appendingPathComponent("Tour.kromoralibrary")
+        let scheduler = ImageWorkScheduler()
+        let session = try PortableLibrarySession(
+            at: packageURL, indexURL: tempDirectory.appendingPathComponent("index.sqlite"),
+            scheduler: scheduler)
+        let viewModel = makeAppViewModel(portablePackageURL: packageURL, portableLibrarySession: session)
+        let photo = try Fixtures.writeGradientPNG(
+            width: 16, height: 16, named: "existing.png", in: tempDirectory)
+        await viewModel.openImagesAndWait(urls: [photo])
+
+        let ready = await prepareTour(viewModel)
+
+        XCTAssertTrue(ready, viewModel.statusMessage)
+        XCTAssertEqual(viewModel.portableLibrary?.assetCount, 1)
+    }
+
+    func testWelcomeSamplesOpenWithEditSidebar() async throws {
+        let packageURL = tempDirectory.appendingPathComponent("Samples.kromoralibrary")
+        let scheduler = ImageWorkScheduler()
+        let session = try PortableLibrarySession(
+            at: packageURL, indexURL: tempDirectory.appendingPathComponent("index.sqlite"),
+            scheduler: scheduler)
+        let viewModel = makeAppViewModel(portablePackageURL: packageURL, portableLibrarySession: session)
+        viewModel.inspectorState.isPresented = false
+
+        let outcome: ImportOutcomeSummary? = await withCheckedContinuation { continuation in
+            StarterSampleLibrary.openForEditing(viewModel: viewModel) {
+                continuation.resume(returning: $0)
+            }
+        }
+
+        XCTAssertEqual(outcome?.imported, StarterSampleLibrary.urls.count)
+        XCTAssertTrue(viewModel.navigation.isEdit)
+        XCTAssertNotNil(viewModel.collection.selectedItem)
+        XCTAssertTrue(viewModel.inspectorState.isPresented)
+    }
+
+    func testUnavailableLibraryDoesNotStartTour() async {
+        let viewModel = makeAppViewModel(defersLibraryOpen: true)
+
+        let ready = await prepareTour(viewModel)
+
+        XCTAssertFalse(ready)
     }
 }

@@ -2,9 +2,34 @@ import SwiftUI
 
 enum StarterSampleLibrary {
     static var urls: [URL] {
-        ["Monterey-Beach", "Golden-Hour"].compactMap { name in
+        ["DSC01979", "DSC03161", "DSC06905"].compactMap { name in
             KromoraKitResourceBundle.bundle.url(
                 forResource: name, withExtension: "jpg", subdirectory: "Resources/SamplePhotos")
+        }
+    }
+
+    @MainActor
+    static func openForEditing(
+        viewModel: AppViewModel, completion: (@MainActor (ImportOutcomeSummary?) -> Void)? = nil
+    ) {
+        viewModel.inspectorState.isPresented = true
+        viewModel.openImages(urls: urls, completion: completion)
+    }
+
+    @MainActor
+    static func prepareTour(viewModel: AppViewModel, completion: @escaping @MainActor (Bool) -> Void) {
+        if let library = viewModel.portableLibrary, library.assetCount > 0 {
+            completion(true)
+            return
+        }
+        let sampleURLs = urls
+        guard !sampleURLs.isEmpty else {
+            viewModel.presentError("The included sample photos could not be found.")
+            completion(false)
+            return
+        }
+        viewModel.openImages(urls: sampleURLs) { outcome in
+            completion((outcome?.imported ?? 0) + (outcome?.duplicates ?? 0) > 0)
         }
     }
 }
@@ -139,6 +164,12 @@ struct WelcomeView: View {
 }
 
 struct WorkflowTourView: View {
+    @MainActor
+    static func showEdit(viewModel: AppViewModel) {
+        guard viewModel.navigate(to: .edit) else { return }
+        viewModel.inspectorState.isPresented = true
+    }
+
     enum Page: Int, CaseIterable {
         case library, edit, export
 

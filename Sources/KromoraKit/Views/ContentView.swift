@@ -20,6 +20,8 @@ public struct ContentView: View {
     @State private var photosSelection: [PhotosPickerItem] = []
     @State private var isWelcomePresented = false
     @State private var isTourPresented = false
+    @State private var startTourAfterWelcome = false
+    @State private var openExportAfterTour = false
     @State private var isShortcutReferencePresented = false
     @State private var keyboardRouter: KeyboardCommandRouter
 
@@ -102,7 +104,15 @@ public struct ContentView: View {
             .modifier(SelectiveCopySheetModifier(viewModel: viewModel))
             .sheet(
                 isPresented: $isWelcomePresented,
-                onDismiss: { FirstRunOnboarding.markWelcomeSeen() }
+                onDismiss: {
+                    FirstRunOnboarding.markWelcomeSeen()
+                    if startTourAfterWelcome {
+                        startTourAfterWelcome = false
+                        StarterSampleLibrary.prepareTour(viewModel: viewModel) { ready in
+                            isTourPresented = ready
+                        }
+                    }
+                }
             ) {
                 WelcomeView(
                     canImportIntoLibrary: viewModel.canImportIntoPortableLibrary,
@@ -122,27 +132,29 @@ public struct ContentView: View {
                     },
                     onSamples: {
                         isWelcomePresented = false
-                        viewModel.openImages(urls: StarterSampleLibrary.urls)
+                        StarterSampleLibrary.openForEditing(viewModel: viewModel)
                     },
                     onTour: {
+                        startTourAfterWelcome = true
                         isWelcomePresented = false
-                        isTourPresented = true
                     },
                     onDismiss: { isWelcomePresented = false }
                 )
             }
-            .sheet(isPresented: $isTourPresented) {
+            .sheet(isPresented: $isTourPresented, onDismiss: {
+                if openExportAfterTour {
+                    openExportAfterTour = false
+                    viewModel.exportDialog()
+                }
+            }) {
                 WorkflowTourView(
                     onAction: { page in
                         switch page {
                         case .library: _ = viewModel.navigate(to: .grid)
-                        case .edit: _ = viewModel.navigate(to: .edit)
+                        case .edit: WorkflowTourView.showEdit(viewModel: viewModel)
                         case .export:
+                            openExportAfterTour = true
                             isTourPresented = false
-                            Task { @MainActor in
-                                await Task.yield()
-                                viewModel.shareDialog()
-                            }
                         }
                     }, onDone: { isTourPresented = false })
             }

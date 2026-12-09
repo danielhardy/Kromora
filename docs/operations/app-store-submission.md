@@ -88,10 +88,10 @@ Apple's current questionnaire covers content descriptors, in-app controls, and c
 | Parental controls; age assurance | No / not present (**confirm**). The documented product has photo-library and editing workflows, with no age gate or parental-control feature ([README](../../README.md)). |
 | User-generated content; messaging and chat; social media; advertising | No public or shared user-content capability, messaging/chat, social media, or advertising (**confirm**). Edits and exports are local photo-workflow outputs; the README documents no cloud catalog or shared library ([README](../../README.md#L21-L25), [README limits](../../README.md#L75-L84)). |
 | Unrestricted web access | No (**confirm**). The audit lists only explicit About-page links handed to the system browser and no app-initiated network requests ([sandbox audit](../../.context/audits/2026-11-01-app-store-sandbox-audit.md#L329-L334)). |
-| Profanity/crude humor; horror/fear; alcohol, tobacco, or drug use/references | None (**confirm** against bundled and submitted sample content); these are not product features in the documented still-photo workflow ([README](../../README.md), [sample-photo manifest](../../Sources/KromoraKit/Resources/SamplePhotos/manifest.json#L1-L20)). |
+| Profanity/crude humor; horror/fear; alcohol, tobacco, or drug use/references | None (**confirm** against bundled and submitted sample content); these are not product features in the documented still-photo workflow ([README](../../README.md), [sample-photo manifest](../../Sources/KromoraKit/Resources/SamplePhotos/manifest.json)). |
 | Medical/treatment information; health/wellness topics | None (**confirm**); not part of the documented photo-editing workflow ([README](../../README.md)). |
-| Mature/suggestive themes; sexual content or nudity; graphic sexual content | None (**confirm** against bundled and submitted sample content); the sample-photo manifest lists the two bundled assets ([sample-photo manifest](../../Sources/KromoraKit/Resources/SamplePhotos/manifest.json#L5-L19)). |
-| Cartoon/fantasy violence; realistic violence; prolonged graphic violence; guns/weapons | None (**confirm** against bundled and submitted sample content); these are not product features in the documented still-photo workflow ([README](../../README.md), [sample-photo manifest](../../Sources/KromoraKit/Resources/SamplePhotos/manifest.json#L5-L19)). |
+| Mature/suggestive themes; sexual content or nudity; graphic sexual content | None (**confirm** against bundled and submitted sample content); the sample-photo manifest lists the bundled assets ([sample-photo manifest](../../Sources/KromoraKit/Resources/SamplePhotos/manifest.json)). |
+| Cartoon/fantasy violence; realistic violence; prolonged graphic violence; guns/weapons | None (**confirm** against bundled and submitted sample content); these are not product features in the documented still-photo workflow ([README](../../README.md), [sample-photo manifest](../../Sources/KromoraKit/Resources/SamplePhotos/manifest.json)). |
 | Gambling; simulated gambling; contests; loot boxes | None (**confirm**); the documented product has no games, competitions, or chance-based activities ([README](../../README.md)). |
 
 Do not select “Made for Kids” on the basis of a low calculated rating; that is a separate App Store
@@ -111,8 +111,8 @@ category choice with additional guidelines ([Apple age-rating guidance](https://
 > control, choose a bundled Starter Look; no external LUT file is needed.
 
 This path follows the welcome options and local Library → Edit → Export flow ([onboarding](../product/onboarding.md#L3-L18),
-[README](../../README.md)). The bundled starter photographs are listed as CC0 1.0
-assets ([sample-photo manifest](../../Sources/KromoraKit/Resources/SamplePhotos/manifest.json#L1-L20)).
+[README](../../README.md)). The bundled starter photographs are listed in the
+[sample-photo manifest](../../Sources/KromoraKit/Resources/SamplePhotos/manifest.json).
 PhotosPicker selects the items to import, but retrieving their originals goes through PhotoKit, so
 the first Photos import (and any Photos delivery) prompts for Photos read/write access; both can be
 skipped when testing the local workflow and disk export ([sandbox audit](../../.context/audits/2026-11-01-app-store-sandbox-audit.md#L361-L363),
@@ -166,17 +166,17 @@ guidance](https://developer.apple.com/app-store/product-page/)).
 
 Mac screenshots are required. Prepare the set at one accepted 16:10 size: **1280 × 800, 1440 × 900,
 2560 × 1600, or 2880 × 1800 pixels** ([Apple screenshot specifications](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/)).
-Use the two bundled sample photos, **Monterey Beach** and **Golden Hour**, which the manifest lists
-under CC0 1.0 ([sample-photo manifest](../../Sources/KromoraKit/Resources/SamplePhotos/manifest.json#L1-L20)).
+Use the bundled sample photos listed in the
+[sample-photo manifest](../../Sources/KromoraKit/Resources/SamplePhotos/manifest.json).
 
-1. Library grid populated with both sample photos.
+1. Library grid populated with the sample photos.
 2. Edit workspace with one sample photo and visible adjustment controls.
 3. Before/after or comparison view using that same photo.
 4. Look browser or inspector showing bundled Starter Looks applied to a sample photo; the 13
    bundled Looks are read-only original assets ([Looks guide](../product/looks.md#L6-L8), [starter library](../product/looks.md#L33-L66)).
 5. Export setup or completed export using the same sample, with an available output format visible.
 
-Use the bundled CC0 sample images in public-facing screenshots. Do not take screenshots from personal
+Use the bundled sample images in public-facing screenshots. Do not take screenshots from personal
 RAWs in the ignored `realworldtest/` directory; its README defines that folder as local test input and
 keeps those files out of commits ([realworldtest rules](../../realworldtest/README.md#L1-L22)).
 
