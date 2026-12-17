@@ -91,6 +91,7 @@ An **idea** is a proposal or historical brief that has not been ticketed.
 | [Probe results](../.context/audits/evidence/2026-11-03/results.txt) | Recorded outputs, toolchain, and focused-test result. |
 | [Initial concept](../.context/ideas/initial_concept.md) | Pre-fork brief. Not an open roadmap. |
 | [iCloud sync](../.context/ideas/2026-10-03-icloud-sync-plan.md) | Unticketed proposal. Storage policy stays authoritative until a phase ships. |
+| [iPhone and iPad universal app](../.context/ideas/2026-12-17-ios-ipados-universal-app-plan.md) | Unticketed product, architecture, native UI, portability, and phased implementation proposal. |
 | [`.dg/decisions/`](../.dg/decisions/), [`.dg/issues/`](../.dg/issues/) | Decision records and issue history. |
 
 ## Not documentation
