@@ -187,8 +187,9 @@ keeps those files out of commits ([realworldtest rules](../../realworldtest/READ
   ([Base.xcconfig](../../Config/Base.xcconfig#L2-L3)); complete the support and privacy URL fields above.
 - Configure the distribution signing certificate and provisioning profile for the account. The
   release build uses the Xcode signing and entitlement process ([Packaging](packaging.md#L17-L31)).
-- Archive the Release scheme, validate and upload in Xcode Organizer, then wait for App Store Connect
-  processing ([App Store acceptance A27](app-store-acceptance.md#testflight-and-app-store-release-path)).
+- Archive with `scripts/app-store-build.sh archive` (it increments `CURRENT_PROJECT_VERSION`), validate
+  and upload in Xcode Organizer, then wait for App Store Connect processing
+  ([Packaging](packaging.md#release-procedure), [App Store acceptance A27](app-store-acceptance.md#testflight-and-app-store-release-path)).
 - Create an internal TestFlight group, add authorized testers, and confirm the uploaded build installs
   ([App Store acceptance A27–A28](app-store-acceptance.md#testflight-and-app-store-release-path)).
 - Enter the final metadata, privacy and age-rating answers, screenshot set, and encryption response in

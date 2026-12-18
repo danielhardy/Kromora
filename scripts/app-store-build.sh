@@ -1,18 +1,84 @@
 #!/bin/zsh
 set -euo pipefail
 
+usage() {
+  print -u2 "usage: scripts/app-store-build.sh [verify|archive] [--keep-build-number]"
+  exit 2
+}
+
+# The integer assigned to CURRENT_PROJECT_VERSION. Exactly one such assignment is required.
+current_project_version() {
+  local config="$1" value
+  [[ -f "$config" ]] || { print -u2 "missing build settings: $config"; exit 1; }
+  if ! value="$(awk '
+    /^CURRENT_PROJECT_VERSION = [0-9]+[[:space:]]*$/ { value = $3; count++ }
+    END {
+      if (count != 1) exit 2
+      print value
+    }
+  ' "$config")"; then
+    print -u2 "$config must contain exactly one integer CURRENT_PROJECT_VERSION assignment."
+    exit 1
+  fi
+  print -r -- "$value"
+}
+
+# Writes current + 1 back to the same file. Archive mode does this so each upload gets a new
+# build number. The caller passes --keep-build-number to archive the number already in the file.
+bump_current_project_version() {
+  local config="$1" current next tmp
+  current="$(current_project_version "$config")" || exit 1
+  next=$((current + 1))
+  tmp="$(mktemp)"
+  # `updated` rather than `next`: BSD awk treats `next` as a statement, not a variable.
+  if ! awk -v updated="$next" '
+    /^CURRENT_PROJECT_VERSION = [0-9]+[[:space:]]*$/ && !replaced {
+      print "CURRENT_PROJECT_VERSION = " updated
+      replaced = 1
+      next
+    }
+    { print }
+  ' "$config" > "$tmp"; then
+    rm -f "$tmp"
+    exit 1
+  fi
+  cat "$tmp" > "$config"
+  rm -f "$tmp"
+  print "CURRENT_PROJECT_VERSION is now ${next} in ${config}."
+}
+
+# Tests source this file and call the functions above. An executed build continues.
+if [[ ${ZSH_EVAL_CONTEXT:-} == *file* ]]; then
+  return 0
+fi
+
 project_root="${0:A:h}/.."
 cd "$project_root"
 
-if (( $# > 1 )); then
-  print -u2 "usage: scripts/app-store-build.sh [verify|archive]"
-  exit 2
-fi
-
-mode="${1:-verify}"
-if [[ "$mode" != "verify" && "$mode" != "archive" ]]; then
-  print -u2 "usage: scripts/app-store-build.sh [verify|archive]"
-  exit 2
+mode="verify"
+keep_build_number=0
+seen_mode=0
+while (( $# )); do
+  case "$1" in
+    verify|archive)
+      if (( seen_mode )); then
+        usage
+      fi
+      mode="$1"
+      seen_mode=1
+      ;;
+    --keep-build-number)
+      keep_build_number=1
+      ;;
+    *)
+      usage
+      ;;
+  esac
+  shift
+done
+if (( keep_build_number )) && [[ "$mode" != "archive" ]]; then
+  print -u2 -- "--keep-build-number applies only to archive."
+  usage
 fi
 
 project="Kromora.xcodeproj"
@@ -139,8 +205,21 @@ if [[ "$mode" == "verify" ]]; then
   xcodebuild "${xcodebuild_args[@]}" "${signing_args[@]}" "${build_metadata_args[@]}" "${architecture_args[@]}" build
   "$project_root/scripts/verify-xcode-app.sh"
 else
+  version_config="Config/Base.xcconfig"
+  if (( keep_build_number )); then
+    kept="$(current_project_version "$version_config")" || exit 1
+    print "Keeping CURRENT_PROJECT_VERSION ${kept}."
+  else
+    bump_current_project_version "$version_config"
+  fi
+
   archive_path="$derived_data_path/Kromora.xcarchive"
-  xcodebuild "${xcodebuild_args[@]}" "${signing_args[@]}" "${build_metadata_args[@]}" "${architecture_args[@]}" -archivePath "$archive_path" archive
+  if ! xcodebuild "${xcodebuild_args[@]}" "${signing_args[@]}" "${build_metadata_args[@]}" "${architecture_args[@]}" -archivePath "$archive_path" archive; then
+    if (( ! keep_build_number )); then
+      print -u2 "The archive failed after CURRENT_PROJECT_VERSION was incremented. Re-run with --keep-build-number to reuse it."
+    fi
+    exit 1
+  fi
 
   # Archives are signed with the Apple Development certificate and Organizer re-signs the app with
   # Apple Distribution at upload, but it leaves the SwiftPM resource bundle under Contents/Resources

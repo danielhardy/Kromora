@@ -232,6 +232,117 @@ final class XcodeProjectInvariantTests: XCTestCase {
             script.contains("ARCHS=arm64"),
             "\(Self.invariant): app-store-build.sh must pass ARCHS=arm64. The xcconfig architecture setting does not apply to the Swift package target, so Release otherwise compiles an Intel slice."
         )
+        XCTAssertTrue(script.contains("bump_current_project_version \"$version_config\""))
+        XCTAssertTrue(script.contains("--keep-build-number"))
+    }
+
+    func testArchiveBuildNumberIncrementsASingleIntegerAssignment() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kromora-build-number-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let config = directory.appendingPathComponent("Base.xcconfig")
+        try """
+        MARKETING_VERSION = 0.1
+        CURRENT_PROJECT_VERSION = 5
+        // CURRENT_PROJECT_VERSION = 9
+        PRODUCT_NAME = Kromora
+
+        """.write(to: config, atomically: true, encoding: .utf8)
+
+        let bumped = try runBuildNumberFunction("bump_current_project_version \(shellQuote(config.path))")
+        XCTAssertEqual(bumped.status, 0, bumped.output)
+        XCTAssertTrue(bumped.output.contains("CURRENT_PROJECT_VERSION is now 6"))
+        XCTAssertEqual(
+            try String(contentsOf: config, encoding: .utf8),
+            """
+            MARKETING_VERSION = 0.1
+            CURRENT_PROJECT_VERSION = 6
+            // CURRENT_PROJECT_VERSION = 9
+            PRODUCT_NAME = Kromora
+
+            """
+        )
+
+        let again = try runBuildNumberFunction("bump_current_project_version \(shellQuote(config.path))")
+        XCTAssertEqual(again.status, 0, again.output)
+        XCTAssertTrue(try String(contentsOf: config, encoding: .utf8).contains("CURRENT_PROJECT_VERSION = 7\n"))
+    }
+
+    func testArchiveBuildNumberRejectsAMissingOrDuplicateAssignment() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kromora-build-number-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+
+        let missing = directory.appendingPathComponent("Missing.xcconfig")
+        try "MARKETING_VERSION = 0.1\n".write(to: missing, atomically: true, encoding: .utf8)
+        let missingResult = try runBuildNumberFunction("bump_current_project_version \(shellQuote(missing.path))")
+        XCTAssertNotEqual(missingResult.status, 0)
+        XCTAssertEqual(try String(contentsOf: missing, encoding: .utf8), "MARKETING_VERSION = 0.1\n")
+
+        let duplicate = directory.appendingPathComponent("Duplicate.xcconfig")
+        try """
+        CURRENT_PROJECT_VERSION = 5
+        CURRENT_PROJECT_VERSION = 6
+
+        """.write(to: duplicate, atomically: true, encoding: .utf8)
+        let duplicateResult = try runBuildNumberFunction(
+            "bump_current_project_version \(shellQuote(duplicate.path))"
+        )
+        XCTAssertNotEqual(duplicateResult.status, 0)
+        XCTAssertTrue(try String(contentsOf: duplicate, encoding: .utf8).contains("CURRENT_PROJECT_VERSION = 5\n"))
+        XCTAssertTrue(try String(contentsOf: duplicate, encoding: .utf8).contains("CURRENT_PROJECT_VERSION = 6\n"))
+    }
+
+    func testCheckedInBuildNumberStaysPutUnlessArchiveBumpsIt() throws {
+        let config = packageRoot.appendingPathComponent("Config/Base.xcconfig")
+        let before = try String(contentsOf: config, encoding: .utf8)
+        let read = try runBuildNumberFunction("current_project_version \(shellQuote(config.path))")
+        XCTAssertEqual(read.status, 0, read.output)
+        XCTAssertFalse(read.output.isEmpty)
+        XCTAssertEqual(try String(contentsOf: config, encoding: .utf8), before)
+
+        let verify = try runAppStoreBuild(["verify", "--keep-build-number"])
+        XCTAssertEqual(verify.status, 2, verify.output)
+        XCTAssertTrue(verify.output.contains("--keep-build-number applies only to archive."))
+        XCTAssertEqual(try String(contentsOf: config, encoding: .utf8), before)
+
+        let unknown = try runAppStoreBuild(["--no-such-flag"])
+        XCTAssertEqual(unknown.status, 2, unknown.output)
+    }
+
+    private func runBuildNumberFunction(_ invocation: String) throws -> (status: Int32, output: String) {
+        let script = packageRoot.appendingPathComponent("scripts/app-store-build.sh")
+        return try runZsh("source \(shellQuote(script.path))\n\(invocation)")
+    }
+
+    private func runAppStoreBuild(_ arguments: [String]) throws -> (status: Int32, output: String) {
+        let process = Process()
+        process.executableURL = packageRoot.appendingPathComponent("scripts/app-store-build.sh")
+        process.arguments = arguments
+        return try run(process)
+    }
+
+    private func runZsh(_ script: String) throws -> (status: Int32, output: String) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        process.arguments = ["-c", script]
+        return try run(process)
+    }
+
+    private func run(_ process: Process) throws -> (status: Int32, output: String) {
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        try process.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return (process.terminationStatus, String(decoding: data, as: UTF8.self))
+    }
+
+    private func shellQuote(_ path: String) -> String {
+        "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
     private var xcodeProjectURL: URL {
