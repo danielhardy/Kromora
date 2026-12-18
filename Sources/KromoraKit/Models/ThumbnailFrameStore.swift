@@ -422,6 +422,7 @@ actor ThumbnailFrameStore {
     /// Write anything still queued and stop the flush timer. Call before the owner is released.
     func shutdown() {
         flush()
+        cancelFlushTimers()
     }
 
     // MARK: Internals
@@ -434,7 +435,7 @@ actor ThumbnailFrameStore {
         case retry
     }
 
-    private var isBackingOff: Bool { retryFlushTimerID != nil }
+    var isBackingOff: Bool { retryFlushTimerID != nil }
 
     private func beginPendingBatch() {
         nextPendingBatchID &+= 1

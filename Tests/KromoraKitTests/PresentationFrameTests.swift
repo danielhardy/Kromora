@@ -633,7 +633,9 @@ final class ThumbnailFrameStoreTests: TempDirectoryTestCase {
         await store.shutdown()
         let failures = await store.failedFlushCount
         let bytesAfterShutdown = await store.pendingRasterByteCount
+        let retryAfterShutdown = await store.isBackingOff
         XCTAssertEqual(failures, 1)
+        XCTAssertFalse(retryAfterShutdown, "shutdown must stop the failure retry timer")
         XCTAssertLessThanOrEqual(bytesAfterShutdown, ThumbnailFrameStore.maxRetainedPendingRasterBytes)
 
         // Re-queueing a retained key replaces its bytes instead of adding to them.
