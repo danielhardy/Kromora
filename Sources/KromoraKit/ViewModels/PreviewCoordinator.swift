@@ -559,7 +559,13 @@ final class PreviewCoordinator {
         if tracksLatency { telemetry.mark(token.revision, renderStart: LiveEditTelemetryClock.now) }
         KromoraObservability.liveEdit(.renderStart, source: request.source, quality: request.quality,
                                    revision: token.revision, detail: maskDetail)
-        let gpuImage = await engine.makeCIImage(request)
+        var timedRequest = request
+        timedRequest.stageTraceID = UUID()
+        let gpuImage = await engine.makeCIImage(timedRequest)
+        if let id = timedRequest.stageTraceID, let stages = await engine.takeStageTiming(id: id) {
+            telemetry.markStages(token.revision, timings: stages,
+                                 semanticCoveragePending: request.maskResolution == .deferSemantic)
+        }
         // Test doubles and non-GPU conformers retain the old raster seam. Once a GPU image exists,
         // the persistent presentation surface owns display for both phases, so rasterizing the
         // same request would rebuild the graph and perform a redundant second render pass.

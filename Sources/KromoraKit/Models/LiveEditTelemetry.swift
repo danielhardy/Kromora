@@ -72,6 +72,9 @@ struct LiveEditMeasurement: Sendable, Equatable {
     /// publication is the surface's own latency, separate from the render and the admission path.
     var basePublication: TimeInterval?
     var resolvedPublication: TimeInterval?
+    /// Request-correlated engine stage traces for the deferred base and resolved result.
+    var baseStageTimings: RenderStageTimings?
+    var resolvedStageTimings: RenderStageTimings?
     /// Main-actor-only presentation timings. These are intentionally separate from renderStart/
     /// renderEnd: the latter covers completed source/adjustment processing on RenderEngine.
     var drawableAcquisitionMS: Double?
@@ -396,6 +399,15 @@ final class LiveEditTelemetry {
     func discard(_ revision: UInt64) {
         if let i = index[revision] { storage[i].isDiscarded = true }
         index.removeValue(forKey: revision)
+    }
+
+    func markStages(_ revision: UInt64, timings: RenderStageTimings, semanticCoveragePending: Bool) {
+        guard let i = index[revision] else { return }
+        if semanticCoveragePending {
+            if storage[i].baseStageTimings == nil { storage[i].baseStageTimings = timings }
+        } else if storage[i].resolvedStageTimings == nil {
+            storage[i].resolvedStageTimings = timings
+        }
     }
 
     func mark(_ revision: UInt64, renderStart: TimeInterval? = nil, renderEnd: TimeInterval? = nil,

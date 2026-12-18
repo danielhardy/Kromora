@@ -63,6 +63,8 @@ struct RenderRequest: Sendable, Equatable {
     /// RenderEngine-local supersession token. UI publication staleness is checked independently by
     /// PreviewCoordinator/AppViewModel and is never encoded into a reusable mask payload.
     let requestRevision: UInt64
+    /// Optional per-render diagnostic identity; never used for pixel or cache identity.
+    var stageTraceID: UUID? = nil
     /// Full export policy when this is an encoded request. Kept separate from `RenderOutput` so the
     /// legacy format/quality spelling remains source-compatible for existing renderer clients.
     let exportOptions: ExportOptions?

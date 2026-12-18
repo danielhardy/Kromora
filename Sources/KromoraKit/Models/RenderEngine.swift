@@ -33,6 +33,9 @@ protocol RenderEngining: EditedThumbnailRendering, Sendable {
     /// without causing source development or adjustment evaluation on its actor.
     func makeCIImage(_ request: RenderRequest) async -> sending CIImage?
 
+    /// Consume a completed request's optional stage trace. Test doubles need not provide one.
+    func takeStageTiming(id: UUID) async -> RenderStageTimings?
+
     /// Render one UI-independent request through the deterministic pipeline.
     func render(_ request: RenderRequest) async throws -> RenderResult
 
@@ -163,6 +166,7 @@ protocol RenderEngining: EditedThumbnailRendering, Sendable {
 }
 
 extension RenderEngining {
+    func takeStageTiming(id: UUID) async -> RenderStageTimings? { nil }
     var materializesPresentationTextures: Bool { true }
 
     func gamutSample(presentedImage: sending CIImage, maxDimension: Int) async -> GamutSample? { nil }
@@ -195,6 +199,28 @@ struct RenderWorkStatistics: Sendable, Equatable {
     /// such as grain, should reuse the retained texture and therefore add no submissions.
     let processingPrefixTextureSubmissions: Int
     let materializationBudgetSkips: Int
+}
+
+/// Wall time at the actor's stage boundaries. Core Image graphs are lazy, so these values include
+/// graph construction, awaited cache/mask work and any eager materialization; they are not GPU
+/// execution times. Collection is opt-in and scoped to one request.
+struct RenderStageTimings: Sendable, Equatable {
+    let revision: UInt64
+    var developmentStart: TimeInterval?
+    var development: TimeInterval?
+    var gradeStart: TimeInterval?
+    var grade: TimeInterval?
+    var masksStart: TimeInterval?
+    var masks: TimeInterval?
+    var compositionStart: TimeInterval?
+    var composition: TimeInterval?
+    var textureStart: TimeInterval?
+    var texture: TimeInterval?
+}
+
+final class RenderStageTimingRecorder {
+    var value: RenderStageTimings
+    init(revision: UInt64) { value = RenderStageTimings(revision: revision) }
 }
 
 /// The value-only part of a render request.
@@ -522,6 +548,12 @@ extension RenderEngining {
 /// `RenderStackTests` continues to protect against accidental context proliferation.
 actor RenderEngine: RenderEngining {
 
+    private var completedStageTimings: [UUID: RenderStageTimings] = [:]
+
+    func takeStageTiming(id: UUID) async -> RenderStageTimings? {
+        completedStageTimings.removeValue(forKey: id)
+    }
+
     /// Shared device for the two explicitly-owned GPU domains. The engine's processing context is
     /// created from its private queue; the presentation context is created from the main-actor
     /// presentation queue below. A device is safe to share; mutable contexts and queues are not.
@@ -532,6 +564,16 @@ actor RenderEngine: RenderEngining {
 
     func makeCIImage(_ request: RenderRequest) async -> sending CIImage? {
         guard request.output == .raster, !Task.isCancelled else { return nil }
+        let stageTiming = request.stageTraceID.map { _ in RenderStageTimingRecorder(revision: request.requestRevision) }
+        defer {
+            if let id = request.stageTraceID, let stageTiming {
+                // Cancellation can prevent a caller from collecting a sample. Bound retained data.
+                if completedStageTimings.count >= 256, let evicted = completedStageTimings.keys.first {
+                    completedStageTimings.removeValue(forKey: evicted)
+                }
+                completedStageTimings[id] = stageTiming.value
+            }
+        }
         beginRenderRequest(request)
         defer { endRenderRequest(request) }
         let image: CIImage?
@@ -543,7 +585,8 @@ actor RenderEngine: RenderEngining {
                                          maskTransform: request.maskTransform,
                                          assetID: request.assetID, requestRevision: request.requestRevision,
                                          resolveSemanticMasks: request.maskResolution == .resolved,
-                                         resolveRetouchFills: request.maskResolution == .resolved && request.quality != .interactive)
+                                         resolveRetouchFills: request.maskResolution == .resolved && request.quality != .interactive,
+                                         stageTiming: stageTiming)
         } catch {
             return nil
         }
@@ -561,6 +604,9 @@ actor RenderEngine: RenderEngining {
             return image
         }
 
+        let textureStart = stageTiming.map { _ in LiveEditTelemetryClock.now }
+        stageTiming?.value.textureStart = textureStart
+        defer { if let textureStart { stageTiming?.value.texture = LiveEditTelemetryClock.now - textureStart } }
         let rect = image.extent.integral
         let width = Int(rect.width)
         let height = Int(rect.height)
@@ -1557,7 +1603,8 @@ actor RenderEngine: RenderEngining {
         assetID: PhotoAssetID? = nil,
         requestRevision: UInt64 = 0,
         resolveSemanticMasks: Bool = true,
-        resolveRetouchFills: Bool = true
+        resolveRetouchFills: Bool = true,
+        stageTiming: RenderStageTimingRecorder? = nil
     ) async throws -> CIImage? {
         // Everything in this plan is value state. It is intentionally prepared before entering
         // the decoder/graph section so a future concurrent build worker can do this work without
@@ -1588,12 +1635,15 @@ actor RenderEngine: RenderEngining {
             toneCurveSource = sourceFingerprint
             toneCurveSpace = space
         }
+        let developmentStart = stageTiming.map { _ in LiveEditTelemetryClock.now }
+        stageTiming?.value.developmentStart = developmentStart
         guard let developedFull = await developedSourceForBuild(
             source, document.rawDevelop, developHash: identity.rawDevelop, scale, rotation: document.rotation,
             space: space,
             interactive: quality == .interactive,
             thumbnail: quality == .thumbnail
         ) else { return nil }
+        if let developmentStart { stageTiming?.value.development = LiveEditTelemetryClock.now - developmentStart }
         try Task.checkCancellation()
         let retouchSettings = resolveRetouchFills
             ? await resolvingAutomaticRetouchSources(document.retouch, source: source)
@@ -1640,6 +1690,8 @@ actor RenderEngine: RenderEngining {
         let detailScale = scale.factor(
             for: RenderPipeline.geometryExtent(
                 of: document.rotation.orientedExtent(source.nativeExtent), for: document.crop))
+        let gradeStart = stageTiming.map { _ in LiveEditTelemetryClock.now }
+        stageTiming?.value.gradeStart = gradeStart
         let upstream: CIImage
         if !scale.isFull, RenderPipeline.hasPrefixWork(
             document, lut: lut, includePostRenderWhiteBalance: includePostRenderWhiteBalance
@@ -1666,6 +1718,9 @@ actor RenderEngine: RenderEngining {
                 renderScale: detailScale
             )
         }
+        if let gradeStart { stageTiming?.value.grade = LiveEditTelemetryClock.now - gradeStart }
+        let masksStart = stageTiming.map { _ in LiveEditTelemetryClock.now }
+        stageTiming?.value.masksStart = masksStart
         let resolvedMasks = try await resolvedLocalMasks(
             for: document.localAdjustments, source: source, extent: upstream.extent,
             maskExtent: fullFrameExtent,
@@ -1678,6 +1733,7 @@ actor RenderEngine: RenderEngining {
                 nativeSize: source.nativeExtent, rotation: document.rotation, crop: document.crop
             )
         )
+        if let masksStart { stageTiming?.value.masks = LiveEditTelemetryClock.now - masksStart }
         // Give a newer request a chance to run between value resolution and final graph material-
         // ization. This is the handoff point used by the GPU-submit fence below.
         await Task.yield()
@@ -1686,6 +1742,9 @@ actor RenderEngine: RenderEngining {
            revisionLedger.latestRenderRevision(sourceKey: source.cacheFingerprint) > requestRevision {
             throw CancellationError()
         }
+        let compositionStart = stageTiming.map { _ in LiveEditTelemetryClock.now }
+        stageTiming?.value.compositionStart = compositionStart
+        defer { if let compositionStart { stageTiming?.value.composition = LiveEditTelemetryClock.now - compositionStart } }
         let localAdjustedGraph = RenderPipeline.applyLocalAdjustments(
             document.localAdjustments, masks: resolvedMasks.images, to: upstream,
             spatialReferenceExtent: fullFrameExtent,

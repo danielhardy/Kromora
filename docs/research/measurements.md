@@ -1751,3 +1751,236 @@ swift test -c release --skip-build --filter LiveEditReleaseReplayTests
 ```
 
 Run it with nothing else building, and keep the JSON outside the repository. Three runs give the spread.
+
+## Live-edit stage timing and RAW replay (KRMA-1262, 2026-12-18)
+
+This follow-up supersedes the fixture-availability statement in the preceding KRMA-1262 baseline.
+It measures the stage-instrumented tree based on `a5213b3f`, using Xcode 27.2 and Swift 6.4.2
+on the same M1 Pro / macOS 27.2.1 host. Two separate windowless Release replay processes ran
+sequentially, first with stage tracing on and then off. No Swift builds or tests were running
+when the first process started; pickup was stopped. No display capture was used. Each row covers
+12 values. These are single-process samples, not a three-run range or a CI threshold.
+
+The fixture set includes the generated JPEG and HEIC, the committed portrait,
+`DSC00324.ARW` (Sony, 6000 × 4000), and `IMG_0206.DNG` (Apple ProRAW linear RAW,
+4032 × 3024). The latter was designated subjectless after semantic resolution failed;
+its semantic and mixed-mask cases are skipped, not represented as successful frames.
+The generated gradients are also subjectless. Both runs recorded 192 rows and zero failed frames.
+
+For each row the table reports p50/p95 wall milliseconds for development, grading, mask
+resolution, final graph composition, and completed-texture production, followed by total
+`makeCIImage` wall time. The stage boundaries use the same monotonic host clock as control
+and presentation telemetry and carry a unique request ID; deferred and resolved frames are
+stored separately. These are CPU-side elapsed intervals, including awaited work and any eager
+GPU synchronization. Core Image evaluates graphs lazily: these values are not per-stage GPU
+execution times, and the stages do not account for every part of the total. Drawable presentation
+is unavailable in this headless replay.
+
+In the one on/off comparison, the median of the 192 paired row-p50 differences was 0.24 ms
+(range -5.12 to 3.74 ms); this includes timing-ID allocation and the actor
+collection hop. The range includes normal run-to-run variation and does not establish a
+per-frame overhead bound. The prior telemetry-only microbenchmark measured 0.94 µs/value in
+each process. Repeat on an otherwise quiet machine before comparing performance changes.
+
+Reproduce with two local fixtures in a directory and the following commands (set the subjectless
+filename only after confirming that its semantic cases cannot resolve):
+
+```sh
+KROMORA_RAW_FIXTURE_DIR=/path/to/two-fixtures KROMORA_LIVE_EDIT_SUBJECTLESS_RAW=IMG_0206.DNG KROMORA_LIVE_EDIT_REPLAY=1 KROMORA_LIVE_EDIT_REPLAY_OUTPUT=/tmp/replay-on.json swift test -c release --filter LiveEditReleaseReplayTests
+KROMORA_RAW_FIXTURE_DIR=/path/to/two-fixtures KROMORA_LIVE_EDIT_SUBJECTLESS_RAW=IMG_0206.DNG KROMORA_STAGE_TIMING=0 KROMORA_LIVE_EDIT_REPLAY=1 KROMORA_LIVE_EDIT_REPLAY_OUTPUT=/tmp/replay-off.json swift test -c release --filter LiveEditReleaseReplayTests
+```
+
+| Fixture | View | Control / masks | Pass | Pixels | Develop | Grade | Masks | Compose | Texture | Total |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| jpeg-4032x3024 | fit | exposure/none | cold | 1501315 | 0.12/33.38 | 1.60/20.15 | 0.00/0.04 | 0.12/0.16 | 0.88/3.02 | 3.97/59.74 |
+| jpeg-4032x3024 | fit | exposure/none | warm | 1501315 | 0.11/0.14 | 1.39/3.68 | 0.00/0.00 | 0.13/0.18 | 0.93/1.36 | 3.76/6.26 |
+| jpeg-4032x3024 | fit | hue/none | cold | 1501315 | 0.12/30.31 | 2.39/5.26 | 0.00/0.00 | 0.12/0.16 | 0.88/3.05 | 4.69/38.52 |
+| jpeg-4032x3024 | fit | hue/none | warm | 1501315 | 0.12/0.13 | 1.58/2.60 | 0.00/0.00 | 0.12/0.21 | 0.90/1.35 | 4.18/5.03 |
+| jpeg-4032x3024 | fit | textureUp/none | cold | 1501315 | 0.12/31.59 | 1.91/25.58 | 0.00/0.00 | 0.14/0.16 | 0.89/1.64 | 4.34/59.98 |
+| jpeg-4032x3024 | fit | textureUp/none | warm | 1501315 | 0.12/0.19 | 1.65/1.86 | 0.00/0.00 | 0.12/0.16 | 1.06/1.54 | 4.11/5.05 |
+| jpeg-4032x3024 | fit | textureDown/none | cold | 1501315 | 0.12/33.50 | 1.62/8.03 | 0.00/0.00 | 0.13/0.19 | 0.87/1.39 | 3.99/44.39 |
+| jpeg-4032x3024 | fit | textureDown/none | warm | 1501315 | 0.12/0.13 | 1.52/2.37 | 0.00/0.00 | 0.13/0.14 | 0.96/1.51 | 3.96/4.45 |
+| jpeg-4032x3024 | fit | exposure/none+look | cold | 1501315 | 0.12/31.59 | 1.73/6.11 | 0.00/0.03 | 0.13/0.14 | 0.99/1.54 | 4.15/40.52 |
+| jpeg-4032x3024 | fit | exposure/none+look | warm | 1501315 | 0.11/0.13 | 1.38/2.10 | 0.00/0.00 | 0.13/0.18 | 0.97/1.63 | 3.85/4.67 |
+| jpeg-4032x3024 | fit | textureUp/none+look | cold | 1501315 | 0.12/30.42 | 2.16/10.55 | 0.00/0.00 | 0.13/0.19 | 0.91/1.61 | 4.67/44.34 |
+| jpeg-4032x3024 | fit | textureUp/none+look | warm | 1501315 | 0.12/0.16 | 1.74/2.40 | 0.00/0.00 | 0.12/0.16 | 0.88/2.30 | 4.24/5.16 |
+| jpeg-4032x3024 | fit | exposure/gradient | cold | 1501315 | 0.13/32.73 | 1.81/5.71 | 0.75/1.48 | 0.16/0.42 | 1.40/4.91 | 5.65/46.75 |
+| jpeg-4032x3024 | fit | exposure/gradient | warm | 1501315 | 0.12/0.14 | 1.50/3.92 | 0.85/0.91 | 0.15/0.23 | 1.44/2.15 | 5.60/7.75 |
+| jpeg-4032x3024 | fit | localExposure/gradient | cold | 1501315 | 0.12/31.70 | 0.00/0.00 | 0.62/1.27 | 0.15/0.23 | 1.51/6.93 | 3.50/41.48 |
+| jpeg-4032x3024 | fit | localExposure/gradient | warm | 1501315 | 0.12/0.13 | 0.00/0.00 | 0.59/0.71 | 0.15/0.18 | 1.32/1.65 | 3.32/3.69 |
+| jpeg-4032x3024 | zoom100 | exposure/none | cold | 1920000 | 0.12/8.10 | 2.02/5.83 | 0.00/0.00 | 0.13/0.27 | 1.13/2.60 | 5.00/16.78 |
+| jpeg-4032x3024 | zoom100 | exposure/none | warm | 1920000 | 0.12/0.14 | 1.61/3.32 | 0.00/0.00 | 0.12/0.14 | 1.19/1.98 | 4.25/5.90 |
+| jpeg-4032x3024 | zoom100 | hue/none | cold | 1920000 | 0.12/13.21 | 2.38/7.67 | 0.00/0.00 | 0.13/0.14 | 1.16/1.56 | 4.99/23.88 |
+| jpeg-4032x3024 | zoom100 | hue/none | warm | 1920000 | 0.11/0.13 | 1.96/3.07 | 0.00/0.00 | 0.13/0.20 | 1.21/1.57 | 4.72/5.73 |
+| jpeg-4032x3024 | zoom100 | textureUp/none | cold | 1920000 | 0.13/7.87 | 3.10/17.93 | 0.00/0.01 | 0.13/0.28 | 1.27/2.24 | 6.07/28.85 |
+| jpeg-4032x3024 | zoom100 | textureUp/none | warm | 1920000 | 0.12/0.12 | 2.77/3.44 | 0.00/0.00 | 0.12/0.14 | 1.30/2.94 | 5.54/8.08 |
+| jpeg-4032x3024 | zoom100 | textureDown/none | cold | 1920000 | 0.12/8.35 | 2.61/12.17 | 0.00/0.01 | 0.13/0.15 | 1.21/3.11 | 5.73/25.10 |
+| jpeg-4032x3024 | zoom100 | textureDown/none | warm | 1920000 | 0.12/0.17 | 2.61/7.40 | 0.00/0.00 | 0.12/0.18 | 1.18/2.29 | 5.08/11.05 |
+| jpeg-4032x3024 | zoom100 | exposure/none+look | cold | 1920000 | 0.12/7.87 | 1.95/4.63 | 0.00/0.00 | 0.13/0.18 | 1.05/1.56 | 4.71/15.37 |
+| jpeg-4032x3024 | zoom100 | exposure/none+look | warm | 1920000 | 0.12/0.16 | 1.80/2.26 | 0.00/0.00 | 0.12/0.14 | 1.01/1.47 | 4.32/5.08 |
+| jpeg-4032x3024 | zoom100 | textureUp/none+look | cold | 1920000 | 0.12/7.90 | 3.15/19.65 | 0.00/0.00 | 0.13/0.31 | 1.19/1.77 | 6.03/30.19 |
+| jpeg-4032x3024 | zoom100 | textureUp/none+look | warm | 1920000 | 0.12/0.16 | 2.81/4.55 | 0.00/0.01 | 0.12/0.15 | 1.17/2.76 | 5.61/7.77 |
+| jpeg-4032x3024 | zoom100 | exposure/gradient | cold | 1920000 | 0.12/8.20 | 1.88/4.01 | 0.73/1.22 | 0.15/0.18 | 1.41/4.54 | 5.54/19.63 |
+| jpeg-4032x3024 | zoom100 | exposure/gradient | warm | 1920000 | 0.12/0.14 | 1.72/2.00 | 0.65/0.76 | 0.15/0.19 | 1.34/2.08 | 5.18/5.79 |
+| jpeg-4032x3024 | zoom100 | localExposure/gradient | cold | 1920000 | 0.12/8.03 | 0.00/0.00 | 0.60/1.17 | 0.15/0.20 | 2.00/7.59 | 4.01/18.12 |
+| jpeg-4032x3024 | zoom100 | localExposure/gradient | warm | 1920000 | 0.11/0.13 | 0.00/0.00 | 0.55/1.47 | 0.13/0.24 | 1.83/3.59 | 3.87/5.45 |
+| heic-4032x3024 | fit | exposure/none | cold | 1501315 | 0.07/274.94 | 1.39/5.87 | 0.00/0.00 | 0.07/0.19 | 0.96/3.22 | 3.31/283.77 |
+| heic-4032x3024 | fit | exposure/none | warm | 1501315 | 0.07/0.08 | 1.31/8.15 | 0.00/0.01 | 0.07/0.15 | 0.97/2.56 | 3.27/11.71 |
+| heic-4032x3024 | fit | hue/none | cold | 1501315 | 0.08/121.72 | 2.55/6.92 | 0.00/0.00 | 0.08/0.10 | 0.97/1.38 | 4.52/130.94 |
+| heic-4032x3024 | fit | hue/none | warm | 1501315 | 0.07/0.08 | 2.37/4.22 | 0.00/0.02 | 0.08/0.09 | 1.03/2.59 | 4.48/6.21 |
+| heic-4032x3024 | fit | textureUp/none | cold | 1501315 | 0.07/134.10 | 1.94/8.66 | 0.00/0.00 | 0.08/0.12 | 1.01/3.53 | 3.96/145.37 |
+| heic-4032x3024 | fit | textureUp/none | warm | 1501315 | 0.07/0.18 | 1.74/2.00 | 0.00/0.00 | 0.07/0.09 | 1.06/3.06 | 3.78/5.83 |
+| heic-4032x3024 | fit | textureDown/none | cold | 1501315 | 0.07/130.16 | 1.80/8.15 | 0.00/0.02 | 0.07/0.11 | 0.98/2.86 | 3.79/142.23 |
+| heic-4032x3024 | fit | textureDown/none | warm | 1501315 | 0.06/0.07 | 1.51/2.22 | 0.00/0.01 | 0.07/0.08 | 1.04/4.71 | 3.37/7.30 |
+| heic-4032x3024 | fit | exposure/none+look | cold | 1501315 | 0.07/127.46 | 1.62/4.38 | 0.00/0.00 | 0.07/0.15 | 0.93/1.75 | 3.41/134.84 |
+| heic-4032x3024 | fit | exposure/none+look | warm | 1501315 | 0.07/0.11 | 1.66/4.39 | 0.00/0.01 | 0.07/0.09 | 1.06/1.72 | 3.67/6.49 |
+| heic-4032x3024 | fit | textureUp/none+look | cold | 1501315 | 0.07/131.71 | 2.05/7.92 | 0.00/0.00 | 0.07/0.10 | 0.99/2.27 | 3.95/142.17 |
+| heic-4032x3024 | fit | textureUp/none+look | warm | 1501315 | 0.07/0.08 | 1.69/2.06 | 0.00/0.00 | 0.06/0.08 | 0.94/3.19 | 3.58/6.26 |
+| heic-4032x3024 | fit | exposure/gradient | cold | 1501315 | 0.07/127.35 | 1.53/4.06 | 0.36/0.68 | 0.09/0.22 | 1.18/3.93 | 3.95/136.54 |
+| heic-4032x3024 | fit | exposure/gradient | warm | 1501315 | 0.07/0.08 | 1.42/2.25 | 0.43/0.51 | 0.11/0.13 | 1.23/3.69 | 4.11/6.64 |
+| heic-4032x3024 | fit | localExposure/gradient | cold | 1501315 | 0.07/124.41 | 0.00/0.00 | 0.32/0.71 | 0.10/0.12 | 1.49/5.71 | 2.77/131.85 |
+| heic-4032x3024 | fit | localExposure/gradient | warm | 1501315 | 0.07/0.08 | 0.00/0.00 | 0.34/0.56 | 0.09/0.17 | 1.25/2.33 | 2.42/3.68 |
+| heic-4032x3024 | zoom100 | exposure/none | cold | 1920000 | 0.07/11.22 | 1.95/4.02 | 0.00/0.00 | 0.07/0.10 | 1.21/4.57 | 4.12/18.00 |
+| heic-4032x3024 | zoom100 | exposure/none | warm | 1920000 | 0.07/0.14 | 1.75/2.62 | 0.00/0.00 | 0.07/0.12 | 1.22/2.18 | 3.91/4.67 |
+| heic-4032x3024 | zoom100 | hue/none | cold | 1920000 | 0.07/9.00 | 1.99/5.81 | 0.00/0.00 | 0.07/0.11 | 1.16/1.69 | 4.36/15.21 |
+| heic-4032x3024 | zoom100 | hue/none | warm | 1920000 | 0.06/0.09 | 1.91/2.52 | 0.00/0.00 | 0.06/0.07 | 1.13/1.38 | 3.82/4.50 |
+| heic-4032x3024 | zoom100 | textureUp/none | cold | 1920000 | 0.07/9.16 | 2.89/20.81 | 0.00/0.00 | 0.07/0.13 | 1.15/2.39 | 5.03/32.02 |
+| heic-4032x3024 | zoom100 | textureUp/none | warm | 1920000 | 0.07/0.08 | 2.72/6.48 | 0.00/0.00 | 0.07/0.09 | 1.41/2.26 | 5.21/8.85 |
+| heic-4032x3024 | zoom100 | textureDown/none | cold | 1920000 | 0.07/9.39 | 2.85/9.41 | 0.00/0.00 | 0.08/0.09 | 1.32/3.37 | 5.41/21.56 |
+| heic-4032x3024 | zoom100 | textureDown/none | warm | 1920000 | 0.06/0.09 | 2.32/3.47 | 0.00/0.01 | 0.07/0.08 | 1.22/1.57 | 4.41/5.66 |
+| heic-4032x3024 | zoom100 | exposure/none+look | cold | 1920000 | 0.07/14.23 | 2.02/4.77 | 0.00/0.00 | 0.07/0.08 | 1.44/1.89 | 4.30/21.56 |
+| heic-4032x3024 | zoom100 | exposure/none+look | warm | 1920000 | 0.06/0.07 | 1.78/2.63 | 0.00/0.00 | 0.07/0.10 | 1.12/1.41 | 3.69/4.40 |
+| heic-4032x3024 | zoom100 | textureUp/none+look | cold | 1920000 | 0.06/10.16 | 3.24/20.15 | 0.00/0.00 | 0.08/0.15 | 1.74/2.13 | 5.95/32.53 |
+| heic-4032x3024 | zoom100 | textureUp/none+look | warm | 1920000 | 0.06/0.10 | 2.70/3.22 | 0.00/0.00 | 0.07/0.08 | 1.23/1.61 | 4.84/5.65 |
+| heic-4032x3024 | zoom100 | exposure/gradient | cold | 1920000 | 0.07/9.31 | 1.96/4.16 | 0.37/0.67 | 0.09/0.16 | 1.45/4.50 | 4.75/19.61 |
+| heic-4032x3024 | zoom100 | exposure/gradient | warm | 1920000 | 0.06/0.07 | 1.60/2.48 | 0.36/0.50 | 0.09/0.11 | 1.38/3.39 | 4.25/7.07 |
+| heic-4032x3024 | zoom100 | localExposure/gradient | cold | 1920000 | 0.07/10.04 | 0.00/0.01 | 0.32/0.72 | 0.10/0.18 | 1.89/6.08 | 2.99/17.86 |
+| heic-4032x3024 | zoom100 | localExposure/gradient | warm | 1920000 | 0.06/0.07 | 0.00/0.00 | 0.32/0.34 | 0.11/0.15 | 1.53/2.74 | 2.69/3.96 |
+| jpeg-portrait-1600x1066 | fit | exposure/none | cold | 1334345 | 0.12/20.47 | 1.42/4.99 | 0.00/0.00 | 0.12/0.17 | 0.90/2.47 | 3.78/28.48 |
+| jpeg-portrait-1600x1066 | fit | exposure/none | warm | 1334345 | 0.12/0.16 | 1.44/2.26 | 0.00/0.00 | 0.13/0.15 | 0.92/1.46 | 3.81/5.17 |
+| jpeg-portrait-1600x1066 | fit | hue/none | cold | 1334345 | 0.13/19.39 | 1.88/5.72 | 0.00/0.01 | 0.14/0.22 | 0.97/3.22 | 4.87/30.00 |
+| jpeg-portrait-1600x1066 | fit | hue/none | warm | 1334345 | 0.13/1.72 | 1.93/3.51 | 0.00/0.01 | 0.13/0.37 | 1.11/11.57 | 4.61/15.59 |
+| jpeg-portrait-1600x1066 | fit | textureUp/none | cold | 1334345 | 0.12/19.75 | 1.81/7.69 | 0.00/0.00 | 0.13/0.20 | 0.86/3.05 | 4.33/30.48 |
+| jpeg-portrait-1600x1066 | fit | textureUp/none | warm | 1334345 | 0.12/0.19 | 1.60/2.22 | 0.00/0.00 | 0.12/0.17 | 0.88/1.30 | 4.03/5.06 |
+| jpeg-portrait-1600x1066 | fit | textureDown/none | cold | 1334345 | 0.12/19.14 | 1.65/9.69 | 0.00/0.00 | 0.13/0.14 | 0.93/3.57 | 4.17/31.84 |
+| jpeg-portrait-1600x1066 | fit | textureDown/none | warm | 1334345 | 0.12/0.18 | 1.54/2.06 | 0.00/0.00 | 0.12/0.14 | 0.95/1.59 | 3.98/5.07 |
+| jpeg-portrait-1600x1066 | fit | exposure/none+look | cold | 1334345 | 0.13/18.56 | 1.68/6.66 | 0.00/0.00 | 0.13/0.24 | 0.97/1.96 | 4.20/26.87 |
+| jpeg-portrait-1600x1066 | fit | exposure/none+look | warm | 1334345 | 0.12/0.20 | 1.41/2.38 | 0.00/0.01 | 0.13/0.15 | 0.89/2.80 | 3.76/5.66 |
+| jpeg-portrait-1600x1066 | fit | textureUp/none+look | cold | 1334345 | 0.12/21.44 | 2.09/9.40 | 0.00/0.00 | 0.13/0.27 | 0.90/2.56 | 4.41/33.75 |
+| jpeg-portrait-1600x1066 | fit | textureUp/none+look | warm | 1334345 | 0.12/0.15 | 1.75/1.95 | 0.00/0.00 | 0.13/0.18 | 1.08/3.70 | 4.22/8.76 |
+| jpeg-portrait-1600x1066 | fit | exposure/gradient | cold | 1334345 | 0.14/19.44 | 1.37/5.23 | 0.75/2.03 | 0.16/0.18 | 1.16/3.77 | 4.81/30.90 |
+| jpeg-portrait-1600x1066 | fit | exposure/gradient | warm | 1334345 | 0.12/0.19 | 1.36/1.51 | 0.64/2.41 | 0.14/0.30 | 1.09/1.53 | 4.70/6.46 |
+| jpeg-portrait-1600x1066 | fit | exposure/semantic | cold | 1334345 | 0.12/22.15 | 1.52/4.93 | 104.63/119.67 | 4.08/9.52 | 0.99/5.30 | 113.73/162.86 |
+| jpeg-portrait-1600x1066 | fit | exposure/semantic | warm | 1334345 | 0.12/0.13 | 1.39/2.89 | 104.17/105.04 | 3.72/7.62 | 1.00/2.09 | 112.82/115.44 |
+| jpeg-portrait-1600x1066 | fit | exposure/mixed | cold | 1334345 | 0.12/18.23 | 1.47/4.88 | 105.05/113.33 | 4.38/9.76 | 0.96/1.62 | 114.15/149.61 |
+| jpeg-portrait-1600x1066 | fit | exposure/mixed | warm | 1334345 | 0.12/0.13 | 1.50/3.23 | 105.48/108.99 | 4.12/6.97 | 1.12/2.94 | 114.95/120.50 |
+| jpeg-portrait-1600x1066 | fit | localExposure/gradient | cold | 1334345 | 0.12/20.87 | 0.00/0.00 | 0.64/1.08 | 0.16/0.26 | 1.67/9.26 | 3.72/32.99 |
+| jpeg-portrait-1600x1066 | fit | localExposure/gradient | warm | 1334345 | 0.12/0.16 | 0.00/0.00 | 0.59/0.63 | 0.14/0.22 | 1.21/2.54 | 3.10/4.49 |
+| jpeg-portrait-1600x1066 | fit | localExposure/semantic | cold | 1334345 | 0.12/18.98 | 0.00/0.00 | 104.88/115.56 | 3.96/9.15 | 1.68/4.46 | 112.79/150.02 |
+| jpeg-portrait-1600x1066 | fit | localExposure/semantic | warm | 1334345 | 0.12/0.16 | 0.00/0.00 | 104.56/105.49 | 3.71/7.23 | 1.31/4.10 | 111.28/116.29 |
+| jpeg-portrait-1600x1066 | fit | localExposure/mixed | cold | 1334345 | 0.12/18.57 | 0.00/0.00 | 105.25/114.20 | 5.39/10.91 | 1.21/3.10 | 114.55/146.55 |
+| jpeg-portrait-1600x1066 | fit | localExposure/mixed | warm | 1334345 | 0.12/0.25 | 0.00/0.01 | 105.55/106.98 | 4.41/10.85 | 1.15/5.80 | 113.31/119.09 |
+| jpeg-portrait-1600x1066 | zoom100 | exposure/none | cold | 1501000 | 0.13/18.73 | 1.50/5.07 | 0.00/0.00 | 0.13/0.32 | 1.26/3.21 | 4.59/27.69 |
+| jpeg-portrait-1600x1066 | zoom100 | exposure/none | warm | 1501000 | 0.12/0.29 | 1.43/3.46 | 0.00/0.00 | 0.13/0.16 | 0.91/1.16 | 3.79/5.89 |
+| jpeg-portrait-1600x1066 | zoom100 | hue/none | cold | 1501000 | 0.12/21.09 | 1.80/5.48 | 0.00/0.00 | 0.13/0.20 | 1.17/1.96 | 4.21/30.04 |
+| jpeg-portrait-1600x1066 | zoom100 | hue/none | warm | 1501000 | 0.12/0.16 | 1.57/2.22 | 0.00/0.01 | 0.14/0.18 | 1.00/1.94 | 4.38/5.95 |
+| jpeg-portrait-1600x1066 | zoom100 | textureUp/none | cold | 1501000 | 0.13/19.72 | 2.11/9.36 | 0.00/0.00 | 0.14/0.24 | 0.95/2.38 | 4.66/31.95 |
+| jpeg-portrait-1600x1066 | zoom100 | textureUp/none | warm | 1501000 | 0.12/0.13 | 1.85/3.32 | 0.00/0.03 | 0.13/0.18 | 0.97/1.76 | 4.53/5.87 |
+| jpeg-portrait-1600x1066 | zoom100 | textureDown/none | cold | 1501000 | 0.12/18.87 | 1.86/8.00 | 0.00/0.00 | 0.13/0.19 | 0.95/2.06 | 4.31/29.71 |
+| jpeg-portrait-1600x1066 | zoom100 | textureDown/none | warm | 1501000 | 0.12/0.23 | 1.62/2.49 | 0.00/0.00 | 0.13/0.18 | 0.93/1.23 | 4.18/5.13 |
+| jpeg-portrait-1600x1066 | zoom100 | exposure/none+look | cold | 1501000 | 0.12/19.54 | 1.95/5.63 | 0.00/0.00 | 0.14/0.22 | 0.97/3.52 | 4.74/28.18 |
+| jpeg-portrait-1600x1066 | zoom100 | exposure/none+look | warm | 1501000 | 0.11/0.15 | 1.46/2.42 | 0.00/0.00 | 0.12/0.14 | 0.95/1.18 | 3.83/4.71 |
+| jpeg-portrait-1600x1066 | zoom100 | textureUp/none+look | cold | 1501000 | 0.12/21.77 | 3.45/9.48 | 0.00/0.00 | 0.14/0.37 | 1.04/3.09 | 6.77/35.88 |
+| jpeg-portrait-1600x1066 | zoom100 | textureUp/none+look | warm | 1501000 | 0.12/0.14 | 1.83/2.95 | 0.00/0.00 | 0.12/0.14 | 1.07/1.69 | 4.36/5.82 |
+| jpeg-portrait-1600x1066 | zoom100 | exposure/gradient | cold | 1501000 | 0.13/19.20 | 1.44/5.55 | 0.77/1.77 | 0.16/0.17 | 1.09/3.44 | 4.61/30.13 |
+| jpeg-portrait-1600x1066 | zoom100 | exposure/gradient | warm | 1501000 | 0.12/0.15 | 1.44/2.86 | 0.69/1.38 | 0.15/0.25 | 1.28/1.89 | 4.93/6.87 |
+| jpeg-portrait-1600x1066 | zoom100 | exposure/semantic | cold | 1501000 | 0.12/20.07 | 2.37/5.01 | 117.50/126.63 | 4.28/6.74 | 1.32/3.05 | 126.40/161.73 |
+| jpeg-portrait-1600x1066 | zoom100 | exposure/semantic | warm | 1501000 | 0.13/0.18 | 2.25/3.34 | 118.55/119.92 | 4.05/5.47 | 1.08/3.56 | 127.43/130.90 |
+| jpeg-portrait-1600x1066 | zoom100 | exposure/mixed | cold | 1501000 | 0.13/18.87 | 2.30/4.83 | 119.10/154.57 | 5.10/10.52 | 1.08/2.54 | 129.98/165.35 |
+| jpeg-portrait-1600x1066 | zoom100 | exposure/mixed | warm | 1501000 | 0.13/0.15 | 1.54/2.72 | 119.31/127.26 | 4.53/6.52 | 1.06/1.48 | 128.78/136.36 |
+| jpeg-portrait-1600x1066 | zoom100 | localExposure/gradient | cold | 1501000 | 0.12/20.83 | 0.00/0.00 | 0.61/1.16 | 0.16/0.25 | 1.42/8.04 | 3.51/31.72 |
+| jpeg-portrait-1600x1066 | zoom100 | localExposure/gradient | warm | 1501000 | 0.12/0.16 | 0.00/0.00 | 0.61/0.76 | 0.15/0.22 | 1.51/3.12 | 3.54/5.13 |
+| jpeg-portrait-1600x1066 | zoom100 | localExposure/semantic | cold | 1501000 | 0.12/19.80 | 0.00/0.01 | 117.18/126.43 | 4.73/8.18 | 1.14/3.50 | 125.24/157.03 |
+| jpeg-portrait-1600x1066 | zoom100 | localExposure/semantic | warm | 1501000 | 0.12/0.14 | 0.00/0.00 | 116.51/120.22 | 3.99/9.02 | 0.96/4.59 | 123.12/129.00 |
+| jpeg-portrait-1600x1066 | zoom100 | localExposure/mixed | cold | 1501000 | 0.12/18.81 | 0.00/0.01 | 117.47/125.78 | 6.12/11.63 | 1.05/4.22 | 127.70/159.05 |
+| jpeg-portrait-1600x1066 | zoom100 | localExposure/mixed | warm | 1501000 | 0.13/0.19 | 0.00/0.00 | 117.92/121.13 | 4.49/6.42 | 1.05/3.09 | 125.61/132.30 |
+| raw-arw-6000x4000 | fit | exposure/none | cold | 1334345 | 3.48/425.55 | 0.00/0.00 | 0.00/0.00 | 0.08/0.17 | 0.92/1.69 | 5.44/530.69 |
+| raw-arw-6000x4000 | fit | exposure/none | warm | 1334345 | 2.70/3.92 | 0.00/0.01 | 0.00/0.00 | 0.08/0.10 | 0.87/1.37 | 4.49/6.12 |
+| raw-arw-6000x4000 | fit | hue/none | cold | 1334345 | 0.17/345.32 | 1.58/4.26 | 0.00/0.00 | 0.10/0.72 | 0.92/2.78 | 3.79/359.88 |
+| raw-arw-6000x4000 | fit | hue/none | warm | 1334345 | 0.18/0.20 | 1.46/2.10 | 0.00/0.00 | 0.08/0.09 | 0.92/1.87 | 3.60/4.53 |
+| raw-arw-6000x4000 | fit | textureUp/none | cold | 1334345 | 0.19/195.98 | 3.32/19.96 | 0.00/0.00 | 0.08/0.10 | 0.88/1.74 | 5.39/218.94 |
+| raw-arw-6000x4000 | fit | textureUp/none | warm | 1334345 | 0.19/0.26 | 3.12/4.00 | 0.00/0.00 | 0.07/0.13 | 0.95/1.62 | 5.25/6.74 |
+| raw-arw-6000x4000 | fit | textureDown/none | cold | 1334345 | 0.18/201.56 | 2.54/11.33 | 0.00/0.00 | 0.08/0.15 | 0.85/1.47 | 4.55/215.48 |
+| raw-arw-6000x4000 | fit | textureDown/none | warm | 1334345 | 0.19/0.43 | 2.40/3.54 | 0.00/0.00 | 0.08/0.16 | 0.88/2.78 | 4.38/7.00 |
+| raw-arw-6000x4000 | fit | exposure/none+look | cold | 1334345 | 3.52/200.89 | 1.45/3.71 | 0.00/0.00 | 0.08/1.88 | 0.84/2.15 | 6.66/295.27 |
+| raw-arw-6000x4000 | fit | exposure/none+look | warm | 1334345 | 2.62/4.65 | 1.31/3.26 | 0.00/0.00 | 0.07/0.09 | 0.81/0.89 | 5.62/8.59 |
+| raw-arw-6000x4000 | fit | textureUp/none+look | cold | 1334345 | 0.20/275.45 | 3.31/10.17 | 0.00/0.00 | 0.08/0.12 | 0.82/1.29 | 5.27/288.14 |
+| raw-arw-6000x4000 | fit | textureUp/none+look | warm | 1334345 | 0.17/0.30 | 3.21/4.02 | 0.00/0.00 | 0.08/0.14 | 0.90/1.55 | 5.27/5.93 |
+| raw-arw-6000x4000 | fit | exposure/gradient | cold | 1334345 | 3.28/219.38 | 0.00/0.00 | 0.53/0.87 | 0.11/0.21 | 1.03/4.42 | 5.82/313.09 |
+| raw-arw-6000x4000 | fit | exposure/gradient | warm | 1334345 | 2.76/3.59 | 0.00/0.00 | 0.45/0.55 | 0.10/0.11 | 1.03/1.62 | 5.17/6.16 |
+| raw-arw-6000x4000 | fit | exposure/semantic | cold | 1334345 | 5.09/222.64 | 0.00/0.00 | 107.42/121.07 | 3.90/6.04 | 1.04/2.91 | 119.62/444.35 |
+| raw-arw-6000x4000 | fit | exposure/semantic | warm | 1334345 | 4.07/5.18 | 0.00/0.00 | 107.03/108.16 | 3.98/6.54 | 1.06/2.29 | 117.43/121.48 |
+| raw-arw-6000x4000 | fit | exposure/mixed | cold | 1334345 | 4.23/322.55 | 0.00/0.01 | 109.50/124.74 | 4.36/18.02 | 1.02/1.85 | 121.12/554.87 |
+| raw-arw-6000x4000 | fit | exposure/mixed | warm | 1334345 | 3.46/5.86 | 0.00/0.01 | 107.33/108.32 | 4.02/7.97 | 0.97/4.48 | 117.71/120.30 |
+| raw-arw-6000x4000 | fit | localExposure/gradient | cold | 1334345 | 0.17/225.77 | 0.00/0.00 | 0.39/0.71 | 0.10/0.11 | 1.20/12.72 | 2.58/240.25 |
+| raw-arw-6000x4000 | fit | localExposure/gradient | warm | 1334345 | 0.18/0.20 | 0.00/0.00 | 0.36/0.55 | 0.10/0.13 | 1.00/1.68 | 2.20/3.13 |
+| raw-arw-6000x4000 | fit | localExposure/semantic | cold | 1334345 | 0.20/193.59 | 0.00/0.00 | 107.07/116.40 | 3.87/12.16 | 1.08/2.16 | 114.22/325.06 |
+| raw-arw-6000x4000 | fit | localExposure/semantic | warm | 1334345 | 0.19/0.34 | 0.00/0.00 | 106.79/107.19 | 3.46/3.98 | 0.81/3.81 | 112.10/115.30 |
+| raw-arw-6000x4000 | fit | localExposure/mixed | cold | 1334345 | 0.20/220.65 | 0.00/0.02 | 107.43/114.50 | 4.57/16.98 | 1.01/2.49 | 114.90/355.70 |
+| raw-arw-6000x4000 | fit | localExposure/mixed | warm | 1334345 | 0.19/0.25 | 0.00/0.00 | 107.73/108.79 | 4.01/4.56 | 1.05/2.19 | 114.19/115.35 |
+| raw-arw-6000x4000 | zoom100 | exposure/none | cold | 1920000 | 1.07/91.39 | 0.00/0.00 | 0.00/0.00 | 0.08/0.10 | 2.55/68.86 | 4.42/249.50 |
+| raw-arw-6000x4000 | zoom100 | exposure/none | warm | 1920000 | 0.97/1.11 | 0.00/0.01 | 0.00/0.00 | 0.08/0.09 | 2.04/2.84 | 3.79/4.72 |
+| raw-arw-6000x4000 | zoom100 | hue/none | cold | 1920000 | 0.63/92.39 | 2.68/36.85 | 0.00/0.00 | 0.08/0.10 | 1.09/2.35 | 5.26/133.67 |
+| raw-arw-6000x4000 | zoom100 | hue/none | warm | 1920000 | 0.52/0.75 | 1.91/2.37 | 0.00/0.00 | 0.07/0.09 | 1.02/1.65 | 4.29/5.53 |
+| raw-arw-6000x4000 | zoom100 | textureUp/none | cold | 1920000 | 0.57/91.93 | 4.59/120.09 | 0.00/0.00 | 0.08/0.11 | 1.16/1.84 | 7.36/214.16 |
+| raw-arw-6000x4000 | zoom100 | textureUp/none | warm | 1920000 | 0.60/0.69 | 3.53/4.70 | 0.00/0.00 | 0.08/0.17 | 1.36/1.75 | 6.66/7.83 |
+| raw-arw-6000x4000 | zoom100 | textureDown/none | cold | 1920000 | 0.55/92.93 | 4.00/76.44 | 0.00/0.00 | 0.08/0.10 | 1.28/2.57 | 6.89/172.19 |
+| raw-arw-6000x4000 | zoom100 | textureDown/none | warm | 1920000 | 0.64/1.79 | 3.85/10.04 | 0.00/0.00 | 0.09/0.23 | 1.25/3.43 | 6.97/14.36 |
+| raw-arw-6000x4000 | zoom100 | exposure/none+look | cold | 1920000 | 0.98/92.43 | 3.62/50.38 | 0.00/0.00 | 0.08/0.10 | 1.04/1.71 | 6.76/230.61 |
+| raw-arw-6000x4000 | zoom100 | exposure/none+look | warm | 1920000 | 1.08/1.34 | 3.06/4.41 | 0.00/0.01 | 0.08/0.14 | 1.10/1.84 | 6.21/7.44 |
+| raw-arw-6000x4000 | zoom100 | textureUp/none+look | cold | 1920000 | 0.64/90.29 | 4.90/81.92 | 0.00/0.00 | 0.08/1.06 | 1.24/2.48 | 8.24/174.37 |
+| raw-arw-6000x4000 | zoom100 | textureUp/none+look | warm | 1920000 | 0.58/0.68 | 3.62/4.12 | 0.00/0.00 | 0.08/0.09 | 1.24/2.25 | 6.73/8.05 |
+| raw-arw-6000x4000 | zoom100 | exposure/gradient | cold | 1920000 | 1.07/91.48 | 0.00/0.00 | 0.39/4.34 | 0.13/0.95 | 3.47/45.39 | 5.95/229.48 |
+| raw-arw-6000x4000 | zoom100 | exposure/gradient | warm | 1920000 | 1.04/1.20 | 0.00/0.00 | 0.38/0.48 | 0.12/0.21 | 2.75/3.83 | 5.22/6.60 |
+| raw-arw-6000x4000 | zoom100 | exposure/semantic | cold | 1920000 | 1.12/92.68 | 0.00/0.01 | 318.83/366.09 | 10.83/52.02 | 1.10/2.48 | 332.17/574.41 |
+| raw-arw-6000x4000 | zoom100 | exposure/semantic | warm | 1920000 | 1.11/1.21 | 0.00/0.00 | 318.44/324.67 | 8.87/13.86 | 1.11/1.88 | 331.40/338.95 |
+| raw-arw-6000x4000 | zoom100 | exposure/mixed | cold | 1920000 | 1.20/91.30 | 0.00/0.00 | 320.40/338.63 | 11.65/65.37 | 1.25/37.84 | 337.10/586.59 |
+| raw-arw-6000x4000 | zoom100 | exposure/mixed | warm | 1920000 | 1.14/1.40 | 0.00/0.00 | 318.79/324.31 | 9.21/12.54 | 1.22/4.24 | 333.29/337.84 |
+| raw-arw-6000x4000 | zoom100 | localExposure/gradient | cold | 1920000 | 0.57/95.22 | 0.00/0.00 | 0.37/2.76 | 0.11/0.20 | 2.83/45.52 | 4.74/144.62 |
+| raw-arw-6000x4000 | zoom100 | localExposure/gradient | warm | 1920000 | 0.52/0.67 | 0.00/0.00 | 0.36/0.47 | 0.10/0.14 | 1.83/2.72 | 3.61/4.26 |
+| raw-arw-6000x4000 | zoom100 | localExposure/semantic | cold | 1920000 | 0.63/91.11 | 0.00/0.00 | 318.20/331.32 | 8.59/42.22 | 1.17/1.92 | 329.63/466.67 |
+| raw-arw-6000x4000 | zoom100 | localExposure/semantic | warm | 1920000 | 0.63/0.73 | 0.00/0.00 | 318.90/323.03 | 7.48/9.93 | 1.20/3.51 | 329.82/332.98 |
+| raw-arw-6000x4000 | zoom100 | localExposure/mixed | cold | 1920000 | 0.66/92.96 | 0.00/0.00 | 318.76/332.41 | 10.13/57.29 | 1.11/2.22 | 331.20/485.27 |
+| raw-arw-6000x4000 | zoom100 | localExposure/mixed | warm | 1920000 | 0.61/0.66 | 0.00/0.01 | 316.76/318.95 | 8.26/9.73 | 1.09/2.08 | 328.86/331.27 |
+| raw-dng-4032x3024 | fit | exposure/none | cold | 844556 | 2.72/260.46 | 0.00/0.01 | 0.00/0.00 | 0.08/0.09 | 0.70/2.70 | 4.30/330.12 |
+| raw-dng-4032x3024 | fit | exposure/none | warm | 844556 | 2.37/2.72 | 0.00/0.01 | 0.00/0.01 | 0.08/0.13 | 0.66/1.28 | 3.75/4.62 |
+| raw-dng-4032x3024 | fit | hue/none | cold | 844556 | 0.16/168.84 | 1.27/3.72 | 0.00/0.00 | 0.07/0.13 | 0.60/1.21 | 2.80/175.04 |
+| raw-dng-4032x3024 | fit | hue/none | warm | 844556 | 0.16/0.22 | 1.00/1.47 | 0.00/0.00 | 0.07/0.09 | 0.67/1.38 | 2.65/3.49 |
+| raw-dng-4032x3024 | fit | textureUp/none | cold | 844556 | 0.19/171.44 | 2.68/6.11 | 0.00/0.00 | 0.07/0.09 | 0.65/1.21 | 4.42/179.82 |
+| raw-dng-4032x3024 | fit | textureUp/none | warm | 844556 | 0.16/0.20 | 2.22/3.45 | 0.00/0.00 | 0.07/0.11 | 0.68/1.29 | 3.93/5.42 |
+| raw-dng-4032x3024 | fit | textureDown/none | cold | 844556 | 0.18/164.57 | 1.98/6.92 | 0.00/0.00 | 0.08/0.09 | 0.64/1.85 | 3.72/174.34 |
+| raw-dng-4032x3024 | fit | textureDown/none | warm | 844556 | 0.17/0.19 | 1.63/2.29 | 0.00/0.00 | 0.07/0.11 | 0.64/1.30 | 3.36/3.99 |
+| raw-dng-4032x3024 | fit | exposure/none+look | cold | 844556 | 2.76/158.82 | 1.26/3.33 | 0.00/0.00 | 0.08/0.13 | 0.62/2.43 | 5.74/221.58 |
+| raw-dng-4032x3024 | fit | exposure/none+look | warm | 844556 | 2.26/4.10 | 1.13/1.40 | 0.00/0.00 | 0.08/0.08 | 0.61/1.52 | 4.97/6.53 |
+| raw-dng-4032x3024 | fit | textureUp/none+look | cold | 844556 | 0.16/167.21 | 2.83/8.01 | 0.00/0.00 | 0.08/0.35 | 0.77/1.29 | 4.84/177.56 |
+| raw-dng-4032x3024 | fit | textureUp/none+look | warm | 844556 | 0.18/0.23 | 2.23/2.84 | 0.00/0.00 | 0.07/0.09 | 0.73/1.46 | 4.30/4.93 |
+| raw-dng-4032x3024 | fit | exposure/gradient | cold | 844556 | 2.74/171.07 | 0.00/0.00 | 0.52/0.78 | 0.10/0.12 | 0.87/5.40 | 5.08/233.62 |
+| raw-dng-4032x3024 | fit | exposure/gradient | warm | 844556 | 2.41/8.46 | 0.00/0.00 | 0.47/0.99 | 0.10/0.44 | 0.89/2.73 | 4.90/10.64 |
+| raw-dng-4032x3024 | fit | localExposure/gradient | cold | 844556 | 0.18/182.86 | 0.00/0.01 | 0.36/0.82 | 0.09/0.16 | 1.01/3.46 | 2.31/188.19 |
+| raw-dng-4032x3024 | fit | localExposure/gradient | warm | 844556 | 0.18/0.20 | 0.00/0.00 | 0.37/0.49 | 0.10/0.14 | 0.89/2.28 | 2.32/3.71 |
+| raw-dng-4032x3024 | zoom100 | exposure/none | cold | 1080000 | 5.02/261.63 | 0.00/0.01 | 0.00/0.00 | 0.08/0.12 | 1.09/3.97 | 7.20/321.44 |
+| raw-dng-4032x3024 | zoom100 | exposure/none | warm | 1080000 | 4.62/11.47 | 0.00/0.00 | 0.00/0.04 | 0.08/1.84 | 1.11/2.27 | 6.79/16.32 |
+| raw-dng-4032x3024 | zoom100 | hue/none | cold | 1080000 | 0.18/202.24 | 1.32/3.61 | 0.00/0.00 | 0.09/0.31 | 0.81/1.27 | 3.63/206.88 |
+| raw-dng-4032x3024 | zoom100 | hue/none | warm | 1080000 | 0.16/0.21 | 1.42/1.61 | 0.00/0.00 | 0.08/0.09 | 0.74/0.88 | 3.13/3.44 |
+| raw-dng-4032x3024 | zoom100 | textureUp/none | cold | 1080000 | 0.19/193.67 | 3.93/19.93 | 0.00/0.00 | 0.07/0.12 | 0.80/2.00 | 6.31/215.84 |
+| raw-dng-4032x3024 | zoom100 | textureUp/none | warm | 1080000 | 0.17/0.26 | 3.56/4.47 | 0.00/0.00 | 0.08/0.09 | 0.83/1.32 | 5.54/7.10 |
+| raw-dng-4032x3024 | zoom100 | textureDown/none | cold | 1080000 | 0.20/186.56 | 3.43/7.44 | 0.00/0.00 | 0.09/0.19 | 0.79/1.38 | 5.93/196.62 |
+| raw-dng-4032x3024 | zoom100 | textureDown/none | warm | 1080000 | 0.17/0.22 | 2.98/3.88 | 0.00/0.01 | 0.08/0.09 | 0.85/1.20 | 5.00/6.11 |
+| raw-dng-4032x3024 | zoom100 | exposure/none+look | cold | 1080000 | 5.16/196.33 | 1.74/5.55 | 0.00/0.00 | 0.08/0.09 | 0.74/1.19 | 8.64/260.39 |
+| raw-dng-4032x3024 | zoom100 | exposure/none+look | warm | 1080000 | 4.51/5.42 | 1.81/7.44 | 0.00/0.00 | 0.08/0.13 | 0.80/1.24 | 8.53/13.99 |
+| raw-dng-4032x3024 | zoom100 | textureUp/none+look | cold | 1080000 | 0.19/197.78 | 4.45/8.61 | 0.00/0.00 | 0.09/0.10 | 0.84/2.09 | 7.23/209.27 |
+| raw-dng-4032x3024 | zoom100 | textureUp/none+look | warm | 1080000 | 0.19/0.24 | 3.95/6.25 | 0.00/0.00 | 0.08/0.10 | 0.90/2.19 | 6.11/9.56 |
+| raw-dng-4032x3024 | zoom100 | exposure/gradient | cold | 1080000 | 5.92/199.14 | 0.00/0.01 | 0.58/6.09 | 0.12/0.38 | 2.13/6.60 | 12.42/263.78 |
+| raw-dng-4032x3024 | zoom100 | exposure/gradient | warm | 1080000 | 5.27/10.14 | 0.00/0.03 | 0.59/2.80 | 0.14/1.14 | 1.58/16.79 | 9.51/27.80 |
+| raw-dng-4032x3024 | zoom100 | localExposure/gradient | cold | 1080000 | 0.22/208.86 | 0.00/0.01 | 0.45/0.86 | 0.11/0.18 | 1.38/3.17 | 3.44/213.85 |
+| raw-dng-4032x3024 | zoom100 | localExposure/gradient | warm | 1080000 | 0.15/0.23 | 0.00/0.00 | 0.34/0.44 | 0.09/0.14 | 0.96/1.84 | 2.21/3.24 |

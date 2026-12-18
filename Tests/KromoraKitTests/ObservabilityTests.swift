@@ -84,6 +84,29 @@ final class ObservabilityTests: XCTestCase {
     }
 
     @MainActor
+    func testStageTimingsKeepDeferredAndResolvedFramesWithTheirControlValue() {
+        let source = ImageSource(url: URL(fileURLWithPath: "/tmp/stage-trace.png"),
+                                 nativeExtent: CGSize(width: 100, height: 100))
+        let request = RenderRequest(source: source, document: EditDocument(), quality: .interactive)
+        let telemetry = LiveEditTelemetry()
+        telemetry.input(source: source, request: request, revision: 42, time: 10,
+                        action: LiveEditAction(time: 9.9, value: 0.4))
+        var base = RenderStageTimings(revision: 3)
+        base.developmentStart = 10.01
+        base.development = 0.002
+        var resolved = RenderStageTimings(revision: 3)
+        resolved.masksStart = 10.04
+        resolved.masks = 0.006
+        telemetry.markStages(42, timings: base, semanticCoveragePending: true)
+        telemetry.markStages(42, timings: resolved, semanticCoveragePending: false)
+        let sample = telemetry.measurements[0]
+        XCTAssertEqual(sample.action?.value, 0.4)
+        XCTAssertEqual(sample.baseStageTimings?.developmentStart, 10.01)
+        XCTAssertEqual(sample.resolvedStageTimings?.masksStart, 10.04)
+        XCTAssertNil(sample.baseStageTimings?.masks)
+    }
+
+    @MainActor
     func testLiveEditReportDoesNotTreatGPUCompletionAsPresentation() {
         let source = ImageSource(url: URL(fileURLWithPath: "/tmp/telemetry.png"),
                                  nativeExtent: CGSize(width: 4000, height: 3000))

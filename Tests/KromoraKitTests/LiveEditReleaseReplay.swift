@@ -20,11 +20,14 @@ import XCTest
 ///
 /// Set `KROMORA_LIVE_EDIT_REPLAY_OUTPUT=<path>` to also write the rows as JSON. Camera RAW and
 /// linear DNG come from `Fixtures.localRAWURLs` (`realworldtest/` or `KROMORA_RAW_FIXTURE_DIR`) and
-/// are reported as missing when no local files exist. Nothing is committed.
+/// are reported as missing when no local files exist. Set `KROMORA_LIVE_EDIT_SUBJECTLESS_RAW` to
+/// comma-separated fixture filenames known to have no detectable subject; semantic cases for those
+/// files are reported as skipped. Nothing is committed.
 final class LiveEditReleaseReplayTests: XCTestCase {
 
     private static let viewport = CGSize(width: 1600, height: 1200)
     private static let valuesPerPass = 12
+    private static let stageTimingEnabled = ProcessInfo.processInfo.environment["KROMORA_STAGE_TIMING"] != "0"
 
     private enum View: String, CaseIterable {
         /// The whole frame scaled into the preview box.
@@ -95,6 +98,11 @@ final class LiveEditReleaseReplayTests: XCTestCase {
         let cpuMS: Stats
         let gpuMS: Stats
         let finalMS: Stats
+        let developmentMS: Stats
+        let gradeMS: Stats
+        let masksMS: Stats
+        let compositionMS: Stats
+        let textureMS: Stats
         let prefixSubmissionsPerValue: Double
         /// Prefix results read back to the CPU per value. A readback waits for the GPU on the
         /// calling thread, so it is the part of the CPU column that is really GPU time.
@@ -143,12 +151,13 @@ final class LiveEditReleaseReplayTests: XCTestCase {
         if let portrait = Self.committedPortrait() {
             sources.append(("jpeg-portrait-1600x1066", portrait, true))
         }
+        let subjectlessRAW = Set((ProcessInfo.processInfo.environment["KROMORA_LIVE_EDIT_SUBJECTLESS_RAW"] ?? "")
+            .split(separator: ",").map(String.init))
         for url in Fixtures.localRAWURLs {
             guard let size = Fixtures.storedSize(of: url) else { continue }
-            // A camera RAW's subject is not known until measured, so it runs every case.
             sources.append((
                 "raw-\(url.pathExtension.lowercased())-\(Int(size.width))x\(Int(size.height))",
-                ImageSource(url: url, nativeExtent: size), true
+                ImageSource(url: url, nativeExtent: size), !subjectlessRAW.contains(url.lastPathComponent)
             ))
         }
 
@@ -193,6 +202,7 @@ final class LiveEditReleaseReplayTests: XCTestCase {
             try encoder.encode(rows).write(to: URL(fileURLWithPath: output))
         }
         XCTAssertFalse(rows.isEmpty)
+        XCTAssertEqual(rows.reduce(0) { $0 + $1.failures }, 0, "Replay has failed frames; do not publish them as timings")
     }
 
     /// The engine the app runs: semantic masks resolve through a photo-analysis coordinator bound to
@@ -225,11 +235,16 @@ final class LiveEditReleaseReplayTests: XCTestCase {
         var cpu: [Double] = []
         var gpu: [Double] = []
         var final: [Double] = []
+        var development: [Double] = []
+        var grade: [Double] = []
+        var masks: [Double] = []
+        var composition: [Double] = []
+        var texture: [Double] = []
         var pixels = 0
         var failures = 0
         for value in item.control.ramp {
             revision &+= 1
-            let request = RenderRequest(
+            var request = RenderRequest(
                 source: source,
                 // The app always supplies the asset identity; mask provenance is checked against it.
                 assetID: PhotoAnalysisCoordinator.assetID(for: source),
@@ -243,11 +258,30 @@ final class LiveEditReleaseReplayTests: XCTestCase {
                 requestRevision: revision
             )
             let started = LiveEditTelemetryClock.now
+            if stageTimingEnabled { request.stageTraceID = UUID() }
             let image = await engine.makeCIImage(request)
+            let stages: RenderStageTimings?
+            if let id = request.stageTraceID {
+                stages = await engine.takeStageTiming(id: id)
+            } else {
+                stages = nil
+            }
             cpu.append((LiveEditTelemetryClock.now - started) * 1_000)
             guard let image else {
                 failures += 1
                 continue
+            }
+            if stageTimingEnabled {
+                guard let stages else { throw ReplayError.missingStageTiming }
+                guard let d = stages.development, let g = stages.grade, let m = stages.masks,
+                      let c = stages.composition, let t = stages.texture else {
+                    throw ReplayError.missingStageTiming
+                }
+                development.append(d * 1_000)
+                grade.append(g * 1_000)
+                masks.append(m * 1_000)
+                composition.append(c * 1_000)
+                texture.append(t * 1_000)
             }
             pixels = Int(image.extent.width * image.extent.height)
             if let timing = finalRenderer.render(image) {
@@ -275,6 +309,11 @@ final class LiveEditReleaseReplayTests: XCTestCase {
             cpuMS: Stats(cpu),
             gpuMS: Stats(gpu),
             finalMS: Stats(final),
+            developmentMS: Stats(development),
+            gradeMS: Stats(grade),
+            masksMS: Stats(masks),
+            compositionMS: Stats(composition),
+            textureMS: Stats(texture),
             prefixSubmissionsPerValue: Double(submissions) / Double(max(1, item.control.ramp.count)),
             prefixCPUReadbacksPerValue: Double(readbacks) / Double(max(1, item.control.ramp.count)),
             materializationBudgetSkips: after.materializationBudgetSkips - before.materializationBudgetSkips,
@@ -285,6 +324,8 @@ final class LiveEditReleaseReplayTests: XCTestCase {
             footprintPeakDeltaMB: Double(footprintPeak &- footprintStart) / 1_048_576
         )
     }
+
+    private enum ReplayError: Error { case missingStageTiming }
 
     // MARK: - Document and request shapes
 
@@ -476,6 +517,7 @@ final class LiveEditReleaseReplayTests: XCTestCase {
         let configuration = "release"
         #endif
         print("LIVE_EDIT_REPLAY configuration=\(configuration) host=\(ProcessInfo.processInfo.operatingSystemVersionString)")
+        print("LIVE_EDIT_REPLAY stage_timing=\(stageTimingEnabled ? "on" : "off")")
         print("LIVE_EDIT_REPLAY telemetry_per_value_us=\(String(format: "%.2f", telemetryMicroseconds))")
         print("LIVE_EDIT_REPLAY missing=\(missing)")
         func ms(_ value: Double?) -> String { value.map { String(format: "%.1f", $0) } ?? "–" }
@@ -484,6 +526,11 @@ final class LiveEditReleaseReplayTests: XCTestCase {
                 + "| px=\(row.effectivePixels) | cpu p50/p95 \(ms(row.cpuMS.p50))/\(ms(row.cpuMS.p95)) "
                 + "| gpu p50/p95 \(ms(row.gpuMS.p50))/\(ms(row.gpuMS.p95)) "
                 + "| final p50/p95 \(ms(row.finalMS.p50))/\(ms(row.finalMS.p95)) "
+                + "| develop p50/p95 \(ms(row.developmentMS.p50))/\(ms(row.developmentMS.p95)) "
+                + "| grade p50/p95 \(ms(row.gradeMS.p50))/\(ms(row.gradeMS.p95)) "
+                + "| masks p50/p95 \(ms(row.masksMS.p50))/\(ms(row.masksMS.p95)) "
+                + "| composition p50/p95 \(ms(row.compositionMS.p50))/\(ms(row.compositionMS.p95)) "
+                + "| texture p50/p95 \(ms(row.textureMS.p50))/\(ms(row.textureMS.p95)) "
                 + "| submissions/value \(String(format: "%.2f", row.prefixSubmissionsPerValue)) "
                 + "| cpu readbacks/value \(String(format: "%.2f", row.prefixCPUReadbacksPerValue)) "
                 + "| prefix hit/miss \(row.prefixCacheHits)/\(row.prefixCacheMisses) "

@@ -40,6 +40,41 @@ final class RenderEngineTests: TempDirectoryTestCase {
 
     // MARK: - Parity
 
+    func testOptInStageTimingsFollowTheCompletedRequestRevision() async throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("Metal is unavailable") }
+        let engine = RenderEngine()
+        var request = RenderRequest(
+            source: source, document: EditDocument(), targetSize: CGSize(width: 48, height: 48),
+            quality: .interactive, output: .raster, requestRevision: 17
+        )
+        let traceID = UUID()
+        request.stageTraceID = traceID
+        let image = await engine.makeCIImage(request)
+        XCTAssertNotNil(image)
+        let wrongRevision = await engine.takeStageTiming(id: UUID())
+        XCTAssertNil(wrongRevision)
+        let secondTraceID = UUID()
+        request.stageTraceID = secondTraceID
+        let secondImage = await engine.makeCIImage(request)
+        XCTAssertNotNil(secondImage)
+        let sample = await engine.takeStageTiming(id: traceID)
+        let timings = try XCTUnwrap(sample)
+        XCTAssertEqual(timings.revision, 17)
+        XCTAssertGreaterThan(try XCTUnwrap(timings.development), 0)
+        XCTAssertGreaterThan(try XCTUnwrap(timings.grade), 0)
+        XCTAssertGreaterThan(try XCTUnwrap(timings.masks), 0)
+        XCTAssertGreaterThan(try XCTUnwrap(timings.composition), 0)
+        XCTAssertGreaterThan(try XCTUnwrap(timings.texture), 0)
+        let consumed = await engine.takeStageTiming(id: traceID)
+        XCTAssertNil(consumed)
+        let second = await engine.takeStageTiming(id: secondTraceID)
+        XCTAssertEqual(second?.revision, 17)
+        request.stageTraceID = nil
+        _ = await engine.makeCIImage(request)
+        let disabled = await engine.takeStageTiming(id: traceID)
+        XCTAssertNil(disabled)
+    }
+
     /// Display previews cross the actor boundary as completed GPU pixels, not as a lazy graph.
     /// The color-space metadata is retained on the texture-backed image so the presentation pass
     /// cannot silently fall back to the context's default space.
