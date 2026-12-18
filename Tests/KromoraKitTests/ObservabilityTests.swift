@@ -167,10 +167,11 @@ final class ObservabilityTests: XCTestCase {
         /// Admits one control value. `admittedAt` is when the coordinator accepted it, which may be
         /// later than the control action and must not change the value age.
         func action(_ revision: UInt64, value: Double, at time: TimeInterval,
-                    admittedAt: TimeInterval? = nil, masked isMasked: Bool = false) {
+                    admittedAt: TimeInterval? = nil, masked isMasked: Bool = false,
+                    previousValue: Double? = nil) {
             telemetry.input(source: source, request: isMasked ? masked : plain, revision: revision,
                             time: admittedAt ?? time,
-                            action: LiveEditAction(time: time, value: value))
+                            action: LiveEditAction(time: time, value: value, previousValue: previousValue))
         }
 
         func rendered(_ revision: UInt64, start: TimeInterval) {
@@ -195,6 +196,19 @@ final class ObservabilityTests: XCTestCase {
         let summary = timeline.telemetry.summary()
         XCTAssertEqual(summary.valueAgeMS.p50MS ?? -1, 20, accuracy: 1e-6)
         XCTAssertEqual(summary.firstChangeMS.p50MS ?? -1, 20, accuracy: 1e-6)
+    }
+
+    @MainActor
+    func testSingleChangedActionMeasuresFirstChangeAndIsNotAnEmptyGesture() {
+        let timeline = LiveEditTimeline()
+        timeline.telemetry.beginGesture(time: 0)
+        timeline.action(1, value: 0.5, at: 0.010, previousValue: 0)
+        timeline.shown(1, at: 0.030)
+        timeline.telemetry.endGesture(time: 0.040)
+
+        let summary = timeline.telemetry.summary()
+        XCTAssertEqual(summary.firstChangeMS.p50MS ?? -1, 20, accuracy: 1e-6)
+        XCTAssertEqual(summary.emptyGestureCount, 0)
     }
 
     @MainActor

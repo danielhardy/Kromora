@@ -13,6 +13,7 @@ enum LiveEditTelemetryClock {
 struct LiveEditAction: Sendable, Equatable {
     let time: TimeInterval
     let value: Double
+    var previousValue: Double? = nil
 }
 
 /// Carries a control's action from the control to the preview admission it triggers.
@@ -26,9 +27,9 @@ enum LiveEditControlAction {
 
     static var pending: LiveEditAction? { current }
 
-    static func performing(value: Double, _ write: () -> Void) {
+    static func performing(value: Double, previousValue: Double? = nil, _ write: () -> Void) {
         let previous = current
-        current = LiveEditAction(time: LiveEditTelemetryClock.now, value: value)
+        current = LiveEditAction(time: LiveEditTelemetryClock.now, value: value, previousValue: previousValue)
         defer { current = previous }
         write()
     }
@@ -220,7 +221,8 @@ struct LiveEditSummary: Sendable, Equatable {
             let members = interactive.filter { $0.gesture == gesture.index }
                 .sorted { $0.revision < $1.revision }
             let actions = members.compactMap { member in member.action.map { (member: member, action: $0) } }
-            guard let reference = actions.first?.action.value else { continue }
+            guard let first = actions.first?.action else { continue }
+            let reference = first.previousValue ?? first.value
             gestureCount += 1
 
             /// The first frame at or after `member` that shows anything, base or resolved.

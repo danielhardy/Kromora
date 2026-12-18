@@ -277,7 +277,7 @@ struct NeutralOriginSlider: NSViewRepresentable {
             if sender.doubleValue != snapped { sender.doubleValue = snapped }
             // The stamp scopes the action's time to this binding write, so the preview path can
             // measure from the control rather than from coordinator admission.
-            LiveEditControlAction.performing(value: snapped) {
+            LiveEditControlAction.performing(value: snapped, previousValue: value.wrappedValue) {
                 value.wrappedValue = snapped
             }
         }
