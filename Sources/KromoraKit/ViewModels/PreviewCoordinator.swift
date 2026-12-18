@@ -61,6 +61,13 @@ final class PreviewCoordinator {
         let burst: UInt64
     }
 
+    /// A cold interactive base frame's masked upgrade, waiting for the single resolution slot.
+    private struct PendingResolution {
+        let request: RenderRequest
+        let token: Token
+        let warmth: SemanticWarmth
+    }
+
     private let engine: any RenderEngining
     private let scheduler: ImageWorkScheduler
     private let interactiveDelay: Duration
@@ -90,6 +97,15 @@ final class PreviewCoordinator {
     private var burst: UInt64 = 0
     private var burstActive = false
     private var lastPresentedInteractiveRevision: UInt64 = 0
+    /// Whether the frame at `lastPresentedInteractiveRevision` already had its semantic masks
+    /// resolved. A deferred base frame for a value may be upgraded once, in place, to the resolved
+    /// frame for that same value; nothing else may land on that revision.
+    private var lastPresentedInteractiveResolved = false
+    /// The one masked upgrade running for an interactive base frame. It is a side task rather than
+    /// part of the interactive job, so Vision on a cold mask cannot hold the pacer and stop global
+    /// edits from moving.
+    private var resolutionTask: Task<Void, Never>?
+    private var pendingResolution: PendingResolution?
     private var isShutdown = false
     private var warmSemanticMasks: SemanticWarmth?
 
@@ -276,6 +292,7 @@ final class PreviewCoordinator {
         settleTask?.cancel()
         settleTask = nil
         pendingInteractive = nil
+        cancelResolution()
         isInteracting = false
         // Navigation is also the renderer's source boundary: nothing about the next photo's mask
         // work may be assumed warm from this one.
@@ -287,8 +304,11 @@ final class PreviewCoordinator {
     func shutdown() async {
         guard !isShutdown else { return }
         isShutdown = true
+        let drain = resolutionTask
         cancel()
         await scheduler.cancelAllAndWait()
+        // A resolution parked in the renderer still reads the source, so it is part of the barrier.
+        await drain?.value
     }
 
     private func settleLatest() {
@@ -370,6 +390,7 @@ final class PreviewCoordinator {
         interactiveTask?.cancel()
         interactiveTask = nil
         cancelInteractiveJob(pump: false)
+        cancelResolution()
         let jobID = ImageWorkScheduler.JobID("visible-preview-settled-\(token.revision)")
         // Overwriting here leaves a still-running predecessor's handle out of `settledJobID` when
         // the submission opted out of preemption (see `submitCorrective`); `admit` records that
@@ -381,6 +402,44 @@ final class PreviewCoordinator {
             guard !Task.isCancelled, let self else { return }
             await self.render(request, token: token, phase: .settled, engine: engine)
         }
+    }
+
+    /// Queues the masked upgrade for a cold interactive base frame. The newest base replaces a
+    /// waiting upgrade, and at most one resolution runs, so pointer ticks cannot pile up Vision work.
+    private func scheduleResolution(_ request: RenderRequest, token: Token, warmth: SemanticWarmth) {
+        pendingResolution = PendingResolution(request: request, token: token, warmth: warmth)
+        guard resolutionTask == nil else { return }
+        startResolution()
+    }
+
+    private func startResolution() {
+        resolutionTask = Task { [weak self] in
+            await self?.drainResolutions()
+        }
+    }
+
+    private func drainResolutions() async {
+        while !Task.isCancelled, let pending = pendingResolution {
+            pendingResolution = nil
+            // The base frame for this value already reached the screen, so only the resolved frame
+            // remains to publish. A stale one is refused by `canPublish`'s single-upgrade rule.
+            let published = await renderSingle(
+                pending.request, token: pending.token, phase: .interactive, engine: engine,
+                tracksLatency: false
+            )
+            if published { warmSemanticMasks = pending.warmth }
+        }
+        // Cancellation leaves a parked renderer call behind, so a value queued after it still has
+        // to start a fresh drain once this one returns.
+        resolutionTask = nil
+        if pendingResolution != nil, !isShutdown { startResolution() }
+    }
+
+    /// Drops a waiting upgrade and fences the running one. Its renderer call may finish, but the
+    /// single-upgrade rule refuses it once the burst, source, or revision has moved on.
+    private func cancelResolution() {
+        resolutionTask?.cancel()
+        pendingResolution = nil
     }
 
     private func cancelInteractiveJob(pump: Bool = true) {
@@ -426,7 +485,17 @@ final class PreviewCoordinator {
             let publishedBase = await renderSingle(
                 baseRequest, token: token, phase: phase, engine: engine
             )
-            guard !Task.isCancelled, canPublish(token, phase: phase) else { return }
+            guard !Task.isCancelled else { return }
+            if phase == .interactive {
+                // The base frame now holds this revision, so the interactive job ends here and the
+                // pacer admits the next value. The masked upgrade is queued beside it, not awaited
+                // inside it: a cold Vision request must not hold the one interactive slot.
+                if publishedBase {
+                    scheduleResolution(request, token: token, warmth: warmth)
+                }
+                return
+            }
+            guard canPublish(token, phase: phase) else { return }
             // Pointer-to-pixel latency is a property of the frame the user actually saw, and both
             // phases share this revision. Once the base frame has been published, the refinement
             // must not overwrite its timings with its own, later ones.
@@ -484,7 +553,7 @@ final class PreviewCoordinator {
         KromoraObservability.liveEdit(.renderEnd, source: request.source, quality: request.quality,
                                    revision: token.revision, detail: maskDetail)
         guard !Task.isCancelled else { return false }
-        guard canPublish(token, phase: phase) else {
+        guard canPublish(token, phase: phase, resolvesMasks: request.maskResolution == .resolved) else {
             let age = nextRevision >= token.revision ? nextRevision - token.revision : 0
             telemetry.stale(token.revision, age: age)
             KromoraObservability.liveEdit(.staleRevision, source: request.source, quality: request.quality,
@@ -496,7 +565,10 @@ final class PreviewCoordinator {
             onFailure?(request)
             return false
         }
-        if phase == .interactive { lastPresentedInteractiveRevision = token.revision }
+        if phase == .interactive {
+            lastPresentedInteractiveRevision = token.revision
+            lastPresentedInteractiveResolved = request.maskResolution == .resolved
+        }
         onPublication?(Publication(
             request: request, image: image, gpuImage: gpuImage,
             revision: token.revision, assetID: token.assetID,
@@ -512,7 +584,11 @@ final class PreviewCoordinator {
 
     /// Settled frames must be the newest admission. Interactive frames only need to belong to the
     /// live burst for the same photo and generations, and be newer than what is on screen.
-    private func canPublish(_ token: Token, phase: Phase) -> Bool {
+    ///
+    /// The one exception is the masked upgrade. A deferred base frame and its resolved refinement
+    /// share a revision, so the resolved frame may replace the base frame for that same value, once.
+    /// Anything else on that revision is a duplicate and is refused.
+    private func canPublish(_ token: Token, phase: Phase, resolvesMasks: Bool = false) -> Bool {
         guard phase == .interactive else { return isCurrent(token) }
         guard burstActive, token.burst == burst, let latest = latestToken,
             latest.source == token.source, latest.assetID == token.assetID,
@@ -520,6 +596,9 @@ final class PreviewCoordinator {
             latest.displayRevision == token.displayRevision,
             latestRequest?.source == token.source
         else { return false }
+        if token.revision == lastPresentedInteractiveRevision {
+            return resolvesMasks && !lastPresentedInteractiveResolved
+        }
         return token.revision > lastPresentedInteractiveRevision
     }
 

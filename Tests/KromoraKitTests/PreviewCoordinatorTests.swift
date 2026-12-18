@@ -564,6 +564,175 @@ final class PreviewCoordinatorTests: XCTestCase {
         XCTAssertEqual(requests[0].maskResolution, .resolved)
     }
 
+    /// Regression: a successful base frame used to fence its own resolved upgrade, because the base
+    /// set the revision that the strict "newer than presented" guard then compared against. A cold
+    /// subject mask therefore stayed invisible for the whole drag and appeared only after mouse-up.
+    func testAColdInteractiveMaskUpgradesTheHeldValueBeforeTheGestureEnds() async throws {
+        let fake = ControlledRenderEngine()
+        let coordinator = PreviewCoordinator(
+            engine: fake, interactiveDelay: .zero, settleDelay: .seconds(10)
+        )
+        var publications: [PreviewCoordinator.Publication] = []
+        coordinator.onPublication = { publications.append($0) }
+        let source = makeSource()
+        coordinator.beginInteraction()
+
+        coordinator.submit(maskedRequest(source: source, exposure: 0.1), phase: .interactive)
+        try await waitUntil("the base render") { await fake.requests.count == 1 }
+        await fake.releaseNext()
+        try await waitUntil("the base publication") { publications.count == 1 }
+        XCTAssertEqual(publications[0].request.maskResolution, .deferSemantic)
+
+        // The gesture is still held: no further input arrives, yet the resolved frame must follow.
+        try await waitUntil("the resolved upgrade render") { await fake.requests.count == 2 }
+        var requests = await fake.allRequests()
+        XCTAssertEqual(requests[1].maskResolution, .resolved)
+        XCTAssertEqual(requests[1].document, requests[0].document)
+        await fake.releaseNext()
+        try await waitUntil("the resolved upgrade") { publications.count == 2 }
+        XCTAssertEqual(publications[1].request.maskResolution, .resolved)
+        XCTAssertEqual(publications[1].phase, .interactive)
+        XCTAssertEqual(publications[1].revision, publications[0].revision,
+                       "the upgrade refines the value on screen; it is not a newer value")
+
+        // Once the masks are warm, the next value costs one resolved render, not a base plus upgrade.
+        coordinator.submit(maskedRequest(source: source, exposure: 0.4), phase: .interactive)
+        try await waitUntil("the warm render") { await fake.requests.count == 3 }
+        requests = await fake.allRequests()
+        XCTAssertEqual(requests[2].maskResolution, .resolved)
+        await fake.releaseNext()
+        try await waitUntil("the warm publication") { publications.count == 3 }
+        XCTAssertEqual(publications[2].request.document.rawDevelop.exposure, 0.4)
+        let total = await fake.allRequests().count
+        XCTAssertEqual(total, 3, "a warm recipe must not pay for another base frame")
+
+        coordinator.endInteraction()
+        try await waitUntil("the settled render") { await fake.requests.count == 4 }
+        await fake.releaseNext()
+        try await waitUntil("the settled publication") { publications.count == 4 }
+        XCTAssertEqual(publications[3].phase, .settled)
+    }
+
+    /// Out-of-order completion: the upgrade for value one is still parked while value two's base
+    /// frame reaches the screen. The pointer must keep moving, and value one's late upgrade must be
+    /// refused rather than replace the newer base frame.
+    func testALateUpgradeForAnOlderValueIsFencedByANewerBase() async throws {
+        let fake = ControlledRenderEngine()
+        let coordinator = PreviewCoordinator(
+            engine: fake, interactiveDelay: .zero, settleDelay: .seconds(10)
+        )
+        var publications: [PreviewCoordinator.Publication] = []
+        coordinator.onPublication = { publications.append($0) }
+        let source = makeSource()
+        coordinator.beginInteraction()
+
+        coordinator.submit(maskedRequest(source: source, exposure: 0.1), phase: .interactive)
+        try await waitUntil("the first base render") { await fake.requests.count == 1 }
+        await fake.releaseNext()
+        try await waitUntil("the first base publication") { publications.count == 1 }
+        try await waitUntil("the first upgrade render") { await fake.requests.count == 2 }
+
+        coordinator.submit(maskedRequest(source: source, exposure: 0.4), phase: .interactive)
+        try await waitUntil("the second base render while the upgrade is parked") {
+            await fake.requests.count == 3
+        }
+        let second = await fake.allRequests()
+        XCTAssertEqual(second[2].maskResolution, .deferSemantic)
+        XCTAssertEqual(second[2].document.rawDevelop.exposure, 0.4)
+        await fake.releaseFirst { $0.maskResolution == .deferSemantic }
+        try await waitUntil("the second base publication") { publications.count == 2 }
+        XCTAssertEqual(publications[1].request.document.rawDevelop.exposure, 0.4)
+
+        await fake.releaseFirst { $0.maskResolution == .resolved }
+        try await Task.sleep(for: .milliseconds(20))
+        XCTAssertEqual(publications.count, 2,
+                       "a late upgrade for an older value must not replace the newer base frame")
+
+        try await waitUntil("the current upgrade render") { await fake.requests.count == 4 }
+        let requests = await fake.allRequests()
+        XCTAssertEqual(requests[3].maskResolution, .resolved)
+        XCTAssertEqual(requests[3].document.rawDevelop.exposure, 0.4)
+        await fake.releaseNext()
+        try await waitUntil("the current upgrade") { publications.count == 3 }
+        XCTAssertEqual(publications[2].request.maskResolution, .resolved)
+        XCTAssertEqual(publications[2].request.document.rawDevelop.exposure, 0.4)
+        coordinator.endInteraction()
+    }
+
+    /// Ending the gesture is a fence: a parked upgrade for the held value must not publish after
+    /// the settled request has taken over the visible frame.
+    func testEndingTheGestureFencesAParkedUpgrade() async throws {
+        let fake = ControlledRenderEngine()
+        let coordinator = PreviewCoordinator(
+            engine: fake, interactiveDelay: .zero, settleDelay: .seconds(10)
+        )
+        var publications: [PreviewCoordinator.Publication] = []
+        coordinator.onPublication = { publications.append($0) }
+        let source = makeSource()
+        coordinator.beginInteraction()
+
+        coordinator.submit(maskedRequest(source: source, exposure: 0.1), phase: .interactive)
+        try await waitUntil("the base render") { await fake.requests.count == 1 }
+        await fake.releaseNext()
+        try await waitUntil("the base publication") { publications.count == 1 }
+        try await waitUntil("the upgrade render") { await fake.requests.count == 2 }
+
+        coordinator.endInteraction()
+        await fake.releaseFirst { $0.quality == .interactive }
+        try await Task.sleep(for: .milliseconds(20))
+        XCTAssertFalse(publications.contains {
+            $0.phase == .interactive && $0.request.maskResolution == .resolved
+        }, "a gesture that has ended must not receive an interactive upgrade")
+    }
+
+    /// Navigation starts a new source generation. A parked upgrade from the previous photo must
+    /// not publish into it, and its mask warmth must not carry over.
+    func testNavigationFencesAParkedUpgrade() async throws {
+        let fake = ControlledRenderEngine()
+        let coordinator = PreviewCoordinator(
+            engine: fake, interactiveDelay: .zero, settleDelay: .seconds(10)
+        )
+        var publications: [PreviewCoordinator.Publication] = []
+        coordinator.onPublication = { publications.append($0) }
+        coordinator.beginInteraction()
+
+        coordinator.submit(maskedRequest(source: makeSource(), exposure: 0.1), phase: .interactive)
+        try await waitUntil("the base render") { await fake.requests.count == 1 }
+        await fake.releaseNext()
+        try await waitUntil("the base publication") { publications.count == 1 }
+        try await waitUntil("the upgrade render") { await fake.requests.count == 2 }
+
+        coordinator.cancel()
+        await fake.releaseFirst { $0.maskResolution == .resolved }
+        try await Task.sleep(for: .milliseconds(20))
+        XCTAssertEqual(publications.count, 1, "the previous photo's upgrade must not publish")
+    }
+
+    /// Teardown waits for a parked upgrade, because it still reads the source being torn down. The
+    /// late frame is refused, so shutdown completes without publishing.
+    func testShutdownWaitsForAParkedUpgradeAndPublishesNothingLate() async throws {
+        let fake = ControlledRenderEngine()
+        let coordinator = PreviewCoordinator(
+            engine: fake, interactiveDelay: .zero, settleDelay: .seconds(10)
+        )
+        var publications: [PreviewCoordinator.Publication] = []
+        coordinator.onPublication = { publications.append($0) }
+        coordinator.beginInteraction()
+
+        coordinator.submit(maskedRequest(source: makeSource(), exposure: 0.1), phase: .interactive)
+        try await waitUntil("the base render") { await fake.requests.count == 1 }
+        await fake.releaseNext()
+        try await waitUntil("the base publication") { publications.count == 1 }
+        try await waitUntil("the upgrade render") { await fake.requests.count == 2 }
+
+        let teardown = Task { await coordinator.shutdown() }
+        try await Task.sleep(for: .milliseconds(20))
+        await fake.releaseFirst { $0.maskResolution == .resolved }
+        await teardown.value
+        XCTAssertEqual(publications.count, 1)
+        XCTAssertFalse(publications.contains { $0.request.maskResolution == .resolved })
+    }
+
     private static func maskLayer(target: SemanticTarget) -> LocalAdjustmentLayer {
         LocalAdjustmentLayer(
             components: [MaskComponent(source: .semantic(SemanticMaskDefinition(target: target)))],
@@ -644,10 +813,21 @@ private actor ControlledRenderEngine: RenderEngining {
 
     func releaseNext() {
         guard !waiters.isEmpty else { return }
-        let waiter = waiters.removeFirst()
+        resume(waiters.removeFirst())
+    }
+
+    /// Completes the oldest parked request that matches, so a test can finish a later request
+    /// first and force out-of-order completions.
+    func releaseFirst(where matches: @Sendable (RenderRequest) -> Bool) {
+        guard let index = waiters.firstIndex(where: { matches($0.request) }) else { return }
+        resume(waiters.remove(at: index))
+    }
+
+    private func resume(
+        _ waiter: (request: RenderRequest, continuation: CheckedContinuation<RenderResult, Never>)
+    ) {
         let request = waiter.request
-        let continuation = waiter.continuation
-        continuation.resume(returning: RenderResult(
+        waiter.continuation.resume(returning: RenderResult(
             data: Self.pngData(), extent: CGSize(width: 2, height: 2), colorSpace: .current,
             quality: request.quality, output: request.output
         ))
