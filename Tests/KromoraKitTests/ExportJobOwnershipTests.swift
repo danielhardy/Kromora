@@ -115,6 +115,21 @@ final class ExportJobOwnershipTests: TempDirectoryTestCase {
         }
     }
 
+    func testAdmissionIsRefusedOnceShutdownBegins() async {
+        let coordinator = ExportCoordinator(engine: FakeRenderEngine(), photosDelivery: nil)
+        var statuses: [String] = []
+        coordinator.onStatus = { statuses.append($0) }
+
+        await coordinator.shutdown()
+
+        XCTAssertTrue(coordinator.isShuttingDown)
+        XCTAssertNil(coordinator.admitJob(.single))
+        XCTAssertNil(coordinator.admitJob(.share))
+        let refusal = "Export is unavailable while Kromora is quitting."
+        XCTAssertEqual(statuses, [refusal, refusal])
+        XCTAssertFalse(coordinator.isExporting)
+    }
+
     func testCancellingTheCallerOfARunJobCancelsTheWork() async throws {
         let coordinator = ExportCoordinator(engine: FakeRenderEngine(), photosDelivery: nil)
         let started = AsyncGate()

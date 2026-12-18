@@ -2,8 +2,13 @@ import AppKit
 import Foundation
 import UniformTypeIdentifiers
 
-/// The values a single-photo export snapshots from the active document.
+/// The values a single-photo export snapshots from the active document. Everything a render needs
+/// travels in this one value, so a command that suspends for a panel renders the photo it captured
+/// even if the open photo changes while the panel is up.
 struct ExportSingleRequest {
+    /// The photo's package identity. Mask resolution and the edit record key on it, so it must
+    /// travel with the source and edit rather than be read from the live selection later.
+    let assetID: PhotoAssetID?
     let source: ImageSource
     let document: EditDocument
     let lut: CubeLUT?
@@ -153,16 +158,20 @@ final class ExportWorkflowCoordinator {
                 panel.allowedContentTypes = [.tiff]
                 panel.directoryURL = directoryURL
             }) else { return }
+            // The sheet suspended this method, so the open photo may have changed. Render only the
+            // request captured before the sheet, identity included.
             self.externalEditorHandoffURL = url
-            self.export.performExport(
+            let started = self.export.performExport(
                 source: request.source,
-                assetID: destination.exportActiveAssetID,
+                assetID: request.assetID,
                 document: request.document,
                 lut: request.lut,
                 options: ExternalEditorExportPolicy.options(destination: .file(url)),
                 to: url,
                 access: .systemGranted(for: url)
             )
+            // A refused start (a job began, or Kromora is quitting) hands nothing to Edit.
+            if !started { self.externalEditorHandoffURL = nil }
         }
     }
 
@@ -180,7 +189,7 @@ final class ExportWorkflowCoordinator {
             self.destination?.setExportStatus("Open an image first")
             return
         }
-        let assetID = destination.exportActiveAssetID
+        let assetID = request.assetID
         let sourceName = destination.exportSourceName
         guard await sheets.confirm(
             message: "Keep the original's embedded metadata?",

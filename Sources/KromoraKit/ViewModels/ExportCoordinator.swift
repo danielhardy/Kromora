@@ -38,6 +38,9 @@ final class ExportCoordinator {
     /// The most recent job to reach a terminal state.
     private(set) var lastFinishedJob: ExportJobRecord?
     var isExporting: Bool { !jobs.isEmpty }
+    /// Set when shutdown begins and never cleared. A sheet that returns after this point must not
+    /// start a job, because shutdown has already drained the registry and would not await it.
+    private(set) var isShuttingDown = false
     /// Progress (0...1) during a multi-image "Export All" run.
     private(set) var batchProgress: Double = 0
     /// Number of items that have reached a terminal state in the current batch.
@@ -126,10 +129,14 @@ final class ExportCoordinator {
         jobs.values.reduce(0) { $0 + ($1.kind == kind ? 1 : 0) }
     }
 
-    /// Accepts a job unless one is already running. Another command is refused with a visible
-    /// status and the running job is left alone; Share renders of one picker may overlap each
-    /// other, but not a running export.
+    /// Accepts a job unless one is already running or shutdown has begun. A refused command gets a
+    /// visible status and the running job is left alone; Share renders of one picker may overlap
+    /// each other, but not a running export.
     func admitJob(_ kind: ExportJobKind, itemCount: Int = 1, announce: Bool = true) -> ExportJobID? {
+        guard !isShuttingDown else {
+            if announce { onStatus?("Export is unavailable while Kromora is quitting.") }
+            return nil
+        }
         let conflicts = jobs.values.contains { !(kind == .share && $0.kind == .share) }
         guard !conflicts else {
             if announce { onStatus?(ExportJobBusyError().localizedDescription + " Wait for it to finish.") }
@@ -165,16 +172,14 @@ final class ExportCoordinator {
     }
 
     /// Runs `operation` as a registered job and returns its result. Cancelling the caller cancels
-    /// the job, and shutdown cancels and awaits it. Throws `ExportJobBusyError` when refused.
+    /// the job, and shutdown cancels and awaits it. Throws `ExportJobBusyError` when refused; the
+    /// refusal's status (busy, or quitting) is announced by `admitJob`.
     func runJob<Result: Sendable>(
         _ kind: ExportJobKind,
         itemCount: Int = 1,
         operation: @escaping @MainActor @Sendable () async throws -> Result
     ) async throws -> Result {
-        guard let id = admitJob(kind, itemCount: itemCount, announce: false) else {
-            onStatus?(ExportJobBusyError().localizedDescription + " Wait for it to finish.")
-            throw ExportJobBusyError()
-        }
+        guard let id = admitJob(kind, itemCount: itemCount) else { throw ExportJobBusyError() }
         let work = Task { @MainActor [weak self] in
             do {
                 let value = try await operation()
@@ -331,7 +336,9 @@ final class ExportCoordinator {
         )
     }
 
-    /// Validate and start one export from a complete, panel-independent policy.
+    /// Validate and start one export from a complete, panel-independent policy. Returns `false`
+    /// when nothing started, so the caller can drop any state it set for this export.
+    @discardableResult
     func performExport(
         source: ImageSource,
         assetID: PhotoAssetID? = nil,
@@ -340,17 +347,17 @@ final class ExportCoordinator {
         options: ExportOptions,
         to url: URL,
         access: SecurityScopedResourceAccess? = nil
-    ) {
+    ) -> Bool {
         do {
             try options.validate()
         } catch {
             access?.release()
             onError?("Export failed: \(error.localizedDescription)")
-            return
+            return false
         }
         guard let jobID = admitJob(.single) else {
             access?.release()
-            return
+            return false
         }
         lastUsedFormat = options.format
         onStatus?("Exporting...")
@@ -396,6 +403,7 @@ final class ExportCoordinator {
             }
         }
         attach(task, to: jobID)
+        return true
     }
 
     /// Render and encode one image without writing it or touching export status. Share uses this to
@@ -593,6 +601,8 @@ final class ExportCoordinator {
     /// Cancel single and batch export work and wait for any renderer or disk operation to finish.
     /// This is intentionally separate from the user-facing batch cancellation status flow.
     func shutdown() async {
+        // Latch first: a sheet that returns from here on must not start work this call never awaits.
+        isShuttingDown = true
         let active = Array(jobs.keys)
         for id in active { requestCancellation(of: id) }
         for id in active { await jobs[id]?.settled?() }

@@ -54,8 +54,9 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         XCTAssertNil(workflow.externalEditorHandoffURL)
     }
 
-    private func openPhoto(on destination: Destination) {
+    private func openPhoto(on destination: Destination, assetID: PhotoAssetID? = nil) {
         destination.exportSingleRequest = ExportSingleRequest(
+            assetID: assetID,
             source: ImageSource(backing: .data(Data([1])), kind: .standard, nativeExtent: CGSize(width: 1, height: 1)),
             document: EditDocument(), lut: nil, baseName: "Photo"
         )
@@ -126,7 +127,7 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         let requestedAssetID = PhotoAssetID(rawValue: "requested-asset")
         destination.exportActiveAssetID = requestedAssetID
         destination.exportSourceName = "Photo.png"
-        openPhoto(on: destination)
+        openPhoto(on: destination, assetID: requestedAssetID)
         sheets.confirmHandler = {
             destination.exportActiveAssetID = PhotoAssetID(rawValue: "different-active-asset")
         }
@@ -140,6 +141,163 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         XCTAssertEqual(requests.last?.assetID, requestedAssetID)
         XCTAssertTrue(destination.errors.isEmpty)
         XCTAssertTrue(destination.statuses.last?.contains("bundle exported") == true)
+    }
+
+    // MARK: - Photo changes while a sheet is up
+
+    /// One photo's captured single-photo request.
+    private func photoRequest(
+        assetID: PhotoAssetID, data: UInt8, document: EditDocument = EditDocument(),
+        lut: CubeLUT? = nil, baseName: String
+    ) -> ExportSingleRequest {
+        let source = ImageSource(
+            backing: .data(Data([data])),
+            kind: .standard,
+            nativeExtent: CGSize(width: 1, height: 1)
+        )
+        return ExportSingleRequest(
+            assetID: assetID, source: source, document: document, lut: lut, baseName: baseName
+        )
+    }
+
+    /// A subject-masked edit, as Auto produces. Its mask resolves per asset at render time. Stored
+    /// once per test: each layer mints its own identity, so a computed value would never compare equal.
+    private let maskedDocument: EditDocument = {
+        let component = MaskComponent(source: .semantic(SemanticMaskDefinition(target: .subject)))
+        let layer = LocalAdjustmentLayer(
+            components: [component], adjustments: LocalAdjustments(exposure: 2)
+        )
+        return EditDocument(localAdjustments: [layer])
+    }()
+
+    private func makeLook() throws -> CubeLUT {
+        let directory = try makeTemporaryDirectory()
+        let text = Fixtures.identityCubeText(size: 2, title: "Held Look")
+        let url = try Fixtures.writeCube(text, named: "HeldLook.cube", in: directory)
+        return try CubeLUT(url: url)
+    }
+
+    private func makeTemporaryDirectory() throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KromoraHeldSheet-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        return url
+    }
+
+    private struct HeldHarness {
+        let workflow: ExportWorkflowCoordinator
+        let destination: Destination
+        let export: ExportCoordinator
+        let engine: FakeRenderEngine
+        let sheet: HeldSaveSheet
+    }
+
+    private func makeHeldHarness() -> HeldHarness {
+        let sheet = HeldSaveSheet()
+        let engine = FakeRenderEngine()
+        let export = ExportCoordinator(engine: engine, photosDelivery: nil)
+        let destination = Destination()
+        let workflow = ExportWorkflowCoordinator(
+            export: export, sheets: sheet, destination: destination
+        )
+        return HeldHarness(
+            workflow: workflow,
+            destination: destination,
+            export: export,
+            engine: engine,
+            sheet: sheet
+        )
+    }
+
+    private func waitUntil(timeout: TimeInterval = 5, _ condition: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() {
+            if Date() > deadline { return XCTFail("condition not met within \(timeout)s") }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    /// Starts Edit in External Editor for `captured`, switches the open photo to another one while
+    /// the save sheet is up, accepts the sheet, and returns the request the renderer received.
+    private func externalEditorRequest(
+        for captured: ExportSingleRequest
+    ) async throws -> FakeRenderEngine.Request {
+        let directory = try makeTemporaryDirectory()
+        let harness = makeHeldHarness()
+        harness.destination.exportActiveAssetID = captured.assetID
+        harness.destination.exportSingleRequest = captured
+
+        let command = harness.workflow.editInExternalEditor()
+        await harness.sheet.waitUntilPresented()
+        let other = PhotoAssetID(rawValue: "asset-b")
+        harness.destination.exportActiveAssetID = other
+        harness.destination.exportSingleRequest = photoRequest(
+            assetID: other, data: 2, baseName: "B"
+        )
+        harness.sheet.resolve(with: directory.appendingPathComponent("A_external.tiff"))
+        await command.value
+        try await waitUntil { !harness.export.isExporting }
+
+        let requests = await harness.engine.encodeRequests
+        return try XCTUnwrap(requests.last)
+    }
+
+    func testExternalEditorRendersTheCapturedPhotoWhenTheActivePhotoChanges() async throws {
+        let look = try makeLook()
+        let captured = photoRequest(
+            assetID: PhotoAssetID(rawValue: "asset-a"), data: 1, lut: look, baseName: "A"
+        )
+
+        let request = try await externalEditorRequest(for: captured)
+
+        XCTAssertEqual(request.assetID, captured.assetID)
+        XCTAssertEqual(request.source, captured.source)
+        XCTAssertEqual(request.document, captured.document)
+        XCTAssertEqual(request.lutID, look.lutID)
+    }
+
+    func testExternalEditorKeepsMaskedDocumentAndIdentityWhenThePhotoChanges() async throws {
+        let captured = photoRequest(
+            assetID: PhotoAssetID(rawValue: "asset-a"),
+            data: 1,
+            document: maskedDocument,
+            baseName: "A"
+        )
+
+        let request = try await externalEditorRequest(for: captured)
+
+        XCTAssertFalse(request.document.isIdentity)
+        XCTAssertEqual(request.document, maskedDocument)
+        XCTAssertEqual(request.assetID, captured.assetID)
+        XCTAssertEqual(request.source, captured.source)
+    }
+
+    func testExternalEditorSheetReturningAfterShutdownStartsNoExport() async throws {
+        let harness = makeHeldHarness()
+        var statuses: [String] = []
+        harness.export.onStatus = { statuses.append($0) }
+        harness.destination.exportSingleRequest = photoRequest(
+            assetID: PhotoAssetID(rawValue: "asset-a"),
+            data: 1,
+            document: maskedDocument,
+            baseName: "A"
+        )
+
+        let command = harness.workflow.editInExternalEditor()
+        await harness.sheet.waitUntilPresented()
+        // Quit runs while the sheet is up. Shutdown would not await a job started afterwards.
+        await harness.export.shutdown()
+        let late = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KromoraLateHandoff-\(UUID().uuidString).tiff")
+        harness.sheet.resolve(with: late)
+        await command.value
+
+        let encodes = await harness.engine.encodeRequests
+        XCTAssertTrue(encodes.isEmpty)
+        XCTAssertFalse(harness.export.isExporting)
+        XCTAssertNil(harness.workflow.externalEditorHandoffURL)
+        XCTAssertEqual(statuses, ["Export is unavailable while Kromora is quitting."])
     }
 
     func testSelectedExportAndShareRequireSelectionAndUseSelectedRequest() {
@@ -827,5 +985,53 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         XCTAssertEqual(share.finishes(), 0)
         XCTAssertFalse(share.workflow.hasActiveShareSession)
         withExtendedLifetime(share.window) {}
+    }
+}
+
+/// A save sheet that stays up until the test answers it, so the open photo can change while the
+/// command is suspended. Other panels answer as `FakeSheets` does.
+@MainActor
+private final class HeldSaveSheet: SheetPresenting {
+    private(set) var isPresented = false
+    private var presentedWaiters: [CheckedContinuation<Void, Never>] = []
+    private var answer: CheckedContinuation<URL?, Never>?
+    private let others = FakeSheets()
+
+    func chooseSaveURL(configure: (NSSavePanel) -> Void) async -> URL? {
+        configure(NSSavePanel())
+        isPresented = true
+        for waiter in presentedWaiters { waiter.resume() }
+        presentedWaiters.removeAll()
+        return await withCheckedContinuation { answer = $0 }
+    }
+
+    func waitUntilPresented() async {
+        if isPresented { return }
+        await withCheckedContinuation { presentedWaiters.append($0) }
+    }
+
+    /// Dismisses the sheet with `url`, or cancels it with `nil`.
+    func resolve(with url: URL?) {
+        answer?.resume(returning: url)
+        answer = nil
+    }
+
+    func chooseOpenURLs(configure: (NSOpenPanel) -> Void) async -> [URL]? {
+        await others.chooseOpenURLs(configure: configure)
+    }
+
+    func confirmExportSetup(title: String, message: String, accessory: NSView) async -> Bool {
+        await others.confirmExportSetup(title: title, message: message, accessory: accessory)
+    }
+
+    func confirm(
+        message: String, informativeText: String, style: NSAlert.Style, buttons: [String]
+    ) async -> Bool {
+        await others.confirm(
+            message: message,
+            informativeText: informativeText,
+            style: style,
+            buttons: buttons
+        )
     }
 }

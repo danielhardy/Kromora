@@ -4188,6 +4188,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
             ? (sourceURL?.deletingPathExtension().lastPathComponent ?? "image")
             : URL(fileURLWithPath: sourceName).deletingPathExtension().lastPathComponent
         return ExportWorkflowCoordinator.SingleRequest(
+            assetID: activeAssetID,
             source: imageSource,
             document: document,
             lut: selectedLook,
