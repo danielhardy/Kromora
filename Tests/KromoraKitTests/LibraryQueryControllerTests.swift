@@ -333,6 +333,40 @@ final class LibraryQueryControllerTests: TempDirectoryTestCase {
         XCTAssertTrue(selectedPage.items.contains { $0.assetID == selectedID && $0.isSelected })
     }
 
+    func testRemovingEntriesMatchesARebuildFromTheRemainingEntries() throws {
+        func id(_ number: Int) -> PortablePhotoAssetID {
+            PortablePhotoAssetID(
+                uuid: UUID(uuidString: String(format: "00000000-0000-4000-8000-%012d", number))!)
+        }
+        func entry(_ assetID: PortablePhotoAssetID) -> LibraryIndexEntry {
+            let shard = PortableLibraryPackage.shard(for: assetID)
+            return LibraryIndexEntry(from: .init(
+                assetID: assetID,
+                recordPath: "Assets/\(shard)/\(assetID.raw)/asset.json",
+                summary: .init(displayName: "photo-\(assetID.raw)")
+            ))
+        }
+
+        let libraryID = UUID()
+        let entries = (1...40).map { entry(id($0)) }
+        let index = try LibraryIndexProjection(libraryID: libraryID, entries: entries)
+        let removed = entries.enumerated().filter { $0.offset % 3 == 0 }.map(\.element.assetID)
+        let kept = entries.filter { !removed.contains($0.assetID) }
+
+        // An absent ID is ignored rather than tripping the removal.
+        let removing = index.removing(removed + [id(999)])
+        XCTAssertEqual(removing, try LibraryIndexProjection(libraryID: libraryID, entries: kept))
+        XCTAssertEqual(removing.count, kept.count)
+        for assetID in removed {
+            XCTAssertNil(removing.entry(for: assetID))
+        }
+        for survivor in kept {
+            XCTAssertEqual(removing.entry(for: survivor.assetID), survivor)
+        }
+        XCTAssertEqual(try index.applying(.init(removals: removed)), removing)
+        XCTAssertEqual(index.removing([]), index)
+    }
+
     func testDisplayNameSortOrdersFoldedDuplicatesWithoutRecursing() throws {
         func id(_ suffix: String) -> PortablePhotoAssetID {
             PortablePhotoAssetID(uuid: UUID(uuidString: "00000000-0000-4000-8000-0000000000\(suffix)")!)

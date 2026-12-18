@@ -145,6 +145,15 @@ struct LibraryIndexProjection: Codable, Equatable, Sendable {
         (self.entries, positions) = try Self.validated(entries)
     }
 
+    /// Wraps entries that already passed `validated` and are sorted by asset ID. Only the
+    /// projection's own removal path may use it, because it cannot re-check the invariants.
+    private init(libraryID: UUID, validatedSortedEntries entries: [LibraryIndexEntry]) {
+        schemaVersion = Self.currentSchemaVersion
+        self.libraryID = libraryID
+        self.entries = entries
+        positions = Self.positions(of: entries)
+    }
+
     /// Decodes the stored fields and derives the lookup map. The decoded schema version is kept
     /// so `load(from:)` can still reject an unsupported index.
     init(from decoder: any Decoder) throws {
@@ -170,6 +179,9 @@ struct LibraryIndexProjection: Codable, Equatable, Sendable {
     /// contents. This deliberately does not touch the package, so callers can publish the
     /// in-memory query state immediately and coalesce the durable index write separately.
     func applying(_ delta: LibraryIndexDelta) throws -> Self {
+        if delta.upserts.isEmpty, delta.presentedAspectRatioUpdates.isEmpty {
+            return removing(delta.removals)
+        }
         var entries = Dictionary(uniqueKeysWithValues: entries.map { ($0.assetID, $0) })
         for assetID in delta.removals {
             entries.removeValue(forKey: assetID)
@@ -188,6 +200,16 @@ struct LibraryIndexProjection: Codable, Equatable, Sendable {
             )
         }
         return try Self(libraryID: libraryID, entries: Array(entries.values))
+    }
+
+    /// The projection without `assetIDs`. Removing entries keeps the array sorted and every entry
+    /// already valid, so this filters the existing array instead of re-validating and re-sorting
+    /// every remaining entry. Absent IDs are ignored; an unchanged projection is returned as is.
+    func removing(_ assetIDs: [PortablePhotoAssetID]) -> Self {
+        let removed = Set(assetIDs)
+        let kept = entries.filter { !removed.contains($0.assetID) }
+        guard kept.count != entries.count else { return self }
+        return Self(libraryID: libraryID, validatedSortedEntries: kept)
     }
 
     /// Rebuilds the local projection from membership shards and atomically publishes it.
@@ -366,9 +388,13 @@ struct LibraryIndexProjection: Codable, Equatable, Sendable {
             }
         }
         let sorted = entries.sorted { $0.assetID.raw < $1.assetID.raw }
+        return (sorted, positions(of: sorted))
+    }
+
+    private static func positions(of sorted: [LibraryIndexEntry]) -> [PortablePhotoAssetID: Int] {
         var positions = [PortablePhotoAssetID: Int](minimumCapacity: sorted.count)
         for (position, entry) in sorted.enumerated() { positions[entry.assetID] = position }
-        return (sorted, positions)
+        return positions
     }
 }
 

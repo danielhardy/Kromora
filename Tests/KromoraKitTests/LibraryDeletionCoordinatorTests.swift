@@ -246,7 +246,8 @@ final class LibraryDeletionCoordinatorTests: TempDirectoryTestCase {
         withForeignItem: Bool = false
     ) async throws -> (
         collection: ImageCollection, coordinator: LibraryDeletionCoordinator,
-        analysis: PhotoAnalysisCoordinator, destination: RecordingDestination
+        analysis: PhotoAnalysisCoordinator, destination: RecordingDestination,
+        session: PortableLibrarySession
     ) {
         let sources = try (0..<count).map {
             try Fixtures.writeGradientPNG(
@@ -279,7 +280,7 @@ final class LibraryDeletionCoordinatorTests: TempDirectoryTestCase {
         )
         let destination = RecordingDestination()
         coordinator.destination = destination
-        return (collection, coordinator, analysis, destination)
+        return (collection, coordinator, analysis, destination, session)
     }
 
     func testCleanupRunsInOrderAndReportsStatusForInactiveDeletion() async throws {
@@ -367,6 +368,97 @@ final class LibraryDeletionCoordinatorTests: TempDirectoryTestCase {
         }
         XCTAssertTrue(message.hasPrefix("Removed 1 photo(s), but some photos could not be removed:"))
         XCTAssertTrue(fixture.destination.events.contains("render"))
+        await fixture.analysis.shutdown()
+        await fixture.collection.shutdown()
+    }
+
+    // MARK: Batched publication
+
+    func testBulkRemovalReplacesTheProjectionOncePerBatch() async throws {
+        // One photo past a full batch, so the batch boundary and the final partial batch both run.
+        let count = LibraryDeletionCoordinator.publicationBatchSize + 1
+        let fixture = try await makePortableFixture(count: count)
+        let generationBefore = fixture.session.indexGeneration
+        let candidates = fixture.collection.items.map { candidate(for: $0, in: fixture.collection) }
+
+        let result = await fixture.coordinator.delete(candidates)
+
+        XCTAssertEqual(result.deletedIDs.count, count)
+        XCTAssertTrue(result.failures.isEmpty)
+        // One replacement per full batch, plus the final partial batch.
+        let batchSize = LibraryDeletionCoordinator.publicationBatchSize
+        let replacements = (count + batchSize - 1) / batchSize
+        XCTAssertEqual(fixture.session.indexGeneration - generationBefore, UInt64(replacements))
+        XCTAssertEqual(fixture.session.assetCount, 0)
+        XCTAssertTrue(fixture.collection.items.isEmpty)
+        await fixture.session.shutdown()
+        await fixture.analysis.shutdown()
+        await fixture.collection.shutdown()
+    }
+
+    func testFailureMidBatchPublishesEveryCommittedTombstoneAndKeepsTheRest() async throws {
+        let fixture = try await makePortableFixture(count: 3, withForeignItem: true)
+        let items = fixture.collection.items
+        // Three managed photos, then a foreign one whose package removal fails.
+        let managedIDs = items.prefix(3).map { $0.asset.source.portableIdentity.assetID }
+        let keptID = managedIDs[2]
+        fixture.session.setPortableSelection(managedIDs, activeID: managedIDs[0])
+        let candidates = [items[0], items[3], items[1]].map {
+            candidate(for: $0, in: fixture.collection)
+        }
+
+        let result = await fixture.coordinator.delete(candidates)
+
+        XCTAssertEqual(result.deletedIDs, [items[0].id, items[1].id])
+        XCTAssertEqual(result.failures.count, 1)
+        XCTAssertEqual(fixture.session.portableSelectedIDs, [keptID])
+        XCTAssertEqual(fixture.collection.items.map(\.id), [items[2].id, items[3].id])
+        XCTAssertEqual(fixture.session.queryController.index.entries.map(\.assetID), [keptID])
+
+        let rootURL = fixture.session.rootURL
+        await fixture.session.shutdown()
+        let reopened = try PortableLibrarySession(at: rootURL)
+        XCTAssertEqual(reopened.assetCount, 1)
+        XCTAssertEqual(try reopened.refreshIndex().entries.map(\.assetID), [keptID])
+        await reopened.shutdown()
+        await fixture.analysis.shutdown()
+        await fixture.collection.shutdown()
+    }
+
+    func testCancellationMidBatchKeepsTheCommittedTombstoneAndReportsTheRest() async throws {
+        let fixture = try await makeScheduledFixture(count: 3)
+        let items = fixture.collection.items
+        let ids = items.map { $0.asset.source.portableIdentity.assetID }
+        fixture.session.setPortableSelection(ids, activeID: ids[0])
+        let candidates = items.map { candidate(for: $0, in: fixture.collection) }
+        let release = try await holdPackageIOWorker(fixture.scheduler)
+        let removalJobID = ImageWorkScheduler.JobID(
+            "portable-package-removal-\(fixture.session.lease.ownerID.uuidString)"
+        )
+
+        let deletion = Task { @MainActor in await fixture.coordinator.delete(candidates) }
+        // The first removal is queued behind the gated worker. Cancelling now leaves that
+        // transaction to commit, so the batch must publish it and stop before the next photo.
+        try await pollUntil("first removal to queue behind the gated worker") {
+            fixture.scheduler.contains(removalJobID)
+        }
+        deletion.cancel()
+        release.withLock { $0 = true }
+        let result = await deletion.value
+
+        XCTAssertEqual(result.deletedIDs, [items[0].id])
+        XCTAssertEqual(result.failures.count, 2, "photos not started keep a per-photo outcome")
+        XCTAssertEqual(fixture.session.assetCount, 2)
+        XCTAssertEqual(fixture.session.portableSelectedIDs, Set(ids.dropFirst()))
+        XCTAssertEqual(fixture.collection.items.map(\.id), items.dropFirst().map(\.id))
+
+        let rootURL = fixture.session.rootURL
+        await fixture.session.shutdown()
+        let reopened = try PortableLibrarySession(at: rootURL)
+        XCTAssertEqual(
+            Set(try reopened.refreshIndex().entries.map(\.assetID)), Set(ids.dropFirst())
+        )
+        await reopened.shutdown()
         await fixture.analysis.shutdown()
         await fixture.collection.shutdown()
     }

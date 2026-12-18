@@ -788,6 +788,15 @@ final class PortableLibrarySessionTests: TempDirectoryTestCase {
         await session.shutdown()
     }
 
+    /// Three distinct PNGs, so an import yields three assets with separate identities.
+    private func threeSources(named name: String) throws -> [URL] {
+        try (0..<3).map {
+            try Fixtures.writeGradientPNG(
+                width: 20 + $0, height: 16, named: "\(name)-\($0).png", in: tempDirectory
+            )
+        }
+    }
+
     /// A session over a package holding one imported PNG, opened without a scheduler so the
     /// mutation runs inline and the lease check is the only thing that can fail it.
     private func makeSessionWithOneAsset(named name: String) throws
@@ -812,6 +821,49 @@ final class PortableLibrarySessionTests: TempDirectoryTestCase {
         XCTAssertEqual(removal.assetID, assetID)
         let reopened = try PortableLibraryPackage.open(at: packageURL)
         XCTAssertThrowsError(try reopened.readAssetRecord(for: assetID))
+        await session.shutdown()
+    }
+
+    func testCommittedRemovalStaysInTheProjectionUntilPublished() async throws {
+        let packageURL = tempDirectory.appendingPathComponent("CommitThenPublish.kromoralibrary")
+        let session = try PortableLibrarySession(at: packageURL, scheduler: nil)
+        try session.importURLs(try threeSources(named: "commit-then-publish"))
+        let ids = session.queryController.index.entries.map(\.assetID)
+
+        try await session.commitRemovalOffMain(ids[0])
+        XCTAssertEqual(session.assetCount, 3, "a commit alone does not replace the projection")
+        XCTAssertThrowsError(
+            try PortableLibraryPackage.open(at: packageURL).readAssetRecord(for: ids[0])
+        )
+
+        await session.publishRemovals([ids[0]])
+        XCTAssertEqual(session.assetCount, 2)
+        XCTAssertNil(session.queryController.index.entry(for: ids[0]))
+        await session.shutdown()
+    }
+
+    func testPublishRemovalsRebuildsAgainstANewerSnapshotWhenTheIndexChanges() async throws {
+        let packageURL = tempDirectory.appendingPathComponent("VersionedRemoval.kromoralibrary")
+        let session = try PortableLibrarySession(at: packageURL, scheduler: nil)
+        try session.importURLs(try threeSources(named: "versioned-removal"))
+        let ids = session.queryController.index.entries.map(\.assetID)
+        let (first, second, third) = (ids[0], ids[1], ids[2])
+        try await session.commitRemovalOffMain(first)
+
+        var interleaved = false
+        session.projectionPreparationGate = { _ in
+            guard !interleaved else { return }
+            interleaved = true
+            // Another projection change lands while the off-main build for `first` is running.
+            // The build's snapshot still lists `second`, so applying it without a rebuild would
+            // resurrect the stale state.
+            _ = try? session.removeFromLibrary(second)
+        }
+        await session.publishRemovals([first])
+        session.projectionPreparationGate = nil
+
+        XCTAssertTrue(interleaved)
+        XCTAssertEqual(session.queryController.index.entries.map(\.assetID), [third])
         await session.shutdown()
     }
 

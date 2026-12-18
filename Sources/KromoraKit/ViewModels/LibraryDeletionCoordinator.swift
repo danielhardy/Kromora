@@ -78,9 +78,12 @@ final class LibraryDeletionCoordinator {
     func deleteAndCleanUp(
         _ candidates: [ImageCollection.DeletionCandidate]
     ) async -> LibraryDeletionOutcome {
+        let loadedItems = loadedItemsByID()
         let identitiesByID: [PhotoAssetID: PortablePhotoIdentity] = Dictionary(
             uniqueKeysWithValues: candidates.compactMap { candidate in
-                guard let identity = identity(of: candidate) else { return nil }
+                guard let identity = identity(of: candidate, loadedItems: loadedItems) else {
+                    return nil
+                }
                 return (candidate.id, identity)
             }
         )
@@ -172,8 +175,19 @@ final class LibraryDeletionCoordinator {
                 failures: ["Could not remove photos because the library package is unavailable."]
             )
         }
+        let loadedItems = loadedItemsByID()
+        var pending = PendingRemovals()
         for candidate in candidates {
-            guard let identity = identity(of: candidate) else { continue }
+            // Cancellation is observed only between photos, never inside a package transaction.
+            // Every tombstone committed so far is still published below, and each photo not yet
+            // started keeps a per-photo outcome.
+            guard !Task.isCancelled else {
+                failures.append(
+                    "Not removed, because the removal was cancelled: \(candidate.displayName)"
+                )
+                continue
+            }
+            guard let identity = identity(of: candidate, loadedItems: loadedItems) else { continue }
             do {
                 try await photoAnalysis.removeCaches(for: identity.assetID)
             } catch {
@@ -186,11 +200,13 @@ final class LibraryDeletionCoordinator {
 
             do {
                 do {
-                    try await portableLibrary.removeFromLibraryOffMain(identity.assetID)
+                    try await portableLibrary.commitRemovalOffMain(identity.assetID)
+                    pending.tombstones.append(identity.assetID)
                 } catch PortablePackageTrashError.alreadyRemoved {
                     // Membership is already tombstoned by an earlier, partially completed removal.
-                    // Removal is idempotent: fall through to finish the edit-record cleanup so the
-                    // item leaves the grid instead of failing on every retry.
+                    // Removal is idempotent: publish that tombstone and finish the edit-record
+                    // cleanup so the item leaves the grid instead of failing on every retry.
+                    pending.tombstones.append(identity.assetID)
                 } catch let error as PortablePackageTrashError
                     where allowsUnregisteredSourceDeletion && isAssetNotFound(error)
                 {
@@ -207,20 +223,61 @@ final class LibraryDeletionCoordinator {
                     )
                 )
                 deletedIDs.append(candidate.id)
-                // Publish each removal as it lands so the grid shrinks during a large batch.
-                _ = collection.removeItems(with: [candidate.id])
+                pending.rows.append(candidate.id)
             } catch {
                 failures.append(
                     "Could not remove \(candidate.displayName): " + error.localizedDescription
                 )
             }
+            if pending.count >= Self.publicationBatchSize {
+                await publish(&pending, to: portableLibrary)
+            }
         }
+        await publish(&pending, to: portableLibrary)
         return LibraryDeletionResult(deletedIDs: deletedIDs, failures: failures)
     }
 
+    /// Publishes pending removals in one projection replacement, then drops their loaded rows in
+    /// one collection update. Committed tombstones always reach the projection, even when the
+    /// photo's edit-record cleanup failed, because the package has already removed them.
+    private func publish(
+        _ pending: inout PendingRemovals, to portableLibrary: PortableLibrarySession
+    ) async {
+        guard !pending.isEmpty else { return }
+        let batch = pending
+        pending = PendingRemovals()
+        await portableLibrary.publishRemovals(batch.tombstones)
+        if !batch.rows.isEmpty {
+            _ = collection.removeItems(with: Set(batch.rows))
+        }
+    }
+
+    /// Removals a batch has committed or finished but not yet published.
+    private struct PendingRemovals {
+        /// Assets whose package tombstone is committed; the projection must drop them.
+        var tombstones: [PortablePhotoAssetID] = []
+        /// Photos whose removal fully succeeded; their loaded rows leave the collection.
+        var rows: [PhotoAssetID] = []
+
+        var isEmpty: Bool { tombstones.isEmpty && rows.isEmpty }
+        var count: Int { max(tombstones.count, rows.count) }
+    }
+
+    /// Projection and loaded-row updates are published once per this many photos.
+    static let publicationBatchSize = 32
+
+    private func loadedItemsByID() -> [PhotoAssetID: ImageCollection.Item] {
+        Dictionary(
+            collection.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
+        )
+    }
+
     /// A loaded row's identity, or the one the candidate carries when its row is not loaded.
-    private func identity(of candidate: ImageCollection.DeletionCandidate) -> PortablePhotoIdentity? {
-        if let item = collection.items.first(where: { $0.id == candidate.id }) {
+    private func identity(
+        of candidate: ImageCollection.DeletionCandidate,
+        loadedItems: [PhotoAssetID: ImageCollection.Item]
+    ) -> PortablePhotoIdentity? {
+        if let item = loadedItems[candidate.id] {
             return persistenceIdentity(item)
         }
         return candidate.portableIdentity

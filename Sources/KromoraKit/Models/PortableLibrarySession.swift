@@ -1001,8 +1001,22 @@ final class PortableLibrarySession {
     private func applyIndexDelta(_ delta: LibraryIndexDelta, persistSynchronously: Bool = false)
         throws -> LibraryIndexProjection
     {
-        startupFirstPage = nil
         let projection = try queryController.index.applying(delta)
+        installIndexProjection(projection, delta: delta)
+        if persistSynchronously {
+            try projection.write(to: indexURL)
+        } else {
+            enqueueIndexWrite(projection)
+        }
+        return projection
+    }
+
+    /// Publishes a replacement projection in memory. Selection and the active photo are carried
+    /// over by UUID, and the index generation advances so index-side plans see the change.
+    private func installIndexProjection(
+        _ projection: LibraryIndexProjection, delta: LibraryIndexDelta
+    ) {
+        startupFirstPage = nil
         let selectedAssetIDs = queryController.selectedIDs
         let activeAssetID = queryController.activeID
         indexGeneration &+= 1
@@ -1016,12 +1030,38 @@ final class PortableLibrarySession {
         if !delta.presentedAspectRatioUpdates.isEmpty {
             onPresentedAspectRatioUpdates?(delta.presentedAspectRatioUpdates)
         }
-        if persistSynchronously {
-            try projection.write(to: indexURL)
-        } else {
+    }
+
+    /// Test seam awaited by `publishRemovals(_:)` after it captures the snapshot and its generation
+    /// and before the off-main build starts, so a test can change the index at a deterministic
+    /// point.
+    var projectionPreparationGate: (@MainActor (UInt64) async -> Void)?
+
+    /// Publishes committed package tombstones to the disposable projection as one replacement, so a
+    /// batch costs one projection rebuild rather than one per asset. The replacement is filtered
+    /// off the main actor from a snapshot tagged with its index generation. If the published index
+    /// changed while that build ran, the build repeats against the newer snapshot, so no change is
+    /// lost or applied on top of a stale index. A shutdown drops the publication; the next open
+    /// reconciles the index from membership.
+    func publishRemovals(_ assetIDs: [PortablePhotoAssetID]) async {
+        guard !assetIDs.isEmpty else { return }
+        while !isShuttingDown {
+            let generation = indexGeneration
+            let snapshot = queryController.index
+            await projectionPreparationGate?(generation)
+            let projection = await Self.buildProjection(removing: assetIDs, from: snapshot)
+            guard generation == indexGeneration else { continue }
+            guard !isShuttingDown else { return }
+            installIndexProjection(projection, delta: .init(removals: assetIDs))
             enqueueIndexWrite(projection)
+            return
         }
-        return projection
+    }
+
+    @concurrent private static func buildProjection(
+        removing assetIDs: [PortablePhotoAssetID], from snapshot: LibraryIndexProjection
+    ) async -> LibraryIndexProjection {
+        snapshot.removing(assetIDs)
     }
 
     private final class IndexWriteGeneration: Sendable {
@@ -1880,12 +1920,30 @@ final class PortableLibrarySession {
         func take() -> Result<PortablePackageRemovalResult, Error>? { value.withLock { $0 } }
     }
 
-    /// Remove one asset with the quarantine/tombstone transaction on the package-I/O lane (inline
-    /// for a session without a scheduler); only the index update runs here. Callers must not
-    /// overlap calls. A removal that already committed is reported even if shutdown cancelled the
-    /// job; one that never started throws `CancellationError`, so no item is left half-removed.
+    /// Remove one asset and publish its tombstone to the projection.
     @discardableResult
     func removeFromLibraryOffMain(_ assetID: PortablePhotoAssetID) async throws
+        -> PortablePackageRemovalResult
+    {
+        do {
+            let removal = try await commitRemovalOffMain(assetID)
+            await publishRemovals([assetID])
+            return removal
+        } catch PortablePackageTrashError.alreadyRemoved(let removedID) {
+            // A prior removal committed its tombstone but did not finish updating the projection.
+            await publishRemovals([assetID])
+            throw PortablePackageTrashError.alreadyRemoved(removedID)
+        }
+    }
+
+    /// Commit one asset's quarantine/tombstone transaction on the package-I/O lane (inline for a
+    /// session without a scheduler) without touching the projection. Batch callers accumulate the
+    /// tombstones of successful commits and publish them with `publishRemovals(_:)`. Callers must
+    /// not overlap calls. A removal that already committed is reported even if shutdown cancelled
+    /// the job; one that never started throws `CancellationError`, so no item is left half-removed.
+    /// `alreadyRemoved` means an earlier attempt committed the tombstone, which is still publishable.
+    @discardableResult
+    func commitRemovalOffMain(_ assetID: PortablePhotoAssetID) async throws
         -> PortablePackageRemovalResult
     {
         try ensureWritableState()
@@ -1923,11 +1981,8 @@ final class PortableLibrarySession {
         }
         switch result {
         case .success(let removal):
-            if !isShuttingDown { _ = try applyIndexDelta(.init(removals: [assetID])) }
             return removal
         case .failure(PortablePackageTrashError.alreadyRemoved(let removedID)):
-            // A prior removal committed its tombstone but did not finish updating the projection.
-            if !isShuttingDown { _ = try applyIndexDelta(.init(removals: [assetID])) }
             throw PortablePackageTrashError.alreadyRemoved(removedID)
         case .failure(let error):
             let mapped = ensureLeaseError(error)
