@@ -33,8 +33,8 @@ struct LibraryDeletionOutcome: Equatable, Sendable {
     let message: LibraryDeletionMessage
 }
 
-/// Owns library deletion: the destructive half (flush edits, clear analysis caches, preserve
-/// referenced originals, trash managed originals, remove the edit record) and the cleanup
+/// Owns library deletion: the destructive half (flush edits, then per photo: the package tombstone
+/// that decides membership, best-effort cache cleanup, and the edit-record removal) and the cleanup
 /// fan-out after it. The active-photo decision and messaging are returned as values to the root.
 @MainActor
 final class LibraryDeletionCoordinator {
@@ -189,16 +189,6 @@ final class LibraryDeletionCoordinator {
             }
             guard let identity = identity(of: candidate, loadedItems: loadedItems) else { continue }
             do {
-                try await photoAnalysis.removeCaches(for: identity.assetID)
-            } catch {
-                failures.append(
-                    "Could not clear cached analysis for \(candidate.displayName): "
-                        + error.localizedDescription
-                )
-                continue
-            }
-
-            do {
                 do {
                     try await portableLibrary.commitRemovalOffMain(identity.assetID)
                     pending.tombstones.append(identity.assetID)
@@ -215,6 +205,10 @@ final class LibraryDeletionCoordinator {
                     // compatibility boundary there is no package membership to tombstone: remove
                     // only the caller-owned edit record and leave the referenced source untouched.
                 }
+                // The tombstone is the removal's truth, so the rebuildable caches are cleaned only
+                // after it commits. A cache failure is logged inside `removeCaches` and never fails
+                // the removal, and a failed tombstone above never evicts them.
+                await photoAnalysis.removeCaches(for: identity.assetID)
                 try await editStore.delete(
                     for: EditSourceReference(
                         assetID: candidate.id,

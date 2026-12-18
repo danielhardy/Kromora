@@ -123,6 +123,10 @@ actor PhotoAnalysisCache {
     private let directory: URL
     private let now: @Sendable () -> Date
     private var bytesStoredSinceTrim: Int64 = 0
+    /// Assets removed from the library this session. Writes for them are refused, so analysis
+    /// that was already running when the photo was removed cannot recreate its entry. Import mints
+    /// a fresh asset ID, so the fence never blocks a live asset.
+    private var removedAssetIDs: Set<PortablePhotoAssetID> = []
     /// Entry documents decoded, so tests can assert that deletion never decodes.
     private(set) var decodeCount = 0
 
@@ -160,11 +164,13 @@ actor PhotoAnalysisCache {
     }
 
     /// Stores one analysis using an atomic replacement. Cancellation is checked before the file
-    /// operation so a cancelled write cannot replace a previously valid entry.
+    /// operation so a cancelled write cannot replace a previously valid entry. A write for an asset
+    /// removed this session throws `CancellationError`, the same as an abandoned write.
     func store(
         _ analysis: PhotoAnalysis, coverage: PhotoAnalysisCoverage? = nil, for key: AnalysisCacheKey
     ) throws {
         try Task.checkCancellation()
+        guard !removedAssetIDs.contains(key.identity.assetID) else { throw CancellationError() }
         guard analysis.version == key.analysisVersion else {
             throw PhotoAnalysisCacheError.versionMismatch(
                 expected: key.analysisVersion, actual: analysis.version
@@ -191,7 +197,10 @@ actor PhotoAnalysisCache {
     }
 
     /// Batch form of `remove(for:)`: one directory delete per asset, independent of cache size.
+    /// The assets are fenced before any delete, so a write that starts afterwards is refused even
+    /// when a delete fails.
     func remove(for assetIDs: [PortablePhotoAssetID]) throws {
+        removedAssetIDs.formUnion(assetIDs)
         for assetID in assetIDs {
             try Task.checkCancellation()
             do {

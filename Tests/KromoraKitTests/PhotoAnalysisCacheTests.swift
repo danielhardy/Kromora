@@ -101,6 +101,26 @@ final class PhotoAnalysisCacheTests: TempDirectoryTestCase {
         XCTAssertEqual(otherAfterRemoval, analysis)
     }
 
+    func testWriteAfterRemovalIsRefusedSoPendingAnalysisCannotRecreateTheEntry() async throws {
+        let cache = PhotoAnalysisCache(directory: tempDirectory)
+        let key = makeKey(version: .current)
+        let analysis = PhotoAnalysis(
+            globalTone: .neutral, colorStatistics: .neutral, quality: .globalOnly
+        )
+        try await cache.store(analysis, for: key)
+
+        try await cache.remove(for: key.identity.assetID)
+        do {
+            try await cache.store(analysis, for: key)
+            XCTFail("a write for a removed asset unexpectedly completed")
+        } catch is CancellationError {
+            // Expected: the removed asset's pending write is abandoned.
+        }
+
+        let restored = try await cache.analysis(for: key)
+        XCTAssertNil(restored)
+    }
+
     func testReadNormalizesAlteredNestedFactsAndMissesOnMalformedShape() async throws {
         let cache = PhotoAnalysisCache(directory: tempDirectory)
         let key = makeKey(version: .current)

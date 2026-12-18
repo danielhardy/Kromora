@@ -241,14 +241,28 @@ final class LibraryDeletionCoordinatorTests: TempDirectoryTestCase {
         func invalidateRenderCaches() async { events.append("render") }
     }
 
+    /// The disposable analysis and mask caches a portable fixture's removal cleans. The stores are
+    /// held here so a test can seed them and inspect them, and their roots so it can inject failures.
+    private struct CacheFixture {
+        let analysisRoot: URL
+        let maskRoot: URL
+        let analysis: PhotoAnalysisCache
+        let masks: MaskStore
+    }
+
+    private struct PortableFixture {
+        let collection: ImageCollection
+        let coordinator: LibraryDeletionCoordinator
+        let analysis: PhotoAnalysisCoordinator
+        let destination: RecordingDestination
+        let session: PortableLibrarySession
+        let caches: CacheFixture
+    }
+
     private func makePortableFixture(
         count: Int,
         withForeignItem: Bool = false
-    ) async throws -> (
-        collection: ImageCollection, coordinator: LibraryDeletionCoordinator,
-        analysis: PhotoAnalysisCoordinator, destination: RecordingDestination,
-        session: PortableLibrarySession
-    ) {
+    ) async throws -> PortableFixture {
         let sources = try (0..<count).map {
             try Fixtures.writeGradientPNG(
                 width: 16 + $0, height: 12, named: "cleanup-\($0).png", in: tempDirectory
@@ -273,14 +287,74 @@ final class LibraryDeletionCoordinatorTests: TempDirectoryTestCase {
         let collection = makeTestCollection(libraryFolderURL: packageURL)
         collection.loadPortableAssets(assets)
         let store = makeInMemoryEditStore()
-        let analysis = makeAnalysisCoordinator()
+        let analysisRoot = tempDirectory.appendingPathComponent("analysis-\(UUID().uuidString)")
+        let maskRoot = tempDirectory.appendingPathComponent("masks-\(UUID().uuidString)")
+        let caches = CacheFixture(
+            analysisRoot: analysisRoot, maskRoot: maskRoot,
+            analysis: PhotoAnalysisCache(directory: analysisRoot),
+            masks: MaskStore(directory: maskRoot)
+        )
+        let analysis = PhotoAnalysisCoordinator(
+            engine: FakeRenderEngine(), maskStore: caches.masks, cache: caches.analysis
+        )
         let coordinator = makeCoordinator(
             collection: collection, persistence: EditPersistenceCoordinator(store: store),
             store: store, analysis: analysis, portableLibrary: session
         )
         let destination = RecordingDestination()
         coordinator.destination = destination
-        return (collection, coordinator, analysis, destination, session)
+        return PortableFixture(
+            collection: collection, coordinator: coordinator, analysis: analysis,
+            destination: destination, session: session, caches: caches
+        )
+    }
+
+    /// Seeds the two rebuildable entries a removal clears: one analysis and one mask for `identity`.
+    private func seedCaches(
+        for identity: PortablePhotoIdentity, in caches: CacheFixture
+    ) async throws {
+        try await caches.analysis.store(
+            PhotoAnalysis(globalTone: .neutral, colorStatistics: .neutral, quality: .globalOnly),
+            for: AnalysisCacheKey(identity: identity, analysisVersion: .current)
+        )
+        try await caches.masks.store(
+            try NormalizedMask(size: PixelDimensions(width: 2, height: 2), values: [0, 0.5, 1, 0]),
+            for: maskKey(for: identity), quality: .preview
+        )
+    }
+
+    private func maskKey(for identity: PortablePhotoIdentity) -> MaskCacheKey {
+        MaskCacheKey(identity: identity, kind: .subject, quality: .preview, providerVersion: "test")
+    }
+
+    /// Whether the analysis entry and the mask entry for `identity` are still on disk.
+    private func cacheEntries(
+        for identity: PortablePhotoIdentity, in caches: CacheFixture
+    ) async throws -> (analysis: Bool, mask: Bool) {
+        let analysisEntry = try await caches.analysis.analysis(
+            for: AnalysisCacheKey(identity: identity, analysisVersion: .current)
+        )
+        let maskEntry = await caches.masks.mask(for: maskKey(for: identity), quality: .preview)
+        return (analysisEntry != nil, maskEntry != nil)
+    }
+
+    /// Runs `body` with the asset's directory in `root` read-only, so none of its entries can be
+    /// deleted. The asset directory itself must be the locked one: `FileManager.removeItem` deletes
+    /// a directory's contents before it fails on the directory, so locking only `root` would leave
+    /// the entries gone. The mode is restored afterwards so the fixture can still be torn down.
+    private func withUndeletableEntries(
+        in root: URL, for identity: PortablePhotoIdentity, _ body: () async throws -> Void
+    ) async throws {
+        let assetDirectory = DiskCacheIO.assetDirectory(in: root, for: identity.assetID)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o500], ofItemAtPath: assetDirectory.path
+        )
+        defer {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o700], ofItemAtPath: assetDirectory.path
+            )
+        }
+        try await body()
     }
 
     func testCleanupRunsInOrderAndReportsStatusForInactiveDeletion() async throws {
@@ -459,6 +533,90 @@ final class LibraryDeletionCoordinatorTests: TempDirectoryTestCase {
             Set(try reopened.refreshIndex().entries.map(\.assetID)), Set(ids.dropFirst())
         )
         await reopened.shutdown()
+    }
+
+    // MARK: Cache failures are best effort
+
+    func testAnalysisCacheCleanupFailureStillRemovesThePhotoDurably() async throws {
+        let fixture = try await makePortableFixture(count: 2)
+        let item = try XCTUnwrap(fixture.collection.items.first)
+        let identity = item.asset.source.portableIdentity
+        try await seedCaches(for: identity, in: fixture.caches)
+        fixture.collection.select(at: 0)
+        fixture.destination.activeDeletionAssetID = item.id
+
+        try await withUndeletableEntries(in: fixture.caches.analysisRoot, for: identity) {
+            let outcome = await fixture.coordinator.deleteAndCleanUp([
+                candidate(for: item, in: fixture.collection)
+            ])
+
+            XCTAssertEqual(outcome.result.deletedIDs, [item.id])
+            XCTAssertTrue(outcome.result.failures.isEmpty)
+            XCTAssertEqual(outcome.message, .status("Photo removed from Library"))
+            XCTAssertEqual(fixture.session.assetCount, 1)
+            XCTAssertFalse(fixture.collection.items.contains { $0.id == item.id })
+            // The removed photo leaves the selection, and the remaining photo takes it.
+            XCTAssertEqual(outcome.activePhoto, .openSelection)
+            XCTAssertNotNil(fixture.collection.selectedItem)
+            XCTAssertNotEqual(fixture.collection.selectedItem?.id, item.id)
+        }
+        // The injected failure kept the analysis entry, and the mask cleanup still ran.
+        let remaining = try await cacheEntries(for: identity, in: fixture.caches)
+        XCTAssertTrue(remaining.analysis)
+        XCTAssertFalse(remaining.mask)
+        await fixture.analysis.shutdown()
+        await fixture.collection.shutdown()
+    }
+
+    func testMaskCacheCleanupFailureStillRemovesThePhotoDurably() async throws {
+        let fixture = try await makePortableFixture(count: 2)
+        let item = try XCTUnwrap(fixture.collection.items.first)
+        let identity = item.asset.source.portableIdentity
+        try await seedCaches(for: identity, in: fixture.caches)
+
+        try await withUndeletableEntries(in: fixture.caches.maskRoot, for: identity) {
+            let result = await fixture.coordinator.delete([
+                candidate(for: item, in: fixture.collection)
+            ])
+
+            XCTAssertEqual(result.deletedIDs, [item.id])
+            XCTAssertTrue(result.failures.isEmpty)
+            XCTAssertEqual(fixture.session.assetCount, 1)
+            XCTAssertFalse(fixture.collection.items.contains { $0.id == item.id })
+        }
+        // The injected failure kept the mask entry, and the analysis cleanup still ran.
+        let remaining = try await cacheEntries(for: identity, in: fixture.caches)
+        XCTAssertFalse(remaining.analysis)
+        XCTAssertTrue(remaining.mask)
+        await fixture.analysis.shutdown()
+        await fixture.collection.shutdown()
+    }
+
+    func testPackageRemovalFailurePreservesMembershipAndItsCaches() async throws {
+        // The session does not know this item, so its package transaction fails.
+        let fixture = try await makePortableFixture(count: 0, withForeignItem: true)
+        let item = try XCTUnwrap(fixture.collection.items.first)
+        let identity = item.asset.source.portableIdentity
+        try await seedCaches(for: identity, in: fixture.caches)
+
+        let outcome = await fixture.coordinator.deleteAndCleanUp([
+            candidate(for: item, in: fixture.collection)
+        ])
+
+        XCTAssertTrue(outcome.result.deletedIDs.isEmpty)
+        XCTAssertEqual(outcome.activePhoto, .none)
+        guard case .error = outcome.message else {
+            return XCTFail("expected an error message, got \(outcome.message)")
+        }
+        XCTAssertTrue(fixture.collection.items.contains { $0.id == item.id })
+        XCTAssertEqual(fixture.session.assetCount, 0)
+        XCTAssertTrue(
+            fixture.destination.events.isEmpty, "no cleanup runs without a committed removal"
+        )
+        // A failed transaction must not evict dependent state that a retry will still need.
+        let remaining = try await cacheEntries(for: identity, in: fixture.caches)
+        XCTAssertTrue(remaining.analysis)
+        XCTAssertTrue(remaining.mask)
         await fixture.analysis.shutdown()
         await fixture.collection.shutdown()
     }

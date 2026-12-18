@@ -207,12 +207,107 @@ final class PhotoAnalysisCoordinatorTests: XCTestCase {
         XCTAssertGreaterThan(analysis.timings.total, analysis.timings.globalTone)
     }
 
+    func testPendingAnalysisCannotRecreateItsCacheAfterRemoval() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KromoraAnalysisFence-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = PhotoAnalysisCache(directory: directory.appendingPathComponent("cache"))
+        let classifier = GatedSceneClassifier()
+        let coordinator = PhotoAnalysisCoordinator(
+            engine: FakeRenderEngine(),
+            maskStore: MaskStore(directory: directory.appendingPathComponent("masks")),
+            cache: cache,
+            maskProvider: CountingMaskProvider(gated: false),
+            sceneClassifier: classifier,
+            stages: [:]
+        )
+        let source = makeSource()
+        let identity = source.cacheIdentity
+        let key = AnalysisCacheKey(identity: identity, analysisVersion: .current)
+
+        let pending = Task {
+            try await coordinator.analyze(
+                assetID: PhotoAssetID.data(Data([20, 21, 22])), source: source, level: .fast
+            )
+        }
+        try await classifier.waitUntilStarted()
+        // The photo is removed while its analysis is still computing.
+        await coordinator.removeCaches(for: identity.assetID)
+        await classifier.release()
+
+        do {
+            _ = try await pending.value
+            XCTFail("analysis for a removed photo unexpectedly stored its result")
+        } catch is CancellationError {
+            // Expected: the write for the removed photo is refused and the analysis is abandoned.
+        }
+        let stored = try await cache.entry(for: key)
+        XCTAssertNil(stored)
+        await coordinator.shutdown()
+    }
+
+    func testRemovedAssetRefusesLaterMaskWrites() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KromoraMaskFence-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let coordinator = PhotoAnalysisCoordinator(
+            maskStore: MaskStore(directory: directory.appendingPathComponent("masks")),
+            cache: PhotoAnalysisCache(directory: directory.appendingPathComponent("cache")),
+            maskProvider: CountingMaskProvider(gated: false),
+            stages: [:]
+        )
+        let identity = makeSource().cacheIdentity
+        let key = MaskCacheKey(
+            identity: identity, kind: .subject, quality: .preview, providerVersion: "test"
+        )
+        await coordinator.removeCaches(for: identity.assetID)
+
+        do {
+            _ = try await coordinator.maskStore.store(
+                try NormalizedMask(
+                    size: PixelDimensions(width: 2, height: 2), values: [0, 0, 0, 0]
+                ),
+                for: key,
+                quality: .preview
+            )
+            XCTFail("a mask write for a removed photo unexpectedly completed")
+        } catch is CancellationError {
+            // Expected: the removed photo's write is refused.
+        }
+        let present = await coordinator.maskStore.mask(for: key, quality: .preview)
+        XCTAssertNil(present)
+        await coordinator.shutdown()
+    }
+
     private func makeSource() -> ImageSource {
         ImageSource(
             backing: .data(Data([0, 1, 2, 3])), kind: .standard,
             nativeExtent: CGSize(width: 32, height: 24)
         )
     }
+}
+
+/// Parks an analysis at its scene-classification stage, after its masks but before its result is
+/// stored, until the test releases it. Bounded so a test that fails before `release()` cannot pin
+/// the analysis for the rest of the run.
+private actor GatedSceneClassifier: SceneClassifierProviding {
+    private var started = false
+    private var released = false
+
+    func classifications(for image: AnalysisImage) async -> [SceneClassificationObservation]? {
+        started = true
+        let deadline = ContinuousClock.now + .seconds(30)
+        while !released, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return nil
+    }
+
+    func waitUntilStarted() async throws {
+        try await pollUntil("scene classifier to start") { started }
+    }
+
+    func release() { released = true }
 }
 
 private actor CountingMaskProvider: SemanticMaskProviding {

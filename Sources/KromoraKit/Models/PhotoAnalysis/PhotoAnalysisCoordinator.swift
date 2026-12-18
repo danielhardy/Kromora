@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// The amount of photo understanding a caller is willing to request.
 ///
@@ -64,6 +65,9 @@ actor PhotoAnalysisCoordinator {
     private var isShutdown = false
     private var maintenanceTask: Task<Void, Never>?
     private var hasRunStartupMaintenance = false
+
+    nonisolated private static let cacheLog = Logger(
+        subsystem: "com.kromora.app", category: "photo-analysis-cache")
 
     init(
         engine: any RenderEngining = RenderEngine.shared,
@@ -289,19 +293,23 @@ actor PhotoAnalysisCoordinator {
         await maskStore.pixels(for: reference)
     }
 
-    /// Delete durable analysis artifacts for a source after the library has accepted its removal.
-    func removeCaches(for assetID: PhotoAssetID) async throws {
-        try await removeCaches(for: PortablePhotoAssetID.compatibility(from: assetID))
-    }
-
-    func removeCaches(for assetID: PortablePhotoAssetID) async throws {
-        try await removeCaches(for: [assetID])
-    }
-
-    /// Batch form: one directory delete per asset in each store, independent of cache size.
-    func removeCaches(for assetIDs: [PortablePhotoAssetID]) async throws {
-        try await cache.remove(for: assetIDs)
-        try await maskStore.remove(for: assetIDs)
+    /// Deletes an asset's rebuildable analysis and mask entries once its library removal has
+    /// committed, and fences the asset so pending analysis cannot write them back.
+    ///
+    /// Best effort: each store is attempted on its own, and a failure is logged rather than thrown.
+    /// These entries can always be regenerated, so their cleanup must neither decide whether a
+    /// removal happens nor stop the other store from being cleaned.
+    func removeCaches(for assetID: PortablePhotoAssetID) async {
+        do {
+            try await cache.remove(for: assetID)
+        } catch {
+            Self.cacheLog.error("Could not remove cached analysis: \(error, privacy: .private)")
+        }
+        do {
+            try await maskStore.remove(for: assetID)
+        } catch {
+            Self.cacheLog.error("Could not remove cached masks: \(error, privacy: .private)")
+        }
     }
 
     /// Explicitly establish the face/foreground signals the person gate requires.

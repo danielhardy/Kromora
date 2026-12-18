@@ -33,6 +33,10 @@ actor MaskStore {
     private let directory: URL
     private let now: @Sendable () -> Date
     private var bytesStoredSinceTrim: Int64 = 0
+    /// Assets removed from the library this session. Writes for them are refused, so a mask request
+    /// that was already running when the photo was removed cannot recreate its rasters. Import mints
+    /// a fresh asset ID, so the fence never blocks a live asset.
+    private var removedAssetIDs: Set<PortablePhotoAssetID> = []
     /// Metadata documents decoded, so tests can assert that deletion never decodes.
     private(set) var metadataDecodeCount = 0
 
@@ -67,6 +71,10 @@ actor MaskStore {
     ) throws -> RegionMaskReference {
         try Task.checkCancellation()
         let exactKey = key.with(quality: quality)
+        // A write for an asset removed this session is abandoned like a cancelled one.
+        guard !removedAssetIDs.contains(exactKey.identity.assetID) else {
+            throw CancellationError()
+        }
         try FileManager.default.createDirectory(
             at: assetDirectory(for: exactKey.identity.assetID), withIntermediateDirectories: true
         )
@@ -105,8 +113,10 @@ actor MaskStore {
     }
 
     /// Batch form of `remove(for:)`. Cost is proportional to the number of assets removed, not to
-    /// the size of the cache.
+    /// the size of the cache. The assets are fenced before any delete, so a write that starts
+    /// afterwards is refused even when a delete fails.
     func remove(for assetIDs: [PortablePhotoAssetID]) throws {
+        removedAssetIDs.formUnion(assetIDs)
         for assetID in assetIDs {
             try Task.checkCancellation()
             let url = assetDirectory(for: assetID)
