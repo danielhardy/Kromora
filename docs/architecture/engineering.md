@@ -498,6 +498,20 @@ Rules that keep this safe:
   immediate swap; Reduce Motion always swaps. `PreviewSurface.present` applies the policy only when a
   stale-compatible frame is being refined by a complete canonical preview.
 
+## Live-edit telemetry
+
+- A control action is stamped only inside `LiveEditControlAction.performing(value:_:)`, around the
+  binding write. The preview path reads it through `LiveEditControlAction.pending`, so an action never
+  outlives the write that produced it. Value age starts at that action, not at coordinator admission.
+- A presentation is recorded the first time each kind (base or resolved) reaches the drawable. A repeated
+  draw of the same frame never moves its timestamp.
+- Only a resolved frame counts as correct for a masked value. A deferred base frame has no masked edit.
+- Retention is bounded. `measurements` reports the newest `maximumRetainedSamples`; storage is trimmed in
+  batches (`trimBatch`). Trimming per insert rebuilds the index every value and costs ~35 µs once the
+  window is full.
+- `LiveEditSummary` keeps interactive and settled work apart. Empty gestures are counted only when a
+  control action started them.
+
 ## Presentation budget
 
 `PresentationBudgetTests` records visible raster assignments, geometry changes, and crossfades at

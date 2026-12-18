@@ -1,0 +1,495 @@
+import CoreImage
+import Foundation
+import Metal
+import XCTest
+@testable import KromoraKit
+
+/// Windowless replay of the live-edit render path (KRMA-1262).
+///
+/// Each case drives the shipping `RenderEngine.makeCIImage` with a monotonic ramp of distinct
+/// control values, the way a drag does, on a fresh engine. The first pass is cold: it includes
+/// development, the first mask resolution, and any cache fill. The second pass repeats the same
+/// values on the same engine and is warm. Every value is then rendered to a Metal texture so the
+/// presented pixels are paid for on the GPU, and the completion time is taken from the command
+/// buffer's own clock.
+///
+/// Opt-in and not an assertion: set `KROMORA_LIVE_EDIT_REPLAY=1`. Publishable numbers need a Release
+/// build on a quiet machine:
+///
+///     KROMORA_LIVE_EDIT_REPLAY=1 swift test -c release --filter LiveEditReleaseReplayTests
+///
+/// Set `KROMORA_LIVE_EDIT_REPLAY_OUTPUT=<path>` to also write the rows as JSON. Camera RAW and
+/// linear DNG come from `Fixtures.localRAWURLs` (`realworldtest/` or `KROMORA_RAW_FIXTURE_DIR`) and
+/// are reported as missing when no local files exist. Nothing is committed.
+final class LiveEditReleaseReplayTests: XCTestCase {
+
+    private static let viewport = CGSize(width: 1600, height: 1200)
+    private static let valuesPerPass = 12
+
+    private enum View: String, CaseIterable {
+        /// The whole frame scaled into the preview box.
+        case fit
+        /// A centred 1:1 crop of the preview box, the zoom-to-100% case.
+        case zoom100
+    }
+
+    private enum Control: String {
+        case exposure, localExposure, hue, textureUp, textureDown
+
+        /// A monotonic ramp of distinct values, so no two frames in a pass are identical.
+        var ramp: [Double] {
+            let steps = Double(LiveEditReleaseReplayTests.valuesPerPass)
+            return (1...LiveEditReleaseReplayTests.valuesPerPass).map { step in
+                let fraction = Double(step) / steps
+                switch self {
+                case .exposure, .localExposure: return 1.2 * fraction
+                case .hue: return 60 * fraction
+                case .textureUp: return 60 * fraction
+                case .textureDown: return -60 * fraction
+                }
+            }
+        }
+    }
+
+    private enum Mask: String {
+        case none, gradient, semantic, mixed
+
+        var hasGradient: Bool { self == .gradient || self == .mixed }
+        var hasSemantic: Bool { self == .semantic || self == .mixed }
+    }
+
+    private struct Case {
+        let control: Control
+        let mask: Mask
+        let look: Bool
+
+        var label: String { "\(control.rawValue)/\(mask.rawValue)\(look ? "+look" : "")" }
+    }
+
+    /// The matrix is the one the ticket lists: global controls with no mask, a gradient, a cold
+    /// and warm semantic subject, and a mixed stack, plus local controls where a mask exists, and a
+    /// Look stack. Cold and warm passes are produced for every case.
+    private static let cases: [Case] = [
+        Case(control: .exposure, mask: .none, look: false),
+        Case(control: .hue, mask: .none, look: false),
+        Case(control: .textureUp, mask: .none, look: false),
+        Case(control: .textureDown, mask: .none, look: false),
+        Case(control: .exposure, mask: .none, look: true),
+        Case(control: .textureUp, mask: .none, look: true),
+        Case(control: .exposure, mask: .gradient, look: false),
+        Case(control: .exposure, mask: .semantic, look: false),
+        Case(control: .exposure, mask: .mixed, look: false),
+        Case(control: .localExposure, mask: .gradient, look: false),
+        Case(control: .localExposure, mask: .semantic, look: false),
+        Case(control: .localExposure, mask: .mixed, look: false),
+    ]
+
+    private struct Row: Encodable {
+        let fixture: String
+        let view: String
+        let caseLabel: String
+        let pass: String
+        let values: Int
+        let failures: Int
+        let effectivePixels: Int
+        let cpuMS: Stats
+        let gpuMS: Stats
+        let finalMS: Stats
+        let prefixSubmissionsPerValue: Double
+        /// Prefix results read back to the CPU per value. A readback waits for the GPU on the
+        /// calling thread, so it is the part of the CPU column that is really GPU time.
+        let prefixCPUReadbacksPerValue: Double
+        let materializationBudgetSkips: Int
+        let prefixCacheHits: Int
+        let prefixCacheMisses: Int
+        let localMaskCacheHits: Int
+        let localMaskCacheMisses: Int
+        let footprintPeakDeltaMB: Double
+    }
+
+    private struct Stats: Encodable {
+        let p50: Double?
+        let p95: Double?
+        let maximum: Double?
+
+        init(_ values: [Double]) {
+            let sorted = values.sorted()
+            func rank(_ p: Double) -> Double? {
+                guard !sorted.isEmpty else { return nil }
+                return sorted[min(max(Int((p * Double(sorted.count)).rounded(.up)) - 1, 0), sorted.count - 1)]
+            }
+            p50 = rank(0.50)
+            p95 = rank(0.95)
+            maximum = sorted.last
+        }
+    }
+
+    func testReleaseReplayRecordsColdAndWarmLiveEditCostsWithoutAWindow() async throws {
+        try XCTSkipUnless(
+            ProcessInfo.processInfo.environment["KROMORA_LIVE_EDIT_REPLAY"] == "1",
+            "opt-in: set KROMORA_LIVE_EDIT_REPLAY=1 (publishable numbers need a Release build)"
+        )
+        let directory = try Fixtures.makeTempDirectory("LiveEditReplay")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let look = try Self.makeLook(in: directory)
+        var sources: [(name: String, source: ImageSource, hasSubject: Bool)] = []
+        if let jpeg = try Self.generatedSource(format: .jpeg, in: directory) {
+            sources.append(("jpeg-4032x3024", jpeg, false))
+        }
+        if let heic = try Self.generatedSource(format: .heic, in: directory) {
+            sources.append(("heic-4032x3024", heic, false))
+        }
+        if let portrait = Self.committedPortrait() {
+            sources.append(("jpeg-portrait-1600x1066", portrait, true))
+        }
+        for url in Fixtures.localRAWURLs {
+            guard let size = Fixtures.storedSize(of: url) else { continue }
+            // A camera RAW's subject is not known until measured, so it runs every case.
+            sources.append((
+                "raw-\(url.pathExtension.lowercased())-\(Int(size.width))x\(Int(size.height))",
+                ImageSource(url: url, nativeExtent: size), true
+            ))
+        }
+
+        var rows: [Row] = []
+        var skipped: [String] = []
+        var revision: UInt64 = 0
+        for (name, source, hasSubject) in sources {
+            for view in View.allCases {
+                for item in Self.cases {
+                    // Vision reports no subject for a subjectless frame, and that failure ends the
+                    // whole render. Measure semantic cases only where a subject exists.
+                    if item.mask.hasSemantic, !hasSubject {
+                        skipped.append("\(name)/\(view.rawValue)/\(item.label)")
+                        continue
+                    }
+                    let engine = await Self.makeEngine()
+                    for pass in ["cold", "warm"] {
+                        let row = try await Self.measurePass(
+                            engine: engine, fixture: name, source: source, view: view, item: item,
+                            look: look, pass: pass, revision: &revision
+                        )
+                        rows.append(row)
+                    }
+                }
+            }
+        }
+
+        let telemetry = await Self.telemetryCostMicroseconds()
+        var missing: [String] = []
+        if Fixtures.localRAWURLs.isEmpty {
+            missing.append("camera RAW and linear DNG: none in realworldtest/ or KROMORA_RAW_FIXTURE_DIR")
+        }
+        if !skipped.isEmpty {
+            missing.append("semantic cases skipped on subjectless fixtures (\(skipped.count)): "
+                + skipped.prefix(4).joined(separator: ", ") + (skipped.count > 4 ? ", …" : ""))
+        }
+        Self.report(rows: rows, telemetryMicroseconds: telemetry,
+                    missing: missing.isEmpty ? "none" : missing.joined(separator: "; "))
+        if let output = ProcessInfo.processInfo.environment["KROMORA_LIVE_EDIT_REPLAY_OUTPUT"] {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(rows).write(to: URL(fileURLWithPath: output))
+        }
+        XCTAssertFalse(rows.isEmpty)
+    }
+
+    /// The engine the app runs: semantic masks resolve through a photo-analysis coordinator bound to
+    /// this same engine, as `AppViewModel` installs them. The default resolver cannot resolve a
+    /// semantic definition at all, so a plain `RenderEngine()` would fail every semantic case.
+    private static func makeEngine() async -> RenderEngine {
+        let engine = RenderEngine()
+        await engine.installSemanticMaskCoordinator(PhotoAnalysisCoordinator(engine: engine))
+        return engine
+    }
+
+    // MARK: - One pass
+
+    private static func measurePass(
+        engine: RenderEngine,
+        fixture: String,
+        source: ImageSource,
+        view: View,
+        item: Case,
+        look: CubeLUT,
+        pass: String,
+        revision: inout UInt64
+    ) async throws -> Row {
+        let finalRenderer = FinalRenderer()
+        let before = await engine.workStatistics()
+        let beforeCache = await engine.cacheStatistics()
+        let footprintStart = physFootprint()
+        var footprintPeak = footprintStart
+
+        var cpu: [Double] = []
+        var gpu: [Double] = []
+        var final: [Double] = []
+        var pixels = 0
+        var failures = 0
+        for value in item.control.ramp {
+            revision &+= 1
+            let request = RenderRequest(
+                source: source,
+                // The app always supplies the asset identity; mask provenance is checked against it.
+                assetID: PhotoAnalysisCoordinator.assetID(for: source),
+                document: document(control: item.control, mask: item.mask, look: item.look,
+                                   value: value, lut: look),
+                lut: item.look ? look : nil,
+                targetSize: Self.targetSize(for: view, source: source),
+                sourceROI: roi(for: view, source: source),
+                quality: .interactive,
+                output: .raster,
+                requestRevision: revision
+            )
+            let started = LiveEditTelemetryClock.now
+            let image = await engine.makeCIImage(request)
+            cpu.append((LiveEditTelemetryClock.now - started) * 1_000)
+            guard let image else {
+                failures += 1
+                continue
+            }
+            pixels = Int(image.extent.width * image.extent.height)
+            if let timing = finalRenderer.render(image) {
+                final.append(timing.wallMS)
+                gpu.append(timing.gpuMS)
+            } else {
+                failures += 1
+            }
+            footprintPeak = max(footprintPeak, physFootprint())
+        }
+
+        let after = await engine.workStatistics()
+        let afterCache = await engine.cacheStatistics()
+        let submissions = after.processingPrefixTextureSubmissions
+            - before.processingPrefixTextureSubmissions
+        let readbacks = after.processingPrefixCPUReadbacks - before.processingPrefixCPUReadbacks
+        return Row(
+            fixture: fixture,
+            view: view.rawValue,
+            caseLabel: item.label,
+            pass: pass,
+            values: item.control.ramp.count,
+            failures: failures,
+            effectivePixels: pixels,
+            cpuMS: Stats(cpu),
+            gpuMS: Stats(gpu),
+            finalMS: Stats(final),
+            prefixSubmissionsPerValue: Double(submissions) / Double(max(1, item.control.ramp.count)),
+            prefixCPUReadbacksPerValue: Double(readbacks) / Double(max(1, item.control.ramp.count)),
+            materializationBudgetSkips: after.materializationBudgetSkips - before.materializationBudgetSkips,
+            prefixCacheHits: afterCache.processingPrefix.hits - beforeCache.processingPrefix.hits,
+            prefixCacheMisses: afterCache.processingPrefix.misses - beforeCache.processingPrefix.misses,
+            localMaskCacheHits: afterCache.localMask.hits - beforeCache.localMask.hits,
+            localMaskCacheMisses: afterCache.localMask.misses - beforeCache.localMask.misses,
+            footprintPeakDeltaMB: Double(footprintPeak &- footprintStart) / 1_048_576
+        )
+    }
+
+    // MARK: - Document and request shapes
+
+    private static func document(
+        control: Control, mask: Mask, look: Bool, value: Double, lut: CubeLUT
+    ) -> EditDocument {
+        var layers: [LocalAdjustmentLayer] = []
+        if mask.hasGradient {
+            layers.append(LocalAdjustmentLayer(
+                components: [MaskComponent(source: .linear(LinearGradientDefinition()))],
+                adjustments: LocalAdjustments(exposure: 0.5)
+            ))
+        }
+        if mask.hasSemantic {
+            layers.append(LocalAdjustmentLayer(
+                components: [MaskComponent(source: .semantic(SemanticMaskDefinition(target: .subject)))],
+                adjustments: LocalAdjustments(exposure: 0.5)
+            ))
+        }
+        var document = EditDocument()
+        switch control {
+        case .exposure: document.light.exposure = value
+        case .hue: document.color.mixer.red.hue = value
+        case .textureUp, .textureDown: document.effects.texture = value
+        case .localExposure:
+            if !layers.isEmpty { layers[0].adjustments.exposure = value }
+        }
+        if look { document.lut = LUTSettings(lutID: lut.lutID, intensity: 1) }
+        document.localAdjustments = layers
+        return document
+    }
+
+    /// The crop a 100% view shows: the preview box centred on the source, clipped to the source.
+    private static func cropRect(for source: ImageSource) -> CGRect {
+        let extent = source.nativeExtent
+        let width = min(viewport.width, extent.width)
+        let height = min(viewport.height, extent.height)
+        return CGRect(x: (extent.width - width) / 2, y: (extent.height - height) / 2,
+                      width: width, height: height)
+    }
+
+    private static func roi(for view: View, source: ImageSource) -> CGRect? {
+        switch view {
+        case .fit: return nil
+        case .zoom100: return cropRect(for: source)
+        }
+    }
+
+    /// Fit scales the whole frame into the preview box. A 100% view targets the native frame and
+    /// asks for a native-scale crop of it, as the coordinator does: `targetSize` is the full frame,
+    /// and `sourceROI` selects the visible part. Targeting the crop size instead would scale it.
+    private static func targetSize(for view: View, source: ImageSource) -> CGSize {
+        switch view {
+        case .fit: return viewport
+        case .zoom100: return source.nativeExtent
+        }
+    }
+
+    // MARK: - Fixtures
+
+    private enum GeneratedFormat { case jpeg, heic }
+
+    private static func generatedSource(
+        format: GeneratedFormat, in directory: URL
+    ) throws -> ImageSource? {
+        let width = 4032, height = 3024
+        let url: URL?
+        switch format {
+        case .jpeg:
+            url = try Fixtures.writeGradientJPEG(
+                width: width, height: height, orientation: 1,
+                named: "replay.jpg", in: directory
+            )
+        case .heic:
+            url = try Fixtures.writeGradientHEIC(
+                width: width, height: height, orientation: 1,
+                named: "replay.heic", in: directory
+            )
+        }
+        guard let url, let size = Fixtures.storedSize(of: url) else { return nil }
+        return ImageSource(url: url, nativeExtent: size)
+    }
+
+    /// A committed photo-intelligence portrait with a detectable subject. It is the one fixture
+    /// whose semantic masks resolve to real Vision regions rather than a provider failure.
+    private static func committedPortrait() -> ImageSource? {
+        guard let url = Bundle.module.url(
+            forResource: "ai-clear-backlit-portrait", withExtension: "jpg",
+            subdirectory: "Resources/PhotoIntelligence"
+        ), let size = Fixtures.storedSize(of: url) else { return nil }
+        return ImageSource(url: url, nativeExtent: size)
+    }
+
+    private static func makeLook(in directory: URL) throws -> CubeLUT {
+        let url = try Fixtures.writeCube(
+            Fixtures.identityCubeText(size: 33), named: "replay-look.cube", in: directory
+        )
+        return try CubeLUT(url: url)
+    }
+
+    // MARK: - Measurement support
+
+    /// Final presentation cost: the rendered image written to a Metal texture on the GPU, with the
+    /// command buffer's own GPU interval alongside the wall time of the whole round trip.
+    private final class FinalRenderer {
+        private let device: MTLDevice?
+        private let queue: MTLCommandQueue?
+        private let context: CIContext?
+        private var textures: [String: MTLTexture] = [:]
+
+        init() {
+            device = MTLCreateSystemDefaultDevice()
+            queue = device?.makeCommandQueue()
+            context = device.map { CIContext(mtlDevice: $0) }
+        }
+
+        func render(_ image: CIImage) -> (wallMS: Double, gpuMS: Double)? {
+            guard let device, let queue, let context else { return nil }
+            let width = Int(image.extent.width.rounded(.up))
+            let height = Int(image.extent.height.rounded(.up))
+            guard width > 0, height > 0 else { return nil }
+            let key = "\(width)x\(height)"
+            let texture: MTLTexture
+            if let cached = textures[key] {
+                texture = cached
+            } else {
+                let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+                    pixelFormat: .rgba16Float, width: width, height: height, mipmapped: false
+                )
+                descriptor.usage = [.renderTarget, .shaderWrite]
+                guard let made = device.makeTexture(descriptor: descriptor) else { return nil }
+                textures[key] = made
+                texture = made
+            }
+            guard let buffer = queue.makeCommandBuffer() else { return nil }
+            let started = LiveEditTelemetryClock.now
+            context.render(
+                image, to: texture, commandBuffer: buffer, bounds: image.extent,
+                colorSpace: CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+            )
+            buffer.commit()
+            buffer.waitUntilCompleted()
+            let wall = (LiveEditTelemetryClock.now - started) * 1_000
+            let gpu = (buffer.gpuEndTime - buffer.gpuStartTime) * 1_000
+            return (wall, gpu)
+        }
+    }
+
+    private static func physFootprint() -> UInt64 {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return result == KERN_SUCCESS ? UInt64(info.phys_footprint) : 0
+    }
+
+    /// Cost of the instrumentation a single live value records on the main actor: admission, two
+    /// stage marks, and one presentation. Measured on its own so the render numbers stay unchanged
+    /// by the instrumentation being on or off.
+    @MainActor
+    private static func telemetryCostMicroseconds() -> Double {
+        let telemetry = LiveEditTelemetry()
+        let source = ImageSource(url: URL(fileURLWithPath: "/tmp/replay-telemetry.png"),
+                                 nativeExtent: CGSize(width: 4032, height: 3024))
+        let request = RenderRequest(source: source, document: EditDocument(), quality: .interactive,
+                                    output: .raster)
+        // No reset inside the loop: the retained window fills to its bound, so the figure includes
+        // the trimming a long session pays for once it has reached steady state.
+        let iterations = 20_000
+        let started = LiveEditTelemetryClock.now
+        for index in 0..<iterations {
+            let revision = UInt64(index + 1)
+            let time = LiveEditTelemetryClock.now
+            telemetry.input(source: source, request: request, revision: revision,
+                            time: time, action: LiveEditAction(time: time, value: Double(index)))
+            telemetry.mark(revision, renderStart: time, renderEnd: time)
+            telemetry.markPresented(revision, at: time, semanticCoveragePending: false)
+        }
+        return (LiveEditTelemetryClock.now - started) * 1_000_000 / Double(iterations)
+    }
+
+    private static func report(rows: [Row], telemetryMicroseconds: Double, missing: String) {
+        #if DEBUG
+        let configuration = "debug (not a baseline)"
+        #else
+        let configuration = "release"
+        #endif
+        print("LIVE_EDIT_REPLAY configuration=\(configuration) host=\(ProcessInfo.processInfo.operatingSystemVersionString)")
+        print("LIVE_EDIT_REPLAY telemetry_per_value_us=\(String(format: "%.2f", telemetryMicroseconds))")
+        print("LIVE_EDIT_REPLAY missing=\(missing)")
+        func ms(_ value: Double?) -> String { value.map { String(format: "%.1f", $0) } ?? "–" }
+        for row in rows {
+            print("LIVE_EDIT_REPLAY | \(row.fixture) | \(row.view) | \(row.caseLabel) | \(row.pass) "
+                + "| px=\(row.effectivePixels) | cpu p50/p95 \(ms(row.cpuMS.p50))/\(ms(row.cpuMS.p95)) "
+                + "| gpu p50/p95 \(ms(row.gpuMS.p50))/\(ms(row.gpuMS.p95)) "
+                + "| final p50/p95 \(ms(row.finalMS.p50))/\(ms(row.finalMS.p95)) "
+                + "| submissions/value \(String(format: "%.2f", row.prefixSubmissionsPerValue)) "
+                + "| cpu readbacks/value \(String(format: "%.2f", row.prefixCPUReadbacksPerValue)) "
+                + "| prefix hit/miss \(row.prefixCacheHits)/\(row.prefixCacheMisses) "
+                + "| mask hit/miss \(row.localMaskCacheHits)/\(row.localMaskCacheMisses) "
+                + "| footprint +\(String(format: "%.0f", row.footprintPeakDeltaMB)) MB "
+                + "| failures \(row.failures)")
+        }
+    }
+}

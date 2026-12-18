@@ -129,6 +129,13 @@ final class PreviewSurface {
         let telemetry: LiveEditTelemetry
         let source: ImageSource?
         let quality: RenderQuality
+        /// True for a base frame whose semantic masks are still deferred; false once resolved.
+        let semanticCoveragePending: Bool
+
+        @MainActor
+        func recordPresentation(revision: UInt64, at time: TimeInterval) {
+            telemetry.markPresented(revision, at: time, semanticCoveragePending: semanticCoveragePending)
+        }
     }
     @ObservationIgnored private var telemetryByRevision: [UInt64: PendingTelemetry] = [:]
     @ObservationIgnored private var submittedTelemetryRevisions: Set<UInt64> = []
@@ -344,7 +351,7 @@ final class PreviewSurface {
             if let telemetry {
                 telemetryByRevision[revision] = PendingTelemetry(
                     telemetry: telemetry, source: source,
-                    quality: quality)
+                    quality: quality, semanticCoveragePending: semanticCoveragePending)
             }
             if let onPresented {
                 presentationConfirmations[revision] = onPresented
@@ -923,13 +930,13 @@ final class PreviewSurface {
         let pending = telemetryByRevision[revision]
         guard pending != nil || presentationConfirmations[revision] != nil else { return false }
         if time > 0 {
-            pending?.telemetry.mark(revision, drawablePresentation: time)
+            pending?.recordPresentation(revision: revision, at: time)
         } else if let fallback = zeroPresentedTimeFallback {
             // Capture host without drawable scan-out (screen sharing/headless session). A real
             // drawable still went through the presentation lifecycle and the capture needs a
             // timestamp; this is the same fallback clock the MetalPresentationBenchmark capture
             // procedure uses.
-            pending?.telemetry.mark(revision, drawablePresentation: fallback())
+            pending?.recordPresentation(revision: revision, at: fallback())
         } else {
             // Metal reports zero when a drawable was skipped. Do not turn a skipped frame into a
             // false presentation sample. Keep the candidate and its confirmation pending so the

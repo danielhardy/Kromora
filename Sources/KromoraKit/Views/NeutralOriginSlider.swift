@@ -275,7 +275,11 @@ struct NeutralOriginSlider: NSViewRepresentable {
                 in: sender.minValue...sender.maxValue
             )
             if sender.doubleValue != snapped { sender.doubleValue = snapped }
-            value.wrappedValue = snapped
+            // The stamp scopes the action's time to this binding write, so the preview path can
+            // measure from the control rather than from coordinator admission.
+            LiveEditControlAction.performing(value: snapped) {
+                value.wrappedValue = snapped
+            }
         }
 
         func present(

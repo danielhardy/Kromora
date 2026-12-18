@@ -296,6 +296,22 @@ final class PreviewCoordinatorTests: XCTestCase {
         XCTAssertEqual(publications[1].request.quality, .preview)
     }
 
+    /// Navigation ends a drag without `endInteraction`. The next drag must be its own gesture, or the
+    /// live-edit summary would merge every later interaction into the first.
+    func testNavigationEndsTheTelemetryGestureSoTheNextDragIsItsOwn() {
+        let coordinator = PreviewCoordinator(engine: FakeRenderEngine())
+
+        coordinator.beginInteraction()
+        coordinator.cancel()
+        coordinator.beginInteraction()
+        coordinator.endInteraction()
+
+        XCTAssertEqual(coordinator.telemetry.gestures.count, 2)
+        XCTAssertNotNil(coordinator.telemetry.gestures[0].end)
+        XCTAssertNotNil(coordinator.telemetry.gestures[1].end)
+        XCTAssertNotEqual(coordinator.telemetry.gestures[0].index, coordinator.telemetry.gestures[1].index)
+    }
+
     func testSettledPromotionRetainsTheOriginatingInputTimestamp() async throws {
         let fake = FakeRenderEngine()
         let coordinator = PreviewCoordinator(engine: fake, settleDelay: .seconds(10))

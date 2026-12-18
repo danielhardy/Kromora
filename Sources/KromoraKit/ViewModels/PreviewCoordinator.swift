@@ -136,6 +136,7 @@ final class PreviewCoordinator {
     /// Start a gesture. The coordinator will not settle until `endInteraction()` is called.
     func beginInteraction() {
         isInteracting = true
+        telemetry.beginGesture()
         settleTask?.cancel()
         settleTask = nil
     }
@@ -144,6 +145,7 @@ final class PreviewCoordinator {
     func endInteraction() {
         guard isInteracting else { return }
         isInteracting = false
+        telemetry.endGesture()
         settleTask?.cancel()
         settleTask = nil
         settleLatest()
@@ -154,16 +156,19 @@ final class PreviewCoordinator {
     ///
     /// A new submission preempts any admitted predecessor so a stuck render can never hold the
     /// visible lane hostage; see `submitCorrective` for the one path that intentionally opts out.
+    /// `action` is the control action that produced the value, when a control made it. It only
+    /// feeds release measurement; it never changes what is rendered.
     func submit(
         _ request: RenderRequest,
         phase: Phase = .settled,
         assetID: PhotoAssetID? = nil,
         sourceRevision: UInt64 = 0,
-        displayRevision: UInt64 = 0
+        displayRevision: UInt64 = 0,
+        action: LiveEditAction? = nil
     ) {
         admit(
             request, phase: phase, assetID: assetID, sourceRevision: sourceRevision,
-            displayRevision: displayRevision, cancelSettledPredecessor: true
+            displayRevision: displayRevision, cancelSettledPredecessor: true, action: action
         )
     }
 
@@ -187,7 +192,7 @@ final class PreviewCoordinator {
     ) {
         admit(
             request, phase: .settled, assetID: assetID, sourceRevision: sourceRevision,
-            displayRevision: displayRevision, cancelSettledPredecessor: false
+            displayRevision: displayRevision, cancelSettledPredecessor: false, action: nil
         )
     }
 
@@ -197,7 +202,8 @@ final class PreviewCoordinator {
         assetID: PhotoAssetID?,
         sourceRevision: UInt64,
         displayRevision: UInt64,
-        cancelSettledPredecessor: Bool
+        cancelSettledPredecessor: Bool,
+        action: LiveEditAction?
     ) {
         guard !isShutdown else { return }
         let hadPendingWork = interactiveTask != nil || settleTask != nil
@@ -230,7 +236,8 @@ final class PreviewCoordinator {
             source: request.source, assetID: assetID, sourceRevision: sourceRevision,
             displayRevision: displayRevision, revision: nextRevision, burst: burst
         )
-        telemetry.input(source: request.source, request: request, revision: token.revision)
+        telemetry.input(source: request.source, request: request, revision: token.revision,
+                        action: action)
         KromoraObservability.liveEdit(.pointerInput, source: request.source, quality: request.quality,
                                    revision: token.revision)
         if phase == .interactive, interactiveTask != nil { telemetry.coalesced(token.revision) }
@@ -298,6 +305,9 @@ final class PreviewCoordinator {
         pendingInteractive = nil
         cancelResolution()
         isInteracting = false
+        // A gesture cut short by navigation is over. Leaving it open would merge every later drag
+        // into it, because the telemetry opens one gesture at a time.
+        telemetry.endGesture()
         // Navigation is also the renderer's source boundary: nothing about the next photo's mask
         // work may be assumed warm from this one.
         warmSemanticMasks = nil
@@ -335,7 +345,8 @@ final class PreviewCoordinator {
         let settledRequest = Self.request(request, quality: .preview)
         if let originatingRevision {
             telemetry.promote(from: originatingRevision, to: token.revision,
-                              source: settledRequest.source, request: settledRequest)
+                              source: settledRequest.source, request: settledRequest,
+                              release: LiveEditTelemetryClock.now)
         } else {
             telemetry.input(source: settledRequest.source, request: settledRequest, revision: token.revision)
         }
@@ -569,6 +580,10 @@ final class PreviewCoordinator {
             onFailure?(request)
             return false
         }
+        telemetry.markPublished(
+            token.revision, at: LiveEditTelemetryClock.now,
+            semanticCoveragePending: request.maskResolution == .deferSemantic
+        )
         if phase == .interactive {
             lastPresentedInteractiveRevision = token.revision
             lastPresentedInteractiveResolved = request.maskResolution == .resolved

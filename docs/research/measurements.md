@@ -1511,3 +1511,243 @@ test run overlapped later GUI steps, so this is import evidence rather than comp
 `PortablePackageImportMemoryTests/testStagingDoesNotRetainSourceChunksAcrossABatch`, which imports
 16 sparse 48 MiB files in both copy modes and fails if footprint grows by more than a quarter of the
 batch (1,554 MiB before the chunk fix).
+
+## Live-edit windowless Release replay (KRMA-1262, 2026-12-18)
+
+Baseline for live-edit experiments, measured without a window. The replay drives the shipping
+`RenderEngine.makeCIImage` path with the same distinct control values in every case, then renders each
+result to a Metal texture so the presented pixels are paid for on the GPU. It is the harness behind
+`LiveEditReleaseReplayTests`, opt-in with `KROMORA_LIVE_EDIT_REPLAY=1`. It does not replace the
+supervised window capture, which measures drawable presentation and is release-time evidence only.
+
+### Conditions
+
+- **Host:** MacBook Pro (`MacBookPro18,3`), Apple M1 Pro (8 performance and 2 efficiency cores),
+  16 GB, macOS 27.2.1 (26B131).
+- **Toolchain:** Xcode 27.2 (27B52), Swift 6.4.2. The Release bundle is built with
+  `swift test -c release`, so `@testable` imports are enabled. `swift build --build-tests` cannot build
+  this target in Release.
+- **Isolation:** no window and no display capture. The only DispatchGraph process was the pickup started
+  with `--labels exclusive-baseline --maxConcurrency 1`. No `swift-build`, `swift-test`,
+  `swift-frontend`, `xcodebuild`, or `xctest` process was running when the series started. The
+  one-minute load average was 3.9 before the series and 5.1 after it, so the later reading includes the
+  series itself. Free memory was 46% before and 36% after. Earlier exploratory runs ran under visible
+  memory pressure, and their numbers are not reported here.
+- **Series:** three independent processes, each one full replay. Each cell shows the median and the
+  min–max range across the three.
+- **Base:** `agent/krma-1262` on `a366b160`, with the KRMA-1262 change set. The change was uncommitted
+  when measured.
+
+### Fixtures
+
+| Fixture | Source | Size | Subject |
+| --- | --- | ---: | --- |
+| `jpeg-4032x3024` | generated gradient, ImageIO JPEG | 4032 × 3024 | none |
+| `heic-4032x3024` | generated gradient, ImageIO HEIC | 4032 × 3024 | none |
+| `jpeg-portrait-1600x1066` | committed `ai-clear-backlit-portrait.jpg` | 1600 × 1066 | person |
+| camera RAW, linear DNG | `realworldtest/` or `KROMORA_RAW_FIXTURE_DIR` | — | **missing** |
+
+`realworldtest/` contained only its README and `KROMORA_RAW_FIXTURE_DIR` was unset, so no RAW or DNG
+case ran. The semantic cases ran only on the portrait. The 16 semantic cases on the generated fixtures
+were skipped rather than measured.
+
+### Method
+
+- **Views.** `fit` scales the whole frame into a 1600 × 1200 preview box, as the coordinator's
+  interactive request does, so the engine's 1.5 MP interactive budget applies. `zoom100` asks for the
+  native frame with a centred source crop, `min(box, source)` in size, as the coordinator does for a
+  100% view. The generated fixtures return exactly the 1600 × 1200 crop at native scale. The portrait
+  crop (1600 × 1066) is returned at 1,501,000 px, so its zoom row is not 1:1.
+- **Values.** Twelve distinct, monotonic values per pass: Exposure 0 → +1.2 EV, Local Exposure
+  0 → +1.2 EV on layer 0, Mixer Red Hue 0 → 60, Texture 0 → +60 and 0 → −60.
+- **Stacks.** `none`, a linear gradient mask, a subject mask (semantic), and a gradient plus subject
+  mixed stack. The `+look` rows add a 33³ identity `.cube`, a cheap stand-in for a real Look.
+- **Passes.** `cold` is the first pass on a fresh `RenderEngine`, with the app's photo-analysis
+  coordinator installed, so Vision runs inside it. `warm` repeats the identical sequence on that engine.
+- **CPU** is the wall time of `await makeCIImage` on the calling thread. It includes the synchronous
+  waits for prefix materialization, and the replay does not split out their GPU time.
+- **Final** is the returned `CIImage` rendered into an RGBA16F texture on the default device. Wall time
+  covers the whole round trip. GPU is the command buffer's own `gpuEndTime − gpuStartTime`.
+- **Submissions/value** is `processingPrefixTextureSubmissions` per value. **Prefix** and **mask** are
+  `processingPrefix` and `localMask` cache hits and misses per pass. **Footprint Δ** is the peak
+  `phys_footprint` above the start of the pass.
+- Values are in milliseconds. Effective pixels are the returned extent, so the engine's budget shows
+  directly in that column.
+
+### Results
+
+| Fixture | View | Case | Pass | Effective px | CPU p50 ms | CPU p95 ms | GPU p50 ms | Final p50 ms | Final p95 ms | Submissions/value | Prefix hit/miss | Mask hit/miss | Footprint Δ MB | Failures |
+|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|---:|---:|
+| heic-4032x3024 | fit | exposure/gradient | cold | 1,501,315 | 4.4 (3.9–4.8) | 127.4 (122.3–155.5) | 0.1 (0.1–0.1) | 0.5 (0.5–0.5) | 14.5 (12.5–18.5) | 1.00 | 0/12 | 11/1 | 107 | 0 |
+| heic-4032x3024 | fit | exposure/gradient | warm | 1,501,315 | 3.9 (3.5–4.3) | 6.0 (5.1–7.7) | 0.1 (0.1–0.1) | 0.5 (0.4–0.5) | 5.6 (5.6–5.9) | 1.00 | 0/12 | 12/0 | 9 | 0 |
+| heic-4032x3024 | fit | exposure/none | cold | 1,501,315 | 2.9 (2.9–3.5) | 219.1 (183.4–225.0) | 0.1 (0.1–0.1) | 0.4 (0.4–0.5) | 8.6 (4.7–9.6) | 1.00 | 0/12 | 0/0 | 0 | 0 |
+| heic-4032x3024 | fit | exposure/none | warm | 1,501,315 | 2.9 (2.8–3.6) | 8.6 (3.3–9.2) | 0.1 (0.1–0.1) | 0.5 (0.4–0.5) | 5.4 (4.9–5.8) | 1.00 | 0/12 | 0/0 | 9 | 0 |
+| heic-4032x3024 | fit | exposure/none+look | cold | 1,501,315 | 4.0 (3.9–5.2) | 148.3 (134.6–150.8) | 0.1 (0.1–0.2) | 0.5 (0.5–0.6) | 12.8 (9.4–14.6) | 1.00 | 0/12 | 0/0 | 76 | 0 |
+| heic-4032x3024 | fit | exposure/none+look | warm | 1,501,315 | 3.4 (3.3–3.7) | 5.9 (3.8–7.4) | 0.1 (0.1–0.1) | 0.5 (0.5–0.5) | 6.0 (5.6–6.2) | 1.00 | 0/12 | 0/0 | 21 | 0 |
+| heic-4032x3024 | fit | hue/none | cold | 1,501,315 | 4.5 (4.3–4.7) | 145.6 (126.4–149.7) | 0.1 (0.1–0.1) | 0.5 (0.5–0.5) | 9.4 (5.6–16.4) | 1.00 | 0/12 | 0/0 | 68 | 0 |
+| heic-4032x3024 | fit | hue/none | warm | 1,501,315 | 4.3 (4.1–4.4) | 5.5 (5.4–6.2) | 0.1 (0.1–0.1) | 0.5 (0.5–0.5) | 5.6 (5.0–5.8) | 1.00 | 0/12 | 0/0 | 9 | 0 |
+| heic-4032x3024 | fit | localExposure/gradient | cold | 1,501,315 | 2.6 (2.6–2.6) | 143.1 (129.8–198.4) | 0.1 (0.1–0.1) | 0.5 (0.5–0.5) | 8.3 (5.9–13.7) | 0.00 | 0/0 | 11/1 | 28 | 0 |
+| heic-4032x3024 | fit | localExposure/gradient | warm | 1,501,315 | 2.3 (2.2–2.3) | 2.9 (2.8–3.8) | 0.1 (0.1–0.1) | 0.5 (0.5–0.5) | 5.9 (5.2–6.0) | 0.00 | 0/0 | 12/0 | 9 | 0 |
+| heic-4032x3024 | fit | textureDown/none | cold | 1,501,315 | 3.8 (3.5–3.8) | 139.7 (130.9–181.0) | 0.1 (0.1–0.1) | 0.5 (0.5–0.5) | 12.5 (11.5–29.4) | 1.00 | 0/12 | 0/0 | 28 | 0 |
+| heic-4032x3024 | fit | textureDown/none | warm | 1,501,315 | 3.4 (3.0–3.5) | 4.8 (3.9–5.2) | 0.1 (0.1–0.1) | 0.5 (0.4–0.5) | 5.5 (5.2–5.9) | 1.00 | 0/12 | 0/0 | 9 | 0 |
+| heic-4032x3024 | fit | textureUp/none | cold | 1,501,315 | 3.9 (3.7–4.0) | 151.6 (143.0–177.7) | 0.1 (0.1–0.1) | 0.5 (0.5–0.5) | 10.8 (5.7–12.2) | 1.00 | 0/12 | 0/0 | 26 | 0 |
+| heic-4032x3024 | fit | textureUp/none | warm | 1,501,315 | 3.5 (3.1–3.5) | 4.7 (3.9–4.9) | 0.1 (0.1–0.1) | 0.5 (0.4–0.5) | 5.8 (5.5–6.0) | 1.00 | 0/12 | 0/0 | 9 | 0 |
+| heic-4032x3024 | fit | textureUp/none+look | cold | 1,501,315 | 4.4 (3.7–5.1) | 136.9 (133.0–150.1) | 0.1 (0.1–0.1) | 0.5 (0.5–0.5) | 22.8 (9.7–26.3) | 1.00 | 0/12 | 0/0 | 99 | 0 |
+| heic-4032x3024 | fit | textureUp/none+look | warm | 1,501,315 | 3.3 (3.3–3.9) | 5.5 (4.3–7.1) | 0.1 (0.1–0.1) | 0.5 (0.5–0.5) | 5.7 (5.4–7.4) | 1.00 | 0/12 | 0/0 | 9 | 0 |
+| heic-4032x3024 | zoom100 | exposure/gradient | cold | 1,920,000 | 4.2 (3.8–5.3) | 17.9 (16.8–20.3) | 0.1 (0.1–0.2) | 0.5 (0.5–0.6) | 9.2 (5.8–56.1) | 1.00 | 0/12 | 11/1 | 122 | 0 |
+| heic-4032x3024 | zoom100 | exposure/gradient | warm | 1,920,000 | 4.9 (3.6–5.3) | 6.8 (4.3–9.0) | 0.1 (0.1–0.2) | 0.5 (0.4–0.6) | 5.6 (4.9–6.8) | 1.00 | 0/12 | 12/0 | 0 | 0 |
+| heic-4032x3024 | zoom100 | exposure/none | cold | 1,920,000 | 3.5 (3.5–4.0) | 14.7 (13.4–15.9) | 0.2 (0.2–0.2) | 0.5 (0.5–0.5) | 10.9 (6.9–14.1) | 1.00 | 0/12 | 0/0 | 91 | 0 |
+| heic-4032x3024 | zoom100 | exposure/none | warm | 1,920,000 | 3.5 (3.0–3.8) | 4.2 (3.6–5.5) | 0.2 (0.2–0.2) | 0.5 (0.5–0.5) | 6.5 (4.8–10.9) | 1.00 | 0/12 | 0/0 | 0 | 0 |
+| heic-4032x3024 | zoom100 | exposure/none+look | cold | 1,920,000 | 4.4 (3.6–4.6) | 15.8 (13.4–15.9) | 0.1 (0.1–0.2) | 0.5 (0.4–0.6) | 8.0 (6.6–12.7) | 1.00 | 0/12 | 0/0 | 78 | 0 |
+| heic-4032x3024 | zoom100 | exposure/none+look | warm | 1,920,000 | 3.1 (3.0–4.1) | 4.5 (3.6–6.4) | 0.1 (0.1–0.1) | 0.4 (0.4–0.5) | 5.3 (5.2–6.0) | 1.00 | 0/12 | 0/0 | 0 | 0 |
+| heic-4032x3024 | zoom100 | hue/none | cold | 1,920,000 | 4.0 (3.5–4.2) | 16.0 (15.3–16.4) | 0.1 (0.1–0.1) | 0.5 (0.4–0.5) | 10.8 (9.4–11.1) | 1.00 | 0/12 | 0/0 | 78 | 0 |
+| heic-4032x3024 | zoom100 | hue/none | warm | 1,920,000 | 3.5 (3.0–4.1) | 4.4 (3.4–6.5) | 0.1 (0.1–0.1) | 0.4 (0.4–0.5) | 5.7 (5.1–5.9) | 1.00 | 0/12 | 0/0 | 0 | 0 |
+| heic-4032x3024 | zoom100 | localExposure/gradient | cold | 1,920,000 | 3.7 (3.0–4.1) | 16.4 (13.6–16.9) | 0.2 (0.1–0.2) | 0.5 (0.5–0.6) | 10.8 (10.4–21.0) | 0.00 | 0/0 | 11/1 | 63 | 0 |
+| heic-4032x3024 | zoom100 | localExposure/gradient | warm | 1,920,000 | 2.6 (2.6–3.4) | 3.7 (3.2–4.9) | 0.1 (0.1–0.2) | 0.5 (0.5–0.5) | 6.6 (6.1–6.7) | 0.00 | 0/0 | 12/0 | 0 | 0 |
+| heic-4032x3024 | zoom100 | textureDown/none | cold | 1,920,000 | 4.6 (4.5–5.2) | 21.4 (19.3–22.7) | 0.1 (0.1–0.1) | 0.4 (0.4–0.5) | 14.1 (11.6–14.9) | 1.00 | 0/12 | 0/0 | 195 | 0 |
+| heic-4032x3024 | zoom100 | textureDown/none | warm | 1,920,000 | 4.1 (3.9–4.9) | 5.9 (5.4–6.6) | 0.1 (0.1–0.1) | 0.4 (0.4–0.5) | 5.7 (5.1–7.2) | 1.00 | 0/12 | 0/0 | 0 | 0 |
+| heic-4032x3024 | zoom100 | textureUp/none | cold | 1,920,000 | 4.8 (4.8–5.7) | 25.7 (24.4–31.8) | 0.1 (0.1–0.2) | 0.4 (0.4–0.5) | 10.9 (9.9–13.5) | 1.00 | 0/12 | 0/0 | 215 | 0 |
+| heic-4032x3024 | zoom100 | textureUp/none | warm | 1,920,000 | 4.7 (4.0–4.8) | 6.3 (6.2–8.7) | 0.1 (0.1–0.1) | 0.4 (0.4–0.5) | 6.5 (5.6–7.0) | 1.00 | 0/12 | 0/0 | 0 | 0 |
+| heic-4032x3024 | zoom100 | textureUp/none+look | cold | 1,920,000 | 5.0 (4.8–7.1) | 28.9 (27.3–34.4) | 0.1 (0.1–0.1) | 0.4 (0.4–0.5) | 18.0 (9.5–18.7) | 1.00 | 0/12 | 0/0 | 215 | 0 |
+| heic-4032x3024 | zoom100 | textureUp/none+look | warm | 1,920,000 | 4.7 (4.3–9.2) | 6.4 (6.3–25.5) | 0.1 (0.1–0.2) | 0.4 (0.4–0.7) | 6.3 (5.4–16.2) | 1.00 | 0/12 | 0/0 | 0 | 0 |
+| jpeg-4032x3024 | fit | exposure/gradient | cold | 1,501,315 | 4.2 (3.8–4.6) | 41.2 (40.9–42.1) | 0.1 (0.1–0.1) | 0.5 (0.4–0.5) | 5.1 (4.3–5.4) | 1.00 | 0/12 | 11/1 | 100 | 0 |
+| jpeg-4032x3024 | fit | exposure/gradient | warm | 1,501,315 | 4.0 (3.9–4.3) | 4.7 (4.2–4.8) | 0.1 (0.1–0.1) | 0.4 (0.4–0.4) | 4.9 (4.6–5.3) | 1.00 | 0/12 | 12/0 | 9 | 0 |
+| jpeg-4032x3024 | fit | exposure/none | cold | 1,501,315 | 3.5 (3.2–3.5) | 43.3 (42.7–54.1) | 0.1 (0.1–0.1) | 0.5 (0.4–0.5) | 4.8 (4.2–5.4) | 1.00 | 0/12 | 0/0 | 79 | 0 |
+| jpeg-4032x3024 | fit | exposure/none | warm | 1,501,315 | 3.4 (3.1–3.5) | 4.0 (3.9–4.1) | 0.1 (0.1–0.1) | 0.5 (0.4–0.5) | 4.6 (4.5–5.0) | 1.00 | 0/12 | 0/0 | 9 | 0 |
+| jpeg-4032x3024 | fit | exposure/none+look | cold | 1,501,315 | 3.8 (3.4–4.0) | 37.1 (36.8–40.2) | 0.1 (0.1–0.1) | 0.5 (0.4–0.5) | 5.0 (4.6–5.3) | 1.00 | 0/12 | 0/0 | 64 | 0 |
+| jpeg-4032x3024 | fit | exposure/none+look | warm | 1,501,315 | 3.4 (3.3–3.7) | 4.5 (3.9–4.7) | 0.1 (0.1–0.1) | 0.4 (0.4–0.4) | 4.8 (4.7–5.5) | 1.00 | 0/12 | 0/0 | 9 | 0 |
+| jpeg-4032x3024 | fit | hue/none | cold | 1,501,315 | 4.3 (4.2–4.6) | 36.8 (36.6–40.4) | 0.1 (0.1–0.1) | 0.5 (0.4–0.5) | 4.7 (4.6–4.9) | 1.00 | 0/12 | 0/0 | 64 | 0 |
+| jpeg-4032x3024 | fit | hue/none | warm | 1,501,315 | 3.9 (3.8–4.2) | 4.6 (4.5–5.0) | 0.1 (0.1–0.1) | 0.4 (0.4–0.4) | 4.7 (4.5–5.3) | 1.00 | 0/12 | 0/0 | 9 | 0 |
+| jpeg-4032x3024 | fit | localExposure/gradient | cold | 1,501,315 | 3.1 (2.8–3.3) | 39.6 (37.9–41.7) | 0.1 (0.1–0.1) | 0.5 (0.4–0.6) | 5.9 (5.3–6.0) | 0.00 | 0/0 | 11/1 | 58 | 0 |
+| jpeg-4032x3024 | fit | localExposure/gradient | warm | 1,501,315 | 3.0 (2.5–3.3) | 3.4 (3.3–4.1) | 0.1 (0.1–0.1) | 0.4 (0.4–0.5) | 4.7 (4.7–5.9) | 0.00 | 0/0 | 12/0 | 14 | 0 |
+| jpeg-4032x3024 | fit | textureDown/none | cold | 1,501,315 | 3.6 (3.5–4.1) | 38.5 (38.4–40.1) | 0.1 (0.1–0.1) | 0.4 (0.4–0.5) | 5.5 (4.9–5.8) | 1.00 | 0/12 | 0/0 | 87 | 0 |
+| jpeg-4032x3024 | fit | textureDown/none | warm | 1,501,315 | 3.5 (3.1–4.1) | 4.4 (3.8–4.5) | 0.1 (0.1–0.1) | 0.4 (0.4–0.5) | 4.6 (4.5–5.6) | 1.00 | 0/12 | 0/0 | 9 | 0 |
+| jpeg-4032x3024 | fit | textureUp/none | cold | 1,501,315 | 3.7 (3.4–4.3) | 54.3 (48.8–63.4) | 0.1 (0.1–0.1) | 0.5 (0.4–0.5) | 4.7 (4.7–5.6) | 1.00 | 0/12 | 0/0 | 112 | 0 |
+| jpeg-4032x3024 | fit | textureUp/none | warm | 1,501,315 | 3.5 (3.3–4.2) | 4.3 (3.6–5.3) | 0.1 (0.1–0.1) | 0.4 (0.4–0.4) | 4.5 (4.5–5.3) | 1.00 | 0/12 | 0/0 | 9 | 0 |
+| jpeg-4032x3024 | fit | textureUp/none+look | cold | 1,501,315 | 3.9 (3.6–4.2) | 40.8 (40.6–43.8) | 0.1 (0.1–0.1) | 0.4 (0.4–0.5) | 5.1 (4.7–5.3) | 1.00 | 0/12 | 0/0 | 100 | 0 |
+| jpeg-4032x3024 | fit | textureUp/none+look | warm | 1,501,315 | 3.5 (3.4–4.1) | 4.0 (3.9–4.6) | 0.1 (0.1–0.1) | 0.4 (0.4–0.5) | 4.7 (4.6–5.1) | 1.00 | 0/12 | 0/0 | 9 | 0 |
+| jpeg-4032x3024 | zoom100 | exposure/gradient | cold | 1,920,000 | 5.7 (4.6–5.8) | 19.4 (17.2–20.2) | 0.1 (0.1–0.2) | 0.5 (0.5–0.5) | 7.6 (4.7–15.4) | 1.00 | 0/12 | 11/1 | 122 | 0 |
+| jpeg-4032x3024 | zoom100 | exposure/gradient | warm | 1,920,000 | 5.1 (4.5–5.3) | 5.9 (5.0–6.2) | 0.1 (0.1–0.1) | 0.4 (0.4–0.5) | 5.8 (4.4–6.1) | 1.00 | 0/12 | 12/0 | 0 | 0 |
+| jpeg-4032x3024 | zoom100 | exposure/none | cold | 1,920,000 | 3.6 (3.5–4.7) | 15.6 (14.4–15.8) | 0.1 (0.1–0.2) | 0.5 (0.4–0.5) | 4.8 (4.6–6.0) | 1.00 | 0/12 | 0/0 | 91 | 0 |
+| jpeg-4032x3024 | zoom100 | exposure/none | warm | 1,920,000 | 3.4 (3.2–4.1) | 4.6 (3.9–5.1) | 0.1 (0.1–0.1) | 0.4 (0.4–0.5) | 5.1 (4.7–6.2) | 1.00 | 0/12 | 0/0 | 0 | 0 |
+| jpeg-4032x3024 | zoom100 | exposure/none+look | cold | 1,920,000 | 4.9 (3.9–5.6) | 15.9 (14.0–16.6) | 0.1 (0.1–0.2) | 0.5 (0.5–0.5) | 6.1 (5.3–8.1) | 1.00 | 0/12 | 0/0 | 77 | 0 |
+| jpeg-4032x3024 | zoom100 | exposure/none+look | warm | 1,920,000 | 4.5 (3.7–4.9) | 6.1 (4.2–6.4) | 0.1 (0.1–0.2) | 0.5 (0.4–0.5) | 5.8 (4.6–6.5) | 1.00 | 0/12 | 0/0 | 0 | 0 |
+| jpeg-4032x3024 | zoom100 | hue/none | cold | 1,920,000 | 4.3 (4.0–5.0) | 15.1 (14.7–15.2) | 0.1 (0.1–0.1) | 0.4 (0.4–0.5) | 4.9 (4.7–5.1) | 1.00 | 0/12 | 0/0 | 77 | 0 |
+| jpeg-4032x3024 | zoom100 | hue/none | warm | 1,920,000 | 3.9 (3.8–5.0) | 4.4 (4.3–6.0) | 0.1 (0.1–0.1) | 0.4 (0.4–0.5) | 5.1 (4.5–6.1) | 1.00 | 0/12 | 0/0 | 0 | 0 |
+| jpeg-4032x3024 | zoom100 | localExposure/gradient | cold | 1,920,000 | 3.4 (3.3–4.1) | 16.3 (15.8–16.6) | 0.2 (0.2–0.2) | 0.5 (0.5–0.6) | 9.7 (8.0–17.4) | 0.00 | 0/0 | 11/1 | 63 | 0 |
+| jpeg-4032x3024 | zoom100 | localExposure/gradient | warm | 1,920,000 | 3.0 (2.9–3.6) | 4.1 (3.5–4.2) | 0.1 (0.1–0.1) | 0.5 (0.4–0.5) | 5.9 (5.1–6.0) | 0.00 | 0/0 | 12/0 | 0 | 0 |
+| jpeg-4032x3024 | zoom100 | textureDown/none | cold | 1,920,000 | 5.9 (4.8–6.5) | 21.5 (19.6–24.2) | 0.1 (0.1–0.1) | 0.5 (0.4–0.5) | 8.0 (4.8–14.5) | 1.00 | 0/12 | 0/0 | 186 | 0 |
+| jpeg-4032x3024 | zoom100 | textureDown/none | warm | 1,920,000 | 5.1 (4.4–5.4) | 6.3 (5.7–6.7) | 0.1 (0.1–0.1) | 0.5 (0.4–0.5) | 5.8 (5.5–6.3) | 1.00 | 0/12 | 0/0 | 0 | 0 |
+| jpeg-4032x3024 | zoom100 | textureUp/none | cold | 1,920,000 | 5.0 (4.5–5.8) | 24.2 (22.4–26.6) | 0.1 (0.1–0.1) | 0.4 (0.4–0.5) | 5.2 (5.0–12.2) | 1.00 | 0/12 | 0/0 | 203 | 0 |
+| jpeg-4032x3024 | zoom100 | textureUp/none | warm | 1,920,000 | 5.3 (4.5–5.6) | 6.2 (6.2–9.8) | 0.1 (0.1–0.1) | 0.5 (0.4–0.5) | 5.5 (4.7–6.6) | 1.00 | 0/12 | 0/0 | 0 | 0 |
+| jpeg-4032x3024 | zoom100 | textureUp/none+look | cold | 1,920,000 | 6.2 (4.9–6.8) | 30.0 (23.8–33.0) | 0.1 (0.1–0.2) | 0.5 (0.5–0.5) | 11.2 (5.0–22.8) | 1.00 | 0/12 | 0/0 | 215 | 0 |
+| jpeg-4032x3024 | zoom100 | textureUp/none+look | warm | 1,920,000 | 6.1 (4.6–6.4) | 7.8 (6.5–8.9) | 0.1 (0.1–0.2) | 0.5 (0.4–0.5) | 7.8 (5.6–8.8) | 1.00 | 0/12 | 0/0 | 15 | 0 |
+| jpeg-portrait-1600x1066 | fit | exposure/gradient | cold | 1,334,345 | 4.9 (4.3–5.2) | 29.6 (28.6–34.0) | 0.1 (0.1–0.1) | 0.5 (0.4–0.5) | 12.8 (10.9–12.8) | 1.00 | 0/12 | 11/1 | 78 | 0 |
+| jpeg-portrait-1600x1066 | fit | exposure/gradient | warm | 1,334,345 | 5.2 (4.1–5.3) | 6.9 (6.5–7.7) | 0.1 (0.1–0.1) | 0.4 (0.4–0.5) | 5.6 (5.1–5.7) | 1.00 | 0/12 | 12/0 | 8 | 0 |
+| jpeg-portrait-1600x1066 | fit | exposure/mixed | cold | 1,334,345 | 112.6 (109.2–115.9) | 156.6 (144.2–163.7) | 0.1 (0.1–0.1) | 0.5 (0.5–0.5) | 8.1 (5.3–10.1) | 2.00 | 0/24 | 22/2 | 128 | 0 |
+| jpeg-portrait-1600x1066 | fit | exposure/mixed | warm | 1,334,345 | 113.4 (109.6–113.9) | 118.9 (112.9–121.9) | 0.1 (0.1–0.1) | 0.5 (0.5–0.5) | 6.2 (5.5–6.5) | 2.00 | 0/24 | 24/0 | 8 | 0 |
+| jpeg-portrait-1600x1066 | fit | exposure/none | cold | 1,334,345 | 3.7 (3.6–4.9) | 27.3 (27.1–28.8) | 0.1 (0.1–0.1) | 0.4 (0.4–0.5) | 10.9 (10.8–12.6) | 1.00 | 0/12 | 0/0 | 42 | 0 |
+| jpeg-portrait-1600x1066 | fit | exposure/none | warm | 1,334,345 | 3.4 (3.3–4.4) | 7.3 (4.2–7.4) | 0.1 (0.1–0.1) | 0.4 (0.4–0.5) | 5.8 (5.5–7.5) | 1.00 | 0/12 | 0/0 | 8 | 0 |
+| jpeg-portrait-1600x1066 | fit | exposure/none+look | cold | 1,334,345 | 4.1 (3.8–5.1) | 26.3 (26.2–26.7) | 0.1 (0.1–0.1) | 0.4 (0.4–0.5) | 9.9 (7.8–12.2) | 1.00 | 0/12 | 0/0 | 56 | 0 |
+| jpeg-portrait-1600x1066 | fit | exposure/none+look | warm | 1,334,345 | 3.6 (3.4–3.8) | 6.1 (4.6–10.1) | 0.1 (0.1–0.1) | 0.4 (0.4–0.4) | 5.1 (4.9–5.9) | 1.00 | 0/12 | 0/0 | 8 | 0 |
+| jpeg-portrait-1600x1066 | fit | exposure/semantic | cold | 1,334,345 | 110.5 (107.9–111.9) | 148.4 (148.0–195.3) | 0.1 (0.1–0.1) | 0.5 (0.5–0.5) | 11.4 (9.0–31.5) | 2.00 | 0/24 | 11/1 | 113 | 0 |
+| jpeg-portrait-1600x1066 | fit | exposure/semantic | warm | 1,334,345 | 111.5 (108.6–111.8) | 114.8 (109.4–117.8) | 0.1 (0.1–0.1) | 0.5 (0.5–0.5) | 5.2 (5.0–8.0) | 2.00 | 0/24 | 12/0 | 8 | 0 |
+| jpeg-portrait-1600x1066 | fit | hue/none | cold | 1,334,345 | 4.7 (4.6–4.8) | 27.4 (26.3–28.2) | 0.1 (0.1–0.1) | 0.4 (0.4–0.4) | 9.4 (8.9–17.0) | 1.00 | 0/12 | 0/0 | 29 | 0 |
+| jpeg-portrait-1600x1066 | fit | hue/none | warm | 1,334,345 | 4.0 (3.5–5.1) | 4.6 (4.5–7.6) | 0.1 (0.1–0.1) | 0.4 (0.4–0.4) | 6.0 (5.8–6.5) | 1.00 | 0/12 | 0/0 | 8 | 0 |
+| jpeg-portrait-1600x1066 | fit | localExposure/gradient | cold | 1,334,345 | 3.3 (3.2–3.3) | 27.0 (26.2–27.3) | 0.1 (0.1–0.1) | 0.5 (0.5–0.5) | 10.5 (9.7–10.7) | 0.00 | 0/0 | 11/1 | 47 | 0 |
+| jpeg-portrait-1600x1066 | fit | localExposure/gradient | warm | 1,334,345 | 2.8 (2.8–3.0) | 3.2 (3.0–3.7) | 0.1 (0.1–0.1) | 0.4 (0.4–0.5) | 5.8 (5.5–6.3) | 0.00 | 0/0 | 12/0 | 13 | 0 |
+| jpeg-portrait-1600x1066 | fit | localExposure/mixed | cold | 1,334,345 | 110.1 (110.1–143.6) | 146.8 (146.7–186.1) | 0.1 (0.1–0.1) | 0.5 (0.5–0.6) | 12.3 (7.6–31.6) | 1.00 | 0/12 | 22/2 | 129 | 0 |
+| jpeg-portrait-1600x1066 | fit | localExposure/mixed | warm | 1,334,345 | 107.7 (107.5–116.6) | 111.1 (110.1–134.8) | 0.1 (0.1–0.1) | 0.5 (0.5–0.5) | 6.9 (5.5–19.5) | 1.00 | 0/12 | 24/0 | 8 | 0 |
+| jpeg-portrait-1600x1066 | fit | localExposure/semantic | cold | 1,334,345 | 108.5 (107.2–111.3) | 140.2 (139.3–141.0) | 0.1 (0.1–0.1) | 0.5 (0.5–0.5) | 12.4 (12.1–13.1) | 1.00 | 0/12 | 11/1 | 93 | 0 |
+| jpeg-portrait-1600x1066 | fit | localExposure/semantic | warm | 1,334,345 | 107.0 (106.1–109.6) | 111.1 (107.6–121.2) | 0.1 (0.1–0.1) | 0.5 (0.4–0.5) | 6.2 (5.8–7.2) | 1.00 | 0/12 | 12/0 | 24 | 0 |
+| jpeg-portrait-1600x1066 | fit | textureDown/none | cold | 1,334,345 | 4.1 (4.0–4.7) | 28.9 (28.2–29.5) | 0.1 (0.1–0.1) | 0.4 (0.4–0.5) | 11.7 (9.5–13.2) | 1.00 | 0/12 | 0/0 | 77 | 0 |
+| jpeg-portrait-1600x1066 | fit | textureDown/none | warm | 1,334,345 | 3.5 (3.4–3.8) | 11.7 (6.0–15.6) | 0.1 (0.1–0.1) | 0.4 (0.4–0.4) | 5.1 (5.0–5.7) | 1.00 | 0/12 | 0/0 | 8 | 0 |
+| jpeg-portrait-1600x1066 | fit | textureUp/none | cold | 1,334,345 | 4.4 (4.2–4.6) | 34.4 (28.1–35.9) | 0.1 (0.1–0.1) | 0.4 (0.4–0.5) | 13.9 (13.8–20.9) | 1.00 | 0/12 | 0/0 | 92 | 0 |
+| jpeg-portrait-1600x1066 | fit | textureUp/none | warm | 1,334,345 | 3.6 (3.5–4.2) | 5.3 (4.9–5.8) | 0.1 (0.1–0.1) | 0.4 (0.4–0.4) | 5.4 (5.1–7.7) | 1.00 | 0/12 | 0/0 | 8 | 0 |
+| jpeg-portrait-1600x1066 | fit | textureUp/none+look | cold | 1,334,345 | 4.0 (3.7–4.7) | 29.2 (28.2–32.0) | 0.1 (0.1–0.1) | 0.4 (0.4–0.5) | 10.5 (9.1–29.5) | 1.00 | 0/12 | 0/0 | 73 | 0 |
+| jpeg-portrait-1600x1066 | fit | textureUp/none+look | warm | 1,334,345 | 3.6 (3.3–3.8) | 4.3 (3.7–4.4) | 0.1 (0.1–0.1) | 0.4 (0.4–0.4) | 5.8 (4.8–5.9) | 1.00 | 0/12 | 0/0 | 8 | 0 |
+| jpeg-portrait-1600x1066 | zoom100 | exposure/gradient | cold | 1,501,000 | 5.8 (4.6–6.0) | 30.9 (30.6–38.0) | 0.1 (0.1–0.1) | 0.5 (0.5–0.5) | 11.5 (10.2–19.6) | 1.00 | 0/12 | 11/1 | 48 | 0 |
+| jpeg-portrait-1600x1066 | zoom100 | exposure/gradient | warm | 1,501,000 | 4.7 (4.5–5.4) | 7.1 (5.7–7.8) | 0.1 (0.1–0.1) | 0.5 (0.4–0.5) | 5.5 (5.0–6.8) | 1.00 | 0/12 | 12/0 | 8 | 0 |
+| jpeg-portrait-1600x1066 | zoom100 | exposure/mixed | cold | 1,501,000 | 124.6 (122.3–133.9) | 163.9 (162.1–164.9) | 0.1 (0.1–0.1) | 0.5 (0.5–0.5) | 11.2 (7.9–22.7) | 2.00 | 0/24 | 22/2 | 141 | 0 |
+| jpeg-portrait-1600x1066 | zoom100 | exposure/mixed | warm | 1,501,000 | 125.6 (124.8–128.5) | 148.0 (138.4–150.2) | 0.1 (0.1–0.1) | 0.5 (0.5–0.5) | 6.0 (5.3–9.3) | 2.00 | 0/24 | 24/0 | 8 | 0 |
+| jpeg-portrait-1600x1066 | zoom100 | exposure/none | cold | 1,501,000 | 4.4 (3.6–4.8) | 26.1 (25.0–31.7) | 0.1 (0.1–0.1) | 0.5 (0.4–0.5) | 9.4 (7.8–14.0) | 1.00 | 0/12 | 0/0 | 59 | 0 |
+| jpeg-portrait-1600x1066 | zoom100 | exposure/none | warm | 1,501,000 | 3.4 (3.2–3.6) | 4.3 (4.1–5.5) | 0.1 (0.1–0.1) | 0.4 (0.4–0.4) | 5.5 (4.9–6.8) | 1.00 | 0/12 | 0/0 | 8 | 0 |
+| jpeg-portrait-1600x1066 | zoom100 | exposure/none+look | cold | 1,501,000 | 4.2 (3.6–5.2) | 29.2 (26.4–29.6) | 0.1 (0.1–0.1) | 0.5 (0.4–0.5) | 8.1 (6.3–20.5) | 1.00 | 0/12 | 0/0 | 62 | 0 |
+| jpeg-portrait-1600x1066 | zoom100 | exposure/none+look | warm | 1,501,000 | 3.9 (3.2–6.4) | 5.0 (4.4–9.4) | 0.1 (0.1–0.1) | 0.4 (0.4–0.5) | 5.7 (5.2–7.4) | 1.00 | 0/12 | 0/0 | 8 | 0 |
+| jpeg-portrait-1600x1066 | zoom100 | exposure/semantic | cold | 1,501,000 | 122.6 (121.9–125.0) | 156.8 (154.9–166.6) | 0.1 (0.1–0.1) | 0.5 (0.5–0.5) | 20.4 (13.6–25.9) | 2.00 | 0/24 | 11/1 | 91 | 0 |
+| jpeg-portrait-1600x1066 | zoom100 | exposure/semantic | warm | 1,501,000 | 123.9 (122.0–125.2) | 127.7 (125.6–129.9) | 0.1 (0.1–0.1) | 0.5 (0.4–0.5) | 7.2 (6.3–7.8) | 2.00 | 0/24 | 12/0 | 8 | 0 |
+| jpeg-portrait-1600x1066 | zoom100 | hue/none | cold | 1,501,000 | 4.5 (4.1–5.3) | 26.9 (26.8–26.9) | 0.1 (0.1–0.1) | 0.4 (0.4–0.4) | 9.4 (8.2–9.7) | 1.00 | 0/12 | 0/0 | 56 | 0 |
+| jpeg-portrait-1600x1066 | zoom100 | hue/none | warm | 1,501,000 | 4.4 (3.6–4.9) | 5.3 (4.2–5.8) | 0.1 (0.1–0.1) | 0.4 (0.4–0.4) | 6.5 (6.4–7.6) | 1.00 | 0/12 | 0/0 | 8 | 0 |
+| jpeg-portrait-1600x1066 | zoom100 | localExposure/gradient | cold | 1,501,000 | 3.7 (3.2–3.7) | 29.5 (27.7–31.0) | 0.1 (0.1–0.1) | 0.5 (0.5–0.5) | 9.3 (6.1–12.5) | 0.00 | 0/0 | 11/1 | 38 | 0 |
+| jpeg-portrait-1600x1066 | zoom100 | localExposure/gradient | warm | 1,501,000 | 3.4 (3.1–3.9) | 4.5 (3.6–4.5) | 0.1 (0.1–0.1) | 0.5 (0.4–0.6) | 6.6 (5.5–7.5) | 0.00 | 0/0 | 12/0 | 14 | 0 |
+| jpeg-portrait-1600x1066 | zoom100 | localExposure/mixed | cold | 1,501,000 | 125.8 (124.2–126.3) | 161.9 (156.8–169.1) | 0.1 (0.1–0.1) | 0.5 (0.5–0.5) | 17.4 (15.4–24.3) | 1.00 | 0/12 | 22/2 | 141 | 0 |
+| jpeg-portrait-1600x1066 | zoom100 | localExposure/mixed | warm | 1,501,000 | 126.1 (123.8–127.0) | 134.8 (131.0–139.4) | 0.1 (0.1–0.1) | 0.5 (0.5–0.5) | 6.0 (5.9–8.3) | 1.00 | 0/12 | 24/0 | 20 | 0 |
+| jpeg-portrait-1600x1066 | zoom100 | localExposure/semantic | cold | 1,501,000 | 127.2 (125.0–127.8) | 156.3 (155.3–162.4) | 0.1 (0.1–0.1) | 0.5 (0.5–0.5) | 15.7 (14.6–21.1) | 1.00 | 0/12 | 11/1 | 109 | 0 |
+| jpeg-portrait-1600x1066 | zoom100 | localExposure/semantic | warm | 1,501,000 | 125.7 (122.8–126.4) | 165.8 (129.9–214.1) | 0.1 (0.1–0.1) | 0.5 (0.5–0.6) | 9.9 (6.0–15.0) | 1.00 | 0/12 | 12/0 | 8 | 0 |
+| jpeg-portrait-1600x1066 | zoom100 | textureDown/none | cold | 1,501,000 | 3.7 (3.6–4.5) | 29.1 (28.6–31.2) | 0.1 (0.1–0.1) | 0.4 (0.4–0.4) | 9.2 (8.7–14.7) | 1.00 | 0/12 | 0/0 | 86 | 0 |
+| jpeg-portrait-1600x1066 | zoom100 | textureDown/none | warm | 1,501,000 | 3.9 (3.4–4.3) | 6.8 (3.8–7.3) | 0.1 (0.1–0.1) | 0.4 (0.4–0.5) | 5.7 (5.7–6.0) | 1.00 | 0/12 | 0/0 | 8 | 0 |
+| jpeg-portrait-1600x1066 | zoom100 | textureUp/none | cold | 1,501,000 | 4.8 (4.0–5.3) | 34.7 (31.8–50.6) | 0.1 (0.1–0.1) | 0.4 (0.4–0.5) | 10.6 (8.3–22.0) | 1.00 | 0/12 | 0/0 | 110 | 0 |
+| jpeg-portrait-1600x1066 | zoom100 | textureUp/none | warm | 1,501,000 | 3.7 (3.4–4.1) | 5.6 (4.5–5.8) | 0.1 (0.1–0.1) | 0.5 (0.4–0.5) | 5.7 (4.9–6.6) | 1.00 | 0/12 | 0/0 | 8 | 0 |
+| jpeg-portrait-1600x1066 | zoom100 | textureUp/none+look | cold | 1,501,000 | 5.0 (4.2–6.6) | 34.4 (32.6–35.0) | 0.1 (0.1–0.1) | 0.5 (0.4–0.5) | 17.6 (7.0–27.5) | 1.00 | 0/12 | 0/0 | 98 | 0 |
+| jpeg-portrait-1600x1066 | zoom100 | textureUp/none+look | warm | 1,501,000 | 4.5 (4.1–6.3) | 7.2 (5.4–11.8) | 0.1 (0.1–0.1) | 0.5 (0.4–0.5) | 5.5 (5.3–6.7) | 1.00 | 0/12 | 0/0 | 8 | 0 |
+
+### Instrumentation overhead
+
+- The live-edit telemetry costs **0.73–0.80 µs per value** in steady state: admission, two stage marks,
+  and one presentation, over a full 256-value window (20 000 values, three runs). That is about 0.005%
+  of a 16.7 ms frame.
+- The render path has no telemetry hooks, so `makeCIImage` is identical with instrumentation on or
+  off. The replay columns are unaffected by the coordinator and surface records.
+- The first version rebuilt the revision index and shifted the window on every insert once full, and
+  cost 35 µs per value. Batched trimming brought it to the figure above.
+
+### Missing or not captured
+
+- **Camera RAW and linear DNG.** No local fixtures, so decoder-changing gestures (Exposure on RAW, a
+  zoomed RAW decode) are unmeasured. The audit names these as the largest open question.
+- **Engine stage split.** Development, grade, mask resolution, and final composition are not timed
+  separately. The replay gives total `makeCIImage` time and the final texture only. The engine's own
+  `maskResolveTiming` diagnostic goes through unified logging and is not readable from a test.
+- **Prefix GPU time.** Prefix materializations wait inside the CPU column and their GPU time is not
+  separated.
+- **Presentation.** Drawable acquisition, presentation time, and surface upload need a window, so
+  action-to-drawable latency is not in this baseline.
+- **Photographs.** One committed photo has a subject. The generated fixtures are gradients, so their
+  crops contain no photographic detail.
+- **Look.** An identity cube only. Costly Looks and the detail stack (sharpening, noise) are not in the
+  matrix.
+- **Subjectless semantic layers.** Not run on the generated fixtures, so what a subject layer does on a
+  photo with no detected subject is not measured here.
+- **Portrait zoom.** Not 1:1, as noted under Method.
+
+### Observations
+
+1. **Changed global value, no mask.** Each value costs one prefix submission and no prefix-cache hit
+   (0/12 in every pass). Warm CPU p50 is 2.8–9.2 ms across fixtures and views, and final GPU is
+   0.1–0.2 ms. This matches the audit's point that a changed global key forces a completion.
+2. **Subject mask, warm.** With all 12 local-mask cache hits, a changed value still costs
+   **about 108–112 ms of CPU p50** and two prefix submissions, against 3.3–4.4 ms with no mask on the same
+   portrait. The cold pass adds Vision, and its p95 is 148–195 ms. The warm cost is therefore in the mask
+   path. Vision is cached, and the replay records zero CPU readbacks and zero budget skips across all
+   rows. Whether the 108 ms is GPU or CPU is not separated yet. The audit's "a payload hit alone says
+   little about GPU mask cost" is borne out.
+3. **Gradient mask.** Warm CPU stays at 4.1–5.3 ms with a single submission, so a cheap gradient costs
+   about as much as no mask.
+4. **Local Exposure on a gradient.** No prefix submission per value (0.00), so local edits did not
+   materialize a global prefix. This is the behaviour the audit asks to keep. Local Exposure on a
+   subject mask makes one submission per value and costs the same ~108 ms as the global semantic case.
+5. **Harness wiring.** A plain `RenderEngine()` cannot resolve semantic definitions, because the default
+   resolver throws `semanticMaskUnavailable`. The replay installs `PhotoAnalysisCoordinator` as the app
+   does. Any future semantic harness has to do the same.
+
+### Reproducing
+
+```sh
+# Compile the Release test bundle once (a filter that matches nothing).
+swift test -c release --filter NoSuchTestForCompileOnly
+
+KROMORA_LIVE_EDIT_REPLAY=1 KROMORA_LIVE_EDIT_REPLAY_OUTPUT=/path/outside/repo/replay.json \
+swift test -c release --skip-build --filter LiveEditReleaseReplayTests
+```
+
+Run it with nothing else building, and keep the JSON outside the repository. Three runs give the spread.

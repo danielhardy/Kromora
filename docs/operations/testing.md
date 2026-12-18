@@ -238,6 +238,22 @@ not persisted in release and appear only with `--level debug`; their detail stri
 only while a log or signpost stream is attached. Fake-renderer timings are orchestration checks,
 not product latency claims.
 
+### Live-edit windowless replay
+
+`LiveEditReleaseReplayTests` drives the shipping `makeCIImage` path with distinct control values, cold
+and warm, with no window. It is opt-in and never part of a required lane. Publishable numbers need a
+Release bundle (`swift test -c release`) and nothing else building; the method and baseline are in
+[Measured state](../research/measurements.md#live-edit-windowless-release-replay-krma-1262-2026-12-18).
+
+```sh
+swift test -c release --filter NoSuchTestForCompileOnly   # compile the Release bundle
+KROMORA_LIVE_EDIT_REPLAY=1 KROMORA_LIVE_EDIT_REPLAY_OUTPUT=<path outside the repo>.json \
+swift test -c release --skip-build --filter LiveEditReleaseReplayTests
+```
+
+Camera RAW and linear DNG come from `realworldtest/` or `KROMORA_RAW_FIXTURE_DIR` and are reported as
+missing when absent.
+
 ## Manual UI checks
 
 When changing inspectors, masking, appearance, or packaging, exercise the packaged app in a real

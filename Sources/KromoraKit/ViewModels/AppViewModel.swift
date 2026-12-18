@@ -3566,7 +3566,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         }
 
         if isPreviewInteractionActive {
-            scheduleInteractivePreview()
+            previewAdmissionCoordinator.scheduleInteractivePreview(action: LiveEditControlAction.pending)
         } else {
             scheduleSettledPreviewAfterDebounce()
         }

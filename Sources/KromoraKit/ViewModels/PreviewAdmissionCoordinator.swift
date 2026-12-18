@@ -965,7 +965,7 @@ final class PreviewAdmissionCoordinator {
         )
     }
 
-    func scheduleInteractivePreview() {
+    func scheduleInteractivePreview(action: LiveEditAction? = nil) {
         guard let destination, let source = destination.admissionImageSource else { return }
         cancelIdlePreviewBuild()
         // This revision is also RenderEngine's source-wide supersession fence. Advance it when an
@@ -994,7 +994,7 @@ final class PreviewAdmissionCoordinator {
         destination.admissionPreviewCoordinator.submit(
             request, phase: .interactive, assetID: destination.admissionActiveAssetID,
             sourceRevision: destination.admissionSourceRevision,
-            displayRevision: destination.admissionDisplayRevision
+            displayRevision: destination.admissionDisplayRevision, action: action
         )
     }
 
