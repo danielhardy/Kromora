@@ -659,6 +659,58 @@ final class PreviewCoordinatorTests: XCTestCase {
         coordinator.endInteraction()
     }
 
+    /// Out-of-order completion across a recipe change: the subject upgrade for value one is still
+    /// parked when the layer switches to a person mask within the same burst. Its late completion
+    /// must not paint the subject effect over the frame on screen, and the person recipe must still
+    /// resolve and publish its own effect.
+    func testALateUpgradeForASupersededRecipeNeverPublishes() async throws {
+        let fake = ControlledRenderEngine()
+        let coordinator = PreviewCoordinator(
+            engine: fake, interactiveDelay: .zero, settleDelay: .seconds(10)
+        )
+        var publications: [PreviewCoordinator.Publication] = []
+        coordinator.onPublication = { publications.append($0) }
+        let source = makeSource()
+        coordinator.beginInteraction()
+
+        coordinator.submit(maskedRequest(source: source, exposure: 0.1), phase: .interactive)
+        try await waitUntil("the subject base render") { await fake.requests.count == 1 }
+        await fake.releaseNext()
+        try await waitUntil("the subject base publication") { publications.count == 1 }
+        try await waitUntil("the subject upgrade render") { await fake.requests.count == 2 }
+
+        coordinator.submit(personMaskedRequest(source: source, exposure: 0.4), phase: .interactive)
+        try await waitUntil("the person base render while the subject upgrade is parked") {
+            await fake.requests.count == 3
+        }
+        let superseding = await fake.allRequests()
+        XCTAssertEqual(superseding[2].maskResolution, .deferSemantic)
+
+        await fake.releaseFirst { $0.maskResolution == .resolved }
+        try await Task.sleep(for: .milliseconds(20))
+        XCTAssertEqual(publications.count, 1,
+                       "the superseded subject upgrade must not publish over the current frame")
+
+        await fake.releaseFirst { $0.maskResolution == .deferSemantic }
+        try await waitUntil("the person base publication") { publications.count == 2 }
+        XCTAssertEqual(publications[1].request.maskResolution, .deferSemantic)
+        XCTAssertEqual(publications[1].request.document.rawDevelop.exposure, 0.4)
+
+        try await waitUntil("the person upgrade render") { await fake.requests.count == 4 }
+        let requests = await fake.allRequests()
+        XCTAssertEqual(requests[3].maskResolution, .resolved)
+        XCTAssertEqual(requests[3].document.localAdjustments.first?.components.first?.source,
+                       .semantic(SemanticMaskDefinition(target: .person)))
+        await fake.releaseNext()
+        try await waitUntil("the person upgrade") { publications.count == 3 }
+        XCTAssertEqual(publications[2].request.maskResolution, .resolved)
+        XCTAssertEqual(publications[2].request.document.rawDevelop.exposure, 0.4)
+        XCTAssertFalse(publications.contains {
+            $0.request.maskResolution == .resolved && $0.request.document.rawDevelop.exposure == 0.1
+        }, "no frame for the superseded recipe may reach the screen")
+        coordinator.endInteraction()
+    }
+
     /// Ending the gesture is a fence: a parked upgrade for the held value must not publish after
     /// the settled request has taken over the visible frame.
     func testEndingTheGestureFencesAParkedUpgrade() async throws {

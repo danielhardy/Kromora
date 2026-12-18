@@ -4585,6 +4585,7 @@ extension AppViewModel: PreviewPublicationDestination {
     func publishPreviewFailure() {
         presentation.previewFailed(hasSource: sourceImage != nil)
         previewSurface.discardDepartingFrame()
+        previewSurface.clearSemanticCoveragePending()
         presentPendingImportOutcome()
     }
     func publishAutoAdjustmentReady() {
@@ -4627,6 +4628,7 @@ extension AppViewModel: PreviewPublicationDestination {
             presentationAssetID: request.assetID,
             rasterSource: rasterSource,
             materializesPresentationTexture: self.engine.materializesPresentationTextures,
+            semanticCoveragePending: request.maskResolution == .deferSemantic,
             onPresented: onPresented
             )
         }

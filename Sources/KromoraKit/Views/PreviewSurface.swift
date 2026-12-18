@@ -33,6 +33,10 @@ final class PreviewSurface {
     /// source image once; retained-texture redraws must not evaluate it again.
     private(set) var revision: UInt64 = 0
     private(set) var image: CIImage?
+    /// True while the frame on screen is a deferred base whose semantic masks have not resolved.
+    /// Its local adjustments that depend on those masks are pending coverage: they are absent from
+    /// the frame, not applied to the whole photo, so the canvas says so until the refinement lands.
+    private(set) var semanticCoveragePending = false
     /// True after a source switch cleared `image` while the departing photo is still on the
     /// drawable. `draw` returns before presenting when `image` is nil, so the layer keeps its last
     /// confirmed frame; this only tells the view to keep the canvas mounted behind the loading
@@ -149,6 +153,12 @@ final class PreviewSurface {
         lastConfirmedTransitionPolicy = transitionPolicyState
     }
 
+    /// Ends the pending-coverage state when its refinement failed. The base frame stays on screen;
+    /// the failure is reported through the normal status path rather than left as a spinner.
+    func clearSemanticCoveragePending() {
+        semanticCoveragePending = false
+    }
+
     private var transitionPolicyState: TransitionPolicyState {
         get {
             TransitionPolicyState(
@@ -215,6 +225,7 @@ final class PreviewSurface {
         presentationAssetID: PhotoAssetID? = nil,
         rasterSource: PresentationRasterSource = .settled,
         materializesPresentationTexture: Bool = true,
+        semanticCoveragePending: Bool = false,
         onPresented: (() -> Void)? = nil
     ) -> Bool {
         guard let image,
@@ -281,6 +292,7 @@ final class PreviewSurface {
             finishCrossfade()
         }
         self.image = image
+        self.semanticCoveragePending = semanticCoveragePending
         holdsDepartingFrame = false
         presentedDigest = perceptualDigest
         staleRefinementPending = false
@@ -970,6 +982,7 @@ final class PreviewSurface {
         presentedAssetID = nil
         lastConfirmedTransitionPolicy = .initial
         image = nil
+        semanticCoveragePending = false
         presentationImageExtent = nil
         coversPresentationExtent = false
         presentationNavigation = nil

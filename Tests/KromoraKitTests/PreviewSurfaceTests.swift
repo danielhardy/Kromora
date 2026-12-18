@@ -1981,6 +1981,147 @@ final class PreviewSurfaceTests: XCTestCase {
             ))
     }
 
+    /// Inside/outside pixels through the real presentation path for a semantic mask. The cold base
+    /// must leave the masked region at its unedited value and report pending coverage. Its refinement
+    /// must change only the masked region and clear the pending state. A warm recipe rendered in one
+    /// phase and a gradient control, which needs no semantic resolution, follow the same pixel rule
+    /// without pending coverage.
+    func testSemanticMaskPixelsStayInsideTheMaskOnTheSurface() async throws {
+        let directory = try Fixtures.makeTempDirectory("PreviewSurfaceSemanticPixels")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = try Fixtures.writeGradientJPEG(
+            width: 64, height: 48, orientation: 1, named: "semantic-mask.jpg", in: directory)
+        try await assertMaskedPixelsStayInside(
+            source: ImageSource(url: url, nativeExtent: CGSize(width: 64, height: 48)),
+            targetSize: CGSize(width: 64, height: 48), label: "JPEG"
+        )
+    }
+
+    /// Opt-in: the same surface matrix on a real camera RAW. Skipped unless `realworldtest/` or
+    /// `KROMORA_RAW_FIXTURE_DIR` holds a RAW file.
+    func testOptInRAWSemanticMaskPixelsStayInsideTheMaskOnTheSurface() async throws {
+        guard let raw = Fixtures.localRAWURLs.first else {
+            throw XCTSkip("no RAW fixtures in realworldtest/ or KROMORA_RAW_FIXTURE_DIR")
+        }
+        guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("Metal is unavailable") }
+        try await assertMaskedPixelsStayInside(
+            source: ImageSource(url: raw, nativeExtent: .zero),
+            targetSize: CGSize(width: 320, height: 240), label: "RAW"
+        )
+    }
+
+    private func assertMaskedPixelsStayInside(
+        source: ImageSource, targetSize: CGSize, label: String
+    ) async throws {
+        let engine = RenderEngine(
+            maskResolver: HalfPlaneMaskResolver(sourceFingerprint: source.cacheFingerprint)
+        )
+        func document(_ component: MaskComponent) -> EditDocument {
+            EditDocument(localAdjustments: [
+                LocalAdjustmentLayer(components: [component], adjustments: LocalAdjustments(exposure: 1)),
+            ])
+        }
+        let semantic = MaskComponent(source: .semantic(SemanticMaskDefinition(target: .subject)))
+        let gradient = MaskComponent(source: .linear(LinearGradientDefinition()))
+        func frame(_ document: EditDocument, _ policy: MaskResolutionPolicy) async throws -> CIImage {
+            let request = RenderRequest(
+                source: source, document: document, targetSize: targetSize,
+                quality: .preview, output: .raster, maskResolution: policy
+            )
+            let image = await engine.makeCIImage(request)
+            return try XCTUnwrap(image, "\(label) render")
+        }
+
+        let unedited = try await frame(EditDocument(), .resolved)
+        let coldBase = try await frame(document(semantic), .deferSemantic)
+        let resolved = try await frame(document(semantic), .resolved)
+        let gradientFrame = try await frame(document(gradient), .resolved)
+        let extent = unedited.extent
+        let width = Int(extent.width)
+        let height = Int(extent.height)
+        // Samples sit well inside each half, away from the resolver's centre boundary.
+        let inside = (1...3).flatMap { column in (1...3).map { row in (width * column / 8, height * row / 4) } }
+        let outside = (5...7).flatMap { column in (1...3).map { row in (width * column / 8, height * row / 4) } }
+        let tolerance = 3.0
+        let minimumChange = 10.0
+
+        func readBack(_ surface: PreviewSurface) async throws -> [UInt8] {
+            _ = try await waitForPresentationTexture(surface)
+            let texture = try XCTUnwrap(
+                PreviewSurfaceView.Coordinator().renderRetainedTexture(
+                    surface: surface, navigation: CanvasNavigation(),
+                    destinationSize: extent.size))
+            var bytes = [UInt8](repeating: 0, count: texture.width * texture.height * 4)
+            bytes.withUnsafeMutableBytes { raw in
+                texture.getBytes(
+                    raw.baseAddress!, bytesPerRow: texture.width * 4,
+                    from: MTLRegionMake2D(0, 0, texture.width, texture.height), mipmapLevel: 0)
+            }
+            return bytes
+        }
+        func present(
+            _ surface: PreviewSurface, _ image: CIImage, pending: Bool
+        ) -> Bool {
+            surface.present(
+                image, quality: .preview, presentationImageExtent: extent,
+                coversPresentationExtent: true, presentationAssetID: nil,
+                semanticCoveragePending: pending
+            )
+        }
+        func meanDifference(_ lhs: [UInt8], _ rhs: [UInt8], over points: [(Int, Int)]) -> Double {
+            let total = points.reduce(0.0) { sum, point in
+                let a = bgraPixel(in: lhs, width: width, at: point)
+                let b = bgraPixel(in: rhs, width: width, at: point)
+                return sum + abs(Double(a.0) - Double(b.0))
+                    + abs(Double(a.1) - Double(b.1)) + abs(Double(a.2) - Double(b.2))
+            }
+            return total / Double(points.count * 3)
+        }
+
+        // Cold recipe: the base is on screen first, then its refinement replaces it.
+        let cold = PreviewSurface()
+        cold.setReduceMotion(true)
+        XCTAssertTrue(present(cold, unedited, pending: false))
+        let baseline = try await readBack(cold)
+
+        XCTAssertTrue(present(cold, coldBase, pending: true))
+        XCTAssertTrue(cold.semanticCoveragePending, "\(label): a deferred base reports pending coverage")
+        let base = try await readBack(cold)
+        XCTAssertLessThanOrEqual(meanDifference(base, baseline, over: inside), tolerance,
+                                 "\(label): the base must not apply the masked look anywhere")
+        XCTAssertLessThanOrEqual(meanDifference(base, baseline, over: outside), tolerance,
+                                 "\(label): the base must leave the outside untouched")
+
+        XCTAssertTrue(present(cold, resolved, pending: false))
+        XCTAssertFalse(cold.semanticCoveragePending, "\(label): the refinement clears pending coverage")
+        let refined = try await readBack(cold)
+        XCTAssertGreaterThan(meanDifference(refined, baseline, over: inside), minimumChange,
+                             "\(label): the refinement must show the look inside the mask")
+        XCTAssertLessThanOrEqual(meanDifference(refined, baseline, over: outside), tolerance,
+                                 "\(label): the refinement must not apply the look outside the mask")
+
+        // Warm recipe: the same resolved pixels arrive in one phase, with nothing pending.
+        let warm = PreviewSurface()
+        warm.setReduceMotion(true)
+        XCTAssertTrue(present(warm, resolved, pending: false))
+        XCTAssertFalse(warm.semanticCoveragePending)
+        let warmPixels = try await readBack(warm)
+        XCTAssertLessThanOrEqual(meanDifference(warmPixels, refined, over: inside + outside), tolerance,
+                                 "\(label): a warm frame matches the upgraded refinement")
+        XCTAssertGreaterThan(meanDifference(warmPixels, baseline, over: inside), minimumChange)
+        XCTAssertLessThanOrEqual(meanDifference(warmPixels, baseline, over: outside), tolerance)
+
+        // Gradient control: a non-semantic mask never defers, so it is never pending.
+        let control = PreviewSurface()
+        control.setReduceMotion(true)
+        XCTAssertTrue(present(control, gradientFrame, pending: false))
+        XCTAssertFalse(control.semanticCoveragePending)
+        let gradientPixels = try await readBack(control)
+        XCTAssertGreaterThan(meanDifference(gradientPixels, baseline, over: inside), minimumChange,
+                             "\(label): the gradient control shows its look inside the mask")
+        XCTAssertLessThanOrEqual(meanDifference(gradientPixels, baseline, over: outside), tolerance)
+    }
+
     private func waitForPresentationTexture(_ surface: PreviewSurface) async throws -> MTLTexture {
         for _ in 0..<200 {
             if let texture = surface.presentationTexture {
@@ -2061,5 +2202,27 @@ final class PreviewSurfaceTests: XCTestCase {
         let bytes = try Pixels.bytes(of: rendered)
         let offset = (point.1 * rendered.width + point.0) * 4
         return Array(bytes[offset..<(offset + 4)])
+    }
+}
+
+/// Covers the left half of the working raster for any component, semantic or linear. The boundary
+/// falls between sample columns, so surface checks read inside and outside pixels without the edge.
+private struct HalfPlaneMaskResolver: LocalMaskResolving {
+    let sourceFingerprint: String
+
+    func resolve(_ request: LocalMaskResolveRequest) async throws -> LocalMaskPayload {
+        let width = request.targetSize.width
+        let height = request.targetSize.height
+        let values = (0..<height).flatMap { _ in
+            (0..<width).map { x in Float(x < width / 2 ? 1 : 0) }
+        }
+        let mask = try NormalizedMask(size: request.targetSize, values: values)
+        return LocalMaskPayload(
+            sourceFingerprint: sourceFingerprint,
+            definitionHash: request.definitionHash,
+            targetSize: request.targetSize,
+            quality: request.quality,
+            descriptor: .raster(mask)
+        )
     }
 }

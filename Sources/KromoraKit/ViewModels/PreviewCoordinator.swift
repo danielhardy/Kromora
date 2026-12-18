@@ -101,6 +101,10 @@ final class PreviewCoordinator {
     /// resolved. A deferred base frame for a value may be upgraded once, in place, to the resolved
     /// frame for that same value; nothing else may land on that revision.
     private var lastPresentedInteractiveResolved = false
+    /// The semantic recipe of the frame at `lastPresentedInteractiveRevision`. Its upgrade is the same
+    /// value refined, so it may land only while that recipe is still the one requested. Without this,
+    /// a recipe change inside the burst leaves the old refinement admissible until a new base lands.
+    private var lastPresentedInteractiveRecipe: SemanticWarmth?
     /// The one masked upgrade running for an interactive base frame. It is a side task rather than
     /// part of the interactive job, so Vision on a cold mask cannot hold the pacer and stop global
     /// edits from moving.
@@ -568,6 +572,7 @@ final class PreviewCoordinator {
         if phase == .interactive {
             lastPresentedInteractiveRevision = token.revision
             lastPresentedInteractiveResolved = request.maskResolution == .resolved
+            lastPresentedInteractiveRecipe = Self.semanticWarmth(for: request, assetID: token.assetID)
         }
         onPublication?(Publication(
             request: request, image: image, gpuImage: gpuImage,
@@ -586,18 +591,23 @@ final class PreviewCoordinator {
     /// live burst for the same photo and generations, and be newer than what is on screen.
     ///
     /// The one exception is the masked upgrade. A deferred base frame and its resolved refinement
-    /// share a revision, so the resolved frame may replace the base frame for that same value, once.
+    /// share a revision, so the resolved frame may replace the base frame for that same value, once,
+    /// and only while the base's semantic recipe is still the requested one. A refinement for a
+    /// superseded recipe would paint the old effect over a frame the user has already moved past.
     /// Anything else on that revision is a duplicate and is refused.
     private func canPublish(_ token: Token, phase: Phase, resolvesMasks: Bool = false) -> Bool {
         guard phase == .interactive else { return isCurrent(token) }
         guard burstActive, token.burst == burst, let latest = latestToken,
+            let current = latestRequest,
             latest.source == token.source, latest.assetID == token.assetID,
             latest.sourceRevision == token.sourceRevision,
             latest.displayRevision == token.displayRevision,
-            latestRequest?.source == token.source
+            current.source == token.source
         else { return false }
         if token.revision == lastPresentedInteractiveRevision {
-            return resolvesMasks && !lastPresentedInteractiveResolved
+            guard resolvesMasks, !lastPresentedInteractiveResolved else { return false }
+            return lastPresentedInteractiveRecipe
+                == Self.semanticWarmth(for: current, assetID: latest.assetID)
         }
         return token.revision > lastPresentedInteractiveRevision
     }

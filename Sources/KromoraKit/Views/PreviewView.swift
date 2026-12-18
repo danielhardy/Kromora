@@ -111,6 +111,34 @@ struct PreviewView: View {
 
             if previewSurface.image != nil,
                 !isPreviewLoading,
+                previewSurface.semanticCoveragePending
+            {
+                // The frame already shows every edit that needs no mask. Only the masked adjustments
+                // are waiting, so the label names what is pending and the pixels stay as they are.
+                VStack {
+                    Spacer()
+                    HStack {
+                        HStack(spacing: 6) {
+                            ProgressView()
+                                .controlSize(.mini)
+                            Text("Analyzing mask…")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(.regularMaterial, in: Capsule())
+                        Spacer(minLength: 0)
+                    }
+                }
+                .padding(16)
+                .allowsHitTesting(false)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Analyzing the selected mask. Masked adjustments are pending.")
+            }
+
+            if previewSurface.image != nil,
+                !isPreviewLoading,
                 !canvasState.isCropToolActive,
                 isCaptureOverlayVisible,
                 !viewModel.info.metadata.captureOverlayRows.isEmpty
