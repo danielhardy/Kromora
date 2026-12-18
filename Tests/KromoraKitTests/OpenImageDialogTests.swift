@@ -157,6 +157,50 @@ final class OpenImageDialogTests: TempDirectoryTestCase {
         }
     }
 
+    /// A new import and a duplicate that the active search hides both open: the filter clears so the
+    /// grid shows the photo, which becomes the selected library photo and the edited source.
+    func testOpeningPhotoHiddenByActiveFilterClearsTheFilterAndOpensIt() async throws {
+        let existing = try Fixtures.writeGradientPNG(
+            width: 16, height: 24, named: "aaa.png", in: tempDirectory)
+        let requested = try Fixtures.writeGradientPNG(
+            width: 24, height: 16, named: "zzz.png", in: tempDirectory)
+        let packageURL = tempDirectory.appendingPathComponent(
+            "HiddenOpen-\(UUID().uuidString).kromoralibrary", isDirectory: true)
+        let session = try PortableLibrarySession(
+            at: packageURL, pageSize: 500, scheduler: ImageWorkScheduler())
+        let viewModel = makeAppViewModel(
+            engine: FakeRenderEngine(), portablePackageURL: packageURL,
+            portableLibrarySession: session)
+        await viewModel.openImagesAndWait(urls: [existing])
+        try await waitUntil("the existing image") { viewModel.sourceImage != nil }
+
+        // A new photo the search hides.
+        viewModel.portableQuery = LibraryQuery(searchText: "aaa")
+        let summary = await viewModel.openImagesAndWait(urls: [requested])
+        XCTAssertEqual(summary?.imported, 1)
+        try await waitUntil("the hidden new photo") {
+            viewModel.sourceName == requested.lastPathComponent && viewModel.sourceImage != nil
+        }
+        XCTAssertFalse(viewModel.portableQuery.hasActiveFilters, "the filter that hid it clears")
+        let requestedID = try XCTUnwrap(viewModel.portableLibrary?.portableActiveID)
+        XCTAssertTrue(viewModel.collection.items.contains {
+            $0.asset.source.portableIdentity.assetID == requestedID
+        }, "the grid shows the opened photo")
+
+        // A duplicate of the photo the search hides, opened from a different current photo.
+        await viewModel.openImagesAndWait(urls: [existing])
+        try await waitUntil("the visible photo") {
+            viewModel.sourceName == existing.lastPathComponent && viewModel.sourceImage != nil
+        }
+        viewModel.portableQuery = LibraryQuery(searchText: "aaa")
+        await viewModel.openImagesAndWait(urls: [requested])
+        try await waitUntil("the hidden duplicate") {
+            viewModel.sourceName == requested.lastPathComponent && viewModel.sourceImage != nil
+        }
+        XCTAssertFalse(viewModel.portableQuery.hasActiveFilters)
+        XCTAssertEqual(viewModel.portableLibrary?.portableActiveID, requestedID)
+    }
+
     func testOpenEntryPointsPreserveSelectionMadeWhileWorkerIsBlocked() async throws {
         let harness = try await makeSelectionHarness()
         let requested = [

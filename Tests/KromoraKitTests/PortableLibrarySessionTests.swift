@@ -613,6 +613,40 @@ final class PortableLibrarySessionTests: TempDirectoryTestCase {
         try reopened.lease.release()
     }
 
+    func testOffMainRepairFollowsMembershipAndSelectionRevisionIgnoresQueryNarrowing() async throws {
+        let packageURL = tempDirectory.appendingPathComponent("MembershipRepair.kromoralibrary")
+        let session = try PortableLibrarySession(at: packageURL, scheduler: nil)
+        try session.importURLs(try threeSources(named: "membership-repair"))
+        let ids = session.queryController.index.entries.map(\.assetID)
+        let (kept, second, removed) = (ids[0], ids[1], ids[2])
+        try await session.commitRemovalOffMain(removed)
+
+        let unknown = PortablePhotoAssetID()
+        let keptIsMember = await session.packageContainsMember(kept)
+        let removedIsMember = await session.packageContainsMember(removed)
+        let unknownIsMember = await session.packageContainsMember(unknown)
+        XCTAssertTrue(keptIsMember)
+        XCTAssertFalse(removedIsMember, "a tombstone is not membership")
+        XCTAssertFalse(unknownIsMember)
+
+        try await session.rebuildIndexOffMain()
+        XCTAssertTrue(session.indexContains(kept))
+        XCTAssertFalse(session.indexContains(removed))
+        XCTAssertFalse(session.indexContains(unknown))
+        XCTAssertEqual(Set(session.queryController.index.entries.map(\.assetID)), Set([kept, second]))
+
+        session.select(kept)
+        let revision = session.portableSelectionRevision
+        session.restrictPortableSelection(to: LibraryQuery(searchText: "no-such-photo-name"))
+        XCTAssertEqual(
+            session.portableSelectionRevision, revision, "query narrowing is not a user selection"
+        )
+        XCTAssertTrue(session.portableSelectedIDs.isEmpty)
+        session.select(second)
+        XCTAssertGreaterThan(session.portableSelectionRevision, revision)
+        try session.lease.release()
+    }
+
     func testFirstLaunchReopenAndPackageCopyPreserveImportedOriginals() async throws {
         let packageURL = tempDirectory.appendingPathComponent(
             KromoraStorage.portableLibraryPackageName

@@ -935,28 +935,38 @@ final class PortableLibrarySession {
     var portableSelectedIDs: Set<PortablePhotoAssetID> { queryController.selectedIDs }
     var portableActiveID: PortablePhotoAssetID? { queryController.activeID }
 
+    /// Advances on every user selection change and never on query narrowing. An open compares it
+    /// across suspension, so a filter change cannot decline the photo the user asked to open while
+    /// a newer selection still does.
+    private(set) var portableSelectionRevision: UInt64 = 0
+
     func select(_ assetID: PortablePhotoAssetID, additive: Bool = false) {
         startupFirstPage = nil
+        portableSelectionRevision &+= 1
         queryController.select(assetID, additive: additive)
     }
 
     func setPortableSelection(_ assetIDs: [PortablePhotoAssetID], activeID: PortablePhotoAssetID?) {
         startupFirstPage = nil
+        portableSelectionRevision &+= 1
         queryController.setSelection(assetIDs, activeID: activeID)
     }
 
     func togglePortableSelection(_ assetID: PortablePhotoAssetID) {
         startupFirstPage = nil
+        portableSelectionRevision &+= 1
         queryController.toggleSelection(assetID)
     }
 
     func clearPortableSelection() {
         startupFirstPage = nil
+        portableSelectionRevision &+= 1
         queryController.clearSelection()
     }
 
     func selectAllPortable(query: LibraryQuery = .all) {
         startupFirstPage = nil
+        portableSelectionRevision &+= 1
         queryController.selectAll(query: query)
     }
 
@@ -1056,6 +1066,49 @@ final class PortableLibrarySession {
             enqueueIndexWrite(projection)
             return
         }
+    }
+
+    /// Whether the published index lists `assetID` as live, whatever the browsing query. A query
+    /// that excludes a photo leaves it indexed, so this distinguishes exclusion from a stale index.
+    func indexContains(_ assetID: PortablePhotoAssetID) -> Bool {
+        guard let entry = queryController.index.entry(for: assetID) else { return false }
+        return entry.deletedRevision == nil
+    }
+
+    /// Whether the package's own membership lists `assetID` as live. The index is a projection of
+    /// this, so a missing index entry is checked against it before any repair. One membership shard
+    /// is read off the main actor.
+    func packageContainsMember(_ assetID: PortablePhotoAssetID) async -> Bool {
+        await Self.membershipContains(assetID, in: package)
+    }
+
+    @concurrent private static func membershipContains(
+        _ assetID: PortablePhotoAssetID, in package: PortableLibraryPackage
+    ) async -> Bool {
+        guard let shard = try? package.readMembershipShard(PortableLibraryPackage.shard(for: assetID))
+        else { return false }
+        return shard.entries.contains { $0.assetID == assetID && !$0.isTombstone }
+    }
+
+    /// Repairs the disposable projection from package membership off the main actor, then installs
+    /// it. The build is tagged with its index generation, and a change published while it ran makes
+    /// it repeat against the newer state, so the install can never drop a committed import or removal.
+    func rebuildIndexOffMain() async throws {
+        while !isShuttingDown {
+            let generation = indexGeneration
+            let projection = try await Self.rebuildProjection(from: package)
+            guard generation == indexGeneration else { continue }
+            guard !isShuttingDown else { return }
+            installIndexProjection(projection, delta: .empty)
+            enqueueIndexWrite(projection)
+            return
+        }
+    }
+
+    @concurrent private static func rebuildProjection(
+        from package: PortableLibraryPackage
+    ) async throws -> LibraryIndexProjection {
+        try LibraryIndexProjection(package: package)
     }
 
     @concurrent private static func buildProjection(

@@ -49,6 +49,14 @@ final class LibraryBrowsingCoordinatorTests: XCTestCase {
         /// Awaited by `prepareOrdering`, so a test decides when and in what order queries finish.
         var orderingGate: (@MainActor (LibraryQuery) async -> Void)?
         private(set) var rebuildCount = 0
+        /// Assets the index does not hold, like a stale projection; `rebuildIndexOffMain` repairs them.
+        var unindexedIDs = Set<PortablePhotoAssetID>()
+        /// Assets the browsing query excludes whenever it carries an active filter.
+        var excludedByFilterIDs = Set<PortablePhotoAssetID>()
+        /// Awaited by `rebuildIndexOffMain`, so a test decides when the repair completes.
+        var rebuildGate: (@MainActor () async -> Void)?
+        private(set) var rebuildOffMainCount = 0
+        private(set) var portableSelectionRevision: UInt64 = 0
         /// False after `replaceIndex()` until `prepareOrdering` runs, like a new index generation.
         private(set) var orderingReady = true
         /// Window or page reads served while the ordering was not prepared (they would sort inline).
@@ -100,12 +108,22 @@ final class LibraryBrowsingCoordinatorTests: XCTestCase {
             return newestFirst ? committed.reversed() : committed
         }
 
+        /// The indexed, committed assets `query` matches: a stale index hides the ids it lacks, and
+        /// a filter excludes the ids a test marks.
+        private func visibleAssets(for query: LibraryQuery) -> [PhotoAsset] {
+            let indexed = committedAssets.filter {
+                !unindexedIDs.contains($0.source.portableIdentity.assetID)
+            }
+            guard query.hasActiveFilters else { return indexed }
+            return indexed.filter { !excludedByFilterIDs.contains($0.source.portableIdentity.assetID) }
+        }
+
         func browsingWindow(pageIndex: Int, query: LibraryQuery) throws
             -> (assets: [PhotoAsset], totalCount: Int, pageSize: Int) {
             requestedPages.append(pageIndex)
             requestedQueries.append(query)
             noteRead(query)
-            let visible = committedAssets
+            let visible = visibleAssets(for: query)
             let start = pageIndex * pageSize
             let end = min(start + pageSize, visible.count)
             return (start < visible.count ? Array(visible[start..<end]) : [], visible.count, pageSize)
@@ -139,13 +157,29 @@ final class LibraryBrowsingCoordinatorTests: XCTestCase {
         }
 
         func pageIndex(of assetID: PortablePhotoAssetID, query: LibraryQuery) -> Int? {
-            committedAssets.firstIndex { $0.source.portableIdentity.assetID == assetID }
+            visibleAssets(for: query).firstIndex { $0.source.portableIdentity.assetID == assetID }
                 .map { $0 / pageSize }
+        }
+
+        func indexContains(_ assetID: PortablePhotoAssetID) -> Bool {
+            !unindexedIDs.contains(assetID)
+                && committedAssets.contains { $0.source.portableIdentity.assetID == assetID }
+        }
+
+        /// Membership is the package: every committed asset is a member, indexed or not.
+        func packageContainsMember(_ assetID: PortablePhotoAssetID) async -> Bool {
+            assets.prefix(committedCount).contains { $0.source.portableIdentity.assetID == assetID }
+        }
+
+        func rebuildIndexOffMain() async throws {
+            rebuildOffMainCount += 1
+            await rebuildGate?()
+            unindexedIDs.removeAll()
         }
 
         func page(at pageIndex: Int, query: LibraryQuery) -> LibraryQueryPage {
             noteRead(query)
-            let visible = committedAssets
+            let visible = visibleAssets(for: query)
             let start = pageIndex * pageSize
             let selected = start < visible.count ? Array(visible[start..<min(start + pageSize, visible.count)]) : []
             let items = selected.map { asset in
@@ -173,17 +207,20 @@ final class LibraryBrowsingCoordinatorTests: XCTestCase {
         }
 
         func select(_ assetID: PortablePhotoAssetID, additive: Bool = false) {
+            portableSelectionRevision += 1
             if !additive { selectedIDs.removeAll() }
             selectedIDs.insert(assetID)
             activeID = assetID
         }
 
         func setPortableSelection(_ assetIDs: [PortablePhotoAssetID], activeID: PortablePhotoAssetID?) {
+            portableSelectionRevision += 1
             selectedIDs = Set(assetIDs)
             self.activeID = activeID
         }
 
         func selectAllPortable(query: LibraryQuery) {
+            portableSelectionRevision += 1
             selectedIDs = Set(assets.prefix(committedCount).map { $0.source.portableIdentity.assetID })
             activeID = selectedIDs.first
         }
@@ -191,6 +228,7 @@ final class LibraryBrowsingCoordinatorTests: XCTestCase {
         func restrictPortableSelection(to query: LibraryQuery) {}
 
         func togglePortableSelection(_ assetID: PortablePhotoAssetID) {
+            portableSelectionRevision += 1
             if !selectedIDs.insert(assetID).inserted { selectedIDs.remove(assetID) }
             activeID = selectedIDs.contains(assetID) ? assetID : selectedIDs.first
         }
@@ -794,7 +832,91 @@ final class LibraryBrowsingCoordinatorTests: XCTestCase {
         await coordinator.waitForIndexUpdate()
         XCTAssertEqual(destination.opened.count, 1)
         XCTAssertEqual(destination.status.last, "The imported photo is not available in the package index.")
-        XCTAssertEqual(library.rebuildCount, 1, "a miss rebuilds the disposable index exactly once")
+        XCTAssertEqual(library.rebuildOffMainCount, 0, "package membership rules out a stale index")
+        XCTAssertEqual(library.rebuildCount, 0)
+    }
+
+    /// A new or duplicate import both reach the coordinator as one asset id, so one exclusion
+    /// fixture covers both. Search, rating, and flag filters each hide the photo from the grid.
+    func testExcludedPhotoOpensAndClearsTheFiltersThatHideItWithoutRebuilding() async throws {
+        let queries = [
+            LibraryQuery(searchText: "photo"),
+            LibraryQuery(filter: LibraryFilter(rating: .minimum(4))),
+            LibraryQuery(filter: LibraryFilter(flag: .picks)),
+        ]
+        for query in queries {
+            let (coordinator, collection, library, destination) = makeCoordinator(count: 6, pageSize: 2)
+            let excluded = library.assets[4]
+            library.excludedByFilterIDs = [excluded.source.portableIdentity.assetID]
+            destination.portableQuery = query
+            try coordinator.reloadPortableWindow()
+
+            coordinator.openPortableAsset(excluded.source.portableIdentity.assetID)
+            await coordinator.waitForIndexUpdate()
+
+            XCTAssertEqual(destination.opened.count, 1, "\(query)")
+            XCTAssertEqual(destination.opened.first?.1, excluded.id)
+            XCTAssertEqual(destination.portableQuery, query.clearingFilters(), "sort is kept")
+            XCTAssertEqual(library.portableActiveID, excluded.source.portableIdentity.assetID)
+            XCTAssertTrue(collection.items.contains { $0.id == excluded.id }, "the grid shows the photo")
+            XCTAssertEqual(library.rebuildCount, 0, "a query exclusion is not an index miss")
+            XCTAssertEqual(library.rebuildOffMainCount, 0)
+        }
+    }
+
+    func testGenuineIndexMissRepairsOffMainAndOpensTheRequestedPhoto() async throws {
+        let (coordinator, _, library, destination) = makeCoordinator(count: 6, pageSize: 2)
+        try coordinator.reloadPortableWindow()
+        let missing = library.assets[4]
+        library.unindexedIDs = [missing.source.portableIdentity.assetID]
+
+        coordinator.openPortableAsset(missing.source.portableIdentity.assetID)
+        await coordinator.waitForIndexUpdate()
+
+        XCTAssertEqual(library.rebuildOffMainCount, 1)
+        XCTAssertEqual(library.rebuildCount, 0, "the repair never runs on the synchronous path")
+        XCTAssertEqual(destination.opened.count, 1)
+        XCTAssertEqual(destination.opened.first?.1, missing.id)
+    }
+
+    func testNewerSelectionWhileRepairIsSuspendedDeclinesTheOpenAndKeepsTheRepair() async throws {
+        let (coordinator, _, library, destination) = makeCoordinator(count: 6, pageSize: 2)
+        try coordinator.reloadPortableWindow()
+        let missing = library.assets[4].source.portableIdentity.assetID
+        library.unindexedIDs = [missing]
+        let gate = PreparationGate()
+        library.rebuildGate = { await gate.wait() }
+
+        coordinator.openPortableAsset(missing)
+        while await gate.waiterCount == 0 { await Task.yield() }
+        let newer = library.assets[0].source.portableIdentity.assetID
+        coordinator.selectPortableItem(at: 0)
+        await gate.open()
+        await coordinator.waitForIndexUpdate()
+
+        XCTAssertEqual(library.rebuildOffMainCount, 1)
+        XCTAssertTrue(library.indexContains(missing), "the repaired index stays published")
+        XCTAssertTrue(destination.opened.isEmpty, "a stale open never replaces the newer selection")
+        XCTAssertEqual(library.portableActiveID, newer)
+        XCTAssertTrue(destination.status.isEmpty)
+    }
+
+    func testOpenWaitingForOrderingYieldsToANewerSelection() async throws {
+        let (coordinator, _, library, destination) = makeCoordinator(count: 300, pageSize: 2)
+        defer { withExtendedLifetime(destination) {} }
+        try coordinator.reloadPortableWindow()
+        try replaceIndexWithSortingController(for: library)
+
+        let gate = PreparationGate()
+        library.orderingGate = { _ in await gate.wait() }
+        coordinator.openPortableAsset(library.assets[10].source.portableIdentity.assetID)
+        while await gate.waiterCount == 0 { await Task.yield() }
+        coordinator.selectPortableItem(at: 0)
+        await gate.open()
+        await coordinator.waitForIndexUpdate()
+
+        XCTAssertTrue(destination.opened.isEmpty)
+        XCTAssertEqual(library.portableActiveID, library.assets[0].source.portableIdentity.assetID)
     }
 
     func testVisibleViewportWritesHintsWithoutRestoringSelection() async throws {

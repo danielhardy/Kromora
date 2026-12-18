@@ -43,6 +43,14 @@ protocol LibraryBrowsingProviding: AnyObject {
         -> PortableLibrarySession.LibraryStateUpdate?
     /// Rebuild the disposable index from package membership (the package is canonical).
     func rebuildIndex() throws
+    /// Advances on every user selection change, never on query narrowing.
+    var portableSelectionRevision: UInt64 { get }
+    /// Whether the published index lists `assetID` as live, whatever the browsing query.
+    func indexContains(_ assetID: PortablePhotoAssetID) -> Bool
+    /// Whether package membership, not the disposable index, lists `assetID` as live.
+    func packageContainsMember(_ assetID: PortablePhotoAssetID) async -> Bool
+    /// Rebuild the disposable index from membership off the main actor, then install it.
+    func rebuildIndexOffMain() async throws
 }
 
 extension LibraryBrowsingProviding {
@@ -674,6 +682,19 @@ final class LibraryBrowsingCoordinator {
         collection.select(at: index, modifiers: modifiers)
     }
 
+    /// Opens an explicitly requested photo wherever the browsing query puts it. Resolution is by
+    /// durable ID, never by the window or the query order:
+    ///
+    /// - A photo in the loaded window opens directly.
+    /// - A photo the query matches but the window does not hold faults its page in.
+    /// - A photo the index holds but the query excludes clears the library filters (sort is kept),
+    ///   so the photo is in the grid and selected. The clear is explicit in the filter state, and a
+    ///   filter change alone never declines the open: only a newer user selection does.
+    /// - A photo the index lacks is checked against package membership off the main actor. Only a
+    ///   member repairs the disposable index, also off the main actor.
+    ///
+    /// Every deferred step is fenced to the selection revision the request started under: a newer
+    /// user selection declines the open, and the repaired index stays published regardless.
     func openPortableAsset(_ assetID: PortablePhotoAssetID, allowIndexRebuild: Bool = true) {
         guard let destination else { return }
         guard let library else {
@@ -681,82 +702,135 @@ final class LibraryBrowsingCoordinator {
             return
         }
         library.select(assetID, additive: false)
-        if let item = collection.items.first(where: {
-            $0.asset.source.portableIdentity.assetID == assetID
-        }) {
-            if let url = try? library.resolveEmbeddedSourceURL(for: assetID) {
-                destination.openPortableLibraryAsset(url: url, assetID: item.id)
-            } else if let url = item.url {
-                destination.openPortableLibraryAsset(url: url, assetID: item.id)
-            } else {
-                destination.setLibraryStatusMessage(
-                    "The imported photo is not available in the package index."
-                )
-            }
+        let revision = library.portableSelectionRevision
+        if let item = loadedItem(for: assetID) {
+            openLoadedItem(item, assetID: assetID, library: library)
             return
         }
 
         let query = destination.portableQuery
-        if !library.hasPreparedOrdering(for: query, pageIndex: 0) {
+        guard library.hasPreparedOrdering(for: query, pageIndex: 0) else {
             // The index was replaced since the window loaded: locate the asset against an
             // ordering prepared off the main actor rather than sorting here.
-            assetOpenTask?.cancel()
-            let pendingIndexUpdate = indexUpdateTask
-            assetOpenTask = Task { [weak self] in
-                // A synchronous import callback may already have queued the same generation's
-                // reload. Let it install the shared ordering before opening the asset.
-                await pendingIndexUpdate?.value
-                guard let self else { return }
-                while !Task.isCancelled {
-                    guard let currentQuery = self.destination?.portableQuery else { return }
-                    if !library.hasPreparedOrdering(for: currentQuery, pageIndex: 0) {
-                        await library.prepareOrdering(query: currentQuery)
-                        continue
-                    }
-                    guard self.destination?.portableQuery == currentQuery else { continue }
-                    self.openPortableAsset(assetID, allowIndexRebuild: allowIndexRebuild)
-                    return
-                }
-            }
+            openWhenPrepared(assetID, revision: revision, allowIndexRebuild: allowIndexRebuild)
             return
         }
-        if let pageIndex = library.pageIndex(of: assetID, query: query),
-           let window = try? library.browsingWindow(pageIndex: pageIndex, query: query)
-        {
+        if let pageIndex = library.pageIndex(of: assetID, query: query) {
+            guard let window = try? library.browsingWindow(pageIndex: pageIndex, query: query) else {
+                reportUnavailable()
+                return
+            }
             collection.loadPortableWindow(
                 assets: window.assets, totalCount: window.totalCount,
                 pageIndex: pageIndex, pageSize: window.pageSize, query: query
             )
             syncPortableSelection()
-            if let item = collection.items.first(where: {
-                $0.asset.source.portableIdentity.assetID == assetID
-            }), let url = try? library.resolveEmbeddedSourceURL(for: assetID) {
-                destination.openPortableLibraryAsset(url: url, assetID: item.id)
-                return
-            }
-        }
-        // The package committed this asset (the importer returned its id), so a miss means the
-        // disposable index is stale. Rebuild it from membership once before reporting failure.
-        if allowIndexRebuild, (try? library.rebuildIndex()) != nil {
-            assetOpenTask?.cancel()
-            assetOpenTask = Task { [weak self] in
-                guard let self else { return }
-                var queryToPrepare = query
-                while !Task.isCancelled {
-                    await library.prepareOrdering(query: queryToPrepare)
-                    guard let currentQuery = self.destination?.portableQuery else { return }
-                    guard currentQuery == queryToPrepare else {
-                        queryToPrepare = currentQuery
-                        continue
-                    }
-                    try? self.reloadPortableWindow(pageIndex: 0)
-                    self.openPortableAsset(assetID, allowIndexRebuild: false)
-                    return
-                }
+            if let item = loadedItem(for: assetID) {
+                openLoadedItem(item, assetID: assetID, library: library)
+            } else {
+                reportUnavailable()
             }
             return
         }
-        destination.setLibraryStatusMessage("The imported photo is not available in the package index.")
+
+        // The query excludes the photo, or the index no longer holds it.
+        guard library.indexContains(assetID) else {
+            guard allowIndexRebuild else {
+                reportUnavailable()
+                return
+            }
+            repairIndexAndOpen(assetID, revision: revision, library: library)
+            return
+        }
+        guard query.hasActiveFilters else {
+            reportUnavailable()
+            return
+        }
+        clearPortableFilters()
+        openWhenPrepared(assetID, revision: revision, allowIndexRebuild: allowIndexRebuild)
+    }
+
+    private func loadedItem(for assetID: PortablePhotoAssetID) -> ImageCollection.Item? {
+        collection.items.first { $0.asset.source.portableIdentity.assetID == assetID }
+    }
+
+    private func openLoadedItem(
+        _ item: ImageCollection.Item, assetID: PortablePhotoAssetID, library: any LibraryBrowsingProviding
+    ) {
+        guard let destination else { return }
+        if let url = try? library.resolveEmbeddedSourceURL(for: assetID) {
+            destination.openPortableLibraryAsset(url: url, assetID: item.id)
+        } else if let url = item.url {
+            destination.openPortableLibraryAsset(url: url, assetID: item.id)
+        } else {
+            reportUnavailable()
+        }
+    }
+
+    private func reportUnavailable() {
+        destination?.setLibraryStatusMessage("The imported photo is not available in the package index.")
+    }
+
+    /// Opens `assetID` once the destination query's ordering is cached. A query change while it
+    /// prepares re-prepares the newer query, and a newer user selection than `revision` declines it.
+    private func openWhenPrepared(
+        _ assetID: PortablePhotoAssetID, revision: UInt64, allowIndexRebuild: Bool
+    ) {
+        guard let library else { return }
+        assetOpenTask?.cancel()
+        let pendingIndexUpdate = indexUpdateTask
+        assetOpenTask = Task { [weak self] in
+            // A synchronous import callback may already have queued the same generation's reload.
+            // Let it install the shared ordering, and any query change publication, before opening.
+            await pendingIndexUpdate?.value
+            guard let self else { return }
+            await self.waitForQueryPreparation()
+            while !Task.isCancelled {
+                guard let query = self.destination?.portableQuery else { return }
+                if !library.hasPreparedOrdering(for: query, pageIndex: 0) {
+                    await library.prepareOrdering(query: query)
+                    continue
+                }
+                guard self.destination?.portableQuery == query else { continue }
+                guard !Task.isCancelled, library.portableSelectionRevision == revision else { return }
+                self.openPortableAsset(assetID, allowIndexRebuild: allowIndexRebuild)
+                return
+            }
+        }
+    }
+
+    /// The published index lacks a photo the user asked to open. Package membership decides whether
+    /// the photo exists. A member repairs the disposable index off the main actor, publishes the
+    /// repaired window for the current query, and opens the photo unless the user selected something
+    /// else meanwhile. The repaired index is kept either way.
+    private func repairIndexAndOpen(
+        _ assetID: PortablePhotoAssetID, revision: UInt64, library: any LibraryBrowsingProviding
+    ) {
+        assetOpenTask?.cancel()
+        assetOpenTask = Task { [weak self] in
+            guard let self else { return }
+            guard await library.packageContainsMember(assetID) else {
+                if !Task.isCancelled, library.portableSelectionRevision == revision {
+                    self.reportUnavailable()
+                }
+                return
+            }
+            do {
+                try await library.rebuildIndexOffMain()
+            } catch {
+                self.destination?.presentLibraryError(
+                    "The library index could not be refreshed: \(error.localizedDescription)")
+                return
+            }
+            while !Task.isCancelled, let query = self.destination?.portableQuery {
+                await library.prepareOrdering(query: query)
+                guard self.destination?.portableQuery == query else { continue }
+                try? self.reloadPortableWindow(pageIndex: 0)
+                guard !Task.isCancelled, library.portableSelectionRevision == revision else { return }
+                self.openPortableAsset(assetID, allowIndexRebuild: false)
+                return
+            }
+        }
     }
 
     func requestDeleteSelectedLibraryItems() {
