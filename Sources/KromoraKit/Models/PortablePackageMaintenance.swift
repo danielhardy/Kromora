@@ -544,7 +544,11 @@ final class PortablePackageMaintenance {
         defer {
             if ownsLease { try? activeLease.release() }
         }
-        _ = try PortablePackageTransaction.recover(at: root)
+        // Package-wide recovery replays every uncommitted journal and removes all staging, so it is
+        // only safe for an exclusive owner. A pass that just acquired the lease is one. A pass given
+        // a session's lease is not: that session may have a transaction in flight, staged or
+        // mid-publication, which this pass must not roll back. Sessions recover at open instead.
+        if ownsLease { _ = try PortablePackageTransaction.recover(at: root) }
         try sweepOrphanedMaintenanceQuarantine(
             at: root, lease: activeLease, now: now, faultInjector: options.faultInjector,
             isCancelled: isCancelled
@@ -668,58 +672,21 @@ final class PortablePackageMaintenance {
                     continue
                 }
 
-                let latest = try package.readAssetRecord(for: entry.assetID)
-                guard latest.currentRevision == record.currentRevision,
-                      latest.editHistory == record.editHistory else {
-                    // An edit commit published a newer record after this scan. Writing the stale
-                    // plan would drop that revision's pointer while leaving its sidecar on disk.
+                // Planning above is read-only. Revalidation and publication form one mutation
+                // under the writer lock, so an edit commit cannot land between them.
+                let published = try publishRevisionCompaction(
+                    assetID: entry.assetID, shard: shard, planned: record,
+                    retained: retainedWithSnapshots, stale: staleWithSnapshots,
+                    package: package, lease: lease, now: now,
+                    isCancelled: isCancelled, faultInjector: faultInjector
+                )
+                guard let retainedCount = published else {
+                    // An edit commit published a newer record after this scan. Skipping keeps its
+                    // pointer; the next pass plans again from the current history.
                     after += pointers.count
                     continue
                 }
-                let quarantinePrefix = "Recovery/Quarantine/Maintenance/\(UUID().uuidString)"
-                var updated = latest
-                updated.editHistory.edits = pointers.filter { retainedWithSnapshots.contains($0.revision) }
-                var transaction = try package.beginTransaction(
-                    lease: lease, now: now, faultInjector: faultInjector
-                )
-                do {
-                    for pointer in staleWithSnapshots {
-                        try transaction.stageMove(
-                            from: pointer.relativePath,
-                            to: "\(quarantinePrefix)/\(pointer.revision).json"
-                        )
-                        if let xmp = pointer.xmpRelativePath {
-                            try transaction.stageMove(
-                                from: xmp,
-                                to: "\(quarantinePrefix)/\(pointer.revision).xmp"
-                            )
-                        }
-                    }
-                    try transaction.stage(
-                        data: try package.encodedAssetRecord(updated),
-                        at: "Assets/\(shard)/\(entry.assetID.raw)/asset.json"
-                    )
-                    try transaction.commit(now: now, isCancelled: isCancelled)
-                } catch {
-                    try? transaction.abort()
-                    throw error
-                }
-                // The quarantine directory only exists on disk once the move above has published,
-                // so its permanent removal is staged as its own follow-up transaction — the same
-                // journaled `stageRemoval` primitive `PortablePackageTrash.reclaimSpace` uses. That
-                // keeps cleanup crash-safe and idempotent instead of a best-effort delete that could
-                // leak an orphaned quarantine directory if the process stops right after `commit`.
-                var removalTransaction = try package.beginTransaction(
-                    lease: lease, now: now, faultInjector: faultInjector
-                )
-                do {
-                    try removalTransaction.stageRemoval(at: quarantinePrefix)
-                    try removalTransaction.commit(now: now, isCancelled: isCancelled)
-                } catch {
-                    try? removalTransaction.abort()
-                    throw error
-                }
-                after += updated.editHistory.edits.count
+                after += retainedCount
                 removed += staleWithSnapshots.count
             }
         }
@@ -727,6 +694,79 @@ final class PortablePackageMaintenance {
             assetsScanned: assetsScanned, revisionsBefore: before,
             revisionsAfter: after, revisionsRemoved: removed
         )
+    }
+
+    /// Revalidates one asset's compaction plan and publishes it, all under the writer mutation lock
+    /// that edit commits hold. Returns the number of revisions retained, or nil when the asset's
+    /// history changed since `planned` was read, in which case nothing is written.
+    ///
+    /// The quarantine move and the asset record that drops the pointers publish in one transaction.
+    /// The quarantine removal is a second journaled transaction that touches no asset state, and it
+    /// stays under the same hold so each asset's compaction completes before the next edit proceeds.
+    private nonisolated static func publishRevisionCompaction(
+        assetID: PortablePhotoAssetID,
+        shard: String,
+        planned: PortablePackageAssetRecord,
+        retained: Set<UInt64>,
+        stale: [PortablePackageEditPointer],
+        package: PortableLibraryPackage,
+        lease: PortablePackageLease,
+        now: Date,
+        isCancelled: @Sendable () -> Bool,
+        faultInjector: PortablePackageFaultInjector?
+    ) throws -> Int? {
+        try lease.withWriterMutationLock { () throws -> Int? in
+            let latest = try package.readAssetRecord(for: assetID)
+            let unchanged = latest.currentRevision == planned.currentRevision
+                && latest.editHistory == planned.editHistory
+            guard unchanged else { return nil }
+            let quarantinePrefix = "Recovery/Quarantine/Maintenance/\(UUID().uuidString)"
+            var updated = latest
+            updated.editHistory.edits = latest.editHistory.edits.filter {
+                retained.contains($0.revision)
+            }
+            var transaction = try package.beginTransaction(
+                lease: lease, now: now, faultInjector: faultInjector
+            )
+            do {
+                for pointer in stale {
+                    try transaction.stageMove(
+                        from: pointer.relativePath,
+                        to: "\(quarantinePrefix)/\(pointer.revision).json"
+                    )
+                    if let xmp = pointer.xmpRelativePath {
+                        try transaction.stageMove(
+                            from: xmp,
+                            to: "\(quarantinePrefix)/\(pointer.revision).xmp"
+                        )
+                    }
+                }
+                try transaction.stage(
+                    data: try package.encodedAssetRecord(updated),
+                    at: "Assets/\(shard)/\(assetID.raw)/asset.json"
+                )
+                try transaction.commit(now: now, isCancelled: isCancelled)
+            } catch {
+                try? transaction.abort()
+                throw error
+            }
+            // The quarantine directory only exists on disk once the move above has published,
+            // so its permanent removal is staged as its own follow-up transaction — the same
+            // journaled `stageRemoval` primitive `PortablePackageTrash.reclaimSpace` uses. That
+            // keeps cleanup crash-safe and idempotent instead of a best-effort delete that could
+            // leak an orphaned quarantine directory if the process stops right after `commit`.
+            var removalTransaction = try package.beginTransaction(
+                lease: lease, now: now, faultInjector: faultInjector
+            )
+            do {
+                try removalTransaction.stageRemoval(at: quarantinePrefix)
+                try removalTransaction.commit(now: now, isCancelled: isCancelled)
+            } catch {
+                try? removalTransaction.abort()
+                throw error
+            }
+            return updated.editHistory.edits.count
+        }
     }
 
     private nonisolated static func checkCancellation(

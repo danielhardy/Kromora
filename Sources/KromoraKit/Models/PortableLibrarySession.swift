@@ -162,11 +162,11 @@ final class PortableLibrarySession {
         let normalizedRoot = rootURL.standardizedFileURL
         // A missing path is the only create case. An existing placeholder, file, or malformed
         // package is opened and rejected; it is never replaced with an empty library.
-        let package: PortableLibraryPackage
+        var package: PortableLibraryPackage
         if FileManager.default.fileExists(atPath: normalizedRoot.path) {
-            package = try asynchronousIndexLoading
-                ? PortableLibraryPackage.openForQuery(at: normalizedRoot)
-                : PortableLibraryPackage.open(at: normalizedRoot)
+            package = try openExistingPackage(
+                at: normalizedRoot, asynchronousIndexLoading: asynchronousIndexLoading
+            )
         } else {
             package = try PortableLibraryPackage.create(at: normalizedRoot)
         }
@@ -174,7 +174,32 @@ final class PortableLibrarySession {
             at: normalizedRoot, now: now, duration: leaseDuration,
             recoverExpired: recoverExpiredLease
         )
+        do {
+            // Holding the lease exclusively, this session is the only writer, so every journal on disk
+            // belongs to a transaction nothing can still finish. Replay them before the session trusts
+            // the package. A previous session can leave one behind when its rollback failed after its
+            // lock was released, and no takeover would ever see it.
+            let report = try PortablePackageTransaction.recover(at: normalizedRoot)
+            if !report.recoveredTransactionIDs.isEmpty
+                || !report.removedOrphanedStagingDirectories.isEmpty {
+                // Replay rewrote files that the package read above may have cached, so read again.
+                package = try openExistingPackage(
+                    at: normalizedRoot, asynchronousIndexLoading: asynchronousIndexLoading
+                )
+            }
+        } catch {
+            try? lease.release()
+            throw error
+        }
         return OpenedPackage(package: package, lease: lease)
+    }
+
+    nonisolated private static func openExistingPackage(
+        at rootURL: URL, asynchronousIndexLoading: Bool
+    ) throws -> PortableLibraryPackage {
+        try asynchronousIndexLoading
+            ? PortableLibraryPackage.openForQuery(at: rootURL)
+            : PortableLibraryPackage.open(at: rootURL)
     }
 
     /// Builds the session around an already-open package and lease. A throw releases the lease.

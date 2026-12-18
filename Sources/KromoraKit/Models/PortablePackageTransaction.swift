@@ -67,17 +67,28 @@ enum PortablePackageTransactionError: Error, Equatable, CustomStringConvertible 
 /// A deterministic, test-only fault injector. Production callers use the default instance.
 final class PortablePackageFaultInjector: Sendable {
     private let remaining: OSAllocatedUnfairLock<[PortablePackageTransactionBoundary: Int]>
+    private let hook: (@Sendable (PortablePackageTransactionBoundary) throws -> Void)?
 
     init(failingAt boundary: PortablePackageTransactionBoundary, times: Int = 1) {
         remaining = OSAllocatedUnfairLock(initialState: [boundary: max(times, 0)])
+        hook = nil
     }
 
     init(failingAt boundaries: Set<PortablePackageTransactionBoundary>) {
         remaining = OSAllocatedUnfairLock(
             initialState: Dictionary(uniqueKeysWithValues: boundaries.map { ($0, 1) }))
+        hook = nil
+    }
+
+    /// Calls `hook` at every boundary the operation reaches. A hook may block to park the operation
+    /// at that point, which lets a test run a competing writer mid-transaction, or throw to fail it.
+    init(hook: @escaping @Sendable (PortablePackageTransactionBoundary) throws -> Void) {
+        remaining = OSAllocatedUnfairLock(initialState: [:])
+        self.hook = hook
     }
 
     func check(_ boundary: PortablePackageTransactionBoundary) throws {
+        try hook?(boundary)
         let shouldFail = remaining.withLock { remaining -> Bool in
             guard let count = remaining[boundary], count > 0 else { return false }
             remaining[boundary] = count - 1
@@ -218,9 +229,9 @@ final class PortablePackageLease: Sendable {
     /// Callers, all reached from the package-I/O worker, `EditDocumentStore`, or detached
     /// maintenance tasks when a scheduler exists (always, in production): `commitEditRevision`,
     /// `selectEditRevision`, `replaceSourceFingerprint`, the presented-aspect-ratio and
-    /// capture-metadata shard repairs, virtual copy, removal, and library-state writes. The main
-    /// actor reaches this lock only through the scheduler-less inline fallbacks of
-    /// `PortableLibrarySession` (tests) and its synchronous `updateLibraryState`,
+    /// capture-metadata shard repairs, revision compaction, virtual copy, removal, and
+    /// library-state writes. The main actor reaches this lock only through the scheduler-less
+    /// inline fallbacks of `PortableLibrarySession` (tests) and its synchronous `updateLibraryState`,
     /// `removeFromLibrary` and `replaceSourceFingerprint`, which production does not call.
     /// `body` must not re-enter this method on the same lease; that would deadlock.
     func withWriterMutationLock<T: Sendable>(

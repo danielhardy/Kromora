@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import os.lock
 
 @testable import KromoraKit
 
@@ -215,6 +216,254 @@ final class PortablePackageMaintenanceTests: TempDirectoryTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: orphanURL.path))
         _ = try PortablePackageMaintenance.run(at: packageURL)
         XCTAssertFalse(FileManager.default.fileExists(atPath: orphanURL.path))
+    }
+
+    // MARK: Maintenance beside live transactions
+
+    private struct RevisionedAsset: Sendable {
+        let url: URL
+        let package: PortableLibraryPackage
+        let assetID: PortablePhotoAssetID
+        let lease: PortablePackageLease
+    }
+
+    /// Parks an operation the first time it reaches one transaction boundary, until the test releases
+    /// it. A competing writer can then run while the parked transaction holds its staged or
+    /// half-published state.
+    private final class BoundaryPark: Sendable {
+        let injector: PortablePackageFaultInjector
+        private let reached: DispatchSemaphore
+        private let resume: DispatchSemaphore
+
+        init(_ boundary: PortablePackageTransactionBoundary) {
+            let reached = DispatchSemaphore(value: 0)
+            let resume = DispatchSemaphore(value: 0)
+            let parkedOnce = OSAllocatedUnfairLock(initialState: false)
+            self.reached = reached
+            self.resume = resume
+            injector = PortablePackageFaultInjector(hook: { reachedBoundary in
+                guard reachedBoundary == boundary else { return }
+                let isFirst = parkedOnce.withLock { parked -> Bool in
+                    guard !parked else { return false }
+                    parked = true
+                    return true
+                }
+                guard isFirst else { return }
+                reached.signal()
+                _ = resume.wait(timeout: .now() + 30)
+            })
+        }
+
+        func waitUntilParked(timeout: TimeInterval = 10) -> Bool {
+            reached.wait(timeout: .now() + timeout) == .success
+        }
+
+        func release() { resume.signal() }
+    }
+
+    /// Runs blocking package work off the test thread so the test can interleave another writer.
+    private final class BackgroundOperation<Value: Sendable>: Sendable {
+        private let finished = DispatchGroup()
+        private let outcome = OSAllocatedUnfairLock<Result<Value, any Error>?>(initialState: nil)
+
+        init(_ work: @escaping @Sendable () throws -> Value) {
+            finished.enter()
+            DispatchQueue.global().async { [self] in
+                let result: Result<Value, any Error> = Result { try work() }
+                outcome.withLock { $0 = result }
+                finished.leave()
+            }
+        }
+
+        func hasFinished(within timeout: TimeInterval) -> Bool {
+            finished.wait(timeout: .now() + timeout) == .success
+        }
+
+        func value(timeout: TimeInterval = 30) throws -> Value {
+            guard hasFinished(within: timeout), let result = outcome.withLock({ $0 }) else {
+                throw BackgroundTimeout()
+            }
+            return try result.get()
+        }
+    }
+
+    private struct BackgroundTimeout: Error {}
+
+    private func makeRevisionedAsset(named name: String, revisions: Int) throws -> RevisionedAsset {
+        let url = tempDirectory.appendingPathComponent("\(name).kromoralibrary")
+        let package = try PortableLibraryPackage.create(at: url)
+        let sourceURL = tempDirectory.appendingPathComponent("\(name)-source.jpg")
+        try Data("revision source \(name)".utf8).write(to: sourceURL)
+        let lease = try PortablePackageLease.acquire(at: url)
+        let imported = try package.importSources([.init(url: sourceURL)], lease: lease)
+        let assetID = try XCTUnwrap(imported.imported.first?.assetID)
+        for index in 0..<revisions {
+            _ = try package.appendEditRevision(
+                for: assetID, document: EditDocument(light: .init(exposure: Double(index))),
+                lease: lease
+            )
+        }
+        return RevisionedAsset(url: url, package: package, assetID: assetID, lease: lease)
+    }
+
+    private func assertEveryPointerReadable(
+        _ package: PortableLibraryPackage, _ assetID: PortablePhotoAssetID
+    ) throws {
+        for pointer in try package.readAssetRecord(for: assetID).editHistory.edits {
+            _ = try package.readEditRevision(for: assetID, revision: pointer.revision)
+        }
+    }
+
+    /// An edit parked mid-transaction under the same live lease as maintenance must not be rolled back
+    /// by that maintenance, and maintenance must not publish a plan over it. The edit lands at the
+    /// next revision, and a later pass compacts from the new head.
+    private func assertEditParkedDuringMaintenanceSettles(
+        at boundary: PortablePackageTransactionBoundary
+    ) throws {
+        let asset = try makeRevisionedAsset(named: "ParkedEdit-\(boundary.rawValue)", revisions: 4)
+        defer { try? asset.lease.release() }
+        let policy = PortablePackageMaintenancePolicy(maximumEditRevisions: 2)
+        let park = BoundaryPark(boundary)
+        let edit = BackgroundOperation {
+            try asset.package.appendEditRevision(
+                for: asset.assetID, document: EditDocument(light: .init(exposure: 9)),
+                lease: asset.lease, faultInjector: park.injector
+            )
+        }
+        XCTAssertTrue(park.waitUntilParked(), "the edit should reach \(boundary.rawValue)")
+
+        let maintenance = BackgroundOperation {
+            try PortablePackageMaintenance.run(
+                at: asset.url, options: .init(policy: policy), lease: asset.lease
+            )
+        }
+        // Maintenance plans, then waits for the writer lock. Giving it time to reach the lock only
+        // makes a regression more likely to show; the assertions hold whatever the timing.
+        Thread.sleep(forTimeInterval: 0.2)
+        park.release()
+
+        let sidecar = try edit.value()
+        XCTAssertEqual(sidecar.native.revision, 5)
+        _ = try maintenance.value()
+
+        let package = try PortableLibraryPackage.open(at: asset.url)
+        let record = try package.readAssetRecord(for: asset.assetID)
+        XCTAssertEqual(record.editHistory.currentRevision, 5)
+        XCTAssertEqual(
+            try package.readEditSidecar(for: asset.assetID, revision: 5).native, sidecar.native
+        )
+        try assertEveryPointerReadable(package, asset.assetID)
+
+        _ = try PortablePackageMaintenance.run(
+            at: asset.url, options: .init(policy: policy), lease: asset.lease
+        )
+        let edits = try package.readAssetRecord(for: asset.assetID).editHistory.edits
+        XCTAssertEqual(edits.map(\.revision), [4, 5])
+        try assertEveryPointerReadable(package, asset.assetID)
+    }
+
+    func testEditParkedAtStagingSettlesWhileMaintenanceRuns() throws {
+        try assertEditParkedDuringMaintenanceSettles(at: .stage)
+    }
+
+    func testEditParkedDuringPublicationSettlesWhileMaintenanceRuns() throws {
+        try assertEditParkedDuringMaintenanceSettles(at: .publish)
+    }
+
+    /// Compaction plans from the history it scanned, then revalidates and publishes under the writer lock.
+    /// An edit gated into the gap between scan and publication must wait for that publication, so it
+    /// lands after the compacted history rather than being dropped by it.
+    func testEditGatedBetweenCompactionScanAndPublicationLandsAfterIt() throws {
+        let asset = try makeRevisionedAsset(named: "GatedCompaction", revisions: 4)
+        defer { try? asset.lease.release() }
+        let policy = PortablePackageMaintenancePolicy(maximumEditRevisions: 2)
+        let park = BoundaryPark(.stage)
+        let maintenance = BackgroundOperation {
+            try PortablePackageMaintenance.run(
+                at: asset.url,
+                options: .init(policy: policy, faultInjector: park.injector),
+                lease: asset.lease
+            )
+        }
+        XCTAssertTrue(park.waitUntilParked(), "compaction should reach its publication")
+
+        let edit = BackgroundOperation {
+            try asset.package.appendEditRevision(
+                for: asset.assetID, document: EditDocument(light: .init(exposure: 9)),
+                lease: asset.lease
+            )
+        }
+        XCTAssertFalse(
+            edit.hasFinished(within: 0.3),
+            "an edit must wait for the compaction publication it would otherwise land between"
+        )
+        park.release()
+
+        XCTAssertEqual(try maintenance.value().revisions.revisionsRemoved, 2)
+        XCTAssertEqual(try edit.value().native.revision, 5)
+
+        let package = try PortableLibraryPackage.open(at: asset.url)
+        let record = try package.readAssetRecord(for: asset.assetID)
+        XCTAssertEqual(record.editHistory.currentRevision, 5)
+        XCTAssertEqual(record.editHistory.edits.map(\.revision), [3, 4, 5])
+        try assertEveryPointerReadable(package, asset.assetID)
+        for revision: UInt64 in [1, 2] {
+            XCTAssertThrowsError(
+                try package.readEditRevision(for: asset.assetID, revision: revision)
+            )
+        }
+    }
+
+    func testInterruptedRevisionCompactionRollsBackAndRetries() throws {
+        let asset = try makeRevisionedAsset(named: "InterruptedCompaction", revisions: 4)
+        defer { try? asset.lease.release() }
+        let policy = PortablePackageMaintenancePolicy(maximumEditRevisions: 2)
+        let before = try asset.package.readAssetRecord(for: asset.assetID)
+
+        XCTAssertThrowsError(
+            try PortablePackageMaintenance.run(
+                at: asset.url,
+                options: .init(
+                    policy: policy,
+                    faultInjector: PortablePackageFaultInjector(failingAt: .publish)
+                ),
+                lease: asset.lease
+            )
+        )
+        let afterInterruption = try PortableLibraryPackage.open(at: asset.url)
+        XCTAssertEqual(try afterInterruption.readAssetRecord(for: asset.assetID), before)
+        try assertEveryPointerReadable(afterInterruption, asset.assetID)
+        XCTAssertTrue(
+            try PortablePackageTransaction.recover(at: asset.url).recoveredTransactionIDs.isEmpty
+        )
+
+        let result = try PortablePackageMaintenance.run(
+            at: asset.url, options: .init(policy: policy), lease: asset.lease
+        )
+        XCTAssertEqual(result.revisions.revisionsRemoved, 2)
+    }
+
+    /// A writer that stopped after publishing, without rolling back, leaves a journal on disk once its
+    /// lock is gone. The next exclusive open must replay it before the session trusts the package.
+    func testReopeningAfterAnInterruptedWriterReplaysItsJournal() throws {
+        let asset = try makeRevisionedAsset(named: "RestartRecovery", revisions: 1)
+        let probe = "Derived/Probe/interrupted.json"
+        var transaction = try asset.package.beginTransaction(
+            lease: asset.lease,
+            faultInjector: PortablePackageFaultInjector(failingAt: .publish)
+        )
+        try transaction.stage(data: Data("interrupted".utf8), at: probe)
+        XCTAssertThrowsError(try transaction.commit())
+        try asset.lease.release()
+        let probeURL = asset.url.appendingPathComponent(probe)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: probeURL.path))
+
+        let reopened = try PortableLibrarySession.acquire(at: asset.url, now: Date())
+        defer { try? reopened.lease.release() }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: probeURL.path))
+        XCTAssertTrue(
+            try PortablePackageTransaction.recover(at: asset.url).recoveredTransactionIDs.isEmpty
+        )
     }
 
     @MainActor

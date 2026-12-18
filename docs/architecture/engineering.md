@@ -284,6 +284,12 @@ snapshots. Copy/paste, reset, navigation, and export preserve the active photo's
 `EditStore.store` and standalone v2 store remain untouched for support/disposition and are not opened
 as a second authority when a package session is active.
 
+Package transactions are fenced by the session's writer lease. Package-wide recovery replays every
+uncommitted journal and clears staging, so it runs only at an exclusive open (or an explicit recovery
+phase), never under a live session's lease. Background revision compaction plans read-only, then
+revalidates and publishes each asset under the same writer mutation lock that edit commits hold, so an
+edit cannot land between the scan and the publication.
+
 Mask definitions are part of the edit document, while generated mask pixels are a separate cache
 under `~/Library/Caches/Kromora/Masks/`. Metadata is JSON and pixels are raw Float32
 sidecars. Cache keys include source identity, source fingerprint, semantic kind, quality, and
