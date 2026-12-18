@@ -8,19 +8,35 @@ import Foundation
 struct PortablePackageMaintenancePolicy: Sendable, Equatable {
     var maximumEditRevisions: Int
     var protectedRevisions: [String: Set<UInt64>]
+    /// Packed-thumbnail pack rewrites run only when at least this many bytes are reclaimable…
+    var minimumReclaimableThumbnailBytes: UInt64
+    /// …and at least this fraction of the pack bytes on disk is reclaimable. Both bounds must hold,
+    /// so a large healthy cache with a little churn is not rewritten for a few kilobytes.
+    var minimumReclaimableThumbnailFraction: Double
 
     init(
         maximumEditRevisions: Int = 20,
-        protectedRevisions: [String: Set<UInt64>] = [:]
+        protectedRevisions: [String: Set<UInt64>] = [:],
+        minimumReclaimableThumbnailBytes: UInt64 = 16 * 1024 * 1024,
+        minimumReclaimableThumbnailFraction: Double = 0.25
     ) {
         self.maximumEditRevisions = max(1, maximumEditRevisions)
         self.protectedRevisions = protectedRevisions
+        self.minimumReclaimableThumbnailBytes = minimumReclaimableThumbnailBytes
+        self.minimumReclaimableThumbnailFraction = min(1, max(0, minimumReclaimableThumbnailFraction))
     }
 
     static let `default` = Self()
 
     func isProtected(_ revision: UInt64, for assetID: PortablePhotoAssetID) -> Bool {
         protectedRevisions[assetID.raw]?.contains(revision) == true
+    }
+
+    var thumbnailRewriteThreshold: PortablePackagePackedThumbnailStore.RewriteThreshold {
+        .init(
+            minimumBytes: minimumReclaimableThumbnailBytes,
+            minimumFraction: minimumReclaimableThumbnailFraction
+        )
     }
 }
 
@@ -65,6 +81,8 @@ struct PortablePackageThumbnailCompactionResult: Equatable, Sendable {
     let indexedEntriesBefore: Int
     let indexedEntriesAfter: Int
     let staleEntriesRemoved: Int
+    /// False when the store was below the reclaim threshold and no pack was read or written.
+    let rewritten: Bool
 }
 
 struct PortablePackageMaintenanceResult: Equatable, Sendable {
@@ -102,6 +120,32 @@ final class PortablePackagePackedThumbnailStore {
         let indexedEntriesBefore: Int
         let indexedEntriesAfter: Int
         let staleEntriesRemoved: Int
+        /// False when the threshold declined the rewrite; `bytesAfter` then equals `bytesBefore`.
+        let rewritten: Bool
+    }
+
+    /// Bytes in the pack files compared with the bytes the index still addresses.
+    struct SpaceAccounting: Equatable, Sendable {
+        let packBytes: UInt64
+        let liveBytes: UInt64
+
+        var reclaimableBytes: UInt64 { packBytes > liveBytes ? packBytes - liveBytes : 0 }
+    }
+
+    /// When a rewrite is worth its I/O. Reclaimable bytes must reach both bounds, and a store with
+    /// nothing reclaimable is never rewritten, whatever the bounds.
+    struct RewriteThreshold: Equatable, Sendable {
+        let minimumBytes: UInt64
+        let minimumFraction: Double
+
+        /// Rewrites whenever anything is reclaimable. Explicit callers such as tests use this.
+        static let any = Self(minimumBytes: 0, minimumFraction: 0)
+
+        func admits(_ accounting: SpaceAccounting) -> Bool {
+            let reclaimable = accounting.reclaimableBytes
+            guard reclaimable > 0, reclaimable >= minimumBytes else { return false }
+            return Double(reclaimable) >= minimumFraction * Double(accounting.packBytes)
+        }
     }
 
     private struct Entry: Codable, Equatable, Sendable {
@@ -114,14 +158,6 @@ final class PortablePackagePackedThumbnailStore {
     private struct IndexFile: Codable, Sendable {
         let schemaVersion: Int
         let entries: [Entry]
-    }
-
-    private struct CompactionPlan: Sendable {
-        let entries: [String: Entry]
-        let packData: [Int: Data]
-        let indexedEntriesBefore: Int
-        let staleEntriesRemoved: Int
-        let bytesBefore: UInt64
     }
 
     private static let schemaVersion = 1
@@ -175,12 +211,26 @@ final class PortablePackagePackedThumbnailStore {
     var keys: [String] { Array(entries.keys) }
 
     var physicalByteCount: UInt64 {
+        regularFileBytes { _ in true }
+    }
+
+    /// Pack bytes on disk against the bytes the index addresses. Costs one directory listing and an
+    /// in-memory sum, so the maintenance gate can decide before any value is read.
+    var spaceAccounting: SpaceAccounting {
+        let liveBytes = entries.values.reduce(into: UInt64(0)) { $0 += $1.length }
+        return SpaceAccounting(
+            packBytes: regularFileBytes { $0.pathExtension == "pack" }, liveBytes: liveBytes
+        )
+    }
+
+    private func regularFileBytes(where include: (URL) -> Bool) -> UInt64 {
         guard let urls = try? fileManager.contentsOfDirectory(
             at: rootURL, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
             options: [.skipsHiddenFiles]
         ) else { return 0 }
         return urls.reduce(into: UInt64(0)) { total, url in
-            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
+            guard include(url),
+                  (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
                 return
             }
             total += UInt64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
@@ -253,29 +303,59 @@ final class PortablePackagePackedThumbnailStore {
         )
     }
 
-    /// Rewrites live values in shard order. The result is not published until the package
-    /// transaction commits, so cancellation or an injected interruption leaves the old index and
-    /// packs readable. Obsolete empty packs are removed only after the new index is committed.
+    /// Rewrites live values shard by shard. Each shard streams its values into one staged pack a
+    /// record at a time, so peak memory is one record plus the index, not every live payload. The
+    /// result is not published until the package transaction commits, so cancellation or an injected
+    /// interruption leaves the old index and packs readable. Obsolete packs are removed only after
+    /// the new index is committed.
+    ///
+    /// Nothing is read or staged unless `threshold` admits the store's reclaimable bytes.
     func compact(
         package: PortableLibraryPackage,
         lease: PortablePackageLease,
         now: Date = Date(),
+        threshold: RewriteThreshold = .any,
         isCancelled: @Sendable () -> Bool = { false },
         faultInjector: PortablePackageFaultInjector? = nil
     ) throws -> CompactionResult {
-        let plan = try makeCompactionPlan(isCancelled: isCancelled)
+        let indexedBefore = entries.count
+        guard threshold.admits(spaceAccounting) else {
+            let bytes = physicalByteCount
+            return CompactionResult(
+                bytesBefore: bytes, bytesAfter: bytes, indexedEntriesBefore: indexedBefore,
+                indexedEntriesAfter: indexedBefore, staleEntriesRemoved: 0, rewritten: false
+            )
+        }
+        let bytesBefore = physicalByteCount
+        let membersByShard = Dictionary(grouping: entries.values, by: \.shard)
+        var rebuilt: [String: Entry] = [:]
+        var staleEntries = 0
         var transaction = try package.beginTransaction(
             lease: lease, now: now, faultInjector: faultInjector
         )
         do {
-            for shard in plan.packData.keys.sorted() {
-                try checkCancellation(isCancelled)
+            for shard in membersByShard.keys.sorted() {
+                let members = membersByShard[shard, default: []].sorted { $0.key < $1.key }
                 try transaction.stage(
-                    data: plan.packData[shard]!, at: packRelativePath(for: shard)
-                )
+                    writing: packRelativePath(for: shard), isCancelled: isCancelled
+                ) { output in
+                    var offset: UInt64 = 0
+                    for entry in members {
+                        try checkCancellation(isCancelled)
+                        guard case .found(let data) = try lookup(entry.key) else {
+                            staleEntries += 1
+                            continue
+                        }
+                        try output.write(contentsOf: data)
+                        rebuilt[entry.key] = Entry(
+                            key: entry.key, shard: shard, offset: offset, length: UInt64(data.count)
+                        )
+                        offset += UInt64(data.count)
+                    }
+                }
             }
             try checkCancellation(isCancelled)
-            try transaction.stage(data: try encodedIndex(plan.entries), at: indexRelativePath)
+            try transaction.stage(data: try encodedIndex(rebuilt), at: indexRelativePath)
             try transaction.commit(now: now, isCancelled: isCancelled)
         } catch {
             try? transaction.abort()
@@ -284,48 +364,22 @@ final class PortablePackagePackedThumbnailStore {
 
         // These files contain no values referenced by the newly committed index. Removing them
         // after commit is safe even if the process stops between removals; the next pass retries.
-        let liveShards = Set(plan.packData.keys)
+        let liveShards = Set(rebuilt.values.map(\.shard))
         for shard in 0..<256 where !liveShards.contains(shard) {
             let url = packURL(for: shard)
             if fileManager.fileExists(atPath: url.path) {
                 try? fileManager.removeItem(at: url)
             }
         }
-        entries = plan.entries
+        entries = rebuilt
         indexStamp = currentIndexStamp()
         return CompactionResult(
-            bytesBefore: plan.bytesBefore,
+            bytesBefore: bytesBefore,
             bytesAfter: physicalByteCount,
-            indexedEntriesBefore: plan.indexedEntriesBefore,
-            indexedEntriesAfter: plan.entries.count,
-            staleEntriesRemoved: plan.staleEntriesRemoved
-        )
-    }
-
-    private func makeCompactionPlan(
-        isCancelled: @Sendable () -> Bool
-    ) throws -> CompactionPlan {
-        var compactedEntries: [String: Entry] = [:]
-        var packData: [Int: Data] = [:]
-        var staleEntries = 0
-        for entry in entries.values.sorted(by: { $0.key < $1.key }) {
-            try checkCancellation(isCancelled)
-            guard case .found(let data) = try lookup(entry.key) else {
-                staleEntries += 1
-                continue
-            }
-            let offset = UInt64(packData[entry.shard]?.count ?? 0)
-            packData[entry.shard, default: Data()].append(data)
-            compactedEntries[entry.key] = Entry(
-                key: entry.key, shard: entry.shard, offset: offset, length: UInt64(data.count)
-            )
-        }
-        return CompactionPlan(
-            entries: compactedEntries,
-            packData: packData,
-            indexedEntriesBefore: entries.count,
+            indexedEntriesBefore: indexedBefore,
+            indexedEntriesAfter: rebuilt.count,
             staleEntriesRemoved: staleEntries,
-            bytesBefore: physicalByteCount
+            rewritten: true
         )
     }
 
@@ -481,7 +535,11 @@ final class PortablePackageMaintenance {
             },
             operation: { [root, options, lease] in
                 do {
-                    let result = try Self.run(at: root, options: options, lease: lease)
+                    // The scheduler cancels the detached task when the job is replaced, shut down, or
+                    // drained, so the pass observes that between records and releases the lane.
+                    let result = try Self.run(
+                        at: root, options: options, lease: lease, isCancelled: { Task.isCancelled }
+                    )
                     await MainActor.run { completion(.success(result)) }
                 } catch {
                     await MainActor.run { Self.pendingFailures[id] = error }
@@ -564,6 +622,7 @@ final class PortablePackageMaintenance {
         )
         let thumbnailResult = try thumbnailStore.compact(
             package: package, lease: activeLease, now: now,
+            threshold: options.policy.thumbnailRewriteThreshold,
             isCancelled: isCancelled, faultInjector: options.faultInjector
         )
         return PortablePackageMaintenanceResult(
@@ -573,7 +632,8 @@ final class PortablePackageMaintenance {
                 bytesAfter: thumbnailResult.bytesAfter,
                 indexedEntriesBefore: thumbnailResult.indexedEntriesBefore,
                 indexedEntriesAfter: thumbnailResult.indexedEntriesAfter,
-                staleEntriesRemoved: thumbnailResult.staleEntriesRemoved
+                staleEntriesRemoved: thumbnailResult.staleEntriesRemoved,
+                rewritten: thumbnailResult.rewritten
             )
         )
     }

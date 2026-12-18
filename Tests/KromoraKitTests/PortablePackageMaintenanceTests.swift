@@ -78,6 +78,7 @@ final class PortablePackageMaintenanceTests: TempDirectoryTestCase {
         XCTAssertEqual(result.indexedEntriesBefore, 3)
         XCTAssertEqual(result.indexedEntriesAfter, 2)
         XCTAssertEqual(result.staleEntriesRemoved, 1)
+        XCTAssertTrue(result.rewritten)
         XCTAssertLessThan(result.bytesAfter, before)
         XCTAssertEqual(
             try compactionStore.lookup("10-live"),
@@ -177,11 +178,17 @@ final class PortablePackageMaintenanceTests: TempDirectoryTestCase {
         try store.append(.init(key: "00-live", data: liveData))
         try store.append(.init(key: "00-live", data: Data(repeating: 0x6b, count: 53)))
         let oldBytes = store.physicalByteCount
+        // A 41-byte replacement is far below the production reclaim threshold, so these passes
+        // disable the gate to reach the publication boundary they are testing.
+        let rewriteAnyway = PortablePackageMaintenancePolicy(
+            minimumReclaimableThumbnailBytes: 0, minimumReclaimableThumbnailFraction: 0
+        )
 
         XCTAssertThrowsError(
             try PortablePackageMaintenance.run(
                 at: packageURL,
                 options: .init(
+                    policy: rewriteAnyway,
                     faultInjector: PortablePackageFaultInjector(failingAt: .publish)
                 )
             )
@@ -193,13 +200,171 @@ final class PortablePackageMaintenanceTests: TempDirectoryTestCase {
         XCTAssertEqual(try PortablePackageTransaction.recover(at: packageURL).recoveredTransactionIDs.count, 0)
         XCTAssertEqual(afterInterruption.physicalByteCount, oldBytes)
 
-        let result = try PortablePackageMaintenance.run(at: packageURL)
+        let result = try PortablePackageMaintenance.run(
+            at: packageURL, options: .init(policy: rewriteAnyway)
+        )
         XCTAssertEqual(result.thumbnails.indexedEntriesAfter, 1)
         XCTAssertLessThan(result.thumbnails.bytesAfter, oldBytes)
         let retried = try PortablePackagePackedThumbnailStore(
             at: packageURL.appendingPathComponent("Derived/Thumbnails")
         )
         XCTAssertEqual(try retried.lookup("00-live"), .found(Data(repeating: 0x6b, count: 53)))
+    }
+
+    func testCleanThumbnailStoreIsNeverRewrittenByMaintenance() throws {
+        let packageURL = tempDirectory.appendingPathComponent("CleanThumbnailMaintenance.kromoralibrary")
+        _ = try PortableLibraryPackage.create(at: packageURL)
+        let thumbnails = packageURL.appendingPathComponent("Derived/Thumbnails")
+        let store = try PortablePackagePackedThumbnailStore(at: thumbnails)
+        try store.append(records: (0..<4).map {
+            .init(key: String(format: "%02x-live", $0 * 16), data: Data(repeating: UInt8($0), count: 512))
+        })
+        let packsBefore = try packContents(in: thumbnails)
+        XCTAssertEqual(store.spaceAccounting.reclaimableBytes, 0)
+
+        let result = try PortablePackageMaintenance.run(at: packageURL)
+
+        XCTAssertFalse(result.thumbnails.rewritten)
+        XCTAssertEqual(result.thumbnails.bytesAfter, result.thumbnails.bytesBefore)
+        XCTAssertEqual(try packContents(in: thumbnails), packsBefore)
+        XCTAssertEqual(try store.lookup("00-live"), .found(Data(repeating: 0, count: 512)))
+    }
+
+    func testReclaimThresholdDeclinesSmallChurnAndAdmitsLargeChurn() throws {
+        let packageURL = tempDirectory.appendingPathComponent("ThresholdMaintenance.kromoralibrary")
+        _ = try PortableLibraryPackage.create(at: packageURL)
+        let thumbnails = packageURL.appendingPathComponent("Derived/Thumbnails")
+        let store = try PortablePackagePackedThumbnailStore(at: thumbnails)
+        try store.append(records: (0..<10).map {
+            .init(key: String(format: "%02x-live", $0 * 16), data: Data(repeating: UInt8($0), count: 1_000))
+        })
+        // Replacing one value leaves its 1,000 original bytes unaddressed in the same pack.
+        try store.append(.init(key: "00-live", data: Data(repeating: 0xEE, count: 1_000)))
+        let accounting = store.spaceAccounting
+        XCTAssertEqual(accounting, .init(packBytes: 11_000, liveBytes: 10_000))
+        XCTAssertEqual(accounting.reclaimableBytes, 1_000)
+
+        // About 9% of the pack is reclaimable, so a 25% bound declines it, and so does a 2,000-byte
+        // floor. The rewrite needs both bounds to hold.
+        XCTAssertFalse(PortablePackagePackedThumbnailStore.RewriteThreshold(
+            minimumBytes: 0, minimumFraction: 0.25
+        ).admits(accounting))
+        XCTAssertFalse(PortablePackagePackedThumbnailStore.RewriteThreshold(
+            minimumBytes: 2_000, minimumFraction: 0
+        ).admits(accounting))
+        XCTAssertTrue(PortablePackagePackedThumbnailStore.RewriteThreshold(
+            minimumBytes: 1_000, minimumFraction: 0.05
+        ).admits(accounting))
+
+        let packsBefore = try packContents(in: thumbnails)
+        // Zero byte floor, so only the 25% fraction bound can be what declines this pass.
+        let declined = try PortablePackageMaintenance.run(
+            at: packageURL,
+            options: .init(policy: .init(
+                minimumReclaimableThumbnailBytes: 0, minimumReclaimableThumbnailFraction: 0.25
+            ))
+        )
+        XCTAssertFalse(declined.thumbnails.rewritten)
+        XCTAssertEqual(try packContents(in: thumbnails), packsBefore)
+
+        let bytesBeforeRewrite = store.physicalByteCount
+        let admitted = try PortablePackageMaintenance.run(
+            at: packageURL,
+            options: .init(policy: .init(
+                minimumReclaimableThumbnailBytes: 1_000, minimumReclaimableThumbnailFraction: 0.05
+            ))
+        )
+        XCTAssertTrue(admitted.thumbnails.rewritten)
+        XCTAssertEqual(admitted.thumbnails.bytesBefore, bytesBeforeRewrite)
+        XCTAssertLessThan(admitted.thumbnails.bytesAfter, admitted.thumbnails.bytesBefore)
+        let reopened = try PortablePackagePackedThumbnailStore(at: thumbnails)
+        XCTAssertEqual(try reopened.lookup("00-live"), .found(Data(repeating: 0xEE, count: 1_000)))
+        XCTAssertEqual(try reopened.lookup("90-live"), .found(Data(repeating: 9, count: 1_000)))
+        XCTAssertEqual(reopened.spaceAccounting.reclaimableBytes, 0)
+    }
+
+    func testCancelledThumbnailRewriteLeavesEveryLiveRecordReadable() throws {
+        let packageURL = tempDirectory.appendingPathComponent("CancelledThumbnailMaintenance.kromoralibrary")
+        let package = try PortableLibraryPackage.create(at: packageURL)
+        let thumbnails = packageURL.appendingPathComponent("Derived/Thumbnails")
+        let store = try PortablePackagePackedThumbnailStore(at: thumbnails)
+        var expected: [String: Data] = [:]
+        for shard in 0..<6 {
+            for slot in 0..<3 {
+                let key = String(format: "%02x-slot%d", shard * 16, slot)
+                expected[key] = Data(repeating: UInt8(shard * 3 + slot), count: 2_048)
+            }
+        }
+        try store.append(records: expected.map { .init(key: $0.key, data: $0.value) })
+        // Replace one value per shard so every pack has stale bytes for the rewrite to reclaim.
+        for shard in 0..<6 {
+            let key = String(format: "%02x-slot0", shard * 16)
+            let replacement = Data(repeating: 0xAB, count: 2_048)
+            try store.append(.init(key: key, data: replacement))
+            expected[key] = replacement
+        }
+        let bytesBefore = store.physicalByteCount
+
+        let lease = try PortablePackageLease.acquire(at: packageURL)
+        // Cancel after a few records, so the pass is interrupted in the middle of one shard's stream.
+        let checks = OSAllocatedUnfairLock(initialState: 0)
+        XCTAssertThrowsError(try store.compact(
+            package: package, lease: lease, threshold: .any,
+            isCancelled: { checks.withLock { $0 += 1; return $0 > 4 } }
+        )) { error in
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        try lease.release()
+
+        let reopened = try PortablePackagePackedThumbnailStore(at: thumbnails)
+        for (key, data) in expected {
+            XCTAssertEqual(try reopened.lookup(key), .found(data), key)
+        }
+        XCTAssertEqual(reopened.physicalByteCount, bytesBefore)
+        XCTAssertTrue(
+            try PortablePackageTransaction.recover(at: packageURL).recoveredTransactionIDs.isEmpty
+        )
+
+        // The interrupted pass left nothing published, so the next pass rewrites from the same state.
+        let retryLease = try PortablePackageLease.acquire(at: packageURL)
+        defer { try? retryLease.release() }
+        let retried = try reopened.compact(
+            package: try PortableLibraryPackage.open(at: packageURL), lease: retryLease
+        )
+        XCTAssertTrue(retried.rewritten)
+        XCTAssertEqual(retried.indexedEntriesAfter, expected.count)
+        for (key, data) in expected {
+            XCTAssertEqual(try reopened.lookup(key), .found(data), key)
+        }
+    }
+
+    func testMaintenanceHonorsCancellationBeforeTouchingThePackage() throws {
+        let packageURL = tempDirectory.appendingPathComponent("PreCancelledMaintenance.kromoralibrary")
+        _ = try PortableLibraryPackage.create(at: packageURL)
+        let store = try PortablePackagePackedThumbnailStore(
+            at: packageURL.appendingPathComponent("Derived/Thumbnails")
+        )
+        try store.append(.init(key: "00-live", data: Data(repeating: 1, count: 64)))
+        try store.append(.init(key: "00-live", data: Data(repeating: 2, count: 64)))
+
+        XCTAssertThrowsError(try PortablePackageMaintenance.run(
+            at: packageURL,
+            options: .init(policy: .init(minimumReclaimableThumbnailBytes: 0, minimumReclaimableThumbnailFraction: 0)),
+            isCancelled: { true }
+        )) { error in
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        // Nothing was staged and the lease was not left behind, so an exclusive owner can take it.
+        let lease = try PortablePackageLease.acquire(at: packageURL)
+        try lease.release()
+        XCTAssertEqual(try store.lookup("00-live"), .found(Data(repeating: 2, count: 64)))
+    }
+
+    private func packContents(in directory: URL) throws -> [String: Data] {
+        let urls = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        return try Dictionary(uniqueKeysWithValues: urls.filter { $0.pathExtension == "pack" }.map {
+            ($0.lastPathComponent, try Data(contentsOf: $0))
+        })
     }
 
     func testMaintenanceSweepsOrphanedQuarantineDirectoryFromAnInterruptedPass() throws {
@@ -470,6 +635,13 @@ final class PortablePackageMaintenanceTests: TempDirectoryTestCase {
     func testMaintenanceCoordinatorRetriesFailureOnTheMaintenanceLane() async throws {
         let packageURL = tempDirectory.appendingPathComponent("ScheduledMaintenance.kromoralibrary")
         _ = try PortableLibraryPackage.create(at: packageURL)
+        // One replaced thumbnail gives the pass reclaimable bytes, so the rewrite the fault sits
+        // behind is actually reached.
+        let thumbnails = try PortablePackagePackedThumbnailStore(
+            at: packageURL.appendingPathComponent("Derived/Thumbnails")
+        )
+        try thumbnails.append(.init(key: "00-live", data: Data(repeating: 1, count: 64)))
+        try thumbnails.append(.init(key: "00-live", data: Data(repeating: 2, count: 64)))
         let scheduler = ImageWorkScheduler(configuration: .init(
             maxConcurrentThumbnails: 1,
             maxQueuedThumbnails: 1,
@@ -480,7 +652,11 @@ final class PortablePackageMaintenanceTests: TempDirectoryTestCase {
         let outcomes = OutcomeProbe()
         let admitted = maintenance.enqueue(
             packageURL: packageURL,
-            options: .init(faultInjector: PortablePackageFaultInjector(failingAt: .stage)),
+            // The fault sits behind a real rewrite, so the gate must admit one even for this package.
+            options: .init(
+                policy: .init(minimumReclaimableThumbnailBytes: 0, minimumReclaimableThumbnailFraction: 0),
+                faultInjector: PortablePackageFaultInjector(failingAt: .stage)
+            ),
             retryLimit: 1
         ) { result in
             switch result {

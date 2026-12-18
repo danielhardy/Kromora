@@ -1984,3 +1984,35 @@ KROMORA_RAW_FIXTURE_DIR=/path/to/two-fixtures KROMORA_LIVE_EDIT_SUBJECTLESS_RAW=
 | raw-dng-4032x3024 | zoom100 | exposure/gradient | warm | 1080000 | 5.27/10.14 | 0.00/0.03 | 0.59/2.80 | 0.14/1.14 | 1.58/16.79 | 9.51/27.80 |
 | raw-dng-4032x3024 | zoom100 | localExposure/gradient | cold | 1080000 | 0.22/208.86 | 0.00/0.01 | 0.45/0.86 | 0.11/0.18 | 1.38/3.17 | 3.44/213.85 |
 | raw-dng-4032x3024 | zoom100 | localExposure/gradient | warm | 1080000 | 0.15/0.23 | 0.00/0.00 | 0.34/0.44 | 0.09/0.14 | 0.96/1.84 | 2.21/3.24 |
+
+## Packed-thumbnail maintenance gate and streamed rewrite (KRMA-1249, 2026-12-18)
+
+One windowless `swift test` run (debug test target, no `NSWindow`), 8 KiB payloads, keys spread over
+all 256 shards. Single run, dated evidence for the gate and rewrite cost; not a release promise.
+Times are wall clock per `PortablePackageMaintenance.run`. Bytes are pack-file sizes on disk (index
+included). "Bytes read" is the live payload the rewrite looks up, computed from the index, not a counter.
+
+| Records | Store | Reclaimable | Default gate | Forced rewrite (zero thresholds) | Pack bytes before → after | Peak RSS (process high-water) |
+|---|---|---|---|---|---|---|
+| 1,000 | clean | 0 | declined, 261 ms | no-op, 207 ms | 8.26 MB → 8.26 MB | 51 → 64 MB |
+| 1,000 | every value replaced once | 8.19 MB | declined (below 16 MiB floor), 189 ms | rewrote, 14,962 ms | 16.45 MB → 8.26 MB | 67 → 98 MB |
+| 4,000 | clean | 0 | declined, 211 ms | no-op, 186 ms | 33.03 MB → 33.03 MB | 98 → 98 MB |
+| 4,000 | every value replaced once | 32.77 MB | admitted and rewrote, 11,974 ms | no-op after rewrite, 218 ms | 65.80 MB → 33.03 MB | 98 → 133 MB |
+
+- **Gate.** A clean store is never read or rewritten, and a store below either bound is declined
+  without touching a pack. The default admits a rewrite only at ≥ 16 MiB reclaimable and ≥ 25% of
+  pack bytes.
+- **Fixed cost.** A pass with nothing to reclaim costs about 190–260 ms here, regardless of store
+  size. That is the package open, lease, and revision scan over all membership shards, not the thumbnail
+  work.
+- **Rewrite cost.** Most of the 12–15 s is commit's `F_FULLFSYNC` on each staged file (one per live
+  shard pack plus the index), not the lookups. Fewer, larger packs would cut that cost.
+- **Peak RSS.** Each rewrite raised the process high-water mark by 31–35 MB at both 8 MB and 32 MB of
+  live payload. Streaming keeps transient memory at one record plus the index, so this constant is not
+  attributed to payload size. The source of the constant is not identified. The high-water mark is
+  process-wide and monotone, so the deltas are upper bounds.
+- **Cancellation.** A 4,000-record churned rewrite requested to cancel 20 ms in threw
+  `CancellationError` 82 ms after the request. This includes the transaction-begin step before the
+  first record check, which was not decomposed.
+- **Not measured.** Writer-lane stall, and bytes read and written as instrumented counters. Neither
+  is instrumented, and the revision-scan cost of tracking a dirty shard set was not measured.

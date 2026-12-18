@@ -1035,6 +1035,43 @@ struct PortablePackageTransaction {
             byteCount: byteCount, checksum: file.stagedChecksum, usedClonefile: false)
     }
 
+    /// Stages a file whose contents are produced incrementally by `body`, which writes to the handle
+    /// it receives. Nothing accumulates in the transaction, so a caller that writes one bounded unit
+    /// at a time keeps its peak memory at one unit. The finished file is checksummed and journaled
+    /// exactly like `stage(data:)`; a throw from `body` leaves no journal entry behind.
+    @discardableResult
+    mutating func stage(
+        writing relativePath: String,
+        isCancelled: @Sendable () -> Bool = { false },
+        body: (FileHandle) throws -> Void
+    ) throws -> PortablePackageStagedFile {
+        try validateRelativePath(relativePath)
+        guard !journal.files.contains(where: { $0.relativePath == relativePath }) else {
+            throw PortablePackageTransactionError.duplicateStagedPath(relativePath)
+        }
+        try faultInjector?.check(.diskFull)
+        let stagingPath = "\(journal.stagingDirectory)/\(relativePath)"
+        let destination = try packageURL(for: stagingPath)
+        try FileManager.default.createDirectory(
+            at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let output = try FileHandle(forWritingTo: destinationURLCreatingIfNeeded(destination))
+        do {
+            try body(output)
+            try output.close()
+        } catch {
+            try? output.close()
+            throw error
+        }
+        let digest = try Self.hashFile(at: destination, chunkSize: 1 << 20, isCancelled: isCancelled)
+        journal.files.append(PortablePackageTransactionFile(
+            relativePath: relativePath, stagingPath: stagingPath, backupPath: nil,
+            byteCount: digest.byteCount, stagedChecksum: digest.checksum, publicationState: .staged
+        ))
+        try faultInjector?.check(.stage)
+        return PortablePackageStagedFile(
+            byteCount: digest.byteCount, checksum: digest.checksum, usedClonefile: false)
+    }
+
     mutating func abort(now: Date = Date(), rollbackHook: PortablePackageRollbackHook? = nil) throws {
         guard journal.state != .committed else {
             throw PortablePackageTransactionError.transactionAlreadyCommitted

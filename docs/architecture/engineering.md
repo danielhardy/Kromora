@@ -290,6 +290,17 @@ phase), never under a live session's lease. Background revision compaction plans
 revalidates and publishes each asset under the same writer mutation lock that edit commits hold, so an
 edit cannot land between the scan and the publication.
 
+Packed-thumbnail compaction is gated on reclaimable bytes. A pack is rewritten only when the bytes
+its index no longer addresses reach both `minimumReclaimableThumbnailBytes` and
+`minimumReclaimableThumbnailFraction` of the pack bytes on disk; a clean store is never read or
+rewritten. An admitted rewrite streams each shard's live values into one staged pack a record at a
+time, so memory is bounded by one record plus the index. The production job passes its scheduler
+cancellation into the pass, which is checked before every record, so a cancelled or replaced pass
+stops within one record of the request; before commit it publishes nothing, and the lane is released
+when the operation returns. Rewrite cost is dominated by the per-file full sync
+at commit, so keep the shard count and pack count in mind when changing the layout. See
+`docs/research/measurements.md` (KRMA-1249).
+
 Mask definitions are part of the edit document, while generated mask pixels are a separate cache
 under `~/Library/Caches/Kromora/Masks/`. Metadata is JSON and pixels are raw Float32
 sidecars. Cache keys include source identity, source fingerprint, semantic kind, quality, and
