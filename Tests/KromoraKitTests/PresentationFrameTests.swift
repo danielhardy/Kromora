@@ -507,6 +507,153 @@ final class ThumbnailFrameStoreTests: TempDirectoryTestCase {
         XCTAssertNil(frames.edited, "a failed cache write must reopen as a cache miss")
     }
 
+    func testRejectedWritesStayBoundedBackOffAndFlushOnceTheCacheReturns() async throws {
+        let blocker = tempDirectory.appendingPathComponent("rejecting-thumbnail-cache")
+        try Data("not a directory".utf8).write(to: blocker)
+        let directory = blocker.appendingPathComponent("Thumbnails")
+        let clock = ManualThumbnailFrameStoreClock()
+        let store = ThumbnailFrameStore(
+            directory: directory,
+            flushTimer: .init(sleep: { duration in try await clock.sleep(for: duration) })
+        )
+        let raster = try FrameFixtures.jpeg()
+        let recordCount = 3_000
+        let retainedCount = ThumbnailFrameStore.maxRetainedPendingWrites
+        var identities: [PortablePhotoIdentity] = []
+        var registeredSleeps = 0
+
+        // Each timer registers asynchronously, so wait for it before the next write can cancel it.
+        // The write that reaches the count trigger attempts a flush, which the cache rejects, and
+        // that failure schedules the first retry.
+        for index in 0..<ThumbnailFrameStore.maxPendingWrites {
+            let identity = FrameFixtures.identity(content: "rejected-\(index)")
+            identities.append(identity)
+            await store.enqueueWrite(thumbnailFrame(identity: identity, rasterData: raster))
+            if index < ThumbnailFrameStore.maxPendingWrites - 1 {
+                registeredSleeps += index == 0 ? 2 : 1
+                await clock.waitForScheduledSleeps(registeredSleeps)
+            }
+        }
+        registeredSleeps += 1
+        await clock.waitForScheduledSleeps(registeredSleeps)
+        let countTriggerAttempts = await store.failedFlushCount
+        XCTAssertEqual(countTriggerAttempts, 1)
+
+        // Writes that arrive during the backoff neither attempt nor restart a timer.
+        for index in ThumbnailFrameStore.maxPendingWrites..<recordCount {
+            let identity = FrameFixtures.identity(content: "rejected-\(index)")
+            identities.append(identity)
+            await store.enqueueWrite(thumbnailFrame(identity: identity, rasterData: raster))
+        }
+        let retained = await store.pendingWriteCount
+        let retainedBytes = await store.pendingRasterByteCount
+        let discarded = await store.evictedPendingCount
+        let attemptsWhileRejected = await store.failedFlushCount
+        let written = await store.writeCount
+        XCTAssertEqual(retained, retainedCount)
+        XCTAssertEqual(retainedBytes, retainedCount * raster.count)
+        XCTAssertLessThanOrEqual(retainedBytes, ThumbnailFrameStore.maxRetainedPendingRasterBytes)
+        XCTAssertEqual(discarded, recordCount - retainedCount)
+        XCTAssertEqual(attemptsWhileRejected, 1, "only the backoff timer may retry the cache")
+        XCTAssertEqual(written, 0)
+
+        // Each retry waits for the full backoff: 2 s doubling to a 60 s cap.
+        var attempts = 1
+        for delay in [2, 4, 8, 16, 32, 60, 60] {
+            await clock.advance(by: .seconds(delay - 1))
+            let attemptsBeforeDeadline = await store.failedFlushCount
+            XCTAssertEqual(
+                attemptsBeforeDeadline, attempts,
+                "no retry may run before its \(delay)-second backoff elapses"
+            )
+            await clock.advance(by: .seconds(1))
+            attempts += 1
+            let target = attempts
+            try await waitUntil("retry attempt \(target)") {
+                await store.failedFlushCount == target
+            }
+            registeredSleeps += 1
+            await clock.waitForScheduledSleeps(registeredSleeps)
+        }
+
+        // The directory returns. An explicit flush writes the retained records at once.
+        try FileManager.default.removeItem(at: blocker)
+        await store.flush()
+        let pendingAfterRestore = await store.pendingWriteCount
+        let writtenAfterRestore = await store.writeCount
+        XCTAssertEqual(pendingAfterRestore, 0)
+        XCTAssertEqual(writtenAfterRestore, retainedCount)
+
+        let restored = ThumbnailFrameStore(directory: directory)
+        for identity in identities.suffix(retainedCount) {
+            let hit = await restored.read(.edited, for: identity)
+            XCTAssertNotNil(hit, "a retained recent frame should flush once the cache returns")
+        }
+        for identity in identities.prefix(recordCount - retainedCount) {
+            let hit = await restored.read(.edited, for: identity)
+            XCTAssertNil(hit, "a discarded frame is a cache miss until it is regenerated")
+        }
+
+        // A discarded frame regenerates on demand: the same write path stores it again.
+        let regenerated = identities[0]
+        await store.enqueueWrite(thumbnailFrame(identity: regenerated, rasterData: raster))
+        await store.flush()
+        let regeneratedHit = await ThumbnailFrameStore(directory: directory)
+            .read(.edited, for: regenerated)
+        XCTAssertNotNil(regeneratedHit)
+    }
+
+    func testRasterByteLimitBoundsRejectedFramesThroughShutdown() async throws {
+        let blocker = tempDirectory.appendingPathComponent("byte-bounded-thumbnail-cache")
+        try Data("not a directory".utf8).write(to: blocker)
+        let directory = blocker.appendingPathComponent("Thumbnails")
+        let clock = ManualThumbnailFrameStoreClock()
+        let store = ThumbnailFrameStore(
+            directory: directory,
+            flushTimer: .init(sleep: { duration in try await clock.sleep(for: duration) })
+        )
+        let raster = Data(repeating: 0x7F, count: 512 * 1024)
+        let retainedCount = ThumbnailFrameStore.maxRetainedPendingRasterBytes / raster.count
+        var identities: [PortablePhotoIdentity] = []
+
+        // Frames this large reach the byte limit well before the count trigger.
+        for index in 0..<200 {
+            let identity = FrameFixtures.identity(content: "large-\(index)")
+            identities.append(identity)
+            await store.enqueueWrite(thumbnailFrame(identity: identity, rasterData: raster))
+            let bytes = await store.pendingRasterByteCount
+            XCTAssertLessThanOrEqual(bytes, ThumbnailFrameStore.maxRetainedPendingRasterBytes)
+        }
+        let retained = await store.pendingWriteCount
+        let discarded = await store.evictedPendingCount
+        XCTAssertEqual(retained, retainedCount)
+        XCTAssertEqual(discarded, 200 - retainedCount)
+
+        // Shutdown is an explicit attempt. It fails, and the bounded batch remains queued.
+        await store.shutdown()
+        let failures = await store.failedFlushCount
+        let bytesAfterShutdown = await store.pendingRasterByteCount
+        XCTAssertEqual(failures, 1)
+        XCTAssertLessThanOrEqual(bytesAfterShutdown, ThumbnailFrameStore.maxRetainedPendingRasterBytes)
+
+        // Re-queueing a retained key replaces its bytes instead of adding to them.
+        await store.enqueueWrite(thumbnailFrame(identity: identities[199], rasterData: raster))
+        let retainedAfterReplace = await store.pendingWriteCount
+        let bytesAfterReplace = await store.pendingRasterByteCount
+        XCTAssertEqual(retainedAfterReplace, retainedCount)
+        XCTAssertEqual(bytesAfterReplace, retainedCount * raster.count)
+
+        // Restoring the directory lets the retained batch flush and cancels the pending retry.
+        try FileManager.default.removeItem(at: blocker)
+        await store.flush()
+        let pendingAfterRestore = await store.pendingWriteCount
+        XCTAssertEqual(pendingAfterRestore, 0)
+        // The raster here is not an image, so check the record's header rather than decoding it.
+        let restored = ThumbnailFrameStore(directory: directory)
+        let newest = await restored.metadata(.edited, for: identities[199])
+        XCTAssertNotNil(newest)
+    }
+
     func testReadWindowIsVisibleIDsPlusAtMostOnePrefetchPage() {
         let visible = (0..<5).map { PhotoAssetID(rawValue: "visible-\($0)") }
         let following = (0..<80).map { PhotoAssetID(rawValue: "following-\($0)") }

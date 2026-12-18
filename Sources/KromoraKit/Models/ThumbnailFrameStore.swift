@@ -103,11 +103,25 @@ enum OriginalThumbnailSignature {
 /// Writes are coalesced. The packed store rewrites its whole index per append, so records wait in
 /// memory (and are readable there) and reach disk as one batch after a short quiet period, when the
 /// batch reaches `maxPendingWrites`, after `maxPendingWriteAge`, or when `flush()` is called.
+///
+/// A failed batch stays queued for a retry that backs off exponentially, so a rejecting cache costs
+/// one attempt per backoff interval rather than one per record. While writes keep failing, queued
+/// records are bounded by `maxRetainedPendingWrites` and `maxRetainedPendingRasterBytes`; the oldest
+/// are discarded and regenerate from package originals when next requested.
 actor ThumbnailFrameStore {
     static let flushDelay: Duration = .milliseconds(250)
     /// Maximum time a settled thumbnail batch stays only in memory while writes keep arriving.
     static let maxPendingWriteAge: Duration = .seconds(2)
     static let maxPendingWrites = 32
+    /// Queued records kept while flushes fail. Beyond this the oldest are discarded, so the bound
+    /// holds for as long as the cache rejects writes.
+    static let maxRetainedPendingWrites = 128
+    /// Encoded raster bytes kept while flushes fail. Envelope headers are not counted; they are a
+    /// small fixed size per record.
+    static let maxRetainedPendingRasterBytes = 8 * 1024 * 1024
+    /// Delay before retrying a failed batch. Each consecutive failure doubles it up to the maximum.
+    static let failureBackoffInitial: Duration = .seconds(2)
+    static let failureBackoffMaximum: Duration = .seconds(60)
 
     struct Hit: Sendable {
         let frame: PresentationFrame
@@ -131,6 +145,14 @@ actor ThumbnailFrameStore {
         }
     }
 
+    /// A record waiting for its batch. `sequence` orders admission, so the smallest value is the
+    /// oldest record and the first to be discarded when a limit is reached.
+    private struct PendingRecord {
+        let frame: PresentationFrame
+        let sequence: UInt64
+        let rasterByteCount: Int
+    }
+
     private let directory: URL
     private let workScheduler: ImageWorkScheduler?
     private let flushTimer: ThumbnailFrameStoreFlushTimer
@@ -139,13 +161,18 @@ actor ThumbnailFrameStore {
     )
     private var store: PortablePackagePackedThumbnailStore?
     private var openFailed = false
-    private var pending: [String: PresentationFrame] = [:]
+    private var pending: [String: PendingRecord] = [:]
+    private var pendingRasterBytes = 0
+    private var nextPendingSequence: UInt64 = 0
     private var quietFlushTask: Task<Void, Never>?
     private var maxAgeFlushTask: Task<Void, Never>?
+    private var retryFlushTask: Task<Void, Never>?
     private var pendingBatchID: UInt64?
     private var nextPendingBatchID: UInt64 = 0
     private var quietFlushTimerID: UInt64?
     private var maxAgeFlushTimerID: UInt64?
+    private var retryFlushTimerID: UInt64?
+    private var consecutiveFlushFailures = 0
     private var nextFlushTimerID: UInt64 = 0
     private var placeholderSweepScheduled = false
     private var placeholderSweepHasMore = false
@@ -162,6 +189,8 @@ actor ThumbnailFrameStore {
     private(set) var quietTriggeredFlushCount = 0
     private(set) var maxAgeTriggeredFlushCount = 0
     private(set) var countTriggeredFlushCount = 0
+    private(set) var failedFlushCount = 0
+    private(set) var evictedPendingCount = 0
 
     init(
         directory: URL, workScheduler: ImageWorkScheduler? = nil,
@@ -194,9 +223,9 @@ actor ThumbnailFrameStore {
     ) -> (hit: Hit?, corrupt: Bool) {
         guard let key = Self.key(kind, for: identity.assetID) else { return (nil, false) }
         readCount += 1
-        if let frame = pending[key] {
+        if let frame = pending[key]?.frame {
             if Self.hasPlaceholderIdentity(frame) {
-                pending.removeValue(forKey: key)
+                removePending(forKey: key)
                 return (nil, false)
             }
             guard let image = try? PresentationFrameEnvelope.decodeRaster(of: frame) else {
@@ -250,7 +279,7 @@ actor ThumbnailFrameStore {
     ) -> PresentationFrameMetadata? {
         guard let key = Self.key(kind, for: identity.assetID) else { return nil }
         readCount += 1
-        if let frame = pending[key] {
+        if let frame = pending[key]?.frame {
             guard frame.kind == kind.presentationKind,
                   !Self.hasPlaceholderIdentity(frame) else { return nil }
             return frame.metadata
@@ -307,7 +336,15 @@ actor ThumbnailFrameStore {
               let key = Self.key(kind, for: frame.identity.assetID) else { return }
         if pendingBatchID == nil { beginPendingBatch() }
         guard let batchID = pendingBatchID else { return }
-        pending[key] = frame
+        admitPending(frame, key: key)
+        guard !pending.isEmpty else {
+            // Only a single record larger than the byte limit leaves nothing queued.
+            clearBatchIfEmpty()
+            return
+        }
+        // During a failure backoff the retry timer owns the next attempt. A new record must not
+        // flush early or restart the quiet and age timers, which would retry the cache per write.
+        guard !isBackingOff else { return }
         if pending.count >= Self.maxPendingWrites {
             flushPending(trigger: .count)
         } else {
@@ -325,7 +362,7 @@ actor ThumbnailFrameStore {
     /// original. The pointer is removed from the index; compaction reclaims the bytes.
     func remove(_ kind: ThumbnailFrameKind, for assetID: PortablePhotoAssetID) {
         guard let key = Self.key(kind, for: assetID) else { return }
-        pending.removeValue(forKey: key)
+        removePending(forKey: key)
         clearBatchIfEmpty()
         guard openStoreIfNeeded() else { return }
         refreshIfExternallyReplaced()
@@ -337,7 +374,7 @@ actor ThumbnailFrameStore {
         let keys = assetIDs.flatMap { id in
             ThumbnailFrameKind.allCases.compactMap { Self.key($0, for: id) }
         }
-        for key in keys { pending.removeValue(forKey: key) }
+        for key in keys { removePending(forKey: key) }
         clearBatchIfEmpty()
         guard openStoreIfNeeded() else { return }
         refreshIfExternallyReplaced()
@@ -371,6 +408,9 @@ actor ThumbnailFrameStore {
 
     var pendingWriteCount: Int { pending.count }
 
+    /// Encoded raster bytes held by queued records, the quantity `maxRetainedPendingRasterBytes` bounds.
+    var pendingRasterByteCount: Int { pendingRasterBytes }
+
     /// Removes one bounded batch. Production cleanup is admitted through the shared scheduler;
     /// tests can call this to drive a specific number of idle ticks.
     func sweepPlaceholderFrames(maxRecords: Int = 8) {
@@ -391,11 +431,44 @@ actor ThumbnailFrameStore {
         case maxAge
         case count
         case explicit
+        case retry
     }
+
+    private var isBackingOff: Bool { retryFlushTimerID != nil }
 
     private func beginPendingBatch() {
         nextPendingBatchID &+= 1
         pendingBatchID = nextPendingBatchID
+    }
+
+    /// Queue a record and enforce both retention limits. Replacing a key moves it to the newest
+    /// position; the oldest records are discarded and regenerate on demand.
+    private func admitPending(_ frame: PresentationFrame, key: String) {
+        nextPendingSequence &+= 1
+        let rasterByteCount = frame.rasterData.count
+        let record = PendingRecord(
+            frame: frame, sequence: nextPendingSequence, rasterByteCount: rasterByteCount
+        )
+        if let replaced = pending.updateValue(record, forKey: key) {
+            pendingRasterBytes -= replaced.rasterByteCount
+        }
+        pendingRasterBytes += rasterByteCount
+        while !pending.isEmpty,
+              pending.count > Self.maxRetainedPendingWrites
+                || pendingRasterBytes > Self.maxRetainedPendingRasterBytes {
+            discardOldestPending()
+        }
+    }
+
+    private func discardOldestPending() {
+        guard let oldest = pending.min(by: { $0.value.sequence < $1.value.sequence }) else { return }
+        removePending(forKey: oldest.key)
+        evictedPendingCount += 1
+    }
+
+    private func removePending(forKey key: String) {
+        guard let removed = pending.removeValue(forKey: key) else { return }
+        pendingRasterBytes -= removed.rasterByteCount
     }
 
     private func nextTimerID() -> UInt64 {
@@ -442,10 +515,37 @@ actor ThumbnailFrameStore {
             guard maxAgeFlushTimerID == timerID else { return }
             maxAgeFlushTask = nil
             maxAgeFlushTimerID = nil
-        case .count, .explicit:
+        case .count, .explicit, .retry:
             return
         }
         flushPending(trigger: trigger)
+    }
+
+    /// Schedules the next attempt for a failed batch. The delay comes from the consecutive failure
+    /// count, so a cache that stays unavailable is retried less and less often.
+    private func scheduleFailureRetry(after delay: Duration) {
+        let timerID = nextTimerID()
+        retryFlushTimerID = timerID
+        let sleep = flushTimer.sleep
+        retryFlushTask = Task { [weak self] in
+            do { try await sleep(delay) } catch { return }
+            guard !Task.isCancelled else { return }
+            await self?.retryFlushScheduled(timerID: timerID)
+        }
+    }
+
+    private func retryFlushScheduled(timerID: UInt64) {
+        guard retryFlushTimerID == timerID else { return }
+        retryFlushTask = nil
+        retryFlushTimerID = nil
+        flushPending(trigger: .retry)
+    }
+
+    /// Doubles from `failureBackoffInitial` for each consecutive failure, capped at
+    /// `failureBackoffMaximum`.
+    private static func failureBackoff(afterFailures failures: Int) -> Duration {
+        let doublings = min(max(failures - 1, 0), 6)
+        return min(failureBackoffInitial * (1 << doublings), failureBackoffMaximum)
     }
 
     private func cancelFlushTimers() {
@@ -455,6 +555,9 @@ actor ThumbnailFrameStore {
         maxAgeFlushTask?.cancel()
         maxAgeFlushTask = nil
         maxAgeFlushTimerID = nil
+        retryFlushTask?.cancel()
+        retryFlushTask = nil
+        retryFlushTimerID = nil
     }
 
     private func clearBatchIfEmpty() {
@@ -473,15 +576,17 @@ actor ThumbnailFrameStore {
         case .quiet: quietTriggeredFlushCount += 1
         case .maxAge: maxAgeTriggeredFlushCount += 1
         case .count: countTriggeredFlushCount += 1
-        case .explicit: break
+        case .explicit, .retry: break
         }
         let batch = pending
+        let batchRasterBytes = pendingRasterBytes
         pending.removeAll(keepingCapacity: true)
+        pendingRasterBytes = 0
         pendingBatchID = nil
         var records: [PortablePackagePackedThumbnailStore.Record] = []
         records.reserveCapacity(batch.count)
-        for (key, frame) in batch {
-            guard let data = try? PresentationFrameEnvelope.encode(frame) else { continue }
+        for (key, record) in batch {
+            guard let data = try? PresentationFrameEnvelope.encode(record.frame) else { continue }
             records.append(.init(key: key, data: data))
         }
         guard !records.isEmpty else { return }
@@ -503,18 +608,28 @@ actor ThumbnailFrameStore {
                 guard attempt == 0 else { break }
             }
         }
-        guard !didAppend else { return }
-
-        // Appends publish one index after all pack bytes are written. Reopen from that last
-        // published index on failure, then keep the batch available for a later retry.
-        openFailed = false
-        for (key, frame) in batch where pending[key] == nil { pending[key] = frame }
-        if !pending.isEmpty {
-            beginPendingBatch()
-            if trigger != .explicit, let batchID = pendingBatchID {
-                scheduleMaxAgeFlush(for: batchID)
-            }
+        guard !didAppend else {
+            consecutiveFlushFailures = 0
+            return
         }
+
+        // Appends publish one index after all pack bytes are written, so the last published index
+        // still reads correctly. Keep the batch for a retry after a backoff instead of letting the
+        // next write trigger another attempt.
+        openFailed = false
+        failedFlushCount += 1
+        consecutiveFlushFailures += 1
+        pending = batch
+        pendingRasterBytes = batchRasterBytes
+        beginPendingBatch()
+        let retryDelay = Self.failureBackoff(afterFailures: consecutiveFlushFailures)
+        scheduleFailureRetry(after: retryDelay)
+        KromoraObservability.thumbnailDiagnostic(
+            .thumbnailFrameWriteFailed,
+            detail: "failures=\(consecutiveFlushFailures) pending=\(pending.count) "
+                + "rasterBytes=\(pendingRasterBytes) discarded=\(evictedPendingCount) "
+                + "retryMs=\(retryDelay.components.seconds * 1_000)"
+        )
     }
 
     private func openStoreIfNeeded() -> Bool {

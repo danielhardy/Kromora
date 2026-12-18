@@ -198,6 +198,7 @@ enum KromoraWorkflowEvent: CaseIterable {
     case maskResolveTiming
     case thumbnailFrameRead
     case thumbnailOriginalLoad
+    case thumbnailFrameWriteFailed
     case photoSwitchPhase
 
     var name: StaticString {
@@ -233,6 +234,7 @@ enum KromoraWorkflowEvent: CaseIterable {
         case .maskResolveTiming: return "MaskResolveTiming"
         case .thumbnailFrameRead: return "ThumbnailFrameRead"
         case .thumbnailOriginalLoad: return "ThumbnailOriginalLoad"
+        case .thumbnailFrameWriteFailed: return "ThumbnailFrameWriteFailed"
         case .photoSwitchPhase: return "PhotoSwitchPhase"
         }
     }

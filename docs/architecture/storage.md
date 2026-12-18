@@ -94,9 +94,13 @@ write, at 32 pending records, on an explicit flush, or at the two-second maximum
 measured from the first write in the batch. The age deadline is fixed while the batch receives more
 writes, so continuous activity cannot keep settled frames in memory indefinitely. Under a successful
 cache write, the newest batch has a two-second maximum in-memory loss window; count-triggered writes
-may publish it earlier. A failed append keeps the batch pending for retry and leaves the last
-published index as the readable state. These frames remain disposable cache data and can always be
-regenerated from package originals.
+may publish it earlier. A failed append keeps the batch pending and leaves the last published index
+as the readable state. Retries back off from two seconds, doubling per consecutive failure, to a
+60-second cap; writes that arrive during a backoff neither attempt a write nor restart a timer. While
+writes keep failing, the queue holds at most 128 records and 8 MiB of encoded raster bytes. The
+oldest records are discarded first and regenerate from package originals when next requested. These
+limits apply through shutdown, which makes one explicit attempt. These frames remain disposable cache
+data and can always be regenerated from package originals.
 
 Packed thumbnail keys embed the raster long edge (`<asset hash>-o1200` / `-e1200`). The Library
 grid's square `.fill` cells of up to 300 pt need 600 px on the short side at 2×; supporting a 2:1
