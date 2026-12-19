@@ -28,6 +28,9 @@ actor LatestPreviewFrameStore {
     /// a warm frame therefore cost no metadata writes, and a relaunch recovers recency to within
     /// this interval.
     static let recencyPersistInterval: TimeInterval = 300
+    /// At most one failure report per interval. Failures between reports are still counted, and
+    /// the next report says how many it summarizes, so a full cache does not log once per frame.
+    static let writeFailureReportInterval: Duration = .seconds(60)
 
     /// A decoded frame. The JPEG is decoded inside the actor so presentation never pays for it on
     /// the main actor.
@@ -79,6 +82,11 @@ actor LatestPreviewFrameStore {
     private(set) var placeholderSweepLargestBatch = 0
     var placeholderSweepIsScheduled: Bool { placeholderSweepScheduled }
     private(set) var placeholderWritesSkipped = 0
+    /// Cumulative record of writes that did not reach disk. Failures never reach the caller. This
+    /// record and its rate-limited log report are how a full or read-only cache is diagnosed.
+    private(set) var writeDiagnostics = PreviewCacheWriteDiagnostics()
+    /// The error from the last failed directory load, so a write that could not start says why.
+    private var lastIndexLoadError: (any Error)?
 
     init(
         directory: URL, capBytes: Int64 = LatestPreviewFrameStore.defaultCapBytes,
@@ -382,21 +390,61 @@ actor LatestPreviewFrameStore {
             KromoraObservability.event(.frameWriteSkippedPlaceholder)
             return
         }
-        guard !Task.isCancelled, pendingWrites[hash]?.token == token, loadIndex() else { return }
-        do {
-            let data = try envelope ?? PresentationFrameEnvelope.encode(frame)
-            let url = fileURL(forHash: hash)
-            try writeAtomically(data, to: url)
-            let now = Date()
-            try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: url.path)
-            if let old = entries.updateValue(
-                Entry(size: Int64(data.count), lastAccess: now, persistedAccess: now), forKey: hash
-            ) { totalBytes -= old.size }
-            totalBytes += Int64(data.count)
-            enforceCap(protecting: hash)
-        } catch {
-            // The store is an optimization and never a render prerequisite.
+        guard !Task.isCancelled, pendingWrites[hash]?.token == token else { return }
+        guard loadIndex() else {
+            let reason = lastIndexLoadError.map { PreviewCacheWriteFailureReason($0) } ?? .other
+            recordWriteFailure(reason: reason, retry: .notAttempted)
+            return
         }
+        let data: Data
+        do {
+            data = try envelope ?? PresentationFrameEnvelope.encode(frame)
+        } catch {
+            recordWriteFailure(reason: .encodingFailed, retry: .notAttempted)
+            return
+        }
+        let url = fileURL(forHash: hash)
+        // The store is an optimization and never a render prerequisite: a lost write is recorded
+        // and dropped, and the next render simply misses.
+        guard publish(data, to: url) else { return }
+        let now = Date()
+        try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: url.path)
+        if let old = entries.updateValue(
+            Entry(size: Int64(data.count), lastAccess: now, persistedAccess: now), forKey: hash
+        ) { totalBytes -= old.size }
+        totalBytes += Int64(data.count)
+        enforceCap(protecting: hash)
+    }
+
+    /// Publishes a complete envelope, retrying once. A transient failure recovers on the retry. A
+    /// persistent one, such as a full or read-only volume, fails again and the write is dropped.
+    /// Both outcomes are recorded, so a lost write is never silent.
+    private func publish(_ data: Data, to url: URL) -> Bool {
+        do {
+            try writeAtomically(data, to: url)
+            return true
+        } catch let firstError {
+            do {
+                try writeAtomically(data, to: url)
+                recordWriteFailure(
+                    reason: PreviewCacheWriteFailureReason(firstError), retry: .recovered
+                )
+                return true
+            } catch let retryError {
+                recordWriteFailure(reason: PreviewCacheWriteFailureReason(retryError), retry: .lost)
+                return false
+            }
+        }
+    }
+
+    private func recordWriteFailure(
+        reason: PreviewCacheWriteFailureReason, retry: PreviewCacheWriteDiagnostics.RetryOutcome
+    ) {
+        let report = writeDiagnostics.record(
+            reason: reason, retry: retry, at: ContinuousClock.now,
+            reportInterval: Self.writeFailureReportInterval
+        )
+        if let report { KromoraObservability.frameWriteFailure(detail: report) }
     }
 
     /// Stage a complete envelope beside its destination, then use the filesystem's atomic rename
@@ -537,6 +585,7 @@ actor LatestPreviewFrameStore {
             Task { [weak self] in await self?.schedulePlaceholderSweep() }
             return true
         } catch {
+            lastIndexLoadError = error
             return false
         }
     }
@@ -579,5 +628,88 @@ actor LatestPreviewFrameStore {
                 await Task.yield()
             }
         }
+    }
+}
+
+/// Why a disposable cache write did not reach the filesystem. The vocabulary is fixed so a report
+/// stays bounded, and it never carries a path or a localized message.
+enum PreviewCacheWriteFailureReason: String, Sendable {
+    case noSpace
+    case quotaExceeded
+    case readOnly
+    case permissionDenied
+    case ioError
+    case encodingFailed
+    case other
+
+    init(_ error: any Error) {
+        switch Self.posixCode(of: error) {
+        case .ENOSPC?: self = .noSpace
+        case .EDQUOT?: self = .quotaExceeded
+        case .EROFS?: self = .readOnly
+        case .EACCES?, .EPERM?: self = .permissionDenied
+        case .EIO?: self = .ioError
+        default: self = .other
+        }
+    }
+
+    /// A failed write carries its POSIX cause either directly or under `NSUnderlyingErrorKey`.
+    private static func posixCode(of error: any Error) -> POSIXErrorCode? {
+        if let posix = error as? POSIXError { return posix.code }
+        let nsError = error as NSError
+        if nsError.domain == NSPOSIXErrorDomain {
+            return POSIXErrorCode(rawValue: Int32(truncatingIfNeeded: nsError.code))
+        }
+        guard let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? any Error else {
+            return nil
+        }
+        return posixCode(of: underlying)
+    }
+}
+
+/// Cumulative record of disposable-cache writes that did not publish. Counts never reset and the
+/// reasons are a fixed set, so the record stays bounded for the life of the process. Counting and
+/// reporting are separate: every failure is counted, but a report is produced only once the
+/// interval has elapsed since the last one.
+struct PreviewCacheWriteDiagnostics: Sendable {
+    enum RetryOutcome: String, Sendable {
+        /// The first attempt failed and the single retry published the frame.
+        case recovered
+        /// The retry failed too, so the frame was dropped.
+        case lost
+        /// No write was attempted: the directory could not be loaded or the envelope could not be
+        /// encoded, so there was nothing to retry.
+        case notAttempted
+    }
+
+    /// Writes that failed at least once, whether or not the retry recovered them.
+    private(set) var failedWrites = 0
+    /// Writes that never reached disk. The next render has to produce each of these frames again.
+    private(set) var lostWrites = 0
+    private(set) var reasonCounts: [PreviewCacheWriteFailureReason: Int] = [:]
+    private var lastReportInstant: ContinuousClock.Instant?
+    private var failedWritesAtLastReport = 0
+
+    /// Counts one failed write. Returns the report to log when this failure is due one, or nil
+    /// while the interval since the last report has not elapsed.
+    mutating func record(
+        reason: PreviewCacheWriteFailureReason, retry: RetryOutcome,
+        at now: ContinuousClock.Instant, reportInterval: Duration
+    ) -> String? {
+        failedWrites += 1
+        if retry != .recovered { lostWrites += 1 }
+        reasonCounts[reason, default: 0] += 1
+        if let lastReportInstant, lastReportInstant.duration(to: now) < reportInterval {
+            return nil
+        }
+        let suppressed = failedWrites - failedWritesAtLastReport - 1
+        lastReportInstant = now
+        failedWritesAtLastReport = failedWrites
+        let reasons = reasonCounts
+            .sorted { $0.key.rawValue < $1.key.rawValue }
+            .map { "\($0.key.rawValue):\($0.value)" }
+            .joined(separator: ",")
+        return "failedWrites=\(failedWrites) lostWrites=\(lostWrites) reasons={\(reasons)} "
+            + "reason=\(reason.rawValue) retry=\(retry.rawValue) suppressed=\(suppressed)"
     }
 }

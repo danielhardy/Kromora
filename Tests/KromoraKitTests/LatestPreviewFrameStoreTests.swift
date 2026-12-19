@@ -2,6 +2,7 @@ import XCTest
 import CoreGraphics
 import CoreImage
 import ImageIO
+import Synchronization
 @testable import KromoraKit
 
 private actor PlaceholderSweepGate {
@@ -750,6 +751,126 @@ final class LatestPreviewFrameStoreTests: TempDirectoryTestCase {
         let reopened = LatestPreviewFrameStore(directory: blocker.appendingPathComponent("frames"))
         let reopenedHit = await reopened.read(for: identity)
         XCTAssertNil(reopenedHit, "a failed cache write must reopen as a cache miss")
+    }
+
+    /// KRMA-1233: a transient replacement failure is retried once. The frame lands, and the
+    /// recovery is recorded rather than surfaced to the caller.
+    func testTransientReplaceFailureRecoversOnTheRetry() async throws {
+        let directory = cacheDirectory("transient-failure")
+        let identity = FrameFixtures.identity()
+        let frame = try FrameFixtures.frame(identity: identity)
+        let attempts = Mutex(0)
+        let store = LatestPreviewFrameStore(
+            directory: directory,
+            beforeAtomicReplace: { _, _ in
+                let attempt = attempts.withLock { count -> Int in
+                    count += 1
+                    return count
+                }
+                if attempt == 1 { throw POSIXError(.ENOSPC) }
+            }
+        )
+        await store.enqueueWrite(frame)
+        await store.waitForPendingWrites()
+
+        let hit = try unwrapAwaited(await store.read(for: identity))
+        XCTAssertEqual(hit.frame, frame)
+        let diagnostics = await store.writeDiagnostics
+        XCTAssertEqual(diagnostics.failedWrites, 1)
+        XCTAssertEqual(diagnostics.lostWrites, 0)
+        XCTAssertEqual(diagnostics.reasonCounts, [.noSpace: 1])
+    }
+
+    /// KRMA-1233: a persistent failure, such as a full or read-only volume, fails on the retry too.
+    /// The write is dropped without error, the store still answers as a miss, and the loss is
+    /// recorded once with its reason.
+    func testPersistentReplaceFailureDropsTheWriteAndRecordsItsReason() async throws {
+        let directory = cacheDirectory("persistent-failure")
+        let identity = FrameFixtures.identity()
+        let store = LatestPreviewFrameStore(
+            directory: directory,
+            beforeAtomicReplace: { _, _ in throw POSIXError(.EROFS) }
+        )
+        await store.enqueueWrite(try FrameFixtures.frame(identity: identity))
+        await store.waitForPendingWrites()
+
+        let miss = await store.read(for: identity)
+        XCTAssertNil(miss)
+        let files = try frameFiles(in: directory)
+        XCTAssertTrue(files.isEmpty)
+        let diagnostics = await store.writeDiagnostics
+        XCTAssertEqual(diagnostics.failedWrites, 1)
+        XCTAssertEqual(diagnostics.lostWrites, 1)
+        XCTAssertEqual(diagnostics.reasonCounts, [.readOnly: 1])
+    }
+
+    /// A cache directory that cannot be created means the write never starts. That is recorded as
+    /// a lost write instead of disappearing, and the store still degrades to misses.
+    func testUnavailableCacheDirectoryIsRecordedAsALostWrite() async throws {
+        let blocker = tempDirectory.appendingPathComponent("blocker-for-diagnostics")
+        try Data("file".utf8).write(to: blocker)
+        let store = LatestPreviewFrameStore(directory: blocker.appendingPathComponent("frames"))
+        await store.enqueueWrite(try FrameFixtures.frame())
+        await store.waitForPendingWrites()
+
+        let diagnostics = await store.writeDiagnostics
+        XCTAssertEqual(diagnostics.failedWrites, 1)
+        XCTAssertEqual(diagnostics.lostWrites, 1)
+        XCTAssertEqual(diagnostics.reasonCounts.values.reduce(0, +), 1)
+    }
+
+    func testWriteFailureReasonReadsThePosixCauseFromAnyWrapper() {
+        XCTAssertEqual(PreviewCacheWriteFailureReason(POSIXError(.ENOSPC)), .noSpace)
+        XCTAssertEqual(PreviewCacheWriteFailureReason(POSIXError(.EDQUOT)), .quotaExceeded)
+        XCTAssertEqual(PreviewCacheWriteFailureReason(POSIXError(.EROFS)), .readOnly)
+        XCTAssertEqual(PreviewCacheWriteFailureReason(POSIXError(.EACCES)), .permissionDenied)
+        XCTAssertEqual(PreviewCacheWriteFailureReason(POSIXError(.EIO)), .ioError)
+        XCTAssertEqual(PreviewCacheWriteFailureReason(POSIXError(.ENOENT)), .other)
+
+        let wrapped = NSError(
+            domain: NSCocoaErrorDomain, code: CocoaError.Code.fileWriteUnknown.rawValue,
+            userInfo: [NSUnderlyingErrorKey: POSIXError(.ENOSPC) as NSError]
+        )
+        XCTAssertEqual(PreviewCacheWriteFailureReason(wrapped), .noSpace)
+        XCTAssertEqual(
+            PreviewCacheWriteFailureReason(NSError(domain: NSPOSIXErrorDomain, code: Int(EROFS))),
+            .readOnly
+        )
+    }
+
+    /// Every failure is counted, but reports are rate-limited. The first is immediate, later ones
+    /// wait out the interval, and the one that is due says how many it summarizes. Reports carry
+    /// counts and labels only, never a path.
+    func testWriteFailureReportsAreRateLimitedWhileEveryFailureIsCounted() throws {
+        var diagnostics = PreviewCacheWriteDiagnostics()
+        let start = ContinuousClock.now
+        let interval = LatestPreviewFrameStore.writeFailureReportInterval
+
+        let first = diagnostics.record(
+            reason: .noSpace, retry: .lost, at: start, reportInterval: interval
+        )
+        XCTAssertTrue(try XCTUnwrap(first).contains("suppressed=0"))
+        XCTAssertNil(diagnostics.record(
+            reason: .noSpace, retry: .lost, at: start.advanced(by: .seconds(1)),
+            reportInterval: interval
+        ))
+        XCTAssertNil(diagnostics.record(
+            reason: .noSpace, retry: .lost, at: start.advanced(by: .seconds(2)),
+            reportInterval: interval
+        ))
+        let due = try XCTUnwrap(diagnostics.record(
+            reason: .readOnly, retry: .recovered, at: start.advanced(by: interval),
+            reportInterval: interval
+        ))
+
+        XCTAssertTrue(due.contains("failedWrites=4"), due)
+        XCTAssertTrue(due.contains("lostWrites=3"), due)
+        XCTAssertTrue(due.contains("reasons={noSpace:3,readOnly:1}"), due)
+        XCTAssertTrue(due.contains("reason=readOnly retry=recovered"), due)
+        XCTAssertTrue(due.contains("suppressed=2"), due)
+        XCTAssertFalse(due.contains("/"), "a report must never carry a path")
+        XCTAssertEqual(diagnostics.failedWrites, 4)
+        XCTAssertEqual(diagnostics.lostWrites, 3)
     }
 
     func testSettledHitSkipsTheRendererAndStillAdmitsHistogram() async throws {

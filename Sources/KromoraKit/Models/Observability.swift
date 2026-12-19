@@ -193,6 +193,7 @@ enum KromoraWorkflowEvent: CaseIterable {
     case launchHydrationComplete
     case frameLookupSummary
     case frameWriteSkippedPlaceholder
+    case frameWriteFailed
     case cellGeometryReflow
     case maskResolutionState
     case maskResolveTiming
@@ -229,6 +230,7 @@ enum KromoraWorkflowEvent: CaseIterable {
         case .launchHydrationComplete: return "LaunchHydrationComplete"
         case .frameLookupSummary: return "FrameLookupSummary"
         case .frameWriteSkippedPlaceholder: return "FrameWriteSkippedPlaceholder"
+        case .frameWriteFailed: return "FrameWriteFailed"
         case .cellGeometryReflow: return "CellGeometryReflow"
         case .maskResolutionState: return "MaskResolutionState"
         case .maskResolveTiming: return "MaskResolveTiming"
@@ -327,6 +329,16 @@ enum KromoraObservability {
     private static let maskLog = KromoraDiagnosticLog(category: "mask-resolution")
 
     private static let thumbnailLog = KromoraDiagnosticLog(category: "thumbnail-frames")
+
+    private static let frameCacheLog = KromoraDiagnosticLog(category: "frame-cache")
+
+    /// A rate-limited report that a disposable frame-cache write was lost. The detail carries only
+    /// counts and fixed reason labels, never a URL or path, so it is safe for the regular log. It
+    /// is logged at `.error` because it is the one place a full or read-only cache becomes visible.
+    static func frameWriteFailure(detail: String) {
+        frameCacheLog.logger.error("FrameWriteFailed \(detail, privacy: .public)")
+        event(.frameWriteFailed, detail: detail)
+    }
 
     /// Library thumbnail load diagnostics, mirrored to the regular log for the same reason as
     /// `maskDiagnostic`: a plain `log stream` cannot see signposts. `detail` is only evaluated

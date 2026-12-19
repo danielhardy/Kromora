@@ -83,6 +83,12 @@ Every length is validated against the file size before any buffer is allocated.
 - **Replacement.** The complete envelope is staged beside its destination and published with an
   atomic rename. Interruption during staging leaves the previous file intact; interruption during
   rename leaves either the previous complete frame or the new complete frame readable.
+- **Write failures.** A failed publish is retried once. A write that still fails is dropped without
+  reaching the caller, and the next render produces the frame again. Each failure is counted in
+  `LatestPreviewFrameStore.writeDiagnostics` with a fixed reason (for example `noSpace` or
+  `readOnly`) and the retry outcome. The `frame-cache` log reports at most one line per
+  `LatestPreviewFrameStore.writeFailureReportInterval` (60 seconds). It carries counts and reason
+  labels only, never a path.
 - **Legacy files.** `preview-*.jpg` and the old `version` file are never read. They are deleted a few
   at a time after the index loads, off the main actor.
 - **Truth.** A frame is a hint for presentation only. It is never used for export, masks, analysis,
