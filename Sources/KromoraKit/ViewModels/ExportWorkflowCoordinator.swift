@@ -258,6 +258,40 @@ final class ExportWorkflowCoordinator {
         export.batchExportDialog(items: request.items, document: request.document, lut: request.lut)
     }
 
+    // MARK: - Library drag
+
+    /// One file promise per dragged photo: a full-size JPEG named from the source stem. Each promise
+    /// renders only when the destination asks for its file, so a drag that is cancelled, or dropped
+    /// nowhere, renders and writes nothing. The promises of one drag share a writer, so their renders
+    /// run one at a time, and each render claims the export job gate alone.
+    func libraryDragProviders(for request: ExportBatchRequest) -> [NSFilePromiseProvider] {
+        let export = export
+        let document = request.document
+        let lut = request.lut
+        let stems = request.items.map { ExportFilenamePolicy.sourceStem(name: $0.name, url: $0.url) }
+        let bases = Self.disambiguatedBaseNames(stems)
+        let writer = LibraryPhotoPromiseWriter()
+        return zip(request.items, bases).map { item, base in
+            let render: @MainActor @Sendable (URL) async throws -> Void = { url in
+                try await export.runJob(.libraryDrag) {
+                    let data = try await export.renderEncodedData(
+                        for: item, document: document, lut: lut, options: LibraryDragExportPolicy.options
+                    )
+                    try await Self.writePromisedFile(data, to: url)
+                }
+            }
+            let delegate = LibraryPhotoPromiseDelegate(
+                fileName: base + "." + LibraryDragExportPolicy.fileExtension,
+                writer: writer,
+                render: render
+            )
+            let provider = NSFilePromiseProvider(fileType: LibraryDragExportPolicy.fileType, delegate: delegate)
+            // The provider holds its delegate weakly, so the provider keeps the delegate alive.
+            provider.userInfo = delegate
+            return provider
+        }
+    }
+
     // MARK: - Share
 
     /// Removes abandoned exports from earlier launches, while keeping directories still owned by
@@ -338,21 +372,11 @@ final class ExportWorkflowCoordinator {
         }
         // The picker appears before any render. Each item is a lazy file representation that
         // renders only when the chosen service loads it, from the snapshot taken here.
-        var usedNameKeys = Set<String>()
         var copyItems: [ShareCopyItem] = []
-        let providers = request.items.map { item -> NSItemProvider in
-            let stem = URL(fileURLWithPath: item.name).deletingPathExtension().lastPathComponent
-            let base = stem.isEmpty ? "Photo" : stem
-            var candidate = base
-            var counter = 2
-            // The share directory usually lives on a case-insensitive APFS volume. Distinct
-            // source names that differ only by case (or Unicode canonical form) must not map to
-            // the same lazily written file there.
-            while !usedNameKeys.insert(Self.shareFilenameCollisionKey(candidate)).inserted {
-                candidate = "\(base) \(counter)"
-                counter += 1
-            }
-            let name = candidate
+        let names = Self.disambiguatedBaseNames(request.items.map { item in
+            URL(fileURLWithPath: item.name).deletingPathExtension().lastPathComponent
+        })
+        let providers = zip(request.items, names).map { item, name -> NSItemProvider in
             copyItems.append(ShareCopyItem { [weak self] options in
                 guard let self else { throw CocoaError(.userCancelled) }
                 return try await self.export.renderEncodedData(
@@ -418,6 +442,24 @@ final class ExportWorkflowCoordinator {
     private static func shareFilenameCollisionKey(_ name: String) -> String {
         name.folding(options: [.caseInsensitive], locale: nil)
             .precomposedStringWithCanonicalMapping
+    }
+
+    /// One distinct base name per item, in order: a later name that collides with an earlier one
+    /// (case-insensitively, after Unicode canonical mapping) becomes `Name 2`, `Name 3`, and so on.
+    /// Share and the Library drag both use it, because the destination volume is usually
+    /// case-insensitive. An empty stem becomes `Photo`.
+    static func disambiguatedBaseNames(_ stems: [String]) -> [String] {
+        var usedKeys = Set<String>()
+        return stems.map { stem in
+            let base = stem.isEmpty ? "Photo" : stem
+            var candidate = base
+            var counter = 2
+            while !usedKeys.insert(shareFilenameCollisionKey(candidate)).inserted {
+                candidate = "\(base) \(counter)"
+                counter += 1
+            }
+            return candidate
+        }
     }
 
     /// Shows the picker at once. The photo renders when the user picks a service, so there is no
@@ -561,6 +603,13 @@ final class ExportWorkflowCoordinator {
         try data.write(to: url, options: .atomic)
     }
 
+    /// Writes a dragged photo to the exact URL the destination granted for its file promise. The
+    /// write is deliberately not atomic: an atomic write creates a sibling temporary file, and the
+    /// sandbox grants a promise only for the file itself.
+    nonisolated private static func writePromisedFile(_ data: Data, to url: URL) async throws {
+        try data.write(to: url)
+    }
+
     private func presentSharePicker(for items: [Any], copyItems: [ShareCopyItem], in directory: URL) {
         // Prefer the registered toolbar control, then the control that received the click; fall
         // back to the key window so a missing anchor never discards a share that is ready.
@@ -656,6 +705,15 @@ enum ShareExportPolicy {
             location: .exclude
         )
     }
+}
+
+/// Library drag-out: one full-size JPEG per dragged photo, with no size cap and no Look name in the
+/// file name. The options are `ExportOptions.default`: canvas target, camera metadata kept, GPS
+/// excluded, and quality 0.95. Share and Copy keep their own smaller policies.
+enum LibraryDragExportPolicy {
+    static let options = ExportOptions.default
+    static let fileExtension = ExportFormat.jpeg.fileExtension
+    static let fileType = ExportFormat.jpeg.utType.identifier
 }
 
 /// Edit in External Editor: the 16-bit TIFF handoff, encoded in the canvas target with its profile.

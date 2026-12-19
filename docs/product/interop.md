@@ -31,6 +31,31 @@ metadata and excludes GPS. Rendering runs as a registered share job, and a new e
 bundle command is refused while one is running. Services and Shortcuts destinations shown by macOS
 depend on what is installed and enabled on that Mac.
 
+## Dragging photos out of the Library
+
+Drag a thumbnail from the Library grid onto a Finder folder, the Desktop, or another application that
+accepts files, such as Mail or Preview. A drag begins once the pointer moves past the drag threshold
+on a thumbnail; clicks, Shift- and Command-clicks, double-click to open Edit, and the context menu
+behave as before. A drag that starts on a photo inside the selection carries every selected photo, in
+library order. A drag that starts on a photo outside the selection carries only that photo, the same
+targeting the context menu uses.
+
+Each dropped item is a JPEG (`public.jpeg`, `.jpg`) of the photo's current developed image at full
+export size. The edit's crop and other geometry apply, so the pixel size is the full size of that
+edit. Nothing is downscaled to the Share long edge and nothing is upscaled. The encode uses the
+export default: the current working space, quality 0.95, camera metadata kept, and location (GPS)
+metadata excluded. Each item is named from the source stem, so `DSC001.ARW` becomes `DSC001.jpg`.
+Names that collide within one drag are numbered the way Share numbers them (`DSC001 2.jpg`). The Look
+name is not appended.
+
+Rendering is lazy. Nothing is encoded until the destination asks for a file, so a drag that is
+cancelled, or dropped nowhere, renders and writes nothing. The files are file promises: each one is
+written to the destination the system provides, so Kromora creates no temporary files for a drag and
+needs no sandbox entitlement. The photos of one drop render one at a time. Each render claims the
+export job gate; if another export, Share render, or bundle is already running, that item fails with
+the busy message and nothing is rendered in its place. The Edit filmstrip and the Edit canvas do not
+accept this drag, and Share, Copy, and the export dialog are unchanged.
+
 ## Original + settings bundle
 
 Choose **File → Export Original + Settings Bundle…**. Kromora first asks whether to keep the

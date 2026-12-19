@@ -324,6 +324,13 @@ private struct LibraryGridRow: View {
                                 viewModel.libraryHandoff.pendingOpenFrame = frame.map {
                                     CGRect(x: $0.minX, y: $0.minY, width: cellEdge, height: cellEdge)
                                 }
+                            },
+                            isSelected: collection.selection.selectedIDs.contains(item.id),
+                            makeDrag: {
+                                LibraryPhotoDrag(
+                                    providers: viewModel.libraryDragProviders(startingAt: item.id),
+                                    preview: item.thumbnail
+                                )
                             }
                         )
                         .accessibilityHidden(true)

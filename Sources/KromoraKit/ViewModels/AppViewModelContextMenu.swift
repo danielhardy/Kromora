@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 private struct ContextMenuStoredEditsUnavailable: LocalizedError {
@@ -93,6 +94,22 @@ extension AppViewModel {
         case .deleteFromLibrary:
             requestDeleteSelectedLibraryItems()
         }
+    }
+
+    /// The photos a Library drag that starts on `id` carries, with the context menu's targeting: the
+    /// whole selection when `id` is inside it, otherwise `id` alone. With no explicit selection, the
+    /// focused photo is the selection. The snapshot is taken at drag start, as Share's is.
+    func libraryDragRequest(startingAt id: PhotoAssetID) -> ExportWorkflowCoordinator.BatchRequest {
+        let target = contextTarget(for: id)
+        guard !target.replacesSelection, !collection.selection.selectedIDs.isEmpty else {
+            return makeBatchExportRequest(from: collection.items.filter { $0.id == id })
+        }
+        return selectedBatchExportRequest
+    }
+
+    /// The lazily rendered full-size JPEG files for a Library drag that starts on `id`.
+    func libraryDragProviders(startingAt id: PhotoAssetID) -> [NSFilePromiseProvider] {
+        exportWorkflow.libraryDragProviders(for: libraryDragRequest(startingAt: id))
     }
 
     /// Duplicates the photo under the pointer. The open photo uses its live document; any other

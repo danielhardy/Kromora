@@ -77,6 +77,70 @@ final class LibraryCellClickTests: TempDirectoryTestCase {
         }
     }
 
+    // MARK: Drag gesture (KRMA-1260)
+
+    private func dragCell(selected: Bool) -> (LibraryCellClickNSView, () -> [NSEvent.ModifierFlags]) {
+        let view = LibraryCellClickNSView(frame: NSRect(x: 0, y: 0, width: 220, height: 250))
+        var selections: [NSEvent.ModifierFlags] = []
+        view.onSelect = { selections.append($0) }
+        view.isSelected = selected
+        view.makeDrag = { LibraryPhotoDrag(providers: [], preview: nil) }
+        return (view, { selections })
+    }
+
+    func testPlainPressOnASelectedCellAppliesTheSelectionOnReleaseNotOnPress() throws {
+        let (view, selections) = dragCell(selected: true)
+
+        view.mouseDown(with: try event(clickCount: 1, timestamp: 1, flags: []))
+        XCTAssertEqual(selections(), [], "a press that becomes a drag must keep the whole selection")
+
+        view.mouseUp(with: try mouseUpEvent(flags: []))
+        XCTAssertEqual(selections(), [[]], "a press that stays a click still selects the cell")
+    }
+
+    func testPlainPressOnAnUnselectedCellSelectsImmediately() throws {
+        let (view, selections) = dragCell(selected: false)
+
+        view.mouseDown(with: try event(clickCount: 1, timestamp: 1, flags: []))
+
+        XCTAssertEqual(selections(), [[]])
+    }
+
+    func testModifiedPressOnASelectedCellKeepsItsImmediateToggle() throws {
+        let (view, selections) = dragCell(selected: true)
+
+        view.mouseDown(with: try event(clickCount: 1, timestamp: 1, flags: [.command]))
+
+        XCTAssertEqual(selections(), [.command])
+    }
+
+    func testCellWithoutADragSelectsImmediatelyEvenWhenSelected() throws {
+        let (view, selections) = dragCell(selected: true)
+        view.makeDrag = nil
+
+        view.mouseDown(with: try event(clickCount: 1, timestamp: 1, flags: []))
+
+        XCTAssertEqual(selections(), [[]], "the Edit filmstrip keeps its immediate selection")
+    }
+
+    func testDragBeginsOnlyPastTheThreshold() {
+        let origin = NSPoint(x: 10, y: 10)
+        let threshold = LibraryCellClickNSView.dragThreshold
+
+        XCTAssertFalse(LibraryCellClickNSView.exceedsDragThreshold(
+            from: origin, to: NSPoint(x: 10 + threshold / 2, y: 10)))
+        XCTAssertTrue(LibraryCellClickNSView.exceedsDragThreshold(
+            from: origin, to: NSPoint(x: 10, y: 10 + threshold)))
+    }
+
+    private func mouseUpEvent(flags: NSEvent.ModifierFlags) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseUp, location: NSPoint(x: 40, y: 40), modifierFlags: flags,
+            timestamp: 1.05, windowNumber: 0, context: nil, eventNumber: 1,
+            clickCount: 1, pressure: 0
+        ))
+    }
+
     private func event(
         clickCount: Int, timestamp: TimeInterval, flags: NSEvent.ModifierFlags
     ) throws -> NSEvent {

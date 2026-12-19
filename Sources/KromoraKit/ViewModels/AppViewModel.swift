@@ -785,6 +785,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
             packageImportTotal: portableImportProgress.flatMap { $0.phase == .finished ? nil : $0.total },
             singleExportActive: export.activeJobCount(of: .single) > 0,
             shareRenderCount: export.activeJobCount(of: .share),
+            libraryDragRenderCount: export.activeJobCount(of: .libraryDrag),
             originalBundleActive: export.activeJobCount(of: .originalBundle) > 0
         )
     }
@@ -4196,7 +4197,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         )
     }
 
-    private func makeBatchExportRequest(
+    func makeBatchExportRequest(
         from sourceItems: [ImageCollection.Item],
         unloaded: [PhotoAsset] = []
     ) -> ExportWorkflowCoordinator.BatchRequest {

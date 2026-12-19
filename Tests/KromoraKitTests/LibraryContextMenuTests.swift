@@ -162,6 +162,50 @@ final class LibraryContextMenuTests: TempDirectoryTestCase {
         XCTAssertEqual(viewModel.collection.items[0].asset.rating, 0)
     }
 
+    // MARK: Library drag (KRMA-1260)
+
+    func testDragFromOutsideTheSelectionCarriesOnlyThatPhoto() throws {
+        let (viewModel, _) = try makeViewModel()
+        let ids = viewModel.collection.items.map(\.id)
+        viewModel.selectPortableItem(at: 0)
+        viewModel.selectPortableItem(at: 1, modifiers: [.command])
+
+        let request = viewModel.libraryDragRequest(startingAt: ids[2])
+
+        XCTAssertEqual(request.items.compactMap(\.assetID), [ids[2]])
+        XCTAssertEqual(
+            viewModel.collection.selection.selectedIDs, [ids[0], ids[1]],
+            "building the drag must not change the selection"
+        )
+    }
+
+    func testDragFromInsideTheSelectionCarriesEverySelectedPhotoInLibraryOrder() throws {
+        let (viewModel, _) = try makeViewModel()
+        let ids = viewModel.collection.items.map(\.id)
+        viewModel.selectPortableItem(at: 2)
+        viewModel.selectPortableItem(at: 0, modifiers: [.command])
+
+        let request = viewModel.libraryDragRequest(startingAt: ids[2])
+
+        XCTAssertEqual(request.items.compactMap(\.assetID), [ids[0], ids[2]])
+    }
+
+    func testDragProvidersNameOneFilePerDraggedPhoto() throws {
+        let (viewModel, _) = try makeViewModel()
+        let ids = viewModel.collection.items.map(\.id)
+        viewModel.selectPortableItem(at: 0)
+        viewModel.selectPortableItem(at: 1, modifiers: [.command])
+
+        let providers = viewModel.libraryDragProviders(startingAt: ids[1])
+
+        XCTAssertEqual(providers.count, 2)
+        let names = try providers.map { provider in
+            try XCTUnwrap(provider.userInfo as? LibraryPhotoPromiseDelegate)
+                .filePromiseProvider(provider, fileNameForType: LibraryDragExportPolicy.fileType)
+        }
+        XCTAssertEqual(names, ["alpha.jpg", "beta.jpg"])
+    }
+
     func testPasteWithoutClipboardReportsAndDoesNotAct() throws {
         let (viewModel, _) = try makeViewModel()
         let ids = viewModel.collection.items.map(\.id)

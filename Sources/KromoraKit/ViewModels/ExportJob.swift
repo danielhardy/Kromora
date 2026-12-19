@@ -9,6 +9,9 @@ enum ExportJobKind: Equatable, Sendable {
     /// One lazy Share render, started when the chosen service loads an item.
     case share
     case originalBundle
+    /// One lazy Library drag render, started when the destination asks for a dropped file. Unlike
+    /// Share renders it never overlaps another job, so a drop cannot start a second full-size render.
+    case libraryDrag
 }
 
 enum ExportJobOutcome: Equatable, Sendable {

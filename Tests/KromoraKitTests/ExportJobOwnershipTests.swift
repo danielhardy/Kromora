@@ -192,6 +192,7 @@ final class ExportJobOwnershipTests: TempDirectoryTestCase {
             (.single, "export of 1 photo"),
             (.share, "Share export"),
             (.originalBundle, "original + settings bundle export"),
+            (.libraryDrag, "Library drag export"),
         ]
         for (kind, description) in cases {
             let id = try XCTUnwrap(viewModel.export.admitJob(kind))

@@ -22,6 +22,8 @@ struct TerminationGuard: Equatable, Sendable {
     var singleExportActive = false
     /// Lazy Share renders in flight.
     var shareRenderCount = 0
+    /// Lazy Library drag renders in flight.
+    var libraryDragRenderCount = 0
     /// An original + settings bundle is being created.
     var originalBundleActive = false
 
@@ -35,6 +37,9 @@ struct TerminationGuard: Equatable, Sendable {
         }
         if shareRenderCount > 0 {
             result.append(TerminationActivity(kind: .export, description: "Share export"))
+        }
+        if libraryDragRenderCount > 0 {
+            result.append(TerminationActivity(kind: .export, description: "Library drag export"))
         }
         if originalBundleActive {
             result.append(TerminationActivity(kind: .export, description: "original + settings bundle export"))
