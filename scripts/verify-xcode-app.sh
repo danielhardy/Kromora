@@ -27,6 +27,7 @@ executable="$app_bundle/Contents/MacOS/Kromora"
 [[ -f "$executable" ]] || { print -u2 "missing app executable: $executable"; exit 1; }
 
 python3 - "$info_plist" "$project_root/Config/Base.xcconfig" <<'PY'
+import os
 import pathlib
 import plistlib
 import re
@@ -43,6 +44,22 @@ def setting(name):
     return match.group(1)
 
 
+# Only a verification build sets KromoraAllowLibraryOverride, so the key selects the identity to expect.
+# A verification bundle carries the throwaway identifier that app-store-build.sh passed as
+# PRODUCT_BUNDLE_IDENTIFIER, never the production one. Every other bundle carries the production
+# identifier and an empty override key.
+production_id = setting("PRODUCT_BUNDLE_IDENTIFIER")
+verification = info.get("KromoraAllowLibraryOverride") == "YES"
+if verification:
+    bundle_id = os.environ.get("PRODUCT_BUNDLE_IDENTIFIER", "")
+    if not bundle_id or bundle_id == production_id:
+        raise SystemExit(
+            "verification bundle has the library override, so PRODUCT_BUNDLE_IDENTIFIER must be set to the "
+            "throwaway identifier the build used (not the production identifier)"
+        )
+else:
+    bundle_id = production_id
+
 # The xcconfig is the single source of identity and version; the built plist must reflect it.
 expected = {
     "CFBundleShortVersionString": setting("MARKETING_VERSION"),
@@ -52,7 +69,8 @@ expected = {
     "CFBundlePackageType": "APPL",
     "NSPrincipalClass": "NSApplication",
     "NSHighResolutionCapable": True,
-    "CFBundleIdentifier": setting("PRODUCT_BUNDLE_IDENTIFIER"),
+    "CFBundleIdentifier": bundle_id,
+    "KromoraAllowLibraryOverride": "YES" if verification else "",
     "LSApplicationCategoryType": "public.app-category.photography",
     "ITSAppUsesNonExemptEncryption": False,
     "LSMinimumSystemVersion": "26.0",
@@ -68,7 +86,8 @@ if not isinstance(usage, str) or not usage.strip() or usage != setting("INFOPLIS
 if incorrect:
     raise SystemExit(f"Xcode app Info.plist does not match required metadata: {incorrect}")
 
-print("verified bundle identity, versions from xcconfig, principal class, category, encryption flag, Photos usage string, and macOS 26 minimum")
+kind = "verification" if verification else "production"
+print(f"verified {kind} bundle identity {bundle_id} and library override key, versions from xcconfig, principal class, category, encryption flag, Photos usage string, and macOS 26 minimum")
 PY
 
 # Exercise the same Foundation Bundle lookup used by KromoraKitResourceBundle and

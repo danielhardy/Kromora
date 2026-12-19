@@ -47,6 +47,49 @@ bump_current_project_version() {
   print "CURRENT_PROJECT_VERSION is now ${next} in ${config}."
 }
 
+# The value of one build setting, from its single assignment in an xcconfig. Exactly one is required.
+xcconfig_setting() {
+  local name="$1" config="$2" value
+  [[ -f "$config" ]] || { print -u2 "missing build settings: $config"; return 1; }
+  if ! value="$(awk -v name="$name" '
+    $1 == name && $2 == "=" && NF >= 3 { value = $3; count++ }
+    END {
+      if (count != 1) exit 2
+      print value
+    }
+  ' "$config")"; then
+    print -u2 "$config must contain exactly one $name assignment."
+    return 1
+  fi
+  print -r -- "$value"
+}
+
+# The PRODUCT_BUNDLE_IDENTIFIER argument for this build, or nothing when the production identifier
+# applies. A verification build (KROMORA_VERIFICATION_BUILD=1) must name a throwaway identifier, since
+# its library override must never ride on the production identity. Any other build refuses a different
+# identifier rather than silently building the production one. xcodebuild ignores the environment for a
+# setting that an xcconfig defines, so the identifier has to be passed on the command line.
+bundle_identity_arg() {
+  local production="$1" requested="${PRODUCT_BUNDLE_IDENTIFIER:-}"
+  local pattern='^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$'
+  if [[ "${KROMORA_VERIFICATION_BUILD:-}" != "1" ]]; then
+    if [[ -n "$requested" && "$requested" != "$production" ]]; then
+      print -u2 "PRODUCT_BUNDLE_IDENTIFIER=$requested applies only to a verification build (KROMORA_VERIFICATION_BUILD=1). This build keeps the production identifier $production."
+      return 1
+    fi
+    return 0
+  fi
+  if [[ -z "$requested" || "$requested" == "$production" ]]; then
+    print -u2 "KROMORA_VERIFICATION_BUILD=1 requires PRODUCT_BUNDLE_IDENTIFIER set to a throwaway identifier, not the production identifier $production."
+    return 1
+  fi
+  if [[ ! "$requested" =~ $pattern ]]; then
+    print -u2 "PRODUCT_BUNDLE_IDENTIFIER must be a reverse-DNS identifier, not: $requested"
+    return 1
+  fi
+  print -r -- "PRODUCT_BUNDLE_IDENTIFIER=$requested"
+}
+
 # Tests source this file and call the functions above. An executed build continues.
 if [[ ${ZSH_EVAL_CONTEXT:-} == *file* ]]; then
   return 0
@@ -87,6 +130,22 @@ destination="platform=macOS,arch=arm64"
 derived_data_path=".build/xcode"
 
 [[ -d "$project" ]] || { print -u2 "missing Xcode project: $project"; exit 1; }
+
+# Checked before anything is built or the build number is bumped, so a refused identity changes nothing.
+# KROMORA_VERIFICATION_BUILD=1 enables the KROMORA_LIBRARY_PACKAGE override for an isolated smoke against
+# a throwaway bundle id. It is verify-only so no archive can carry the override, and its products go to
+# their own derived data so the override never sits beside the App Store app.
+production_bundle_id="$(xcconfig_setting PRODUCT_BUNDLE_IDENTIFIER Config/Base.xcconfig)" || exit 1
+identity_args=()
+identity_arg="$(bundle_identity_arg "$production_bundle_id")" || exit 1
+if [[ -n "$identity_arg" ]]; then
+  identity_args+=("$identity_arg")
+fi
+if [[ "${KROMORA_VERIFICATION_BUILD:-}" == "1" ]]; then
+  [[ "$mode" == "verify" ]] || { print -u2 "KROMORA_VERIFICATION_BUILD=1 is not allowed for archive builds."; exit 1; }
+  identity_args+=("KROMORA_ALLOW_LIBRARY_OVERRIDE=YES")
+  derived_data_path=".build/xcode-verification"
+fi
 
 # The Swift package exports a product with the same name. Once Xcode has resolved the package it
 # lists the app scheme as "Kromora (Kromora project)"; a fresh checkout, such as CI, lists plain
@@ -194,16 +253,9 @@ if [[ -n "$git_commit" ]]; then
   build_metadata_args+=("KROMORA_GIT_COMMIT=$git_commit")
 fi
 
-# KROMORA_VERIFICATION_BUILD=1 enables the KROMORA_LIBRARY_PACKAGE override for an isolated smoke
-# against a throwaway bundle id. It is verify-only so no archive can carry the override.
-if [[ "${KROMORA_VERIFICATION_BUILD:-}" == "1" ]]; then
-  [[ "$mode" == "verify" ]] || { print -u2 "KROMORA_VERIFICATION_BUILD=1 is not allowed for archive builds."; exit 1; }
-  build_metadata_args+=("KROMORA_ALLOW_LIBRARY_OVERRIDE=YES")
-fi
-
 if [[ "$mode" == "verify" ]]; then
-  xcodebuild "${xcodebuild_args[@]}" "${signing_args[@]}" "${build_metadata_args[@]}" "${architecture_args[@]}" build
-  "$project_root/scripts/verify-xcode-app.sh"
+  xcodebuild "${xcodebuild_args[@]}" "${signing_args[@]}" "${build_metadata_args[@]}" "${identity_args[@]}" "${architecture_args[@]}" build
+  "$project_root/scripts/verify-xcode-app.sh" "$derived_data_path/Build/Products/Release/Kromora.app"
 else
   version_config="Config/Base.xcconfig"
   if (( keep_build_number )); then
@@ -214,7 +266,7 @@ else
   fi
 
   archive_path="$derived_data_path/Kromora.xcarchive"
-  if ! xcodebuild "${xcodebuild_args[@]}" "${signing_args[@]}" "${build_metadata_args[@]}" "${architecture_args[@]}" -archivePath "$archive_path" archive; then
+  if ! xcodebuild "${xcodebuild_args[@]}" "${signing_args[@]}" "${build_metadata_args[@]}" "${identity_args[@]}" "${architecture_args[@]}" -archivePath "$archive_path" archive; then
     if (( ! keep_build_number )); then
       print -u2 "The archive failed after CURRENT_PROJECT_VERSION was incremented. Re-run with --keep-build-number to reuse it."
     fi

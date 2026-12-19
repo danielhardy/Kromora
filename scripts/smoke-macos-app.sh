@@ -13,9 +13,17 @@ if [[ ! -d "$app_bundle" ]]; then
   exit 1
 fi
 bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app_bundle/Contents/Info.plist")
+# A sandboxed app keeps its preferences and its Documents folder in its own container, so the user-domain
+# defaults that `defaults` reads do not describe it, and it can open a library package only inside it.
+sandboxed=0
+if /usr/bin/codesign -d --entitlements :- "$app_bundle" 2>/dev/null | /usr/bin/grep -F 'com.apple.security.app-sandbox' >/dev/null; then
+  sandboxed=1
+fi
+container_data="$HOME/Library/Containers/$bundle_id/Data"
 
 # Exit codes: 0 passed, 1 failed (the failed stage is named), 2 deferred (no accessible UI session),
-# 3 refused (no disposable-profile confirmation). Only 0 is an executed smoke pass.
+# 3 refused (no disposable-profile confirmation, or a library package outside a sandboxed app's container).
+# Only 0 is an executed smoke pass.
 #
 # The app imports into its own selected/default library, so this script must only run in a disposable
 # macOS profile or VM. Setting the variable below is the operator's statement that it is; nothing in
@@ -24,6 +32,17 @@ if [[ "${KROMORA_SMOKE_DISPOSABLE_PROFILE:-}" != "1" ]]; then
   print -u2 "REFUSED: this test imports into the app's current library. Run it only in a disposable macOS"
   print -u2 "profile/library and set KROMORA_SMOKE_DISPOSABLE_PROFILE=1 to confirm."
   exit 3
+fi
+# The sandbox refuses a library outside the container, so a package there would fail later in the import
+# stage with a less clear cause. Refuse it here, before the UI is touched.
+if [[ "$sandboxed" == 1 && -n "${KROMORA_LIBRARY_PACKAGE:-}" ]]; then
+  case "${KROMORA_LIBRARY_PACKAGE:A}" in
+    "${container_data:A}"/*) ;;
+    *)
+      print -u2 "REFUSED: the sandboxed $bundle_id opens a library package only inside its container ($container_data); KROMORA_LIBRARY_PACKAGE is outside it."
+      exit 3
+      ;;
+  esac
 fi
 
 # Hosted macOS runners may not have a logged-in WindowServer session. The CI job still invokes this
@@ -120,7 +139,11 @@ stage="fixture"
 # Read the first-run state before launch so an enabled menu cannot race the welcome sheet's
 # presentation. The harness exercises onboarding on a fresh profile without seeding preferences.
 expects_welcome=1
-[[ "$(/usr/bin/defaults read "$bundle_id" hasSeenWelcome 2>/dev/null || true)" == "1" ]] && expects_welcome=0
+if [[ "$sandboxed" == 1 ]]; then
+  [[ "$(/usr/libexec/PlistBuddy -c 'Print :hasSeenWelcome' "$container_data/Library/Preferences/$bundle_id.plist" 2>/dev/null || true)" == "true" ]] && expects_welcome=0
+else
+  [[ "$(/usr/bin/defaults read "$bundle_id" hasSeenWelcome 2>/dev/null || true)" == "1" ]] && expects_welcome=0
+fi
 
 stage="launch"
 # KROMORA_LIBRARY_PACKAGE (an absolute path to a disposable library clone) is forwarded so the

@@ -314,24 +314,50 @@ the script exits 2 (no accessible macOS UI session, no Accessibility grant, or U
 job fails with an `Application smoke deferred` error, so a green run always means the path executed
 (the step log line `Application smoke passed:`). See [CI job review](../research/ci-job-review-2026-12.md).
 
-To run the signed sandboxed app without a second user or VM, build it under a throwaway bundle id
-(`PRODUCT_BUNDLE_IDENTIFIER=com.example.kromora.smoke`, ad hoc signed, separate derived data), then clone a
-library package into that bundle's own container (`~/Library/Containers/<id>/Data/Documents/Lib.kromoralibrary`,
-`cp -cR`, without `manifest.lock`) and pass it as `KROMORA_LIBRARY_PACKAGE`. The standard App Store build
-ignores that variable: build the throwaway bundle with `KROMORA_VERIFICATION_BUILD=1 scripts/app-store-build.sh`
-(verify mode only; archive refuses it), which sets the `KromoraAllowLibraryOverride` Info.plist key. The
-sandbox honors the override only inside its container, and a container's `Pictures` is a symlink to the real `~/Pictures`, so a different
-bundle id alone does not isolate the default library. Seed a persisted naming policy for the second pass by
-writing `export.batchFilenamePolicy` (JSON data) into the container's own preferences plist
-(`<container>/Data/Library/Preferences/<id>.plist`), never the user-level domain. Delete the clone and plist
-afterwards.
+To run the signed sandboxed app without a second user or VM, build a verification copy under a throwaway
+bundle id:
+
+```bash
+KROMORA_VERIFICATION_BUILD=1 PRODUCT_BUNDLE_IDENTIFIER=com.example.kromora.smoke scripts/app-store-build.sh
+```
+
+This is verify mode only. The wrapper passes the identifier to `xcodebuild` on the command line, because an
+environment variable does not override a setting that `Base.xcconfig` defines. The build sets the
+`KromoraAllowLibraryOverride` Info.plist key to `YES`, ad hoc signs by default, and writes to
+`.build/xcode-verification`, so the App Store products under `.build/xcode` are untouched. The wrapper refuses the
+production identifier, a missing or malformed identifier, a `PRODUCT_BUNDLE_IDENTIFIER` without the verification flag,
+and archive mode with the flag. The verifier then checks the app against the throwaway identifier and `YES`; a
+standard build keeps the configured identifier and an empty override key.
+
+The standard App Store build ignores `KROMORA_LIBRARY_PACKAGE`. For the verification copy, clone a library package
+into the bundle's own container and pass that path. Do this before the first launch: a sandboxed app with no
+override opens its default library, and a container's `Pictures` is a symlink to the real `~/Pictures`, so a different
+bundle id alone does not isolate the default library.
+
+```bash
+KROMORA_VERIFICATION_BUILD=1 PRODUCT_BUNDLE_IDENTIFIER=com.example.kromora.smoke scripts/app-store-build.sh
+CONTAINER="$HOME/Library/Containers/com.example.kromora.smoke/Data/Documents"
+mkdir -p "$CONTAINER"
+cp -cR "<package.kromoralibrary>" "$CONTAINER/Lib.kromoralibrary"
+rm -f "$CONTAINER/Lib.kromoralibrary/manifest.lock"
+KROMORA_SMOKE_DISPOSABLE_PROFILE=1 KROMORA_LIBRARY_PACKAGE="$CONTAINER/Lib.kromoralibrary" \
+  scripts/smoke-macos-app.sh .build/xcode-verification/Build/Products/Release/Kromora.app
+```
+
+`smoke-macos-app.sh` refuses (exit 3) a `KROMORA_LIBRARY_PACKAGE` outside a sandboxed app's container, and it reads the
+first-run flag from that container's own preferences, so a second pass against an onboarded container does not wait for a
+welcome sheet that is not shown.
+
+Seed a persisted naming policy for the second pass by writing `export.batchFilenamePolicy` (JSON data) into the
+container's own preferences plist (`<container>/Data/Library/Preferences/<id>.plist`), never the user-level domain.
+Delete the clone and plist afterwards.
 
 | Exit | Meaning |
 | --- | --- |
 | 0 | Executed and passed |
 | 1 | Failed; stderr names the failed stage |
 | 2 | Deferred: no accessible UI session, automation refused, or the running terminal/app lacks Accessibility access. Not a pass; CI logs a warning |
-| 3 | Refused: disposable-profile confirmation missing |
+| 3 | Refused: disposable-profile confirmation missing, or a library package outside a sandboxed app's container |
 
 To isolate the unsandboxed development bundle, point the harness at the bundle from
 `scripts/disposable-app.sh` and pass its clone through `KROMORA_LIBRARY_PACKAGE`, which the script

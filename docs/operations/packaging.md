@@ -18,7 +18,7 @@ Direct-download distribution was retired.
 - [`scripts/fixtures/`](../../scripts/fixtures/) holds the smoke test's input image.
 - [`Sources/Kromora/`](../../Sources/Kromora/) contains the thin SwiftPM development launcher. Application functionality lives in the `KromoraKit` package target.
 
-The packaged Release app is built at `.build/xcode/Build/Products/Release/Kromora.app`. Archive mode writes `.build/xcode/Kromora.xcarchive` for Xcode Organizer.
+The packaged Release app is built at `.build/xcode/Build/Products/Release/Kromora.app`. Archive mode writes `.build/xcode/Kromora.xcarchive` for Xcode Organizer. A verification build (`KROMORA_VERIFICATION_BUILD=1`, see [testing](testing.md)) is written to `.build/xcode-verification` instead, so it never replaces the App Store products.
 
 ## Local verification
 
@@ -30,7 +30,7 @@ scripts/app-store-build.sh verify
 
 Use Xcode 27 or newer with the macOS 27 SDK. This builds the Release, arm64 app with a macOS 26 (Tahoe) minimum. Local verification can use an ad-hoc signature; set `DEVELOPMENT_TEAM` in the environment to use Xcode automatic development signing.
 
-[`scripts/verify-xcode-app.sh`](../../scripts/verify-xcode-app.sh) checks the built app's bundle identity and required Info.plist values, including the bundle identifier, name, executable, marketing version and build number (each must equal the `Base.xcconfig` value), Photography category, encryption flag, macOS 26 minimum, principal class, high-resolution flag, and the Photos usage string (which must equal the `Base.xcconfig` value). It opens the packaged resource bundle and checks every bundled Look listed by its manifest, then calls the signature and icon verifiers. [`scripts/verify-app-signature.sh`](../../scripts/verify-app-signature.sh) validates the code signature and exact sandbox entitlement set (the allowlist lives in [`check-sandbox-entitlements.py`](../../scripts/check-sandbox-entitlements.py), shared with `verify-library-package-metadata.sh`); [`scripts/verify-app-icon.sh`](../../scripts/verify-app-icon.sh) validates the packaged app icon and required assets.
+[`scripts/verify-xcode-app.sh`](../../scripts/verify-xcode-app.sh) checks the built app's bundle identity and required Info.plist values, including the bundle identifier, name, executable, marketing version and build number (each must equal the `Base.xcconfig` value; a verification build instead carries the throwaway `PRODUCT_BUNDLE_IDENTIFIER` it was built with, and `KromoraAllowLibraryOverride` is `YES` only there, otherwise empty), Photography category, encryption flag, macOS 26 minimum, principal class, high-resolution flag, and the Photos usage string (which must equal the `Base.xcconfig` value). It opens the packaged resource bundle and checks every bundled Look listed by its manifest, then calls the signature and icon verifiers. [`scripts/verify-app-signature.sh`](../../scripts/verify-app-signature.sh) validates the code signature and exact sandbox entitlement set (the allowlist lives in [`check-sandbox-entitlements.py`](../../scripts/check-sandbox-entitlements.py), shared with `verify-library-package-metadata.sh`); [`scripts/verify-app-icon.sh`](../../scripts/verify-app-icon.sh) validates the packaged app icon and required assets.
 
 ## Signing and capabilities
 

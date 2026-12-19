@@ -312,22 +312,138 @@ final class XcodeProjectInvariantTests: XCTestCase {
         XCTAssertEqual(unknown.status, 2, unknown.output)
     }
 
-    private func runBuildNumberFunction(_ invocation: String) throws -> (status: Int32, output: String) {
-        let script = packageRoot.appendingPathComponent("scripts/app-store-build.sh")
-        return try runZsh("source \(shellQuote(script.path))\n\(invocation)")
+    func testBundleIdentityIsThrowawayOnlyInVerificationBuilds() throws {
+        let config = packageRoot.appendingPathComponent("Config/Base.xcconfig")
+        let read = try runAppStoreFunction(
+            "xcconfig_setting PRODUCT_BUNDLE_IDENTIFIER \(shellQuote(config.path))")
+        XCTAssertEqual(read.status, 0, read.output)
+        let production = read.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertFalse(
+            production.isEmpty, "Base.xcconfig must set the production bundle identifier.")
+
+        func identity(_ environment: [String: String]) throws -> (status: Int32, output: String) {
+            let result = try runAppStoreFunction(
+                "bundle_identity_arg \(shellQuote(production))",
+                environment: environment
+            )
+            return (result.status, result.output.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        let throwaway = "com.example.kromora.smoke"
+        let verification = ["KROMORA_VERIFICATION_BUILD": "1"]
+
+        // A standard build keeps the configured identity, so no identifier reaches xcodebuild.
+        let standard = try identity([:])
+        XCTAssertEqual(standard.status, 0, standard.output)
+        XCTAssertEqual(standard.output, "")
+        let explicitProduction = try identity(["PRODUCT_BUNDLE_IDENTIFIER": production])
+        XCTAssertEqual(explicitProduction.status, 0, explicitProduction.output)
+        XCTAssertEqual(explicitProduction.output, "")
+
+        // A throwaway identifier without the verification flag is refused, not silently replaced by production.
+        let ignoredOverride = try identity(["PRODUCT_BUNDLE_IDENTIFIER": throwaway])
+        XCTAssertNotEqual(ignoredOverride.status, 0)
+        XCTAssertTrue(
+            ignoredOverride.output.contains("applies only to a verification build"),
+            ignoredOverride.output)
+
+        // A verification build passes the throwaway identifier on the command line.
+        let accepted = try identity(
+            verification.merging(["PRODUCT_BUNDLE_IDENTIFIER": throwaway]) { _, new in new })
+        XCTAssertEqual(accepted.status, 0, accepted.output)
+        XCTAssertEqual(accepted.output, "PRODUCT_BUNDLE_IDENTIFIER=\(throwaway)")
+
+        // A verification build never carries the production identity, a missing identifier, or a malformed one.
+        XCTAssertNotEqual(try identity(verification).status, 0)
+        let onProduction = try identity(
+            verification.merging(["PRODUCT_BUNDLE_IDENTIFIER": production]) { _, new in new })
+        XCTAssertNotEqual(onProduction.status, 0)
+        let malformed = try identity(
+            verification.merging(["PRODUCT_BUNDLE_IDENTIFIER": "not an id!"]) { _, new in new })
+        XCTAssertNotEqual(malformed.status, 0)
+        XCTAssertTrue(malformed.output.contains("reverse-DNS"), malformed.output)
     }
 
-    private func runAppStoreBuild(_ arguments: [String]) throws -> (status: Int32, output: String) {
+    func testBundleIdentityRefusalsHappenBeforeAnyBuildOrVersionBump() throws {
+        let config = packageRoot.appendingPathComponent("Config/Base.xcconfig")
+        let before = try String(contentsOf: config, encoding: .utf8)
+        let throwaway = "com.example.kromora.smoke"
+
+        // Each refusal exits before xcodebuild runs, and before archive mode could bump CURRENT_PROJECT_VERSION.
+        let overrideWithoutFlag = try runAppStoreBuild(
+            ["verify"],
+            environment: cleanEnvironment(["PRODUCT_BUNDLE_IDENTIFIER": throwaway])
+        )
+        XCTAssertEqual(overrideWithoutFlag.status, 1, overrideWithoutFlag.output)
+        XCTAssertTrue(
+            overrideWithoutFlag.output.contains("applies only to a verification build"),
+            overrideWithoutFlag.output)
+
+        let verificationArchive = try runAppStoreBuild(
+            ["archive", "--keep-build-number"],
+            environment: cleanEnvironment([
+                "KROMORA_VERIFICATION_BUILD": "1", "PRODUCT_BUNDLE_IDENTIFIER": throwaway,
+            ])
+        )
+        XCTAssertEqual(verificationArchive.status, 1, verificationArchive.output)
+        XCTAssertTrue(
+            verificationArchive.output.contains("not allowed for archive builds"),
+            verificationArchive.output)
+
+        let overrideArchive = try runAppStoreBuild(
+            ["archive", "--keep-build-number"],
+            environment: cleanEnvironment(["PRODUCT_BUNDLE_IDENTIFIER": throwaway])
+        )
+        XCTAssertEqual(overrideArchive.status, 1, overrideArchive.output)
+        XCTAssertTrue(
+            overrideArchive.output.contains("applies only to a verification build"),
+            overrideArchive.output)
+
+        XCTAssertEqual(try String(contentsOf: config, encoding: .utf8), before)
+    }
+
+    private func runBuildNumberFunction(_ invocation: String) throws -> (
+        status: Int32, output: String
+    ) {
+        try runAppStoreFunction(invocation)
+    }
+
+    /// Sources the build wrapper, which returns before running a build, then runs one of its functions.
+    private func runAppStoreFunction(
+        _ invocation: String,
+        environment: [String: String] = [:]
+    ) throws -> (status: Int32, output: String) {
+        let script = packageRoot.appendingPathComponent("scripts/app-store-build.sh")
+        return try runZsh(
+            "source \(shellQuote(script.path))\n\(invocation)",
+            environment: cleanEnvironment(environment)
+        )
+    }
+
+    private func runAppStoreBuild(
+        _ arguments: [String],
+        environment: [String: String]? = nil
+    ) throws -> (status: Int32, output: String) {
         let process = Process()
         process.executableURL = packageRoot.appendingPathComponent("scripts/app-store-build.sh")
         process.arguments = arguments
+        process.environment = environment
         return try run(process)
     }
 
-    private func runZsh(_ script: String) throws -> (status: Int32, output: String) {
+    /// A minimal environment, so a developer's own PRODUCT_BUNDLE_IDENTIFIER or KROMORA_VERIFICATION_BUILD
+    /// cannot leak into a case; each case states the variables it depends on.
+    private func cleanEnvironment(_ overrides: [String: String]) -> [String: String] {
+        ["PATH": "/usr/bin:/bin"].merging(overrides) { _, new in new }
+    }
+
+    private func runZsh(
+        _ script: String,
+        environment: [String: String]? = nil
+    ) throws -> (status: Int32, output: String) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
         process.arguments = ["-c", script]
+        process.environment = environment
         return try run(process)
     }
 
