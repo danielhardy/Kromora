@@ -65,7 +65,7 @@ struct RecipeExtractorSheet: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Derive Look from JPG")
                 .font(.title2.bold())
-            Text("Extract a .cube Look from a (RAW, JPG) pair by comparing pixel correspondences. The derived Look lives as a preview until you save it.")
+            Text("Extract a .cube Look from a (RAW, JPG) pair by comparing pixel correspondences. The JPG must be the same uncropped frame as the RAW. The derived Look lives as a preview until you save it.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

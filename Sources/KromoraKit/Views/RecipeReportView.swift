@@ -122,6 +122,12 @@ struct RecipeReportView: View {
                 tint: report.hasLowCoverage ? .yellow : .green
             )
             StatBadge(
+                label: "Alignment",
+                value: String(format: "%.2f", report.alignmentCorrelation),
+                tint: report.hasMarginalAlignment ? .yellow : .green,
+                hint: "How closely the JPG matches the RAW's frame (1.00 = identical). Derive refuses pairs that do not line up."
+            )
+            StatBadge(
                 label: "Samples",
                 value: shortCount(report.sampleCount),
                 tint: .blue

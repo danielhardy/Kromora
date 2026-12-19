@@ -19,8 +19,8 @@ import simd
 ///   4. Box-blur the JPG to compute an edge mask (sharpening contaminates
 ///      chroma at high frequencies)
 ///   5. Render all three to RGBA8 byte buffers in the authoring space
-///   6. Find integer-pixel alignment via brute-force luma cross-correlation on
-///      a center patch
+///   6. Find integer-pixel alignment via brute-force normalized cross-correlation on
+///      a center patch, and refuse the pair when the best match falls below the gate
 ///   7. Sample N random pixels; keep ones in smooth (low-edge) regions
 ///   8. Accumulate samples into an N³ cube (sum + count per cell)
 ///   9. Fit the cube as a confidence-weighted, 3D-smoothed offset from identity, so cells
@@ -44,6 +44,12 @@ struct RecipeExtractor {
         var regularization = Regularization()
         /// Half-window for the alignment search (±N pixels).
         var alignmentSearchRadius: Int = 4
+        /// Lowest normalized cross-correlation (−1…1) the best alignment may reach before the pair is
+        /// rejected as not showing the same frame. A pair that is cropped, scaled or rotated relative
+        /// to the RAW cannot be registered by an integer shift, so it correlates poorly everywhere.
+        /// Measured on the center patch: the same-frame street pair (DSC03293) reaches 0.89 and the
+        /// cropped pair (DSC03161) 0.38, so 0.6 sits between them. Set to −1 to disable the gate.
+        var minimumAlignmentCorrelation: Float = 0.6
         /// Longest side, in pixels, that the pair is analyzed at. Sampling is
         /// statistical — 200k samples off a 3000px render describe the color
         /// mapping just as well as 200k off a 9000px one, and three
@@ -100,6 +106,9 @@ struct RecipeExtractor {
         case renderFailed(String)
         case zeroSamples
         case geometryMismatch(raw: CGSize, jpg: CGSize)
+        /// The best alignment correlates below `minimumAlignmentCorrelation`: the JPG does not show
+        /// the RAW's frame at the same scale and position.
+        case alignmentFailed(correlation: Float)
 
         var errorDescription: String? {
             switch self {
@@ -114,8 +123,23 @@ struct RecipeExtractor {
                     They must be the same frame at the same aspect ratio — check for an in-camera \
                     crop mode, a rotated JPG, or a mismatched pair.
                     """
+            case .alignmentFailed(let correlation):
+                return """
+                    The JPG does not line up with the RAW (match \(String(format: "%.2f", correlation)), \
+                    where 1.00 is a perfect match). It is probably cropped, scaled or rotated relative \
+                    to the RAW, or it is a different frame. Export the JPG from the same uncropped frame \
+                    and try again.
+                    """
             }
         }
+    }
+
+    /// The integer shift that registers the JPG onto the RAW render, and how well it matched.
+    struct Alignment {
+        var dx: Int
+        var dy: Int
+        /// Normalized cross-correlation of the center patch at this shift, −1…1.
+        var correlation: Float
     }
 
     struct Result {
@@ -140,12 +164,6 @@ struct RecipeExtractor {
     ) throws -> Result {
 
         let context = RenderEngineResources.makeOneShotContext(preferMetal: true)
-
-        // The fit space IS the authoring space the result is stamped with, so the cube is applied
-        // in the space it was fit in. Both images are color-matched into it when rendered to the
-        // measurement buffers below; the neutral RAW baseline is a color-managed `CIImage`, not an
-        // sRGB-encoded one, so no stage is pinned to sRGB.
-        let fitSpace = options.authoringSpace.cgColorSpace
 
         func checkCancelled() throws {
             if isCancelled?() == true { throw CancellationError() }
@@ -188,48 +206,13 @@ struct RecipeExtractor {
             throw ExtractorError.geometryMismatch(raw: rawSize, jpg: jpgSize)
         }
 
-        // Both images get aligned to a common extent, in JPG pixel space,
-        // optionally capped at a working resolution (see Options.workingLongEdge).
-        // CIImage extents from RAW filters can have a non-zero origin — we
-        // normalize everything into a (0,0)-origin output rectangle.
-        let outputSize = workingSize(for: jpgSize, longEdge: options.workingLongEdge)
-        let outputRect = CGRect(origin: .zero, size: outputSize)
-
-        progress?(0.25, "Scaling RAW to JPG resolution…")
-        try checkCancelled()
-
-        // 3. Lanczos-scale both renders onto the common working extent, each
-        //    normalized to a (0,0) origin.
-        let rawTranslated = originNormalized(lanczosScale(rawImage, to: outputSize))
-        let jpgTranslated = originNormalized(lanczosScale(jpgImage, to: outputSize))
-
-        progress?(0.35, "Computing edge mask…")
-        try checkCancelled()
-
-        // 4. Box-blur the JPG; |jpg − blurred| becomes the edge proxy
-        let jpgBlurred = boxBlur(jpgTranslated, radius: options.blurRadius)
-            .cropped(to: outputRect)
-
-        // 5. Render all three to RGBA8 byte buffers
-        guard let rawBuf = render(rawTranslated, to: outputRect, context: context, colorSpace: fitSpace) else {
-            throw ExtractorError.renderFailed("neutral RAW")
-        }
-        guard let jpgBuf = render(jpgTranslated, to: outputRect, context: context, colorSpace: fitSpace) else {
-            throw ExtractorError.renderFailed("JPG")
-        }
-        guard let blurBuf = render(jpgBlurred, to: outputRect, context: context, colorSpace: fitSpace) else {
-            throw ExtractorError.renderFailed("blurred JPG")
-        }
-
-        progress?(0.50, "Aligning…")
-        try checkCancelled()
-
-        // 6. Integer-pixel alignment via brute-force cross-correlation
-        let alignment = computeAlignment(
-            rawBuf: rawBuf,
-            jpgBuf: jpgBuf,
-            radius: options.alignmentSearchRadius
+        // 3–6. Scale both frames onto one analysis extent, render the measurement buffers and
+        //      register the JPG onto the RAW. Refuses a pair that does not line up.
+        let registration = try register(
+            raw: rawImage, jpg: jpgImage, options: options, context: context,
+            progress: progress, isCancelled: isCancelled
         )
+        let alignment = registration.alignment
 
         progress?(0.60, "Sampling…")
         try checkCancelled()
@@ -238,9 +221,9 @@ struct RecipeExtractor {
         // The actual loop lives in `runSampleLoop` so the type-checker doesn't
         // have to chew through 100+ lines of arithmetic in one expression.
         let stats = runSampleLoop(
-            rawBuf: rawBuf,
-            jpgBuf: jpgBuf,
-            blurBuf: blurBuf,
+            rawBuf: registration.rawBuf,
+            jpgBuf: registration.jpgBuf,
+            blurBuf: registration.blurBuf,
             alignment: alignment,
             options: options,
             isCancelled: isCancelled
@@ -319,6 +302,7 @@ struct RecipeExtractor {
             sampleCount: sampleCount,
             cubeCoveragePercent: coverage,
             alignmentShift: (dx: dx, dy: dy),
+            alignmentCorrelation: alignment.correlation,
             cameraInfo: cameraInfo
         )
 
@@ -336,6 +320,93 @@ struct RecipeExtractor {
             cube: cube, size: cubeN, report: report,
             authoringSpace: options.authoringSpace, sampling: sampling
         )
+    }
+
+    /// The measurement buffers for one pair, with the JPG registered onto the RAW.
+    struct Registration {
+        let rawBuf: ByteBuffer
+        let jpgBuf: ByteBuffer
+        /// Box-blurred JPG; |jpg − blurred| is the edge proxy.
+        let blurBuf: ByteBuffer
+        let alignment: Alignment
+    }
+
+    /// Scale both decoded frames onto one analysis extent, render the measurement buffers, and find
+    /// the integer shift that registers the JPG onto the RAW. Throws `alignmentFailed` when that best
+    /// shift still correlates below `options.minimumAlignmentCorrelation`: a pair that is cropped,
+    /// scaled or rotated relative to the RAW, or a different frame altogether.
+    ///
+    /// Internal rather than private so `RecipeExtractorTests` can drive the gate with generated
+    /// frames; deriving from a real pair would need a RAW fixture in the repo.
+    static func register(
+        raw rawImage: CIImage,
+        jpg jpgImage: CIImage,
+        options: Options,
+        context: CIContext,
+        progress: ((Double, String) -> Void)? = nil,
+        isCancelled: (() -> Bool)? = nil
+    ) throws -> Registration {
+
+        // The fit space IS the authoring space the result is stamped with, so the cube is applied
+        // in the space it was fit in. Both images are color-matched into it when rendered to the
+        // measurement buffers below; the neutral RAW baseline is a color-managed `CIImage`, not an
+        // sRGB-encoded one, so no stage is pinned to sRGB.
+        let fitSpace = options.authoringSpace.cgColorSpace
+
+        func checkCancelled() throws {
+            if isCancelled?() == true { throw CancellationError() }
+        }
+
+        // Both images get aligned to a common extent, in JPG pixel space,
+        // optionally capped at a working resolution (see Options.workingLongEdge).
+        // CIImage extents from RAW filters can have a non-zero origin — we
+        // normalize everything into a (0,0)-origin output rectangle.
+        let outputSize = workingSize(for: jpgImage.extent.size, longEdge: options.workingLongEdge)
+        let outputRect = CGRect(origin: .zero, size: outputSize)
+
+        progress?(0.25, "Scaling RAW to JPG resolution…")
+        try checkCancelled()
+
+        // 3. Lanczos-scale both renders onto the common working extent, each
+        //    normalized to a (0,0) origin.
+        let rawTranslated = originNormalized(lanczosScale(rawImage, to: outputSize))
+        let jpgTranslated = originNormalized(lanczosScale(jpgImage, to: outputSize))
+
+        progress?(0.35, "Computing edge mask…")
+        try checkCancelled()
+
+        // 4. Box-blur the JPG; |jpg − blurred| becomes the edge proxy
+        let jpgBlurred = boxBlur(jpgTranslated, radius: options.blurRadius)
+            .cropped(to: outputRect)
+
+        // 5. Render all three to RGBA8 byte buffers
+        guard let rawBuf = render(rawTranslated, to: outputRect, context: context, colorSpace: fitSpace) else {
+            throw ExtractorError.renderFailed("neutral RAW")
+        }
+        guard let jpgBuf = render(jpgTranslated, to: outputRect, context: context, colorSpace: fitSpace) else {
+            throw ExtractorError.renderFailed("JPG")
+        }
+        guard let blurBuf = render(jpgBlurred, to: outputRect, context: context, colorSpace: fitSpace) else {
+            throw ExtractorError.renderFailed("blurred JPG")
+        }
+
+        progress?(0.50, "Aligning…")
+        try checkCancelled()
+
+        // 6. Integer-pixel alignment via brute-force cross-correlation. A pair whose best shift
+        //    still correlates poorly is a crop, scale or rotation the search cannot undo; sampling
+        //    it would pair each RAW color with an unrelated JPG pixel and return a plausible but
+        //    wrong Look, so refuse it here.
+        let alignment = computeAlignment(
+            rawBuf: rawBuf,
+            jpgBuf: jpgBuf,
+            radius: options.alignmentSearchRadius
+        )
+        guard alignment.correlation >= options.minimumAlignmentCorrelation else {
+            throw ExtractorError.alignmentFailed(correlation: alignment.correlation)
+        }
+
+        return Registration(rawBuf: rawBuf, jpgBuf: jpgBuf, blurBuf: blurBuf, alignment: alignment)
     }
 
     // MARK: - Sampling
@@ -364,7 +435,7 @@ struct RecipeExtractor {
         rawBuf: ByteBuffer,
         jpgBuf: ByteBuffer,
         blurBuf: ByteBuffer,
-        alignment: (dx: Int, dy: Int),
+        alignment: Alignment,
         options: Options,
         isCancelled: (() -> Bool)?
     ) -> SampleStats {
@@ -617,13 +688,14 @@ struct RecipeExtractor {
         return ByteBuffer(bytes: bytes, width: width, height: height, bytesPerRow: bytesPerRow)
     }
 
-    /// Brute-force ±radius integer-pixel alignment search using luma sum-of-products
-    /// over a center patch. Fast enough — center patch is small.
+    /// Brute-force ±radius integer-pixel alignment search over a center patch of luma, scored by
+    /// normalized cross-correlation. Normalizing makes the best score comparable across pairs: a
+    /// raw dot product grows with contrast and patch size, so it cannot be gated on.
     private static func computeAlignment(
         rawBuf: ByteBuffer,
         jpgBuf: ByteBuffer,
         radius: Int
-    ) -> (dx: Int, dy: Int) {
+    ) -> Alignment {
         let w = rawBuf.width
         let h = rawBuf.height
         let p = min(256, min(w, h) / 4)
@@ -655,16 +727,22 @@ struct RecipeExtractor {
         }
 
         let ref = patchLuma(jpgBuf, ox: 0, oy: 0)
-        var bestScore: Float = -.greatestFiniteMagnitude
-        var best = (dx: 0, dy: 0)
+        let refNorm = sqrt(ref.reduce(0) { $0 + $1 * $1 })
+        var best = Alignment(dx: 0, dy: 0, correlation: -1)
         for dy in -radius...radius {
             for dx in -radius...radius {
                 let cmp = patchLuma(rawBuf, ox: dx, oy: dy)
-                var sum: Float = 0
-                for i in 0..<ref.count { sum += ref[i] * cmp[i] }
-                if sum > bestScore {
-                    bestScore = sum
-                    best = (dx, dy)
+                var dot: Float = 0
+                var cmpSquares: Float = 0
+                for i in 0..<ref.count {
+                    dot += ref[i] * cmp[i]
+                    cmpSquares += cmp[i] * cmp[i]
+                }
+                // A flat patch has no structure to correlate; it scores 0, never a spurious match.
+                let norm = refNorm * sqrt(cmpSquares)
+                let correlation = norm > 0 ? dot / norm : 0
+                if correlation > best.correlation {
+                    best = Alignment(dx: dx, dy: dy, correlation: correlation)
                 }
             }
         }
@@ -812,7 +890,7 @@ struct RecipeExtractor {
 // MARK: - Byte buffer helper
 
 /// Backing storage for a rendered RGBA8 image, with helpers for byte-level access.
-private final class ByteBuffer {
+final class ByteBuffer {
     let bytes: [UInt8]
     let width: Int
     let height: Int

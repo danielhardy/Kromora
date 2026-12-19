@@ -52,10 +52,23 @@ struct RecipeReport: Equatable {
 
     var hasLowCoverage: Bool { cubeCoveragePercent < Self.lowCoverageThreshold }
 
+    /// Match score below which the pair passes the gate but only just registers. Derive refuses
+    /// anything below `RecipeExtractor.Options.minimumAlignmentCorrelation`, so this band is where a
+    /// cropped or otherwise imperfect JPG would look plausible; the sheet flags it.
+    static let marginalAlignmentCorrelation: Float = 0.8
+
+    var hasMarginalAlignment: Bool { alignmentCorrelation < Self.marginalAlignmentCorrelation }
+
     /// Integer-pixel shift detected between the JPG and the neutral render
     /// (positive = JPG is shifted that many pixels down/right). Usually
     /// near-zero; non-zero indicates a crop margin difference.
     let alignmentShift: (dx: Int, dy: Int)
+
+    /// Normalized cross-correlation (−1…1) of the RAW and JPG center patches at `alignmentShift`.
+    /// Derive rejects pairs below `RecipeExtractor.Options.minimumAlignmentCorrelation`, so a
+    /// report that exists always carries a score that passed the gate; the sheet shows it so a
+    /// marginal match is visible rather than silent.
+    let alignmentCorrelation: Float
 
     let cameraInfo: CameraInfo?
 
@@ -67,6 +80,7 @@ struct RecipeReport: Equatable {
         lhs.cubeCoveragePercent == rhs.cubeCoveragePercent &&
         lhs.alignmentShift.dx == rhs.alignmentShift.dx &&
         lhs.alignmentShift.dy == rhs.alignmentShift.dy &&
+        lhs.alignmentCorrelation == rhs.alignmentCorrelation &&
         lhs.cameraInfo == rhs.cameraInfo
     }
 }

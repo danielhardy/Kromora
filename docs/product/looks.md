@@ -267,6 +267,24 @@ Derive Look from JPG renders the RAW through the editor's neutral RAW baseline, 
 aligns the images, removes edge samples, and writes a smoothed 33³ cube. The derived result is a
 scratch Look until the user saves it.
 
+### The JPG must be the same uncropped frame
+
+Derive registers the JPG onto the RAW with an integer-pixel search of ±4 px over the center patch of
+luma, scored by normalized cross-correlation (1.00 is identical). It refuses the pair when the best
+shift scores below 0.60 (`RecipeExtractor.Options.minimumAlignmentCorrelation`), and the error names a
+likely crop, scale, rotation or different frame. A JPG exported with a crop or straighten from the
+editor therefore fails the gate instead of producing a plausible but wrong Look. The Derive report
+shows the score as **Alignment**, and flags scores under 0.80.
+
+Registering a cropped JPG by also searching scale and offset was considered and rejected. A crop usually
+comes with a straighten, which an integer shift cannot undo. Even a correct registration would leave the
+spatial stages of the edit (vignette, Clarity, Dehaze, Texture) outside a global cube, as the Save as
+Look sheet already says.
+
+The gate measures only the center patch, so a matched pair whose center is nearly flat (sky, wall) can
+score low and be refused too. Measured on the sample pairs: the same-frame street pair (`DSC03293`)
+scores 0.89, and the cropped pair (`DSC03161`, a 1.3× crop with a −0.63° straighten) scores 0.38.
+
 ### Behavior outside the sampled colors
 
 A pair only measures the colors it contains, and a single scene usually covers 3–10% of the cube's

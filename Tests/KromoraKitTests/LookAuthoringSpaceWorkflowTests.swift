@@ -64,7 +64,8 @@ final class LookAuthoringSpaceWorkflowTests: TempDirectoryTestCase {
                         cube: cube, size: 2,
                         report: RecipeReport(
                             toneCurve: [], saturationRatio: 1, sharpeningRatio: 1, sampleCount: 1,
-                            cubeCoveragePercent: 0, alignmentShift: (dx: 0, dy: 0), cameraInfo: nil
+                            cubeCoveragePercent: 0, alignmentShift: (dx: 0, dy: 0), alignmentCorrelation: 1,
+                            cameraInfo: nil
                         ),
                         authoringSpace: space
                     )

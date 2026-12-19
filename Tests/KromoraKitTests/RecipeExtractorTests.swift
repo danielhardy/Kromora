@@ -1,6 +1,7 @@
 import XCTest
 import simd
 import CoreGraphics
+import CoreImage
 @testable import KromoraKit
 
 /// Covers the parts of the derive pipeline that can be tested without a RAW
@@ -321,14 +322,127 @@ final class RecipeExtractorTests: XCTestCase {
         func report(coverage: Float) -> RecipeReport {
             RecipeReport(
                 toneCurve: [], saturationRatio: 1, sharpeningRatio: 1, sampleCount: 1,
-                cubeCoveragePercent: coverage, alignmentShift: (dx: 0, dy: 0), cameraInfo: nil
+                cubeCoveragePercent: coverage, alignmentShift: (dx: 0, dy: 0), alignmentCorrelation: 1,
+                cameraInfo: nil
             )
         }
         XCTAssertTrue(report(coverage: 2.9).hasLowCoverage)
         XCTAssertFalse(report(coverage: 25).hasLowCoverage)
     }
 
+    func testMarginalAlignmentBandFlagsWeakMatches() {
+        func report(correlation: Float) -> RecipeReport {
+            RecipeReport(
+                toneCurve: [], saturationRatio: 1, sharpeningRatio: 1, sampleCount: 1,
+                cubeCoveragePercent: 10, alignmentShift: (dx: 0, dy: 0), alignmentCorrelation: correlation,
+                cameraInfo: nil
+            )
+        }
+        XCTAssertTrue(report(correlation: 0.7).hasMarginalAlignment)
+        XCTAssertFalse(report(correlation: 0.89).hasMarginalAlignment)
+    }
+
+    // MARK: - Alignment gate (generated frames, no RAW)
+
+    /// A deterministic textured frame: smooth sinusoids plus block noise, so every window has
+    /// structure to correlate and no shift wins by accident. Chroma differs per channel.
+    private func texturedFrame(width: Int, height: Int) -> CIImage {
+        var rng = SeededGenerator(state: 7)
+        let blocksX = width / 8 + 2
+        let blocksY = height / 8 + 2
+        let blocks = (0..<(blocksX * blocksY)).map { _ in Float.random(in: 0...1, using: &rng) }
+        var bytes = [UInt8](repeating: 255, count: width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                let fx = Float(x), fy = Float(y)
+                let block = blocks[(y / 8) * blocksX + x / 8] - 0.5
+                let shape = 0.25 * sin(0.11 * fx + 0.07 * fy) + 0.2 * sin(0.043 * fx - 0.19 * fy)
+                let texture = 0.25 * block
+                let offset = (y * width + x) * 4
+                for channel in 0..<3 {
+                    let phase = Float(channel) * 0.9
+                    let value = 0.5 + shape * cos(phase) + texture + 0.05 * Float(channel) * sin(0.3 * fx + phase)
+                    bytes[offset + channel] = UInt8(max(0, min(1, value)) * 255)
+                }
+            }
+        }
+        return CIImage(
+            bitmapData: Data(bytes),
+            bytesPerRow: width * 4,
+            size: CGSize(width: width, height: height),
+            format: .RGBA8,
+            colorSpace: CGColorSpace(name: CGColorSpace.sRGB)
+        )
+    }
+
+    private func register(raw: CIImage, jpg: CIImage) throws -> RecipeExtractor.Registration {
+        try RecipeExtractor.register(
+            raw: raw, jpg: jpg, options: RecipeExtractor.Options(),
+            context: RenderEngineResources.makeOneShotContext(preferMetal: true)
+        )
+    }
+
+    /// The same frame, JPG-sized as RAW-sized, must register at zero shift and clear the gate.
+    func testIdenticalFramePassesTheAlignmentGate() throws {
+        let raw = texturedFrame(width: 600, height: 900)
+        let registration = try register(raw: raw, jpg: raw)
+        XCTAssertEqual(registration.alignment.dx, 0)
+        XCTAssertEqual(registration.alignment.dy, 0)
+        XCTAssertGreaterThan(registration.alignment.correlation, 0.95)
+    }
+
+    /// A small shift inside the search window is the kind of offset the search exists to undo. It is
+    /// registered, not rejected.
+    func testShiftWithinTheSearchWindowIsRegisteredNotRejected() throws {
+        let raw = texturedFrame(width: 600, height: 900)
+        let jpg = raw.clampedToExtent()
+            .transformed(by: CGAffineTransform(translationX: 2, y: 0))
+            .cropped(to: raw.extent)
+        let registration = try register(raw: raw, jpg: jpg)
+        XCTAssertEqual(abs(registration.alignment.dx), 2)
+        XCTAssertEqual(registration.alignment.dy, 0)
+        XCTAssertGreaterThan(registration.alignment.correlation, 0.9)
+    }
+
+    /// A 1.5× crop of the same frame (same aspect ratio, so the geometry check passes) is the
+    /// DSC03161 case: the integer search cannot undo a scale, and the pair must be refused.
+    func testCroppedAndScaledFrameIsRejectedByTheGate() throws {
+        let raw = texturedFrame(width: 600, height: 900)
+        let crop = raw.cropped(to: CGRect(x: 100, y: 150, width: 400, height: 600))
+            .transformed(by: CGAffineTransform(translationX: -100, y: -150))
+
+        XCTAssertThrowsError(try register(raw: raw, jpg: crop)) { error in
+            guard case RecipeExtractor.ExtractorError.alignmentFailed(let correlation) = error else {
+                return XCTFail("expected alignmentFailed, got \(error)")
+            }
+            XCTAssertLessThan(correlation, RecipeExtractor.Options().minimumAlignmentCorrelation)
+        }
+    }
+
+    /// A shift larger than the search window cannot be registered, so it is refused rather than
+    /// sampled with a wrong offset.
+    func testShiftBeyondTheSearchWindowIsRejectedByTheGate() throws {
+        let raw = texturedFrame(width: 600, height: 900)
+        let shifted = raw.clampedToExtent()
+            .transformed(by: CGAffineTransform(translationX: 30, y: 0))
+            .cropped(to: raw.extent)
+
+        XCTAssertThrowsError(try register(raw: raw, jpg: shifted)) { error in
+            guard case RecipeExtractor.ExtractorError.alignmentFailed = error else {
+                return XCTFail("expected alignmentFailed, got \(error)")
+            }
+        }
+    }
+
     // MARK: - Errors
+
+    func testAlignmentFailureNamesTheCropAndTheMatchScore() throws {
+        let error = RecipeExtractor.ExtractorError.alignmentFailed(correlation: 0.377)
+        let message = try XCTUnwrap(error.errorDescription)
+        XCTAssertTrue(message.contains("0.38"), "should report the match score: \(message)")
+        XCTAssertTrue(message.contains("cropped"), "should name the likely crop: \(message)")
+        XCTAssertTrue(message.contains("uncropped"), "should say what to export: \(message)")
+    }
 
     func testGeometryMismatchErrorNamesBothSizes() throws {
         let error = RecipeExtractor.ExtractorError.geometryMismatch(
