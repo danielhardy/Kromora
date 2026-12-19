@@ -72,8 +72,11 @@ Every length is validated against the file size before any buffer is allocated.
   unsupported container version is ignored until the next write replaces it. No error reaches
   presentation.
 - **Budget.** The 1 GB cap is enforced incrementally from an in-memory index loaded off the main
-  actor on first use (construction performs no I/O). Eviction is strict LRU except for pinned assets
-  (the active photo). Writes coalesce per asset and run at user-initiated task priority. The named
+  actor on first use (construction performs no I/O). Eviction is strict LRU within a session except
+  for pinned assets (the active photo). A hit refreshes recency in memory; the file's modification
+  date, which the next launch reads back as recency, is rewritten at most once per
+  `LatestPreviewFrameStore.recencyPersistInterval` (five minutes) per asset, so order across launches
+  is accurate to that interval. Writes coalesce per asset and run at user-initiated task priority. The named
   `LatestPreviewFrameStore.maxSettleToDiskDelay` is two seconds from the first queued frame; a newer
   settle replaces the queued frame without moving that deadline. With successful local storage, the
   newest canonical frame therefore reaches disk within two seconds of entering the store's queue.

@@ -638,6 +638,99 @@ final class LatestPreviewFrameStoreTests: TempDirectoryTestCase {
         XCTAssertNotNil(awaited19)
     }
 
+    private func modificationDate(of url: URL) throws -> Date {
+        let values = try url.resourceValues(forKeys: [.contentModificationDateKey])
+        return try XCTUnwrap(values.contentModificationDate)
+    }
+
+    /// A 256×192 preview under its own asset, so each frame is a separate entry of equal size.
+    private func previewFrame() throws -> PresentationFrame {
+        try FrameFixtures.frame(identity: FrameFixtures.identity(), width: 256, height: 192)
+    }
+
+    func testRepeatedHitsLeaveTheFileModificationDateAlone() async throws {
+        let directory = cacheDirectory()
+        let identity = FrameFixtures.identity()
+        let store = LatestPreviewFrameStore(directory: directory)
+        await store.enqueueWrite(try FrameFixtures.frame(identity: identity))
+        await store.waitForPendingWrites()
+        let url = try fileURL(for: identity, in: directory)
+        let written = try modificationDate(of: url)
+
+        for _ in 0..<50 {
+            let hit = await store.read(for: identity)
+            XCTAssertNotNil(hit)
+        }
+        XCTAssertEqual(try modificationDate(of: url), written)
+    }
+
+    func testInMemoryRecencyDecidesEvictionWithinASession() async throws {
+        let directory = cacheDirectory()
+        let first = try previewFrame()
+        let second = try previewFrame()
+        let third = try previewFrame()
+        let size = try PresentationFrameEnvelope.encode(first).count
+        // Room for two frames: writing the third must evict exactly one of the first two.
+        let store = LatestPreviewFrameStore(directory: directory, capBytes: Int64(size) * 2)
+        await store.enqueueWrite(first)
+        await store.waitForPendingWrites()
+        await store.enqueueWrite(second)
+        await store.waitForPendingWrites()
+        // The hit is the latest use, so `second` becomes least recently used. No file is rewritten.
+        let hit = await store.read(for: first.identity)
+        XCTAssertNotNil(hit)
+        await store.enqueueWrite(third)
+        await store.waitForPendingWrites()
+
+        let evicted = await store.read(for: second.identity)
+        XCTAssertNil(evicted)
+        let kept = await store.read(for: first.identity)
+        XCTAssertNotNil(kept)
+        let newest = await store.read(for: third.identity)
+        XCTAssertNotNil(newest)
+    }
+
+    func testRecencyReachesTheFileOnceItFallsBehindTheInterval() async throws {
+        let directory = cacheDirectory()
+        let identity = FrameFixtures.identity()
+        let store = LatestPreviewFrameStore(directory: directory)
+        await store.enqueueWrite(try FrameFixtures.frame(identity: identity))
+        await store.waitForPendingWrites()
+        let url = try fileURL(for: identity, in: directory)
+        let stale = Date().addingTimeInterval(-2 * LatestPreviewFrameStore.recencyPersistInterval)
+        try FileManager.default.setAttributes([.modificationDate: stale], ofItemAtPath: url.path)
+
+        // A fresh instance recovers recency from the file, so it starts from the stale date.
+        let relaunched = LatestPreviewFrameStore(directory: directory)
+        let hit = await relaunched.read(for: identity)
+        XCTAssertNotNil(hit)
+        let persisted = try modificationDate(of: url)
+        XCTAssertGreaterThan(persisted, stale)
+        XCTAssertLessThan(
+            Date().timeIntervalSince(persisted), LatestPreviewFrameStore.recencyPersistInterval
+        )
+    }
+
+    func testWarmAdmissionCountsEachQueuedEnvelopeOnce() async throws {
+        let directory = cacheDirectory()
+        let first = try previewFrame()
+        let second = try previewFrame()
+        let size = try PresentationFrameEnvelope.encode(first).count
+        // The low-water mark is 90% of the cap, so it admits one envelope of this size but not two.
+        let store = LatestPreviewFrameStore(directory: directory, capBytes: Int64(size) * 2)
+        let admittedFirst = await store.enqueueWarmWrite(first)
+        XCTAssertTrue(admittedFirst)
+        let belowWithFirstQueued = await store.isBelowWarmingLowWaterMark()
+        XCTAssertTrue(belowWithFirstQueued)
+        let admittedWhileQueued = await store.enqueueWarmWrite(second)
+        XCTAssertFalse(admittedWhileQueued)
+
+        await store.waitForPendingWrites()
+        let admittedAfterWrite = await store.enqueueWarmWrite(second)
+        XCTAssertFalse(admittedAfterWrite)
+        XCTAssertEqual(try frameFiles(in: directory).count, 1)
+    }
+
     func testConstructingAStoreDoesNoFilesystemWork() throws {
         let directory = cacheDirectory("never-created")
         _ = LatestPreviewFrameStore(directory: directory)

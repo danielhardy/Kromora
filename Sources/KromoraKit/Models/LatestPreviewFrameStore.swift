@@ -23,6 +23,11 @@ actor LatestPreviewFrameStore {
     static let warmingLowWaterDivisor: Int64 = 10
     /// Maximum time a settled canonical preview may wait in the store's write queue.
     static let maxSettleToDiskDelay: Duration = .seconds(2)
+    /// A hit moves recency in memory immediately, but rewrites the file's modification date (the
+    /// recency the next launch reads back) only once that date is this far behind. Repeated hits on
+    /// a warm frame therefore cost no metadata writes, and a relaunch recovers recency to within
+    /// this interval.
+    static let recencyPersistInterval: TimeInterval = 300
 
     /// A decoded frame. The JPEG is decoded inside the actor so presentation never pays for it on
     /// the main actor.
@@ -33,13 +38,18 @@ actor LatestPreviewFrameStore {
 
     private struct Entry {
         var size: Int64
+        /// Recency for eviction in this process.
         var lastAccess: Date
+        /// The modification date last written to the file, which is what a relaunch reads back.
+        var persistedAccess: Date
     }
 
     private struct PendingWrite {
         let deadlineID: UInt64
         let deadline: ContinuousClock.Instant
         let frame: PresentationFrame
+        /// The complete envelope, once encoded. Admission measures it and the write reuses it.
+        var envelope: Data? = nil
         let token: UInt64
         let task: Task<Void, Never>
         let deadlineTask: Task<Void, Never>
@@ -166,7 +176,7 @@ actor LatestPreviewFrameStore {
     /// background slot overcommit the preview budget.
     func isBelowWarmingLowWaterMark() -> Bool {
         guard loadIndex() else { return false }
-        return totalBytes + pendingWriteBytes < warmingLowWaterMarkBytes
+        return totalBytes + pendingWriteBytes() < warmingLowWaterMarkBytes
     }
 
     // MARK: Writes
@@ -174,6 +184,10 @@ actor LatestPreviewFrameStore {
     /// Queue a serialized write. A later write for the same asset supersedes one that has not
     /// reached the filesystem yet, so a burst of settles leaves one file write, not one per tick.
     func enqueueWrite(_ frame: PresentationFrame) {
+        enqueue(frame, envelope: nil)
+    }
+
+    private func enqueue(_ frame: PresentationFrame, envelope: Data?) {
         guard !Self.hasPlaceholderIdentity(frame) else {
             placeholderWritesSkipped += 1
             KromoraObservability.event(.frameWriteSkippedPlaceholder)
@@ -206,27 +220,27 @@ actor LatestPreviewFrameStore {
             await self.writePendingWrite(hash: hash, token: token)
         }
         pendingWrites[hash] = PendingWrite(
-            deadlineID: deadlineID, deadline: deadline, frame: frame, token: token,
-            task: task, deadlineTask: deadlineTask
+            deadlineID: deadlineID, deadline: deadline, frame: frame, envelope: envelope,
+            token: token, task: task, deadlineTask: deadlineTask
         )
     }
 
     /// Admit a warmer frame only when its complete envelope fits below the low-water mark. This
     /// check and admission share the store actor turn, so warming never relies on later eviction.
+    /// The envelope encoded for the check is the one queued, so an admitted frame is encoded once.
     func enqueueWarmWrite(_ frame: PresentationFrame) -> Bool {
         guard !Self.hasPlaceholderIdentity(frame), frame.kind == .preview2048,
               let hash = Self.assetHash(frame.identity.assetID),
               let encoded = try? PresentationFrameEnvelope.encode(frame), loadIndex()
         else { return false }
-        let replacedBytes = pendingWrites[hash].flatMap {
-            Self.encodedSize(of: $0.frame)
-        } ?? 0
-        let pendingBytes = max(0, pendingWriteBytes - Int64(replacedBytes))
+        // The frame being replaced is excluded from the queued total, so its bytes are never
+        // measured only to be subtracted.
+        let pendingBytes = pendingWriteBytes(excluding: hash)
         let replacedStoredBytes = entries[hash]?.size ?? 0
         guard totalBytes - replacedStoredBytes + pendingBytes + Int64(encoded.count)
                 <= warmingLowWaterMarkBytes
         else { return false }
-        enqueueWrite(frame)
+        enqueue(frame, envelope: encoded)
         return true
     }
 
@@ -324,19 +338,32 @@ actor LatestPreviewFrameStore {
 
     private func writePendingWrite(hash: String, token: UInt64) {
         guard let pending = pendingWrites[hash], pending.token == token else { return }
-        write(pending.frame, hash: hash, token: token)
+        write(pending.frame, envelope: pending.envelope, hash: hash, token: token)
         guard pendingWrites[hash]?.token == token else { return }
         pendingWrites.removeValue(forKey: hash)?.deadlineTask.cancel()
     }
 
-    private var pendingWriteBytes: Int64 {
-        pendingWrites.values.reduce(into: Int64.zero) { total, pending in
-            total += Int64(Self.encodedSize(of: pending.frame) ?? pending.frame.rasterData.count)
+    /// Bytes the queued writes will occupy, excluding one frame that is being replaced. Each
+    /// envelope is encoded at most once while it waits, and the write reuses it.
+    private func pendingWriteBytes(excluding excludedHash: String? = nil) -> Int64 {
+        var total: Int64 = 0
+        for hash in pendingWrites.keys where hash != excludedHash {
+            total += Int64(
+                pendingEnvelope(forHash: hash)?.count
+                    ?? pendingWrites[hash]?.frame.rasterData.count ?? 0
+            )
         }
+        return total
     }
 
-    private static func encodedSize(of frame: PresentationFrame) -> Int? {
-        try? PresentationFrameEnvelope.encode(frame).count
+    /// The queued frame's envelope, encoded on first use and kept on the pending write.
+    private func pendingEnvelope(forHash hash: String) -> Data? {
+        guard let pending = pendingWrites[hash] else { return nil }
+        if let envelope = pending.envelope { return envelope }
+        guard let envelope = try? PresentationFrameEnvelope.encode(pending.frame)
+        else { return nil }
+        pendingWrites[hash]?.envelope = envelope
+        return envelope
     }
 
     private func writeLatestPendingWrite(hash: String, deadlineID: UInt64) {
@@ -344,7 +371,12 @@ actor LatestPreviewFrameStore {
         writePendingWrite(hash: hash, token: pending.token)
     }
 
-    private func write(_ frame: PresentationFrame, hash: String, token: UInt64) {
+    /// `envelope` is the frame's encoding when a caller already produced it; otherwise it is
+    /// encoded here, after the cancellation and supersession checks, so a superseded write costs
+    /// nothing.
+    private func write(
+        _ frame: PresentationFrame, envelope: Data?, hash: String, token: UInt64
+    ) {
         guard !Self.hasPlaceholderIdentity(frame) else {
             placeholderWritesSkipped += 1
             KromoraObservability.event(.frameWriteSkippedPlaceholder)
@@ -352,13 +384,13 @@ actor LatestPreviewFrameStore {
         }
         guard !Task.isCancelled, pendingWrites[hash]?.token == token, loadIndex() else { return }
         do {
-            let data = try PresentationFrameEnvelope.encode(frame)
+            let data = try envelope ?? PresentationFrameEnvelope.encode(frame)
             let url = fileURL(forHash: hash)
             try writeAtomically(data, to: url)
             let now = Date()
             try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: url.path)
             if let old = entries.updateValue(
-                Entry(size: Int64(data.count), lastAccess: now), forKey: hash
+                Entry(size: Int64(data.count), lastAccess: now, persistedAccess: now), forKey: hash
             ) { totalBytes -= old.size }
             totalBytes += Int64(data.count)
             enforceCap(protecting: hash)
@@ -391,14 +423,20 @@ actor LatestPreviewFrameStore {
         }
     }
 
+    /// Recency moves in memory on every hit. The file is touched only when its persisted date has
+    /// fallen `recencyPersistInterval` behind, so repeated hits on one frame cost no metadata
+    /// writes.
     private func touch(_ hash: String) {
         guard var entry = entries[hash] else { return }
         let now = Date()
         entry.lastAccess = now
+        if now.timeIntervalSince(entry.persistedAccess) >= Self.recencyPersistInterval {
+            entry.persistedAccess = now
+            try? FileManager.default.setAttributes(
+                [.modificationDate: now], ofItemAtPath: fileURL(forHash: hash).path
+            )
+        }
         entries[hash] = entry
-        try? FileManager.default.setAttributes(
-            [.modificationDate: now], ofItemAtPath: fileURL(forHash: hash).path
-        )
     }
 
     private func remove(hash: String) {
@@ -483,8 +521,9 @@ actor LatestPreviewFrameStore {
                         forKeys: [.fileSizeKey, .contentModificationDateKey]
                     ), let size = values.fileSize.map(Int64.init) else { continue }
                     let hash = url.deletingPathExtension().lastPathComponent
+                    let modified = values.contentModificationDate ?? .distantPast
                     entries[hash] = Entry(
-                        size: size, lastAccess: values.contentModificationDate ?? .distantPast
+                        size: size, lastAccess: modified, persistedAccess: modified
                     )
                     totalBytes += size
                 } else if name == "version"
