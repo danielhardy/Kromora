@@ -423,6 +423,8 @@ final class ImageCollectionPresentationModel {
     private var visibleEditedThumbnailIDs: [PhotoAssetID] = []
     private var visibleEditedDemandScheduled = false
     private var visibleEditedDemandGeneration: UInt64 = 0
+    /// True while a refill of the visible edited demand is queued for the next main-actor turn.
+    @ObservationIgnored private var visibleEditedRefillPending = false
 
     /// IDs whose edited thumbnails are currently requested by the visible grid or filmstrip.
     /// Scan-driven Look refreshes use this to avoid rebuilding thumbnails that have scrolled away.
@@ -1482,9 +1484,23 @@ final class ImageCollectionPresentationModel {
         fillThumbnailQueue()
         // A full viewport can exceed the thumbnail queue. As each preview finishes, ask again
         // for the edited renders that were rejected while the queue held originals.
-        let editedIDs = visibleEditedThumbnailIDs
-        for id in editedIDs {
-            onThumbnailDemand?(id, .background)
+        scheduleVisibleEditedRefill()
+    }
+
+    /// Re-signal edited demand for the visible window. Originals arrive one decode at a time, and
+    /// every refill signals every visible photo, so arrivals in the same main-actor turn share one
+    /// pending refill. It runs after them and reads the window as it stands then. An arrival that
+    /// finds a refill pending never needs its own: that refill has not started, so it will see
+    /// the arrival's state.
+    private func scheduleVisibleEditedRefill() {
+        guard !visibleEditedRefillPending else { return }
+        visibleEditedRefillPending = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.visibleEditedRefillPending = false
+            for id in self.visibleEditedThumbnailIDs {
+                self.onThumbnailDemand?(id, .background)
+            }
         }
     }
     private func requestOriginalThumbnail(

@@ -415,6 +415,52 @@ final class LibraryGridTests: TempDirectoryTestCase {
         )
     }
 
+    /// KRMA-1231: original arrivals that land in one main-actor turn share one edited-demand refill.
+    /// The refill for the last arrival must still run once every visible original is ready, and it
+    /// must reach every visible photo, even when the window is larger than the thumbnail queue.
+    func testEditedDemandRefillRunsAfterTheLastOriginalInAWindowLargerThanTheQueue() async throws {
+        for index in 0..<12 {
+            try Fixtures.writeJPEG(
+                width: 64, height: 48, orientation: 1,
+                named: String(format: "photo-%03d.jpg", index), in: tempDirectory
+            )
+        }
+        let scheduler = ImageWorkScheduler(
+            configuration: .init(maxConcurrentThumbnails: 1, maxQueuedThumbnails: 1)
+        )
+        let collection = makeTestCollection(scheduler: scheduler)
+        collection.beginThumbnailDemand()
+        collection.loadFromFolder(tempDirectory)
+        await collection.scanCompletion()
+
+        let visible = Array(collection.items.prefix(9).map(\.id))
+        let visibleSet = Set(visible)
+        // Prepared neighbors of the selection may already hold originals; the rest arrive later.
+        XCTAssertTrue(
+            collection.items.prefix(9).contains { $0.thumbnail == nil },
+            "some visible originals must still arrive after the demand"
+        )
+        var demandedWithEveryOriginalReady: Set<PhotoAssetID> = []
+        collection.onThumbnailDemand = { id, _ in
+            let everyOriginalReady = collection.items
+                .filter { visibleSet.contains($0.id) }
+                .allSatisfy { $0.thumbnail != nil }
+            if everyOriginalReady { demandedWithEveryOriginalReady.insert(id) }
+        }
+        collection.requestVisibleThumbnails(for: visible)
+
+        let deadline = Date().addingTimeInterval(5)
+        while demandedWithEveryOriginalReady != visibleSet {
+            if Date() > deadline {
+                return XCTFail(
+                    "the refill after the last original did not reach every visible photo")
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertTrue(collection.items.prefix(9).allSatisfy { $0.thumbnail != nil })
+        await collection.shutdown()
+    }
+
     /// KRMA-835: a cell that only ever showed an edited frame has no original raster. Reverting it
     /// to the original must load one instead of leaving the cell on a spinner.
     func testRevertingToOriginalLoadsTheOriginalRasterForACellThatNeverHadOne() async throws {
