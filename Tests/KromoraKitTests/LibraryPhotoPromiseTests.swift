@@ -7,7 +7,9 @@ import XCTest
 /// KRMA-1260: a Library drag is one lazily rendered, full-size JPEG per dragged photo.
 @MainActor
 final class LibraryPhotoPromiseTests: TempDirectoryTestCase {
-    private func makeWorkflow(engine: FakeRenderEngine) -> (ExportWorkflowCoordinator, ExportCoordinator) {
+    private func makeWorkflow(engine: FakeRenderEngine) -> (
+        ExportWorkflowCoordinator, ExportCoordinator
+    ) {
         let export = ExportCoordinator(engine: engine, photosDelivery: nil)
         return (ExportWorkflowCoordinator(export: export), export)
     }
@@ -29,10 +31,13 @@ final class LibraryPhotoPromiseTests: TempDirectoryTestCase {
 
     /// Plays the destination's part: asks for the file at `url`. The returned task finishes when the
     /// promise does, so a test can ask for several files before waiting on any of them.
-    private func startWrite(_ provider: NSFilePromiseProvider, to url: URL) throws -> Task<Void, Error> {
+    private func startWrite(_ provider: NSFilePromiseProvider, to url: URL) throws -> Task<
+        Void, Error
+    > {
         let delegate = try delegate(provider)
         return Task { @MainActor in
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            try await withCheckedThrowingContinuation {
+                (continuation: CheckedContinuation<Void, Error>) in
                 delegate.filePromiseProvider(provider, writePromiseTo: url) { error in
                     if let error {
                         continuation.resume(throwing: error)
@@ -49,7 +54,8 @@ final class LibraryPhotoPromiseTests: TempDirectoryTestCase {
     }
 
     private func fileName(of provider: NSFilePromiseProvider) throws -> String {
-        try delegate(provider).filePromiseProvider(provider, fileNameForType: UTType.jpeg.identifier)
+        try delegate(provider).filePromiseProvider(
+            provider, fileNameForType: UTType.jpeg.identifier)
     }
 
     // MARK: Options
@@ -139,19 +145,23 @@ final class LibraryPhotoPromiseTests: TempDirectoryTestCase {
     func testFileNamesUseTheSourceStemAndDisambiguateCollisions() throws {
         let (workflow, _) = makeWorkflow(engine: FakeRenderEngine())
 
-        let providers = workflow.libraryDragProviders(for: makeRequest(names: [
-            "DSC001.ARW", "dsc001.cr3", "DSC001.ARW", "Trip.2024 Day 1.dng",
-        ]))
+        let providers = workflow.libraryDragProviders(
+            for: makeRequest(names: [
+                "DSC001.ARW", "dsc001.cr3", "DSC001.ARW", "Trip.2024 Day 1.dng",
+            ]))
 
-        XCTAssertEqual(try providers.map(fileName(of:)), [
-            "DSC001.jpg", "dsc001 2.jpg", "DSC001 3.jpg", "Trip.2024 Day 1.jpg",
-        ])
+        XCTAssertEqual(
+            try providers.map(fileName(of:)),
+            [
+                "DSC001.jpg", "dsc001 2.jpg", "DSC001 3.jpg", "Trip.2024 Day 1.jpg",
+            ])
     }
 
     func testFileNamesNeverCarryTheLookName() throws {
         let (workflow, _) = makeWorkflow(engine: FakeRenderEngine())
         let cube = try Fixtures.writeCube(
-            Fixtures.identityCubeText(size: 2, title: "Teal Look"), named: "teal.cube", in: tempDirectory
+            Fixtures.identityCubeText(size: 2, title: "Teal Look"), named: "teal.cube",
+            in: tempDirectory
         )
         let look = try CubeLUT(url: cube)
         let request = ExportBatchRequest(

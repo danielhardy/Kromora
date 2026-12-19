@@ -78,7 +78,8 @@ final class LibraryCellClickNSView: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         guard let origin = pressOrigin, !dragBegan,
-              Self.exceedsDragThreshold(from: origin, to: event.locationInWindow) else { return }
+            Self.exceedsDragThreshold(from: origin, to: event.locationInWindow)
+        else { return }
         dragBegan = true
         // The drag carries the selection as it stands, so the press must leave it alone.
         deferredSelectionModifiers = nil

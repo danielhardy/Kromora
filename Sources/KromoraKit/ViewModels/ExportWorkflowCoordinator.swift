@@ -268,14 +268,17 @@ final class ExportWorkflowCoordinator {
         let export = export
         let document = request.document
         let lut = request.lut
-        let stems = request.items.map { ExportFilenamePolicy.sourceStem(name: $0.name, url: $0.url) }
+        let stems = request.items.map {
+            ExportFilenamePolicy.sourceStem(name: $0.name, url: $0.url)
+        }
         let bases = Self.disambiguatedBaseNames(stems)
         let writer = LibraryPhotoPromiseWriter()
         return zip(request.items, bases).map { item, base in
             let render: @MainActor @Sendable (URL) async throws -> Void = { url in
                 try await export.runJob(.libraryDrag) {
                     let data = try await export.renderEncodedData(
-                        for: item, document: document, lut: lut, options: LibraryDragExportPolicy.options
+                        for: item, document: document, lut: lut,
+                        options: LibraryDragExportPolicy.options
                     )
                     try await Self.writePromisedFile(data, to: url)
                 }
@@ -285,7 +288,10 @@ final class ExportWorkflowCoordinator {
                 writer: writer,
                 render: render
             )
-            let provider = NSFilePromiseProvider(fileType: LibraryDragExportPolicy.fileType, delegate: delegate)
+            let provider = NSFilePromiseProvider(
+                fileType: LibraryDragExportPolicy.fileType,
+                delegate: delegate
+            )
             // The provider holds its delegate weakly, so the provider keeps the delegate alive.
             provider.userInfo = delegate
             return provider
