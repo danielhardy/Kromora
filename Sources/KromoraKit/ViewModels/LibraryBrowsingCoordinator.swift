@@ -9,6 +9,8 @@ protocol LibraryBrowsingProviding: AnyObject {
     var portableSelectedIDs: Set<PortablePhotoAssetID> { get }
     var portableActiveID: PortablePhotoAssetID? { get }
     var libraryID: UUID { get }
+    /// Advances whenever the index is replaced; demand for a page is scoped to one generation.
+    var indexGeneration: UInt64 { get }
     func launchHintAssets(for ids: [PortablePhotoAssetID]) -> [PhotoAsset]
     func browsingWindow(pageIndex: Int, query: LibraryQuery) throws
         -> (assets: [PhotoAsset], totalCount: Int, pageSize: Int)
@@ -143,6 +145,31 @@ final class LibraryBrowsingCoordinator {
     private var indexUpdateTask: Task<Void, Never>?
     /// An open-by-id retry waiting on off-main ordering preparation.
     private var assetOpenTask: Task<Void, Never>?
+    /// The page the loaded window needs next, while its ordering is prepared off the main actor.
+    /// Every appearance callback and keyboard step for the same demand joins `nextPageTask`.
+    private var nextPageDemand: NextPageDemand?
+    private var nextPageTask: Task<Void, Never>?
+    /// A keyboard move that reached the tail of the window before `nextPageDemand` faulted in.
+    private var pendingGridStep: PendingGridStep?
+
+    /// The page demand, scoped to the library, query, index generation, and page it was made for.
+    private struct NextPageDemand: Equatable {
+        let libraryID: UUID
+        let indexGeneration: UInt64
+        let query: LibraryQuery
+        let pageIndex: Int
+    }
+
+    /// A grid move waiting for `pageIndex`. It moves from the selection it was pressed in, so it
+    /// is applied only while that selection and the query still hold.
+    private struct PendingGridStep {
+        let pageIndex: Int
+        var rowDelta: Int
+        var columnDelta: Int
+        let selection: Set<PortablePhotoAssetID>
+        let activeID: PortablePhotoAssetID?
+        let query: LibraryQuery
+    }
 
     /// A window publication caused by a new index generation (launch, index load, import merge,
     /// rebuild). `apply` is the synchronous publish; it only runs once the destination query's
@@ -219,6 +246,11 @@ final class LibraryBrowsingCoordinator {
     func waitForIndexUpdate() async {
         await indexUpdateTask?.value
         await assetOpenTask?.value
+    }
+
+    /// Waits for the outstanding next-page demand to fault in its page, or to be dropped.
+    func waitForNextPage() async {
+        await nextPageTask?.value
     }
 
     /// Publishes a window update for a newly published index generation. The new generation's
@@ -345,7 +377,10 @@ final class LibraryBrowsingCoordinator {
     }
 
     /// Supplies the opened library to a coordinator composed before the package was open.
-    func bind(library: any LibraryBrowsingProviding) { self.library = library }
+    func bind(library: any LibraryBrowsingProviding) {
+        cancelNextPageDemand()
+        self.library = library
+    }
 
     func prepareLaunchHints() { loadLaunchHints() }
 
@@ -483,6 +518,7 @@ final class LibraryBrowsingCoordinator {
         assetOpenTask?.cancel()
         assetOpenTask = nil
         pendingIndexUpdate = nil
+        cancelNextPageDemand()
         launchHintsWriteTask?.cancel()
         if let launchHintsWriteTask { await launchHintsWriteTask.value }
         launchHintsWriteTask = nil
@@ -492,6 +528,8 @@ final class LibraryBrowsingCoordinator {
     }
 
 
+    /// Faults in the page after the loaded window when `currentIndex` is near its tail. Repeated
+    /// calls for the same page share one demand, so the page is prepared and appended once.
     func loadMorePortableIfNeeded(currentIndex: Int) {
         guard let library, collection.isPortableWindowed, collection.portableHasMorePages
         else { return }
@@ -502,22 +540,70 @@ final class LibraryBrowsingCoordinator {
         // `destination.portableQuery` is already the new one but the window is still the old one.
         let query = collection.portableQuery
         guard library.hasPreparedOrdering(for: query, pageIndex: nextPage) else {
-            // The index was replaced since this window loaded; prepare its ordering off-main and
-            // fault the page in then, unless the window moved on meanwhile.
-            Task { [weak self] in
-                await library.prepareOrdering(query: query)
-                guard let self, !Task.isCancelled, self.collection.isPortableWindowed,
-                      self.collection.portableQuery == query,
-                      self.collection.portablePageIndex + 1 == nextPage,
-                      let window = try? self.library?.browsingWindow(pageIndex: nextPage, query: query)
-                else { return }
-                self.collection.appendPortableWindow(assets: window.assets, pageIndex: nextPage)
-            }
+            requestNextPage(pageIndex: nextPage, query: query)
             return
         }
-        guard let window = try? library.browsingWindow(pageIndex: nextPage, query: query)
+        appendNextPage(nextPage, query: query)
+    }
+
+    /// Requests `pageIndex` of `query` for the current library and index generation. While that
+    /// demand is outstanding, the same request joins its task instead of starting another, so the
+    /// ordering is prepared once and the page is appended once. A different demand supersedes it.
+    private func requestNextPage(pageIndex: Int, query: LibraryQuery) {
+        guard let library else { return }
+        let demand = NextPageDemand(
+            libraryID: library.libraryID, indexGeneration: library.indexGeneration,
+            query: query, pageIndex: pageIndex
+        )
+        guard demand != nextPageDemand else { return }
+        nextPageTask?.cancel()
+        // A step waiting on the superseded demand may be for a page this demand will not fault in.
+        pendingGridStep = nil
+        nextPageDemand = demand
+        nextPageTask = Task { [weak self] in
+            // The index can be replaced while preparation runs; preparing again is cheap when the
+            // ordering for the current generation is already installed.
+            while !Task.isCancelled, !library.hasPreparedOrdering(for: query, pageIndex: pageIndex) {
+                await library.prepareOrdering(query: query)
+            }
+            guard !Task.isCancelled, let self, self.nextPageDemand == demand else { return }
+            self.appendNextPage(pageIndex, query: query)
+        }
+    }
+
+    /// Ends every page demand and drops any step waiting on it. Cancelling the task keeps a
+    /// superseded preparation from appending a page, and clearing the demand lets a later request
+    /// for the same page start fresh.
+    private func cancelNextPageDemand() {
+        nextPageTask?.cancel()
+        nextPageTask = nil
+        nextPageDemand = nil
+        pendingGridStep = nil
+    }
+
+    /// Appends `pageIndex` of `query` to the loaded window, then applies the keyboard move that was
+    /// waiting for it. Callers guarantee the ordering is prepared, so the read is a cache hit. The
+    /// append is skipped when the window moved on, and the step goes with it.
+    private func appendNextPage(_ pageIndex: Int, query: LibraryQuery) {
+        let step = pendingGridStep
+        cancelNextPageDemand()
+        guard let library, collection.isPortableWindowed, collection.portableQuery == query,
+              collection.portablePageIndex + 1 == pageIndex,
+              let window = try? library.browsingWindow(pageIndex: pageIndex, query: query)
         else { return }
-        collection.appendPortableWindow(assets: window.assets, pageIndex: nextPage)
+        collection.appendPortableWindow(assets: window.assets, pageIndex: pageIndex)
+        if let step, step.pageIndex == pageIndex, pendingStepApplies(step) {
+            moveGridSelection(rowDelta: step.rowDelta, columnDelta: step.columnDelta)
+        }
+    }
+
+    /// Whether a pending step still moves from the selection and query it was pressed in.
+    private func pendingStepApplies(_ step: PendingGridStep) -> Bool {
+        guard let library, let destination else { return false }
+        return destination.portableQuery == step.query
+            && collection.portableQuery == step.query
+            && library.portableSelectedIDs == step.selection
+            && library.portableActiveID == step.activeID
     }
 
     func setPortableFilter(_ filter: LibraryFilter) {
@@ -571,6 +657,8 @@ final class LibraryBrowsingCoordinator {
     private func commitPortableQuery() {
         queryPreparationTask?.cancel()
         queryPreparationTask = nil
+        // Page demand and a pending move belong to the query being replaced.
+        cancelNextPageDemand()
         guard let library, let destination else { return }
         let query = destination.portableQuery
         queryPreparationTask = Task { [weak self] in
@@ -661,15 +749,44 @@ final class LibraryBrowsingCoordinator {
     }
 
     /// Moves the grid selection by whole rows (`collection.libraryGridColumns` items) or single
-    /// items. A downward step that would land past the tail faults in the next page first; if the
-    /// target row is still short, it lands on the last item, but only when a later row exists.
+    /// items. A move that would land past the tail faults in the next page first, and the move
+    /// happens once that page is in the window: it is not taken against the old tail. Presses made
+    /// while the page is pending add to the same move.
     private func selectPortableInGrid(rowDelta: Int, columnDelta: Int) {
+        if let step = pendingGridStep {
+            if pendingStepApplies(step) {
+                pendingGridStep?.rowDelta += rowDelta
+                pendingGridStep?.columnDelta += columnDelta
+                return
+            }
+            // The selection or query moved on, so the waiting move no longer starts here.
+            pendingGridStep = nil
+        }
+        let columns = max(1, collection.libraryGridColumns)
+        let target = collection.selectedIndex + rowDelta * columns + columnDelta
+        if target > collection.items.count - 1, collection.portableHasMorePages, let library {
+            let query = collection.portableQuery
+            let pageIndex = collection.portablePageIndex + 1
+            guard library.hasPreparedOrdering(for: query, pageIndex: pageIndex) else {
+                requestNextPage(pageIndex: pageIndex, query: query)
+                pendingGridStep = PendingGridStep(
+                    pageIndex: pageIndex, rowDelta: rowDelta, columnDelta: columnDelta,
+                    selection: library.portableSelectedIDs, activeID: library.portableActiveID,
+                    query: query
+                )
+                return
+            }
+            appendNextPage(pageIndex, query: query)
+        }
+        moveGridSelection(rowDelta: rowDelta, columnDelta: columnDelta)
+    }
+
+    /// Moves the selection by the given rows and columns within the loaded window. A downward step
+    /// still short of the target row lands on the last item, but only when a later row exists.
+    private func moveGridSelection(rowDelta: Int, columnDelta: Int) {
         let columns = max(1, collection.libraryGridColumns)
         let current = collection.selectedIndex
         var target = current + rowDelta * columns + columnDelta
-        if target > collection.items.count - 1, collection.portableHasMorePages {
-            loadMorePortableIfNeeded(currentIndex: collection.items.count - 1)
-        }
         let last = collection.items.count - 1
         if rowDelta > 0, target > last, current / columns < last / columns {
             target = last

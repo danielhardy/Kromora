@@ -92,6 +92,22 @@ final class LibraryQueryPreparationTests: TempDirectoryTestCase {
         XCTAssertEqual(controller.orderedEntriesBuildCount, 1, "the foreground ordering survived")
     }
 
+    func testOverlappingPreparationsForOneQueryShareOneBuild() async throws {
+        let controller = try controller(count: 30_000)
+        let query = byName
+        // Both calls start before either sort can finish, so the second must join the first build.
+        async let first = controller.prepareOrdering(query: query)
+        async let second = controller.prepareOrdering(query: query)
+        let installedFirst = await first
+        let installedSecond = await second
+
+        XCTAssertTrue(installedFirst)
+        XCTAssertTrue(installedSecond)
+        XCTAssertEqual(controller.orderedEntriesBuildCount, 1, "one sort for both callers")
+        _ = controller.page(at: 0, query: byName)
+        XCTAssertEqual(controller.orderedEntriesBuildCount, 1)
+    }
+
     func testIdlePlannerOverlappingASortChangeLeavesThePreparedOrderingInPlace() async throws {
         let controller = try controller(count: 400)
         let planner = controller

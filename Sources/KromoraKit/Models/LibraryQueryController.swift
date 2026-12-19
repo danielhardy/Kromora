@@ -689,9 +689,19 @@ private struct QueryOrdering: Sendable {
 /// cached query is never queued behind another copy's build (the idle planner shares this cache).
 /// Two callers that miss on the same query may both build; the results are identical, and the
 /// second install replaces the first.
+///
+/// Preparations are the exception: concurrent `prepare` calls for one query share a single build
+/// in flight, so overlapping background preparations never filter and sort the same index twice.
+/// Foreground readers never join that build; they still build inline on a miss, as before.
 private final class OrderedEntriesCache: Sendable {
+    private struct InFlightBuild {
+        let query: LibraryQuery
+        let task: Task<QueryOrdering, Never>
+    }
+
     private struct State {
         var current: QueryOrdering?
+        var inFlight: InFlightBuild?
         var buildCount = 0
     }
 
@@ -723,6 +733,41 @@ private final class OrderedEntriesCache: Sendable {
             $0.buildCount += 1
         }
         return (built, true)
+    }
+
+    /// Installs `query`'s ordering for a preparation. A preparation that overlaps another one for
+    /// the same query awaits the build already in flight instead of starting its own, and only the
+    /// first to finish installs it. Waiting is asynchronous, so no thread is blocked on the build.
+    func prepare(
+        for query: LibraryQuery,
+        shouldInstall: @Sendable () -> Bool,
+        build: @escaping @Sendable () -> [LibraryIndexEntry]
+    ) async -> Bool {
+        let shared = state.withLock { state -> Task<QueryOrdering, Never> in
+            if let inFlight = state.inFlight, inFlight.query == query { return inFlight.task }
+            // Unstructured, so the shared build is not cancelled with the caller that started it.
+            let task = Task { await Self.buildOffActor(query: query, build: build) }
+            state.inFlight = InFlightBuild(query: query, task: task)
+            return task
+        }
+        let built = await shared.value
+        let install = shouldInstall()
+        return state.withLock { state in
+            if state.inFlight?.task == shared { state.inFlight = nil }
+            if state.current?.query == query { return true }
+            guard install else { return false }
+            state.current = built
+            state.buildCount += 1
+            return true
+        }
+    }
+
+    /// The filter and sort, run on the global executor whichever actor started the shared build.
+    @concurrent
+    private static func buildOffActor(
+        query: LibraryQuery, build: @Sendable () -> [LibraryIndexEntry]
+    ) async -> QueryOrdering {
+        QueryOrdering(query: query, entries: build())
     }
 }
 
@@ -808,14 +853,15 @@ struct LibraryQueryController: Sendable {
 
     /// Filters and sorts for `query` off the caller's executor and installs the result in this
     /// generation's cache, so the synchronous `page`, `pageIndex`, and selection calls that follow
-    /// are cache hits. A cancelled preparation discards its result rather than evicting the
-    /// ordering of the request that superseded it. Returns whether the ordering is now cached.
+    /// are cache hits. Overlapping preparations for the same query share one build. A cancelled
+    /// preparation discards its result rather than evicting the ordering of the request that
+    /// superseded it. Returns whether the ordering is now cached.
     @concurrent
     func prepareOrdering(query: LibraryQuery) async -> Bool {
-        orderCache.ordering(
+        await orderCache.prepare(
             for: query, shouldInstall: { !Task.isCancelled },
             build: { buildOrderedEntries(query: query) }
-        ).isCached
+        )
     }
 
     /// Entries below which filtering and sorting inline costs less than preparing off-main (a few

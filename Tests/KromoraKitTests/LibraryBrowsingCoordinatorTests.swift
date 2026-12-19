@@ -64,6 +64,9 @@ final class LibraryBrowsingCoordinatorTests: XCTestCase {
         private(set) var preparedQueries: [LibraryQuery] = []
         /// When set, preparation sorts this controller off-main and readiness follows its cache.
         var sortingController: LibraryQueryController?
+        private(set) var indexGeneration: UInt64 = 0
+        /// Completed `prepareOrdering` calls, so a test can tell when a cancelled one has drained.
+        private(set) var completedPreparations = 0
         private(set) var persistedStates: [(PortablePhotoAssetID, Int, PhotoFlag)] = []
         /// Ids whose browsing projection throws, failing any lookup that includes them.
         var failingIDs = Set<PortablePhotoAssetID>()
@@ -139,6 +142,7 @@ final class LibraryBrowsingCoordinatorTests: XCTestCase {
             await orderingGate?(query)
             if let sortingController { _ = await sortingController.prepareOrdering(query: query) }
             orderingReady = true
+            completedPreparations += 1
         }
 
         func hasPreparedOrdering(for query: LibraryQuery, pageIndex: Int) -> Bool {
@@ -149,6 +153,7 @@ final class LibraryBrowsingCoordinatorTests: XCTestCase {
         /// A new index generation: the next synchronous read would filter and sort.
         func replaceIndex(with controller: LibraryQueryController? = nil) {
             orderingReady = false
+            indexGeneration &+= 1
             if let controller { sortingController = controller }
         }
 
@@ -816,6 +821,100 @@ final class LibraryBrowsingCoordinatorTests: XCTestCase {
         XCTAssertEqual(library.requestedPages, [0, 1])
         XCTAssertEqual(collection.portablePageIndex, 1)
         XCTAssertEqual(collection.selectedItem?.displayName, "photo-2.jpg")
+    }
+
+    // MARK: KRMA-1252 next-page demand
+
+    /// A library above the inline ordering threshold with its first page loaded and the tail photo
+    /// selected. Preparation of the next page's ordering waits on the returned gate.
+    private func makeGatedTail() throws -> (
+        LibraryBrowsingCoordinator, ImageCollection, FakeLibrary, FakeDestination, PreparationGate
+    ) {
+        let (coordinator, collection, library, destination) =
+            makeCoordinator(count: 600, pageSize: 200)
+        try coordinator.reloadPortableWindow()
+        try replaceIndexWithSortingController(for: library)
+        let gate = PreparationGate()
+        library.orderingGate = { _ in await gate.wait() }
+        coordinator.selectPortableItem(at: 199)
+        XCTAssertEqual(collection.items.count, 200)
+        return (coordinator, collection, library, destination, gate)
+    }
+
+    func testRepeatedDemandAndKeyboardEdgeStepPrepareAndAppendOnceAndMoveOnce() async throws {
+        let (coordinator, collection, library, destination, gate) = try makeGatedTail()
+        defer { withExtendedLifetime(destination) {} }
+
+        for _ in 0..<3 { coordinator.loadMorePortableIfNeeded(currentIndex: 199) }
+        coordinator.selectNextPortableInGrid()
+        while await gate.waiterCount == 0 { await Task.yield() }
+
+        XCTAssertEqual(library.preparedQueries.count, 1, "one preparation covers the whole demand")
+        XCTAssertEqual(library.requestedPages, [0], "nothing is read before preparation")
+        XCTAssertEqual(collection.selectedIndex, 199, "the move waits for its page")
+
+        await gate.open()
+        await coordinator.waitForNextPage()
+
+        XCTAssertEqual(library.preparedQueries.count, 1)
+        XCTAssertEqual(library.requestedPages, [0, 1], "one append")
+        XCTAssertEqual(library.unpreparedReads, 0, "the page was read from the prepared ordering")
+        XCTAssertEqual(collection.items.count, 400)
+        XCTAssertEqual(collection.selectedIndex, 200, "one move to the new page's first photo")
+        XCTAssertEqual(collection.selectedItem?.displayName, "photo-200.jpg")
+        XCTAssertEqual(library.portableSelectedIDs.count, 1)
+    }
+
+    func testPendingKeyboardStepIsDroppedWhenTheSelectionChanges() async throws {
+        let (coordinator, collection, library, destination, gate) = try makeGatedTail()
+        defer { withExtendedLifetime(destination) {} }
+        coordinator.selectNextPortableInGrid()
+        while await gate.waiterCount == 0 { await Task.yield() }
+
+        coordinator.selectPortableItem(at: 42)
+        await gate.open()
+        await coordinator.waitForNextPage()
+
+        XCTAssertEqual(library.requestedPages, [0, 1], "the page still faults in")
+        XCTAssertEqual(collection.items.count, 400)
+        XCTAssertEqual(collection.selectedIndex, 42, "the selection the user chose stands")
+    }
+
+    func testPendingKeyboardStepAndDemandEndWhenTheQueryChanges() async throws {
+        let (coordinator, collection, library, destination, gate) = try makeGatedTail()
+        defer { withExtendedLifetime(destination) {} }
+        coordinator.selectNextPortableInGrid()
+        while await gate.waiterCount == 0 { await Task.yield() }
+
+        coordinator.setPortableSearch("photo")
+        await gate.open()
+        await coordinator.waitForQueryPreparation()
+
+        XCTAssertEqual(collection.portableQuery.searchText, "photo")
+        XCTAssertEqual(collection.portablePageIndex, 0)
+        XCTAssertEqual(collection.selectedIndex, 199, "the old query's pending move is dropped")
+        XCTAssertFalse(library.requestedPages.contains(1), "the old query's page is never appended")
+
+        // The ended demand does not linger: the new window pages in on its own.
+        coordinator.loadMorePortableIfNeeded(currentIndex: 199)
+        XCTAssertEqual(collection.portablePageIndex, 1)
+    }
+
+    func testShutdownDropsThePendingDemandAndItsKeyboardStep() async throws {
+        let (coordinator, collection, library, destination, gate) = try makeGatedTail()
+        defer { withExtendedLifetime(destination) {} }
+        coordinator.loadMorePortableIfNeeded(currentIndex: 199)
+        coordinator.selectNextPortableInGrid()
+        while await gate.waiterCount == 0 { await Task.yield() }
+
+        await coordinator.shutdown()
+        await gate.open()
+        while library.completedPreparations == 0 { await Task.yield() }
+        for _ in 0..<5 { await Task.yield() }
+
+        XCTAssertEqual(library.requestedPages, [0], "a cancelled demand never appends its page")
+        XCTAssertEqual(collection.portablePageIndex, 0)
+        XCTAssertEqual(collection.selectedIndex, 199, "and the pending move is dropped")
     }
 
     func testOffWindowOpenFaultsItsPageAndMissingAssetDoesNotOpen() async throws {
