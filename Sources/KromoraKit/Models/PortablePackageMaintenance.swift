@@ -160,33 +160,96 @@ final class PortablePackagePackedThumbnailStore {
         let entries: [Entry]
     }
 
+    /// A compaction whose replacement packs and index are staged but not yet published.
+    private struct CompactionPass {
+        let entries: [String: Entry]
+        let indexedEntriesBefore: Int
+        let staleEntriesRemoved: Int
+        let bytesBefore: UInt64
+        /// The on-disk index this pass was planned from. Publication is valid only while it still matches.
+        let basis: IndexStamp?
+        var transaction: PortablePackageTransaction
+    }
+
     private static let schemaVersion = 1
+    /// Plan-and-publish attempts that run without the generation lock before a pass takes it.
+    private static let optimisticCompactionAttempts = 3
+    /// A hidden, empty file beside the packs. Its `flock` is the generation lock; hidden so that
+    /// `physicalByteCount` and package validation skip it.
+    private static let generationLockName = ".generation.lock"
+
     private let fileManager = FileManager.default
     private let rootURL: URL
     private let indexURL: URL
+    private let generationLockURL: URL
     private var entries: [String: Entry]
-
-    private struct IndexStamp: Equatable {
-        let modified: Date?
-        let size: Int?
-    }
-
+    /// The on-disk index that `entries` was read from or written as. Every index publication replaces
+    /// the file, so any change in the stamp means another writer has published since.
     private var indexStamp: IndexStamp?
+
+    private struct IndexStamp: Equatable, Sendable {
+        let inode: UInt64
+        let size: Int
+        let modifiedSeconds: Int
+        let modifiedNanoseconds: Int
+    }
 
     init(at rootURL: URL) throws {
         self.rootURL = rootURL.standardizedFileURL
         self.indexURL = self.rootURL.appendingPathComponent("index.json")
+        self.generationLockURL = self.rootURL.appendingPathComponent(Self.generationLockName)
         try fileManager.createDirectory(at: self.rootURL, withIntermediateDirectories: true)
         entries = [:]
         try reloadIndex()
     }
 
-    /// Re-read the on-disk index. A process that compacts the packs (package maintenance) replaces
-    /// both packs and index, so a long-lived runtime instance must drop offsets it cached before.
+    /// Re-read the on-disk index under the generation lock. A process that compacts the packs
+    /// (package maintenance) replaces both packs and index, so a long-lived runtime instance must drop
+    /// offsets it cached before.
     func reloadIndex() throws {
-        guard fileManager.fileExists(atPath: indexURL.path) else {
+        try withGenerationLock { try reloadIndexUnlocked() }
+    }
+
+    /// True when another writer (an append, a removal, or a compaction, in this process or another)
+    /// published an index since this instance last read or wrote it.
+    var indexChangedOnDisk: Bool { currentIndexStamp() != indexStamp }
+
+    private func currentIndexStamp() -> IndexStamp? {
+        var status = stat()
+        guard stat(indexURL.path, &status) == 0 else { return nil }
+        return IndexStamp(
+            inode: UInt64(status.st_ino), size: Int(status.st_size),
+            modifiedSeconds: Int(status.st_mtimespec.tv_sec),
+            modifiedNanoseconds: Int(status.st_mtimespec.tv_nsec)
+        )
+    }
+
+    /// Runs `body` while holding the generation lock. Every read, append, removal and publication
+    /// takes it, from any instance in any process, so a reader never pairs an index with packs from
+    /// another generation and a publication never lands between another writer's pack bytes and its
+    /// index. The lock is not re-entrant: public entry points take it once and call `…Unlocked` helpers.
+    private func withGenerationLock<T>(_ body: () throws -> T) throws -> T {
+        let descriptor = open(generationLockURL.path, O_RDWR | O_CREAT, 0o644)
+        guard descriptor >= 0 else {
+            throw PortablePackageError.invalidRelativePath("thumbnail generation lock unavailable")
+        }
+        defer { close(descriptor) }
+        while flock(descriptor, LOCK_EX) != 0 {
+            guard errno == EINTR else {
+                throw PortablePackageError.invalidRelativePath("thumbnail generation lock unavailable")
+            }
+        }
+        defer { flock(descriptor, LOCK_UN) }
+        return try body()
+    }
+
+    private func reloadIndexUnlocked() throws {
+        // Stamp before reading: a writer that publishes mid-read leaves a stamp behind that no longer
+        // matches, so the next check reloads instead of trusting entries from the older file.
+        let basis = currentIndexStamp()
+        guard basis != nil else {
             entries = [:]
-            indexStamp = currentIndexStamp()
+            indexStamp = nil
             return
         }
         let index = try PackageJSONCoder.decode(IndexFile.self, from: Data(contentsOf: indexURL))
@@ -194,16 +257,12 @@ final class PortablePackagePackedThumbnailStore {
             throw PortablePackageError.invalidRelativePath("unsupported thumbnail index schema")
         }
         entries = Dictionary(index.entries.map { ($0.key, $0) }, uniquingKeysWith: { _, last in last })
-        indexStamp = currentIndexStamp()
+        indexStamp = basis
     }
 
-    /// True when another writer (maintenance compaction) replaced the index since this instance
-    /// last read or wrote it.
-    var indexChangedOnDisk: Bool { currentIndexStamp() != indexStamp }
-
-    private func currentIndexStamp() -> IndexStamp {
-        let values = try? indexURL.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-        return IndexStamp(modified: values?.contentModificationDate, size: values?.fileSize)
+    private func refreshUnlocked() throws {
+        guard indexChangedOnDisk else { return }
+        try reloadIndexUnlocked()
     }
 
     var liveEntryCount: Int { entries.count }
@@ -242,29 +301,62 @@ final class PortablePackagePackedThumbnailStore {
     }
 
     func append(records: [Record]) throws {
-        for record in records {
-            let shard = Self.shard(for: record.key)
-            let packURL = packURL(for: shard)
-            if !fileManager.fileExists(atPath: packURL.path) {
-                try Data().write(to: packURL)
+        try withGenerationLock {
+            try refreshUnlocked()
+            for record in records {
+                let shard = Self.shard(for: record.key)
+                let packURL = packURL(for: shard)
+                if !fileManager.fileExists(atPath: packURL.path) {
+                    try Data().write(to: packURL)
+                }
+                let handle = try FileHandle(forWritingTo: packURL)
+                defer { try? handle.close() }
+                let offset = try handle.seekToEnd()
+                try handle.write(contentsOf: record.data)
+                entries[record.key] = Entry(
+                    key: record.key, shard: shard, offset: offset, length: UInt64(record.data.count)
+                )
             }
-            let handle = try FileHandle(forWritingTo: packURL)
-            defer { try? handle.close() }
-            let offset = try handle.seekToEnd()
-            try handle.write(contentsOf: record.data)
-            entries[record.key] = Entry(
-                key: record.key, shard: shard, offset: offset, length: UInt64(record.data.count)
-            )
+            try saveIndex()
         }
-        try saveIndex()
     }
 
     func remove(keys: [String]) throws {
-        for key in keys { entries.removeValue(forKey: key) }
-        try saveIndex()
+        try withGenerationLock {
+            try refreshUnlocked()
+            for key in keys { entries.removeValue(forKey: key) }
+            try saveIndex()
+        }
     }
 
     func lookup(_ key: String) throws -> LookupResult {
+        try withGenerationLock { () throws -> LookupResult in
+            try refreshUnlocked()
+            return try lookupUnlocked(key)
+        }
+    }
+
+    func coldScan() throws -> ScanResult {
+        try withGenerationLock { () throws -> ScanResult in
+            try refreshUnlocked()
+            var stale = 0
+            for entry in entries.values {
+                guard let size = try? packSize(for: entry.shard),
+                      entry.offset <= size,
+                      entry.length <= size - entry.offset else {
+                    stale += 1
+                    continue
+                }
+            }
+            return .init(
+                indexedEntries: entries.count,
+                validEntries: entries.count - stale,
+                staleEntries: stale
+            )
+        }
+    }
+
+    private func lookupUnlocked(_ key: String) throws -> LookupResult {
         guard let entry = entries[key] else { return .missing }
         guard entry.shard == Self.shard(for: key),
               let size = try? packSize(for: entry.shard),
@@ -286,46 +378,87 @@ final class PortablePackagePackedThumbnailStore {
         }
     }
 
-    func coldScan() throws -> ScanResult {
-        var stale = 0
-        for entry in entries.values {
-            guard let size = try? packSize(for: entry.shard),
-                  entry.offset <= size,
-                  entry.length <= size - entry.offset else {
-                stale += 1
-                continue
-            }
-        }
-        return .init(
-            indexedEntries: entries.count,
-            validEntries: entries.count - stale,
-            staleEntries: stale
-        )
-    }
-
-    /// Rewrites live values shard by shard. Each shard streams its values into one staged pack a
-    /// record at a time, so peak memory is one record plus the index, not every live payload. The
-    /// result is not published until the package transaction commits, so cancellation or an injected
-    /// interruption leaves the old index and packs readable. Obsolete packs are removed only after
-    /// the new index is committed.
+    /// Rewrites live values shard by shard and publishes them with the index in one package
+    /// transaction. Each shard streams its values into one staged pack a record at a time, so peak
+    /// memory is one record plus the index, not every live payload.
     ///
     /// Nothing is read or staged unless `threshold` admits the store's reclaimable bytes.
+    ///
+    /// Planning and staging run without the generation lock, so writers keep going. Publication takes
+    /// the lock and proceeds only if the index is still the one the pass was planned from. Otherwise
+    /// the pass plans again from the newer index, so an append or removal that landed meanwhile is
+    /// neither dropped nor resurrected. After `optimisticCompactionAttempts` such races the pass plans
+    /// and publishes under the lock, so a steady stream of writes cannot starve it.
+    ///
+    /// Nothing is visible until the transaction commits, so cancellation or an injected interruption
+    /// leaves the old index and packs readable. Obsolete packs are removed only after the new index
+    /// is committed.
     func compact(
         package: PortableLibraryPackage,
         lease: PortablePackageLease,
         now: Date = Date(),
         threshold: RewriteThreshold = .any,
         isCancelled: @Sendable () -> Bool = { false },
-        faultInjector: PortablePackageFaultInjector? = nil
+        faultInjector: PortablePackageFaultInjector? = nil,
+        afterPlanning: (() throws -> Void)? = nil
     ) throws -> CompactionResult {
-        let indexedBefore = entries.count
-        guard threshold.admits(spaceAccounting) else {
-            let bytes = physicalByteCount
-            return CompactionResult(
-                bytesBefore: bytes, bytesAfter: bytes, indexedEntriesBefore: indexedBefore,
-                indexedEntriesAfter: indexedBefore, staleEntriesRemoved: 0, rewritten: false
+        for _ in 0..<Self.optimisticCompactionAttempts {
+            try withGenerationLock { try refreshUnlocked() }
+            if let declined = declinedResult(for: threshold) { return declined }
+            var pass = try planAndStage(
+                package: package, lease: lease, now: now,
+                isCancelled: isCancelled, faultInjector: faultInjector
             )
+            do {
+                try afterPlanning?()
+            } catch {
+                try? pass.transaction.abort()
+                throw error
+            }
+            let published = try withGenerationLock { () throws -> CompactionResult? in
+                guard currentIndexStamp() == pass.basis else {
+                    try? pass.transaction.abort()
+                    return nil
+                }
+                return try commitLocked(&pass, now: now, isCancelled: isCancelled)
+            }
+            if let published { return published }
         }
+
+        return try withGenerationLock { () throws -> CompactionResult in
+            try refreshUnlocked()
+            if let declined = declinedResult(for: threshold) { return declined }
+            var pass = try planAndStage(
+                package: package, lease: lease, now: now,
+                isCancelled: isCancelled, faultInjector: faultInjector
+            )
+            return try commitLocked(&pass, now: now, isCancelled: isCancelled)
+        }
+    }
+
+    /// The result for a pass the threshold declines, or nil when the store is worth rewriting.
+    private func declinedResult(for threshold: RewriteThreshold) -> CompactionResult? {
+        guard !threshold.admits(spaceAccounting) else { return nil }
+        let indexed = entries.count
+        let bytes = physicalByteCount
+        return CompactionResult(
+            bytesBefore: bytes, bytesAfter: bytes, indexedEntriesBefore: indexed,
+            indexedEntriesAfter: indexed, staleEntriesRemoved: 0, rewritten: false
+        )
+    }
+
+    /// Streams the live values this instance can resolve into staged replacement packs and stages the
+    /// replacement index. Nothing becomes visible until `commitLocked`. Callers that run it outside
+    /// the generation lock must publish only if the index is unchanged, which `pass.basis` records.
+    private func planAndStage(
+        package: PortableLibraryPackage,
+        lease: PortablePackageLease,
+        now: Date,
+        isCancelled: @Sendable () -> Bool,
+        faultInjector: PortablePackageFaultInjector?
+    ) throws -> CompactionPass {
+        let basis = indexStamp
+        let indexedBefore = entries.count
         let bytesBefore = physicalByteCount
         let membersByShard = Dictionary(grouping: entries.values, by: \.shard)
         var rebuilt: [String: Entry] = [:]
@@ -342,7 +475,7 @@ final class PortablePackagePackedThumbnailStore {
                     var offset: UInt64 = 0
                     for entry in members {
                         try checkCancellation(isCancelled)
-                        guard case .found(let data) = try lookup(entry.key) else {
+                        guard case .found(let data) = try lookupUnlocked(entry.key) else {
                             staleEntries += 1
                             continue
                         }
@@ -356,29 +489,44 @@ final class PortablePackagePackedThumbnailStore {
             }
             try checkCancellation(isCancelled)
             try transaction.stage(data: try encodedIndex(rebuilt), at: indexRelativePath)
-            try transaction.commit(now: now, isCancelled: isCancelled)
         } catch {
             try? transaction.abort()
+            throw error
+        }
+        return CompactionPass(
+            entries: rebuilt, indexedEntriesBefore: indexedBefore, staleEntriesRemoved: staleEntries,
+            bytesBefore: bytesBefore, basis: basis, transaction: transaction
+        )
+    }
+
+    /// Commits a staged pass and adopts its index. The caller holds the generation lock.
+    private func commitLocked(
+        _ pass: inout CompactionPass, now: Date, isCancelled: @Sendable () -> Bool
+    ) throws -> CompactionResult {
+        do {
+            try pass.transaction.commit(now: now, isCancelled: isCancelled)
+        } catch {
+            try? pass.transaction.abort()
             throw error
         }
 
         // These files contain no values referenced by the newly committed index. Removing them
         // after commit is safe even if the process stops between removals; the next pass retries.
-        let liveShards = Set(rebuilt.values.map(\.shard))
+        let liveShards = Set(pass.entries.values.map(\.shard))
         for shard in 0..<256 where !liveShards.contains(shard) {
             let url = packURL(for: shard)
             if fileManager.fileExists(atPath: url.path) {
                 try? fileManager.removeItem(at: url)
             }
         }
-        entries = rebuilt
+        entries = pass.entries
         indexStamp = currentIndexStamp()
         return CompactionResult(
-            bytesBefore: bytesBefore,
+            bytesBefore: pass.bytesBefore,
             bytesAfter: physicalByteCount,
-            indexedEntriesBefore: indexedBefore,
-            indexedEntriesAfter: rebuilt.count,
-            staleEntriesRemoved: staleEntries,
+            indexedEntriesBefore: pass.indexedEntriesBefore,
+            indexedEntriesAfter: pass.entries.count,
+            staleEntriesRemoved: pass.staleEntriesRemoved,
             rewritten: true
         )
     }

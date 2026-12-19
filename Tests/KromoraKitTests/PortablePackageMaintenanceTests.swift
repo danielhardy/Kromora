@@ -367,6 +367,151 @@ final class PortablePackageMaintenanceTests: TempDirectoryTestCase {
         })
     }
 
+    // MARK: Packed thumbnails beside a live writer
+
+    /// Two instances on one package, as in the app: the runtime store that appends, removes and reads,
+    /// and the separate compactor that maintenance opens.
+    private func makePackedThumbnailPair(named name: String) throws -> (
+        packageURL: URL,
+        runtime: PortablePackagePackedThumbnailStore,
+        compactor: PortablePackagePackedThumbnailStore
+    ) {
+        let packageURL = tempDirectory.appendingPathComponent("\(name).kromoralibrary")
+        _ = try PortableLibraryPackage.create(at: packageURL)
+        let runtime = try reopenPackedThumbnails(packageURL)
+        // The first "10-kept" is superseded by the second, leaving nine reclaimable bytes so the
+        // maintenance gate admits a rewrite; a clean store is never compacted.
+        try runtime.append(records: [
+            .init(key: "10-kept", data: Data(repeating: 0x0f, count: 9)),
+            .init(key: "10-kept", data: Data(repeating: 0x10, count: 13)),
+            .init(key: "20-removed", data: Data(repeating: 0x20, count: 17)),
+        ])
+        return (packageURL, runtime, try reopenPackedThumbnails(packageURL))
+    }
+
+    private func reopenPackedThumbnails(_ packageURL: URL) throws -> PortablePackagePackedThumbnailStore {
+        try PortablePackagePackedThumbnailStore(
+            at: packageURL.appendingPathComponent("Derived/Thumbnails")
+        )
+    }
+
+    private func compactThumbnails(
+        _ compactor: PortablePackagePackedThumbnailStore,
+        at packageURL: URL,
+        faultInjector: PortablePackageFaultInjector? = nil,
+        afterPlanning: (() throws -> Void)? = nil
+    ) throws -> PortablePackagePackedThumbnailStore.CompactionResult {
+        let lease = try PortablePackageLease.acquire(at: packageURL)
+        defer { try? lease.release() }
+        return try compactor.compact(
+            package: try PortableLibraryPackage.open(at: packageURL), lease: lease,
+            faultInjector: faultInjector, afterPlanning: afterPlanning
+        )
+    }
+
+    func testCompactionPublishesWritesThatLandAfterPlanning() throws {
+        let fixture = try makePackedThumbnailPair(named: "PlanningWriter")
+        var planningPasses = 0
+        let result = try compactThumbnails(fixture.compactor, at: fixture.packageURL) {
+            // The first pass plans without "30-late"; that append invalidates its publication, so
+            // the second pass plans again and publishes. The hook appends only once.
+            planningPasses += 1
+            guard planningPasses == 1 else { return }
+            try fixture.runtime.append(records: [
+                .init(key: "30-late", data: Data(repeating: 0x30, count: 19)),
+            ])
+        }
+
+        XCTAssertEqual(planningPasses, 2)
+        XCTAssertEqual(result.indexedEntriesAfter, 3)
+        let reopened = try reopenPackedThumbnails(fixture.packageURL)
+        XCTAssertEqual(try reopened.lookup("10-kept"), .found(Data(repeating: 0x10, count: 13)))
+        XCTAssertEqual(try reopened.lookup("20-removed"), .found(Data(repeating: 0x20, count: 17)))
+        XCTAssertEqual(try reopened.lookup("30-late"), .found(Data(repeating: 0x30, count: 19)))
+
+        // The live instance still holds the pre-compaction index. Its next write must refresh first,
+        // or it would publish stale offsets over the compacted index and drop the new record.
+        try fixture.runtime.append(records: [
+            .init(key: "40-after", data: Data(repeating: 0x40, count: 23)),
+        ])
+        let afterWrite = try reopenPackedThumbnails(fixture.packageURL)
+        XCTAssertEqual(try afterWrite.lookup("10-kept"), .found(Data(repeating: 0x10, count: 13)))
+        XCTAssertEqual(try afterWrite.lookup("30-late"), .found(Data(repeating: 0x30, count: 19)))
+        XCTAssertEqual(try afterWrite.lookup("40-after"), .found(Data(repeating: 0x40, count: 23)))
+        XCTAssertEqual(try afterWrite.coldScan().staleEntries, 0)
+    }
+
+    func testCompactionDoesNotResurrectRecordRemovedAfterPlanning() throws {
+        let fixture = try makePackedThumbnailPair(named: "PlanningRemoval")
+        var removed = false
+        _ = try compactThumbnails(fixture.compactor, at: fixture.packageURL) {
+            guard !removed else { return }
+            removed = true
+            try fixture.runtime.remove(keys: ["20-removed"])
+        }
+
+        XCTAssertTrue(removed)
+        let reopened = try reopenPackedThumbnails(fixture.packageURL)
+        XCTAssertEqual(try reopened.lookup("20-removed"), .missing)
+        XCTAssertEqual(try reopened.lookup("10-kept"), .found(Data(repeating: 0x10, count: 13)))
+        XCTAssertEqual(try reopened.coldScan(), .init(indexedEntries: 1, validEntries: 1, staleEntries: 0))
+    }
+
+    func testCompactionFinishesWhenWritersKeepWinning() throws {
+        let fixture = try makePackedThumbnailPair(named: "ChurningWriters")
+        var churnKeys: [String] = []
+        let result = try compactThumbnails(fixture.compactor, at: fixture.packageURL) {
+            // Every optimistic attempt sees a new record, so the pass must fall back to publishing
+            // under the lock instead of looping.
+            let key = "5\(churnKeys.count)-churn"
+            churnKeys.append(key)
+            try fixture.runtime.append(records: [
+                .init(key: key, data: Data(repeating: 0x50, count: 11)),
+            ])
+        }
+
+        XCTAssertFalse(churnKeys.isEmpty)
+        XCTAssertEqual(result.indexedEntriesAfter, 2 + churnKeys.count)
+        let reopened = try reopenPackedThumbnails(fixture.packageURL)
+        for key in churnKeys {
+            XCTAssertEqual(try reopened.lookup(key), .found(Data(repeating: 0x50, count: 11)))
+        }
+        XCTAssertEqual(try reopened.lookup("10-kept"), .found(Data(repeating: 0x10, count: 13)))
+    }
+
+    func testReadsDuringPlanningReturnThePriorGeneration() throws {
+        let fixture = try makePackedThumbnailPair(named: "PlanningReads")
+        var observed: PortablePackagePackedThumbnailStore.LookupResult?
+        _ = try compactThumbnails(fixture.compactor, at: fixture.packageURL) {
+            guard observed == nil else { return }
+            observed = try fixture.runtime.lookup("10-kept")
+        }
+
+        XCTAssertEqual(observed, .found(Data(repeating: 0x10, count: 13)))
+    }
+
+    func testFailedPublicationLeavesThePriorGenerationUsableForLiveWriters() throws {
+        let fixture = try makePackedThumbnailPair(named: "FailedPublication")
+        XCTAssertThrowsError(
+            try compactThumbnails(
+                fixture.compactor, at: fixture.packageURL,
+                faultInjector: PortablePackageFaultInjector(failingAt: .publish)
+            )
+        )
+
+        try fixture.runtime.append(records: [
+            .init(key: "30-late", data: Data(repeating: 0x30, count: 19)),
+        ])
+        XCTAssertEqual(try fixture.runtime.lookup("10-kept"), .found(Data(repeating: 0x10, count: 13)))
+        XCTAssertEqual(try fixture.runtime.lookup("30-late"), .found(Data(repeating: 0x30, count: 19)))
+
+        _ = try compactThumbnails(fixture.compactor, at: fixture.packageURL)
+        let reopened = try reopenPackedThumbnails(fixture.packageURL)
+        XCTAssertEqual(try reopened.lookup("20-removed"), .found(Data(repeating: 0x20, count: 17)))
+        XCTAssertEqual(try reopened.lookup("30-late"), .found(Data(repeating: 0x30, count: 19)))
+        XCTAssertEqual(try reopened.coldScan().staleEntries, 0)
+    }
+
     func testMaintenanceSweepsOrphanedQuarantineDirectoryFromAnInterruptedPass() throws {
         let packageURL = tempDirectory.appendingPathComponent("OrphanMaintenance.kromoralibrary")
         _ = try PortableLibraryPackage.create(at: packageURL)
