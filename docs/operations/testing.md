@@ -294,7 +294,7 @@ built by `scripts/app-store-build.sh`) drives the packaged app through System Ev
 welcome dismissal when needed, Open Image import of a generated `000-Kromora-Smoke.png` (256 x 256),
 Settings, File menu readiness
 (File > Export… enabled), then the one-photo export workflow: the "Export 1 Photo" setup sheet
-(selected settings kept; the script reads the sheet's "Example filename" text, Continue), the folder chooser (a throwaway folder entered with Go to Folder,
+(selected settings kept; the script reads the sheet's "Output filename" field and extension label, Continue), the folder chooser (a throwaway folder entered with Go to Folder,
 Export Here). It passes only when the file named by that example (the persisted prefix, suffix, and Append Look
 choice, so `000-Kromora-Smoke.jpg` under default naming) exists in that folder as a decodable 256 x 256
 JPEG (checked with `sips`). On a fresh profile it locates the empty-library welcome action by its stable

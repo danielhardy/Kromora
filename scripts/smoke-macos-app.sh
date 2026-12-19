@@ -65,7 +65,7 @@ fixture_stem="000-Kromora-Smoke"
 input_png="$smoke_dir/$fixture_stem.png"
 export_dir="$smoke_dir/export"
 # The output name comes from the filename policy the setup sheet has selected (it persists across
-# launches), so it is read from the sheet's live "Example filename" after the sheet opens rather than
+# launches), so it is read from the sheet's live "Output filename" field after the sheet opens rather than
 # assumed. The format stays at its default or remembered value and is verified as a JPEG below.
 output_name=""
 output_image=""
@@ -323,7 +323,7 @@ APPLESCRIPT
 
 # File > Export… (Command-S): Step 1 is the "Export 1 Photo" setup sheet whose selected settings are
 # kept; Continue opens Step 2, a folder chooser whose default button is "Export Here". The sheet's
-# "Example filename" static text is the selected policy's resulting name for the single photo.
+# "Output filename" field and "Filename extension" label give the resulting name for the single photo.
 stage="export setup sheet"
 output_name="$(KROMORA_SMOKE_PID="$app_pid" /usr/bin/osascript <<'APPLESCRIPT'
 set appPID to (do shell script "printf '%s' \"$KROMORA_SMOKE_PID\"") as integer
@@ -343,23 +343,32 @@ tell application "System Events"
         end repeat
         if not exportSetupReady then error "Export setup sheet did not appear"
         if not (exists static text "Export 1 Photo" of sheet 1 of window 1) then error "Export setup sheet is not the one-photo setup"
-        set exampleName to ""
+        -- The setup sheet shows the resulting name as an editable "Output filename" field plus a
+        -- "Filename extension" label. Both sit one group below the sheet, so look one level down.
+        set baseName to ""
+        set extensionText to ""
         repeat 10 times
-            -- The label is a direct child of the sheet; `entire contents` returns nothing for it.
-            set sheetElements to UI elements of sheet 1 of window 1
-            repeat with elementReference in sheetElements
-                set targetElement to contents of elementReference
+            set candidates to {}
+            repeat with topReference in (UI elements of sheet 1 of window 1)
+                set end of candidates to (contents of topReference)
                 try
-                    if role of targetElement is "AXStaticText" and description of targetElement is "Example filename" then
-                        set exampleName to value of targetElement
-                        exit repeat
-                    end if
+                    repeat with childReference in (UI elements of (contents of topReference))
+                        set end of candidates to (contents of childReference)
+                    end repeat
                 end try
             end repeat
-            if exampleName is not "" then exit repeat
+            repeat with targetElement in candidates
+                try
+                    set elementDescription to description of (contents of targetElement)
+                    if elementDescription is "Output filename" then set baseName to value of (contents of targetElement)
+                    if elementDescription is "Filename extension" then set extensionText to value of (contents of targetElement)
+                end try
+            end repeat
+            if baseName is not "" and extensionText is not "" then exit repeat
             delay 1
         end repeat
-        if exampleName is "" then error "Export setup sheet did not expose its example filename"
+        if baseName is "" or extensionText is "" then error "Export setup sheet did not expose its output filename and extension"
+        set exampleName to baseName & extensionText
         click button "Continue" of sheet 1 of window 1
         return exampleName
     end tell
