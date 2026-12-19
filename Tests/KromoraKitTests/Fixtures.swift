@@ -728,6 +728,13 @@ class TempDirectoryTestCase: XCTestCase {
         )
     }
 
+    /// The disposable projection root (library index, launch hints) for this test. It lives inside
+    /// the fixture root, so teardown removes it with the package and no test run writes to the
+    /// user's Application Support folder.
+    var fixtureProjectionRoot: URL {
+        tempDirectory.appendingPathComponent("projections", isDirectory: true)
+    }
+
     /// Creates an AppViewModel whose persisted state is private to this test and whose managed
     /// library lives beside the test's generated fixtures. Tests that exercise relaunch behavior
     /// can pass the same `preferences` and `libraryFolderURL` to multiple calls.
@@ -787,6 +794,7 @@ class TempDirectoryTestCase: XCTestCase {
         previewFrameStoreCapBytes: Int64 = LatestPreviewFrameStore.defaultCapBytes,
         previewFrameReader: @escaping PreviewPresentationCoordinator.StoredFrameReader = PreviewPresentationCoordinator.readStoredFrame,
         portablePackageURL: URL? = nil,
+        projectionRoot: URL? = nil,
         portableLibrarySession: PortableLibrarySession? = nil,
         asynchronousPortableLibraryIndexLoading: Bool = false,
         defersLibraryOpen: Bool = false,
@@ -835,6 +843,7 @@ class TempDirectoryTestCase: XCTestCase {
             thumbnailFrameStoreDirectory: thumbnailFrameStoreDirectory,
             portablePackageURL: portablePackageURL
                 ?? tempDirectory.appendingPathComponent("Test Library.kromoralibrary", isDirectory: true),
+            projectionRoot: projectionRoot ?? fixtureProjectionRoot,
             portableMaintenanceIdleDelay: portableMaintenanceIdleDelay,
             originalThumbnailProvider: originalThumbnailProvider,
             embeddedFirstFrameProvider: embeddedFirstFrameProvider,

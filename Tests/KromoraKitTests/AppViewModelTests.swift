@@ -389,7 +389,8 @@ final class AppViewModelTests: TempDirectoryTestCase {
         let sourceURL = try Fixtures.writeJPEG(
             width: 16, height: 12, orientation: 1, named: "keep.jpg", in: tempDirectory
         )
-        let session = try PortableLibrarySession(at: packageURL)
+        let session = try PortableLibrarySession(
+            at: packageURL, projectionRoot: fixtureProjectionRoot)
         _ = try session.importURLs([sourceURL])
         let libraryID = session.package.manifest.libraryID
         try session.lease.release()
@@ -415,7 +416,8 @@ final class AppViewModelTests: TempDirectoryTestCase {
         let sourceURL = try Fixtures.writeJPEG(
             width: 16, height: 12, orientation: 1, named: "keep.jpg", in: tempDirectory
         )
-        let session = try PortableLibrarySession(at: packageURL)
+        let session = try PortableLibrarySession(
+            at: packageURL, projectionRoot: fixtureProjectionRoot)
         _ = try session.importURLs([sourceURL])
         try session.lease.release()
 
@@ -445,7 +447,8 @@ final class AppViewModelTests: TempDirectoryTestCase {
         let sourceURL = try Fixtures.writeJPEG(
             width: 16, height: 12, orientation: 1, named: "keep.jpg", in: tempDirectory
         )
-        let session = try PortableLibrarySession(at: packageURL)
+        let session = try PortableLibrarySession(
+            at: packageURL, projectionRoot: fixtureProjectionRoot)
         _ = try session.importURLs([sourceURL])
         try session.lease.release()
 
@@ -476,7 +479,8 @@ final class AppViewModelTests: TempDirectoryTestCase {
         let sourceURL = try Fixtures.writeJPEG(
             width: 16, height: 12, orientation: 1, named: "hidden.jpg", in: tempDirectory
         )
-        let session = try PortableLibrarySession(at: packageURL)
+        let session = try PortableLibrarySession(
+            at: packageURL, projectionRoot: fixtureProjectionRoot)
         _ = try session.importURLs([sourceURL])
         try session.lease.release()
 

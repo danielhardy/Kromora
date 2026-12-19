@@ -50,15 +50,24 @@ enum KromoraStorage {
     static func indexURL(
         for libraryID: UUID, fileManager: FileManager = .default
     ) -> URL {
-        projectionRoot(fileManager: fileManager)
+        indexURL(for: libraryID, in: projectionRoot(fileManager: fileManager))
+    }
+
+    /// The index location beneath an explicit projection root. Production passes
+    /// ``projectionRoot(fileManager:)``; tests pass a directory inside their fixture root.
+    static func indexURL(for libraryID: UUID, in root: URL) -> URL {
+        root
             .appendingPathComponent("Indexes", isDirectory: true)
             .appendingPathComponent(libraryID.uuidString.lowercased(), isDirectory: true)
             .appendingPathComponent("LibraryIndex.store")
     }
 
     static func launchHintsURL(fileManager: FileManager = .default) -> URL {
-        projectionRoot(fileManager: fileManager)
-            .appendingPathComponent("LaunchHints.json", isDirectory: false)
+        launchHintsURL(in: projectionRoot(fileManager: fileManager))
+    }
+
+    static func launchHintsURL(in root: URL) -> URL {
+        root.appendingPathComponent("LaunchHints.json", isDirectory: false)
     }
 
     static func picturesDirectory(fileManager: FileManager = .default) -> URL {

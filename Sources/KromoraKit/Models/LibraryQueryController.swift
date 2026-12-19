@@ -510,18 +510,6 @@ actor LibraryIndexSession {
         return session
     }
 
-    /// The default local index location used by the application-support projection.
-    static func defaultIndexURL(for libraryID: UUID, applicationSupportURL: URL? = nil) -> URL {
-        if let applicationSupportURL {
-            return
-                applicationSupportURL
-                .appendingPathComponent("Kromora/Indexes", isDirectory: true)
-                .appendingPathComponent(libraryID.uuidString.lowercased(), isDirectory: true)
-                .appendingPathComponent("LibraryIndex.store")
-        }
-        return KromoraStorage.indexURL(for: libraryID)
-    }
-
     var isRebuilding: Bool { rebuildTask != nil }
 
     func page(at pageIndex: Int, query: LibraryQuery = .all) -> LibraryQueryPage {

@@ -150,6 +150,29 @@ final class LibraryDeletionTests: TempDirectoryTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
     }
 
+    /// The package and its disposable index must both stay under the fixture root. The index once
+    /// defaulted to the user's Application Support folder, so these tests wrote outside their root
+    /// and failed outright wherever that folder was unavailable.
+    func testPackageAndIndexStayInsideFixtureRoot() async throws {
+        let viewModel = makeAppViewModel()
+        let source = try Fixtures.writeJPEG(
+            width: 16, height: 12, orientation: 1, named: "projected.jpg", in: tempDirectory
+        )
+        let library = try XCTUnwrap(viewModel.portableLibrary)
+        _ = try library.importURLs([source])
+        viewModel.collection.loadPortableAssets(try library.materializedAssets())
+        viewModel.collection.select(at: 0)
+        let fixtureRoot = tempDirectory.standardizedFileURL.path + "/"
+        XCTAssertTrue(library.rootURL.standardizedFileURL.path.hasPrefix(fixtureRoot))
+        XCTAssertTrue(library.indexURL.standardizedFileURL.path.hasPrefix(fixtureRoot))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: library.indexURL.path))
+
+        let result = await viewModel.deleteSelectedLibraryItems()
+        XCTAssertEqual(result.deletedIDs.count, 1)
+        XCTAssertTrue(result.failures.isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: library.indexURL.path))
+    }
+
     func testPersistenceFailureLeavesTheReferencedItemAndOriginalIntact() async throws {
         let defaults = makeTestUserDefaults()
         let sourceFolder = tempDirectory.appendingPathComponent("source", isDirectory: true)

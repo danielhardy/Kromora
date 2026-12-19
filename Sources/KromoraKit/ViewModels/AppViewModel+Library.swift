@@ -32,7 +32,8 @@ extension AppViewModel {
         }
         do {
             let session = try PortableLibrarySession(
-                opened: opened, scheduler: workScheduler, asynchronousIndexLoading: true)
+                opened: opened, projectionRoot: projectionRoot, scheduler: workScheduler,
+                asynchronousIndexLoading: true)
             guard await editStore.bind(package: session.package, lease: session.lease) else {
                 await session.shutdown()
                 return .failed("The edit store is already bound to a library.")

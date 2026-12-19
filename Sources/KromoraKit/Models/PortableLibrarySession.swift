@@ -131,6 +131,7 @@ final class PortableLibrarySession {
     convenience init(
         at rootURL: URL,
         indexURL: URL? = nil,
+        projectionRoot: URL = KromoraStorage.projectionRoot(),
         pageSize: Int = 500,
         now: Date? = nil,
         recoverExpiredLease: Bool = false,
@@ -146,7 +147,8 @@ final class PortableLibrarySession {
             asynchronousIndexLoading: asynchronousIndexLoading
         )
         try self.init(
-            opened: opened, indexURL: indexURL, pageSize: pageSize, leaseDuration: leaseDuration,
+            opened: opened, indexURL: indexURL, projectionRoot: projectionRoot,
+            pageSize: pageSize, leaseDuration: leaseDuration,
             clock: clock, scheduler: scheduler, asynchronousIndexLoading: asynchronousIndexLoading,
             presentedAspectRatioRepairLockHook: presentedAspectRatioRepairLockHook
         )
@@ -206,9 +208,14 @@ final class PortableLibrarySession {
     }
 
     /// Builds the session around an already-open package and lease. A throw releases the lease.
+    ///
+    /// The disposable index lives under `projectionRoot` unless `indexURL` names it explicitly.
+    /// Production uses the Application Support default; tests pass a directory in their fixture
+    /// root so no projection is written outside it.
     init(
         opened: OpenedPackage,
         indexURL: URL? = nil,
+        projectionRoot: URL = KromoraStorage.projectionRoot(),
         pageSize: Int = 500,
         leaseDuration: TimeInterval = PortablePackageLease.defaultDuration,
         clock: PortableLibrarySessionClock = .init(),
@@ -227,7 +234,7 @@ final class PortableLibrarySession {
             self.rootURL = normalizedRoot
             self.indexURL =
                 indexURL?.standardizedFileURL
-                ?? LibraryIndexSession.defaultIndexURL(for: package.manifest.libraryID)
+                ?? KromoraStorage.indexURL(for: package.manifest.libraryID, in: projectionRoot)
             let hadPersistedIndex = fileManager.fileExists(atPath: self.indexURL.path)
 
             // A warm projection is preferred, but every mismatch/corruption is recoverable from

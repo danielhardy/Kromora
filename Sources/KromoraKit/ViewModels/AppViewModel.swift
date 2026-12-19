@@ -756,7 +756,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     @ObservationIgnored lazy var libraryBrowsingCoordinator = LibraryBrowsingCoordinator(
         collection: collection, library: portableLibrary, destination: self,
         scheduler: workScheduler, frameStore: thumbnailFrameStore,
-        hintsStore: LaunchHintsStore(url: KromoraStorage.launchHintsURL())
+        hintsStore: LaunchHintsStore(url: KromoraStorage.launchHintsURL(in: projectionRoot))
     )
     private let applicationShell: ApplicationShellCoordinator
     /// Compatibility façade for diagnostics and package-maintenance tests. Lifecycle ownership
@@ -949,6 +949,8 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         if case .failed(let message) = libraryOpen.state { message } else { nil }
     }
     let portablePackageURL: URL
+    /// Disposable projections (library index, launch hints); production uses Application Support.
+    let projectionRoot: URL
     let libraryOpen: LibraryOpenCoordinator
 
     var canImportIntoPortableLibrary: Bool { portableLibrary != nil }
@@ -989,13 +991,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     // MARK: - Init
 
     public convenience init() {
-        let packageURL = KromoraStorage.defaultPortableLibraryPackageURL
-        self.init(
-            engine: RenderEngine.shared,
-            includeBundledLooks: false,
-            portablePackageURL: packageURL,
-            asynchronousPortableLibraryIndexLoading: true
-        )
+        self.init(includeBundledLooks: false)
     }
 
     /// Production entry points opt into the packaged starter library. The plain initializer stays
@@ -1025,6 +1021,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         previewFrameReader: @escaping PreviewPresentationCoordinator.StoredFrameReader = PreviewPresentationCoordinator.readStoredFrame,
         thumbnailFrameStoreDirectory: URL? = nil,
         portablePackageURL: URL,
+        projectionRoot: URL = KromoraStorage.projectionRoot(),
         portableMaintenanceIdleDelay: Duration = .seconds(2),
         frameLookupLedger: FrameLookupLedger = .shared,
         originalThumbnailProvider: @escaping ImageCollection.OriginalThumbnailProvider = { url, data, fingerprint, identity, store, ledger, surface in
@@ -1065,6 +1062,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         self.usesInjectedEditStore = editStore != nil
         let normalizedPortablePackageURL = portablePackageURL.standardizedFileURL
         self.portablePackageURL = normalizedPortablePackageURL
+        self.projectionRoot = projectionRoot
         // Create the shared package-I/O scheduler before opening the session so its lease
         // heartbeat is admitted on the same lane as imports and maintenance.
         let packageIOScheduler = ImageWorkScheduler()
@@ -1092,7 +1090,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
                         packageURL: normalizedPortablePackageURL, info: info) == true
                 }
                 session = try PortableLibrarySession(
-                    opened: opened, scheduler: packageIOScheduler,
+                    opened: opened, projectionRoot: projectionRoot, scheduler: packageIOScheduler,
                     asynchronousIndexLoading: asynchronousPortableLibraryIndexLoading)
                 recoveredPreviousWriter = opened.recoveredPreviousWriter
             }
