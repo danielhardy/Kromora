@@ -337,6 +337,39 @@ final class EmbeddedLookResolutionTests: TempDirectoryTestCase {
         let original = try Pixels.bytes(of: XCTUnwrap(h.look.apply(to: input, intensity: 1)))
         let reproduced = try Pixels.bytes(of: XCTUnwrap(resolved.apply(to: input, intensity: 1)))
         XCTAssertEqual(reproduced, original)
+
+        // Export the copy from the package alone, and compare with the session that authored it.
+        let expectedFolder = tempDirectory.appendingPathComponent("copy-a", isDirectory: true)
+        let actualFolder = tempDirectory.appendingPathComponent("copy-b", isDirectory: true)
+        for folder in [expectedFolder, actualFolder] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        let copyURL = try XCTUnwrap(copy.url)
+        let authored = ExportCoordinator(exportEngine: RenderEngine(), photosDelivery: nil)
+        let authoredItem = ExportCoordinator.BatchItem(
+            url: copyURL, data: nil, name: "copy",
+            document: lookedDocument(h, exposure: 0.2), lut: h.look
+        )
+        let expected = await authored.performBatchExport(
+            [authoredItem],
+            document: EditDocument(), lut: nil, format: .png, to: expectedFolder
+        )
+        XCTAssertEqual(expected.exported, 1)
+
+        let copyResolver = coordinator(store: reopened)
+        let exporter = ExportCoordinator(
+            exportEngine: RenderEngine(), editStore: reopened,
+            lutResolver: { id, reference in copyResolver.resolve(id, for: reference) },
+            photosDelivery: nil
+        )
+        let actual = await exporter.performBatchExport(
+            [ExportCoordinator.BatchItem(url: copyURL, data: nil, name: "copy")],
+            document: EditDocument(), lut: nil, format: .png, to: actualFolder
+        )
+        XCTAssertEqual(actual.exported, 1)
+        XCTAssertEqual(actual.failed, 0)
+        let exportedPixels = try pixels(inOnlyFileOf: actualFolder)
+        XCTAssertEqual(exportedPixels, try pixels(inOnlyFileOf: expectedFolder))
     }
 
     func testVirtualCopyOfAnUnloadableLookKeepsTheReferenceWithoutSubstitution() async throws {
