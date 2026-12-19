@@ -37,7 +37,14 @@ full-resolution Lab crop and refines leading choices within ±2 pixels. Automati
 values stay inside `RenderEngine`; only Lab value buffers enter the Sendable analysis code.
 
 The Retouch inspector edits mode, size, feather, opacity, and visibility. Canvas strokes and pins
-are available; source handles apply to Heal and Clone. `A` toggles the in-canvas Visualize Spots
+are available; source handles apply to Heal and Clone. Selecting, moving, choosing a source for, and
+deleting a spot also work without the pointer, from the inspector: the Spot menu selects any spot by
+name (a canvas click selects it too), the Move spot and Move source arrows nudge the destination or
+its source by one step of 0.5% of the shorter side, Next Source cycles the automatic source
+candidates, and Delete Spot removes the selected spot. A nudged manual source stays put while the
+destination moves, as a drag does, and an automatic source is searched again. The canvas and the
+inspector share one selection. Painting a new brush spot still requires the pointer; Detect Dust
+suggestions can be accepted or dismissed from the inspector. `A` toggles the in-canvas Visualize Spots
 mode; its threshold only changes the orange analysis overlay and is not saved to the edit recipe or
 render. Detect Dust creates dashed, draggable suggestions. Clicking a pin accepts it; Accept All
 creates ordinary Heal spots with stable IDs and deterministic seeds. Dismissal only removes

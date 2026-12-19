@@ -4,7 +4,6 @@ import SwiftUI
 /// recipes remain attached to the photograph through crop, rotation and perspective changes.
 struct RetouchInspectorView: View {
     let viewModel: AppViewModel
-    @State private var selectedSpotID: UUID?
     @State private var selectedEyeID: UUID?
     @State private var eyeKind: EyeKind = .human
     @State private var spotsExpanded = true
@@ -47,17 +46,32 @@ struct RetouchInspectorView: View {
                             .neutralMenu()
                             .frame(width: 115)
                         }
+                        if !viewModel.document.retouch.spots.isEmpty {
+                            spotMenu
+                        }
                         slider("Size", value: spotRadiusBinding, range: 0.0005...0.25, format: "%.3f")
                         slider("Feather", value: featherBinding, range: 0...1, format: "%.0f%%", scale: 100)
                         slider("Opacity", value: opacityBinding, range: 0...1, format: "%.0f%%", scale: 100)
                         if let spot = selectedSpot {
                             Toggle("Visible", isOn: spotBinding(\.isVisible))
-                            Text("Drag the pin to move it; drag its source ring to choose a source.")
-                                .font(.caption).foregroundStyle(.secondary)
+                            nudgeRow("Move spot") { dx, dy in
+                                viewModel.retouchWorkflow.nudgeSelectedSpot(dx: dx, dy: dy)
+                            }
+                            nudgeRow("Move source") { dx, dy in
+                                viewModel.retouchWorkflow.nudgeSelectedSource(dx: dx, dy: dy)
+                            }
+                            Button("Next Source") { viewModel.retouchWorkflow.nextSource() }
+                                .neutralActionButton()
+                                .help("Use the next automatic source candidate for this spot")
                             Button("Delete Spot", role: .destructive) { removeSpot(spot.wrappedValue.id) }
                                 .neutralActionButton()
+                            Text("Drag the pin to move it and its source ring to choose a source. "
+                                 + "The arrows make the same moves from the keyboard or VoiceOver.")
+                                .font(.caption).foregroundStyle(.secondary)
                         } else {
-                            Text("Paint on the photo to add a spot. Press Q to arm the brush.")
+                            Text(viewModel.document.retouch.spots.isEmpty
+                                 ? "Paint on the photo to add a spot. Press Q to arm the brush."
+                                 : "Choose a spot above or on the photo to edit it.")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
@@ -148,19 +162,17 @@ struct RetouchInspectorView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Retouch tools")
-        .onChange(of: viewModel.document.retouch.spots) { _, spots in
-            if !spots.contains(where: { $0.id == selectedSpotID }) { selectedSpotID = spots.last?.id }
-        }
-        .onChange(of: interaction.selectedSpotID) { _, id in selectedSpotID = id }
-        .onAppear { selectedSpotID = interaction.selectedSpotID }
         .onChange(of: viewModel.document.retouch.eyes) { _, eyes in
             if !eyes.contains(where: { $0.id == selectedEyeID }) { selectedEyeID = eyes.last?.id }
         }
     }
 
+    /// The canvas and this inspector share one selection, so the spot menu, the arrows and Delete
+    /// always act on the spot the canvas highlights.
     private var selectedSpot: Binding<RetouchSpot>? {
-        guard let selectedSpotID,
-              let index = viewModel.document.retouch.spots.firstIndex(where: { $0.id == selectedSpotID }) else { return nil }
+        guard let id = interaction.selectedSpotID,
+              let index = viewModel.document.retouch.spots.firstIndex(where: { $0.id == id })
+        else { return nil }
         return Binding(get: { viewModel.document.retouch.spots[index] }, set: { value in
             viewModel.updateDocument { $0.retouch.spots[index] = value }
         })
@@ -231,6 +243,56 @@ struct RetouchInspectorView: View {
             spot.region.radius = value
             selectedSpot?.wrappedValue = spot
         })
+    }
+
+    /// Every spot by name, so one can be selected without the pointer. A canvas drag selects it too.
+    private var spotMenu: some View {
+        HStack {
+            Text("Spot").font(InspectorStyle.fieldLabel)
+            Spacer()
+            Picker("Selected spot", selection: selectedSpotBinding) {
+                Text("None").tag(UUID?.none)
+                let spots = viewModel.document.retouch.spots
+                ForEach(Array(spots.enumerated()), id: \.element.id) { index, spot in
+                    Text(spotTitle(spot, number: index + 1)).tag(UUID?.some(spot.id))
+                }
+            }
+            .labelsHidden()
+            .neutralMenu()
+            .frame(width: 150)
+        }
+    }
+
+    private var selectedSpotBinding: Binding<UUID?> {
+        Binding(get: { interaction.selectedSpotID }, set: { interaction.select($0) })
+    }
+
+    private func spotTitle(_ spot: RetouchSpot, number: Int) -> String {
+        let method = spot.mode == .clone ? "Clone" : "Heal"
+        let hidden = spot.isVisible ? "" : " · Hidden"
+        return "Spot \(number) · \(method)\(hidden)"
+    }
+
+    /// A row of four arrow buttons, each moving the selected target by one step.
+    private func nudgeRow(_ subject: String, move: @escaping (Int, Int) -> Void) -> some View {
+        HStack(spacing: 6) {
+            Text(subject).font(InspectorStyle.fieldLabel)
+            Spacer()
+            nudgeButton("chevron.left", "left", subject) { move(-1, 0) }
+            nudgeButton("chevron.up", "up", subject) { move(0, -1) }
+            nudgeButton("chevron.down", "down", subject) { move(0, 1) }
+            nudgeButton("chevron.right", "right", subject) { move(1, 0) }
+        }
+    }
+
+    private func nudgeButton(
+        _ systemImage: String, _ direction: String, _ subject: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) { Image(systemName: systemImage) }
+            .neutralActionButton()
+            .help("\(subject) \(direction)")
+            .accessibilityLabel("\(subject) \(direction)")
     }
 
     private func addEye() {

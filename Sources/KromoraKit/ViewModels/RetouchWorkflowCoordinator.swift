@@ -241,6 +241,60 @@ final class RetouchWorkflowCoordinator {
     }
 
     func deleteSelected() { if let id = interactionState.selectedSpotID { deleteSpot(id) } }
+
+    /// Keyboard and VoiceOver movement of the selected spot. Each press is the edit a drag would
+    /// commit: a manual source keeps its absolute place, and an automatic source is searched again.
+    func nudgeSelectedSpot(dx: Int, dy: Int) {
+        guard let spot = selectedSpotForNudge(), let destination else { return }
+        let delta = nudgeVector(dx: dx, dy: dy)
+        let isAutomatic: Bool = {
+            if case .auto? = spot.source { return true }
+            return false
+        }()
+        supersedePick(for: spot.id)
+        if isAutomatic { destination.beginUndoGrouping() }
+        let source = spot.source
+        updateSpot(spot.id) { target in
+            target.region.samples = target.region.samples.map {
+                let point = CGPoint(x: $0.point.x + delta.dx, y: $0.point.y + delta.dy)
+                return BrushSample(point: point, pressure: $0.pressure)
+            }
+            if case .manual(let offset)? = source {
+                let moved = CGVector(dx: offset.dx - delta.dx, dy: offset.dy - delta.dy)
+                target.source = .manual(offset: moved)
+            }
+        }
+        if isAutomatic { startPick(spotID: spot.id, rank: 0, closesUndoGroup: true) }
+    }
+
+    /// Keyboard and VoiceOver movement of the selected spot's source, as dragging its ring would
+    /// commit. Moving an automatic source makes it manual at the nudged place.
+    func nudgeSelectedSource(dx: Int, dy: Int) {
+        guard let spot = selectedSpotForNudge() else { return }
+        let delta = nudgeVector(dx: dx, dy: dy)
+        let offset = spot.source?.offset ?? .zero
+        let source = CGVector(dx: offset.dx + delta.dx, dy: offset.dy + delta.dy)
+        supersedePick(for: spot.id)
+        updateSpot(spot.id) { $0.source = .manual(offset: source) }
+    }
+
+    private func selectedSpotForNudge() -> RetouchSpot? {
+        guard !isShutDown, let id = interactionState.selectedSpotID else { return nil }
+        return destination?.document.retouch.spots.first(where: { $0.id == id })
+    }
+
+    /// One nudge step is a fixed share of the shorter source side, so one press moves the same
+    /// distance on screen on either axis.
+    static let nudgeStep = 0.005
+
+    private func nudgeVector(dx: Int, dy: Int) -> CGVector {
+        let size = destination?.sourceSize ?? CGSize(width: 1, height: 1)
+        let width = max(size.width, 1)
+        let height = max(size.height, 1)
+        let step = Self.nudgeStep * min(width, height)
+        return CGVector(dx: Double(dx) * step / width, dy: Double(dy) * step / height)
+    }
+
     func deleteSpot(_ id: UUID) {
         guard !isShutDown else { return }
         destination?.updateDocument { $0.retouch.spots.removeAll { $0.id == id } }
@@ -473,6 +527,14 @@ final class RetouchWorkflowCoordinator {
         // Only the photo that opened the undo group may close it; a stale completion must not
         // end the group that now belongs to another photo.
         if operation.closesUndoGroup, isPhotoCurrent(operation) { destination?.endUndoGrouping() }
+    }
+
+    /// Ends the newest pick for a spot without letting it publish, so a hand edit cannot be
+    /// overwritten by a search that started before it.
+    private func supersedePick(for spotID: UUID) {
+        guard let operationID = latestPickBySpot.removeValue(forKey: spotID) else { return }
+        pickTasks[operationID]?.cancel()
+        interactionState.setSolving(spotID, false)
     }
 
     /// Invalidates every pick before anything is awaited: cancellation cannot stop a pick that ignores it.

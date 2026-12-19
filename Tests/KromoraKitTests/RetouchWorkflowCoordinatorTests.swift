@@ -101,6 +101,103 @@ final class RetouchWorkflowCoordinatorTests: XCTestCase {
         XCTAssertEqual(destination.documentUpdates, 1)
     }
 
+    func testNudgeMovesSelectedSpotLikeADragAndKeepsManualSourceFixed() {
+        let destination = FakeRetouchDestination()
+        let spot = RetouchSpot(mode: .clone,
+                               region: RetouchRegion(samples: [BrushSample(point: CGPoint(x: 0.4, y: 0.4))], radius: 0.05),
+                               source: .manual(offset: CGVector(dx: 0.1, dy: 0)))
+        destination.document.retouch.spots = [spot]
+        let workflow = RetouchWorkflowCoordinator(destination: destination)
+        workflow.interactionState.select(spot.id)
+
+        // A step is 0.5% of the shorter side (800 px): 4 px, i.e. 0.004 across 1000 px and 0.005 down 800 px.
+        workflow.nudgeSelectedSpot(dx: 1, dy: 0)
+        let moved = try! XCTUnwrap(destination.document.retouch.spots.first)
+        XCTAssertEqual(moved.region.samples.first?.point.x ?? -1, 0.404, accuracy: 1e-9)
+        XCTAssertEqual(moved.region.samples.first?.point.y ?? -1, 0.4, accuracy: 1e-9)
+        guard case .manual(let offset)? = moved.source else { return XCTFail("Expected a manual source") }
+        XCTAssertEqual(offset.dx, 0.096, accuracy: 1e-9, "The source stays where it was in the photo")
+        XCTAssertEqual(offset.dy, 0, accuracy: 1e-9)
+        XCTAssertEqual(destination.documentUpdates, 1)
+        XCTAssertEqual(destination.undoGroupingDepth, 0, "A manual move needs no source search")
+
+        workflow.nudgeSelectedSpot(dx: 0, dy: -1)
+        let up = try! XCTUnwrap(destination.document.retouch.spots.first)
+        XCTAssertEqual(up.region.samples.first?.point.y ?? -1, 0.395, accuracy: 1e-9)
+        XCTAssertEqual(destination.documentUpdates, 2)
+    }
+
+    func testNudgingAutomaticSourceSearchesAgainInOneUndoGroup() async throws {
+        let destination = FakeRetouchDestination()
+        let spot = RetouchSpot(mode: .heal,
+                               region: RetouchRegion(samples: [BrushSample(point: CGPoint(x: 0.4, y: 0.4))], radius: 0.05),
+                               source: .auto(offset: CGVector(dx: 0.05, dy: 0), rank: 2))
+        destination.document.retouch.spots = [spot]
+        let workflow = RetouchWorkflowCoordinator(destination: destination)
+        workflow.interactionState.select(spot.id)
+
+        workflow.nudgeSelectedSpot(dx: 0, dy: 1)
+        XCTAssertEqual(destination.undoGroupingDepth, 1)
+        try await waitUntil("re-search to finish") { destination.pickedRanks == [0] && destination.undoGroupingDepth == 0 }
+        let moved = try XCTUnwrap(destination.document.retouch.spots.first)
+        XCTAssertEqual(moved.region.samples.first?.point.y ?? -1, 0.405, accuracy: 1e-9)
+        XCTAssertEqual(moved.source, .auto(offset: CGVector(dx: 0.05, dy: 0), rank: 2),
+                       "Moving an automatic source leaves it in place until the new search publishes")
+    }
+
+    func testNudgingSourceTurnsAutomaticSourceIntoManualAtTheNudgedPlace() {
+        let destination = FakeRetouchDestination()
+        let spot = RetouchSpot(mode: .heal,
+                               region: RetouchRegion(samples: [BrushSample(point: CGPoint(x: 0.4, y: 0.4))], radius: 0.05),
+                               source: .auto(offset: CGVector(dx: 0.05, dy: 0), rank: 1))
+        destination.document.retouch.spots = [spot]
+        let workflow = RetouchWorkflowCoordinator(destination: destination)
+        workflow.interactionState.select(spot.id)
+
+        workflow.nudgeSelectedSource(dx: -1, dy: 0)
+        let updated = try! XCTUnwrap(destination.document.retouch.spots.first)
+        guard case .manual(let offset)? = updated.source else { return XCTFail("Expected a manual source") }
+        XCTAssertEqual(offset.dx, 0.046, accuracy: 1e-9)
+        XCTAssertEqual(offset.dy, 0, accuracy: 1e-9)
+        XCTAssertEqual(updated.region, spot.region, "Nudging the source must not move the destination")
+        XCTAssertEqual(destination.documentUpdates, 1)
+        XCTAssertEqual(destination.undoGroupingDepth, 0)
+    }
+
+    func testNudgeWithoutSelectedSpotChangesNothing() {
+        let destination = FakeRetouchDestination()
+        destination.document.retouch.spots = [RetouchSpot(region: RetouchRegion(samples: [BrushSample(point: CGPoint(x: 0.4, y: 0.4))], radius: 0.05))]
+        let workflow = RetouchWorkflowCoordinator(destination: destination)
+
+        workflow.nudgeSelectedSpot(dx: 1, dy: 0)
+        workflow.nudgeSelectedSource(dx: 1, dy: 0)
+        workflow.interactionState.select(UUID())
+        workflow.nudgeSelectedSpot(dx: 1, dy: 0)
+        workflow.nudgeSelectedSource(dx: 1, dy: 0)
+        XCTAssertEqual(destination.documentUpdates, 0)
+    }
+
+    func testSourceNudgeSupersedesInFlightSearchSoItCannotOverwriteTheManualSource() async throws {
+        let (destination, workflow, gates) = makePickHarness()
+        let spot = RetouchSpot(mode: .heal,
+                               region: RetouchRegion(samples: [BrushSample(point: CGPoint(x: 0.4, y: 0.4))], radius: 0.05),
+                               source: .auto(offset: CGVector(dx: 0.1, dy: 0), rank: 0))
+        destination.document.retouch.spots = [spot]
+        workflow.interactionState.select(spot.id)
+
+        workflow.nextSource()                        // rank 1 suspends at the gate
+        while gates.arrivals.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        workflow.nudgeSelectedSource(dx: 1, dy: 0)   // the hand-placed source wins
+        gates.releaseAll()
+        await workflow.shutdown()
+
+        XCTAssertTrue(destination.pickPublications.isEmpty, "A superseded search must not publish")
+        guard case .manual? = destination.document.retouch.spots.first?.source else {
+            return XCTFail("The manual source must survive the earlier search")
+        }
+        XCTAssertTrue(workflow.interactionState.solvingSpotIDs.isEmpty)
+    }
+
     func testAutomaticSourcePickGroupsWithGestureCommitForOneUndoEntry() async throws {
         let destination = FakeRetouchDestination()
         let workflow = RetouchWorkflowCoordinator(destination: destination)

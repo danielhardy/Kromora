@@ -27,6 +27,7 @@ struct RetouchCanvasOverlay: View {
             }
         }
         .accessibilityLabel("Retouch canvas")
+        .accessibilityHint("Drag to paint a spot. The Spots section of the Heal inspector selects, moves, chooses a source for, and deletes spots.")
     }
 
     private func draw(context: inout GraphicsContext, size: CGSize, mapping: GeometryPointMapping) {
