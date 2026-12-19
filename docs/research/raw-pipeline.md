@@ -585,8 +585,121 @@ same variant with the same Look and no colour edit.
   decoder comparison; `RAWColorHeadroomBenchmark` prints numbers and asserts none.
 - Saturation's clipping of saturated regions at +50/+100 (above) is a candidate for a separate ticket (a
   gamut-aware or luminance-preserving saturation, evaluated on standard images too). It was not changed
-  because it applies to every source and the comparison does not tie it to the decoder.
+  because it applies to every source and the comparison does not tie it to the decoder. KRMA-1185 evaluated
+  that candidate; see the section below.
 - No decoder-stage slider was added, so there is no new interactive cost to measure. Colour ticks are RGB
   work and cost what the KRMA-1182 RGB ticks cost (p50 3–4 ms, no decoder output request after the first
   frame; `RAWColorRoutingRenderTests.testInteractiveColorTicksNeverAskTheDecoderAgain` pins the request
   count).
+
+## Follow-up: Saturation clipping at delivery (KRMA-1185)
+
+**Decision: no product change.** Saturation's clamp at delivery is real and measurable, and a
+luminance- and hue-preserving alternative removes it. The alternative does so by giving up requested
+chroma, and a comparison of saturated detail across these sources does not show a repeatable gain in
+delivered colour. The change would alter how every existing edit with Saturation above zero renders,
+so it belongs in a separate ticket with a visual review. The RAW routing decision in KRMA-1179 is not
+affected: Saturation stays an RGB operation.
+
+**Setup.** `RAWColorHeadroomBenchmark.testPrintSaturationDeliveryClipping` (optional lane; debug build;
+800 px preview). It compares the production `RenderPipeline.applyColor` Saturation (`CIColorControls`
+on extended linear Display P3) at +50 and +100 with a candidate, against the same neutral decode with no
+edit, and with the Look off, `vivid-slide`, and `cine-flat`. Sources are the eight local RAWs, one local
+standard JPEG (`DSC00366.JPG`), and a generated 32 × 32 patch grid of linear P3 values in {0, 0.1, …, 0.9}³
+(no channel above 0.9, so nothing upstream can clip; every rail it shows comes from Saturation). The output
+transform is identical throughout: gain to the same whole-frame median luminance, then clamp to 0…1 and
+sRGB encode to 8 bits. The saturated region is the most chromatic 0.5% of pixels (max channel ≥ 0.25) of
+the neutral decode, as in KRMA-1179.
+
+**The candidate.** It keeps the control's law and its luma. Each pixel is scaled as `Y + k·(c − Y)` with
+the same `k` as `CIColorControls` (`1 + s/100`) and the same Rec. 709 luma weights, which the control uses.
+Where a channel would leave 0…1, it moves back toward `Y` along that line until every channel is in gamut.
+Two checks support the design. On unclipped pixels it matches the production output to ≤0.007/255 mean and
+≤0.20/255 peak across all ten sources at +100 (a Display P3 luma weighting moved unclipped pixels by a peak
+of 20/255 and was dropped). Analytically, the delivered offset from luma is `min(k, k_max)·(c − Y)`, with
+`k_max` set by the pixel and not by the slider. The slider's chroma therefore stays monotone and stops at
+the gamut boundary, and −100 still gives neutral grey.
+
+**Results, Look off, +100.** "Clip" is the share of channels outside 0…1 before the output clamp (`frame`:
+every fourth pixel of the frame; `region`: the saturated region). "Hue" is the mean absolute change in
+linear hue of the clamped triple against the same frame with no edit; "luma err" is the mean relative error
+of the clamped output's Rec. 709 luma against the requested luma; "chroma kept" is the requested chroma that
+survives the clamp (1 means all of it).
+
+| Source | Frame clip, prod → cand | Region under / over, prod | Hue Δ°, prod → cand | Luma err, prod → cand | Chroma kept, prod → cand |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `20181011_181213.dng` | 0.099 → 0 | 0.359 / 0.125 | 6.33 → 0.00 | 0.079 → 0 | 0.861 → 0.603 |
+| `DSC00324.ARW` | 0.008 → 0 | 0.333 / 0 | 2.56 → 0.00 | 0.006 → 0 | 0.937 → 0.920 |
+| `DSC01019.ARW` | 0.005 → 0 | 0.010 / 0 | 0.05 → 0.00 | 0.000 → 0 | 0.999 → 0.997 |
+| `DSC01104.ARW` | 0.231 → 0 | 0.667 / 0 | 0.60 → 0.00 | 0.575 → 0 | 0.960 → 0.575 |
+| `DSC01153.ARW` | 0.240 → 0 | 0.382 / 0 | 1.92 → 0.00 | 0.141 → 0 | 0.987 → 0.766 |
+| `DSC04513.ARW` | 0.096 → 0 | 0.008 / 0.032 | 0.63 → 0.00 | 0.008 → 0 | 0.984 → 0.975 |
+| `IMG_0206.DNG` | 0.023 → 0 | 0.205 / 0.194 | 0.52 → 0.00 | 0.006 → 0 | 0.982 → 0.956 |
+| `IMG_0695.DNG` | 0.080 → 0 | 0.333 / 0 | 6.30 → 0.00 | 0.049 → 0 | 0.611 → 0.598 |
+| `DSC00366.JPG` (standard) | 0.160 → 0 | 0 / 0 | 0.00 → 0.00 | 0 → 0 | 1.000 → 1.000 |
+| patch grid (generated) | 0.370 → 0 | 0.464 / 0.170 | 3.90 → 0.00 | 0.316 → 0 | 0.806 → 0.500 |
+
+With a Look, the candidate's input is in gamut, so the Look's bounded table no longer clips it and the Look-input
+clip is zero in every case. Hue Δ against the same Look with no edit is mixed and comes from the Look's own
+nonlinearity. Under `vivid-slide` the candidate is lower on seven of ten sources (for example `IMG_0206`
+13.76° → 7.85°, patch grid 1.87° → 0.00°) and level on three. Under `cine-flat` it is lower on six and higher on
+two (`DSC00324` 2.70° → 5.04°, `DSC01153` 1.08° → 1.74°).
+
+**Sensor clipping versus output clipping.** Three separate sources of clipping are in play.
+
+- *Sensor or decoder ceiling.* Before any RGB edit, at most 0.3% of saturated-region channels are at or above
+  0.999 on any source (`DNG` 0.003, `DSC04513` 0.002, the rest 0.000). Of the channels Saturation pushes above 1,
+  95% or more were not at that ceiling before the edit on the sources that had any. The decoder tone shoulder
+  and sensor saturation cannot be told apart here, and no bracketed reference exists, so this is an upper
+  bound on sensor clipping in the region, not a measurement of it.
+- *Output gamut (chroma).* Saturation multiplies chroma, so a channel that was already high goes above 1, and
+  the output clamp discards the excess. This is the over-1 column. Its excess is small: a mean linear excess
+  over the region of 0.035 on the DNG and 0.063 on the patch grid, at +100.
+- *Floor.* The larger term is the minimum channel of each saturated pixel, which Saturation pushes below zero
+  (the under column). The base region has none, and the output clamps these to 0, which is also the rail count.
+  This is the main source of the clamp-induced hue and luma change, not highlight clipping. For `DSC01104`,
+  two-thirds of region channels end up under zero at +100.
+
+There is no tone-curve clipping at this stage: Saturation is a gamut operation, and the output is a clamp and
+an sRGB encode with no tone mapping. The Look's bounded table is a second clamp, which the candidate avoids by
+keeping its input in gamut.
+
+**Does the candidate keep the control's intent?** Yes for hue and luma, and only partly for chroma. Hue and luma
+are exact by construction: the candidate's hue shift is zero in every case with no Look, and its luma error is
+zero. Chroma is not preserved. The candidate keeps less requested chroma than the clamp on every source, by 0.002 (`DSC01019`) to 0.39
+(`DSC01104`) at +100, and that loss is the price of the hue and luma result. The slider
+still means more chroma, monotonically, and −100 is still neutral, so its meaning holds even though its
+high end is lower.
+
+**Recommendation.**
+1. Make no Saturation change in this ticket. The candidate is a trade between hue and luma fidelity on one side and
+   requested chroma on the other. Whether that trade is an improvement is a visual judgment, and nothing in these
+   numbers settles it. Under cine-flat it is worse on two sources. On the standard JPEG the saturated region is
+   unchanged, and the gain is in the frame, not in the region the ticket names.
+2. If the trade is wanted, open a separate ticket for a gamut-preserving Saturation. It would need a visual review on
+   RAW crops and the patch grid, a GPU kernel in `RenderEngine` (this prototype is CPU and float, and its cost is not
+   measured), and a decision on existing edits, since their appearance changes. A variant that spends less chroma
+   (a soft knee above the boundary) would be the first thing to compare.
+3. Vibrance, the mixer and grading are untouched. Vibrance already protects saturated pixels: KRMA-1179 measured its
+   +100 clipping at or below 0.014 on every file except the Samsung DNG, at 0.098.
+
+**Limits.**
+- One local standard JPEG, and a generated patch grid that is not a photograph. The region metric undercounts clipping
+  on the JPEG: its region shows no clipping at +100, but 16% of the frame's channels are outside gamut.
+- Debug build, 800 px, one run per source, no bracketed ground truth. The numbers are comparisons between renderings,
+  not a statement about what the sensor recorded or what any other editor would show.
+- Visual judgment is not settled. The delivered PNGs were written to inspect, but at full-frame viewing scale
+  `DSC01104` production and candidate were not distinguishable by eye, and the patch-grid differences are subtle.
+  The conclusions rest on the numbers above.
+- The rail count includes channels that the candidate puts exactly on 0 or 1 without losing anything, so the
+  candidate's rail count is an upper bound on clipping. The over, under, and clip columns are the clipping measures.
+
+**Reproduce.** Point `KROMORA_RAW_FIXTURE_DIR` at the folder holding the local RAWs and `DSC00366.JPG`, and set
+`KROMORA_SATURATION_PREVIEW_DIR` to a folder for the PNGs:
+
+```bash
+KROMORA_RAW_FIXTURE_DIR=<folder with local fixtures> KROMORA_SATURATION_PREVIEW_DIR=<folder for PNGs> \
+  swift test --filter RAWColorHeadroomBenchmark/testPrintSaturationDeliveryClipping
+```
+
+The test prints a row per source, Look, and method, and asserts none of the values.
