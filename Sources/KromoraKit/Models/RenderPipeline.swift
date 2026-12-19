@@ -80,7 +80,9 @@ enum RenderPipeline {
     /// 1024-texel table without clamping extended values, and scales Detail to native-source pixels.
     /// Active curves and Detail now change rendered frames; this single accuracy-batch bump
     /// invalidates frames produced by the previous pixel pipeline.
-    static let pixelEpoch = 43
+    /// v44 (KRMA-1184) keeps Luminance noise reduction in RGB for DNG sources, where the decoder's
+    /// response is non-monotonic. RAW DNG frames rendered with decoder Luminance NR are stale.
+    static let pixelEpoch = 44
 
     /// Build the graph for `document` over `source`.
     ///
@@ -112,8 +114,9 @@ enum RenderPipeline {
         sourceROI: CGRect? = nil
     ) -> CIImage? {
         let document = document.routedForRendering(
-            source: source.kind,
-            decoder: source.kind == .raw && RAWExposureRouting.needsDecoderState(document)
+            source: source.kind, isDNG: source.isDNG,
+            decoder: source.kind == .raw
+                && RAWExposureRouting.needsDecoderState(document, isDNG: source.isDNG)
                 ? rawFilter(for: source.backing).map(
                     RenderEngine.InteractiveRAWFilterSession.captureCapabilities)
                 : nil)

@@ -1349,7 +1349,7 @@ warranted, but the choice is not clear from three files: capping at 0.49 is exce
 20181011 (-81%, no edge loss) and nearly a no-op on the two iPhone files, and the discriminator does
 not exist in `RAWCapabilities` (the decoder's support flag is true, so it cannot be expressed as
 "unsupported" without misreporting the decoder panel). Treat Luminance NR on DNG as a known
-limitation until that is decided; follow-up KRMA-1184.
+limitation until that is decided; follow-up KRMA-1184, resolved in the next section.
 
 **Cost on the DNGs** (same harness as above, debug build, 1024 px box; DNGs are 12 MP so absolute
 numbers are not comparable to the 24–61 MP Sony files):
@@ -1377,6 +1377,85 @@ render of another photo does not evict the session. Explicit `rawDevelop` amount
 (the sweep writes them directly). That the tests pass does not address the response shape above: they
 assert routing is applied once and consistently, not that the decoder's response to the amount is
 monotonic.
+
+#### DNG Luminance NR routing decision (KRMA-1184, 2026-12-19)
+
+**Decision.** DNG sources keep global Luminance NR in RGB. `RAWDetailRouting.needsDecoderState(_:isDNG:)`
+and `EditDocument.routedForRendering(source:isDNG:decoder:)` leave a DNG's Luminance Amount, Detail and
+Contrast on the RGB stage, so a DNG renders as a standard image does for this control. The decoder keeps
+its Luminance flag, so `RAWCapabilities.isLuminanceNoiseReductionSupported` still reports true for a DNG
+and the decoder panel is unaffected. Other RAW containers (Sony ARW and any unmeasured family) still route
+to the decoder. `pixelEpoch` is 44. Existing DNG edits with Luminance NR render differently; no legacy path
+is kept. The discriminator is `ImageSource.isDNG`: the `.dng` extension for a file, and the `{DNG}`
+metadata for bytes with no filename, because the UTI alone can report a nameless payload as plain TIFF.
+
+**Why not cap the decoder below the step.** Capping at 0.49 was the alternative. The decoder is monotonic
+below 0.5 on all three files (0.30, 0.40, 0.45 and 0.49 measured), and at 0.49 it keeps edges, but it
+removes little noise on phones. Capped, slider 100 would give:
+
+| DNG | flat noise at 0.49 vs neutral | edge retention | RGB at slider 100: flat noise vs neutral | RGB edge |
+| --- | --- | --- | --- | --- |
+| 20181011_181213 (Samsung, tone-curve) | 0.00099 vs 0.00510 (−81%) | 1.000 | 0.00116 (−77%) | 0.552 |
+| IMG_0206 (iPhone 14 Pro ProRAW) | 0.01370 vs 0.01418 (−3%) | 1.000 | 0.00711 (−50%) | 0.479 |
+| IMG_0695 (iPhone 17 Pro ProRAW) | 0.00135 vs 0.00169 (−20%) | 1.000 | 0.00082 (−51%) | 0.631 |
+
+On the two iPhone files a cap makes the control nearly inert, and two of the three local DNGs are iPhone
+ProRAWs. The cap also rests on the decoder's behaviour below 0.5 at four points on three files,
+and the step at exactly 0.5 shows that the decoder's response has a discontinuity there. Keeping DNG
+in RGB avoids both problems.
+
+**The cost, stated plainly.** On the Samsung, the RGB path softens edges at high amounts where the
+decoder kept them: at matched flat noise (decoder 100, 0.00153) the decoder keeps edge 0.939 against
+RGB's 0.620 (KRMA-1183 matched comparison). A Samsung DNG therefore loses that edge retention at the top
+of the slider. The iPhone files gain a control that works. A per-family split (cap for tone-curve DNGs, RGB
+for local-tone-map DNGs) would fit the three files, but it rests on one Samsung file and was not taken.
+
+**Sweep (`RAWDetailRoutingBenchmark/testPrintDecoderLuminanceResponseSweep`, window-independent, 1500×1000
+window of the full development, macOS 27.2, the three DNGs only).** Decoder rows write the amount directly.
+`slider` rows are what the product now renders for a DNG: no decoder amount is written. `rgb-slider` rows
+run the RGB Luminance stage on the neutral development. Flat-tile luma noise / edge retention, overshoot
+at or below 0.00008 throughout.
+
+| control | 20181011_181213 | IMG_0206 | IMG_0695 |
+| --- | --- | --- | --- |
+| neutral | 0.00510 / 1.000 | 0.01418 / 1.000 | 0.00169 / 1.000 |
+| decoder 0.30 | 0.00239 / 1.000 | 0.01382 / 1.000 | 0.00145 / 1.000 |
+| decoder 0.40 | 0.00156 / 1.000 | 0.01375 / 1.000 | 0.00139 / 1.000 |
+| decoder 0.45 | 0.00120 / 1.000 | 0.01372 / 1.000 | 0.00137 / 1.000 |
+| decoder 0.49 | 0.00099 / 1.000 | 0.01370 / 1.000 | 0.00135 / 1.000 |
+| **decoder 0.50** | **0.00731 / 1.000** | **0.01519 / 1.000** | **0.00211 / 1.000** |
+| decoder 0.51 | 0.00163 / 0.848 | 0.00965 / 0.674 | 0.00129 / 0.796 |
+| decoder 1.00 | 0.00153 / 0.939 | 0.01423 / 0.979 | 0.00184 / 1.021 |
+| rgb slider 10 | 0.00490 / 1.022 | 0.01439 / 1.026 | 0.00164 / 1.019 |
+| rgb slider 20 | 0.00422 / 1.040 | 0.01315 / 1.051 | 0.00150 / 1.034 |
+| rgb slider 30 | 0.00379 / 1.030 | 0.01183 / 1.058 | 0.00140 / 1.030 |
+| rgb slider 40 | 0.00336 / 0.970 | 0.01099 / 0.992 | 0.00131 / 0.983 |
+| rgb slider 50 | 0.00294 / 0.890 | 0.01024 / 0.867 | 0.00122 / 0.914 |
+| rgb slider 60 | 0.00253 / 0.809 | 0.00952 / 0.745 | 0.00113 / 0.843 |
+| rgb slider 75 | 0.00194 / 0.696 | 0.00851 / 0.614 | 0.00100 / 0.747 |
+| rgb slider 100 | 0.00116 / 0.552 | 0.00711 / 0.479 | 0.00082 / 0.631 |
+
+Reading: below 0.5 the decoder is monotonic and keeps edges on all three files. At exactly 0.5 it is
+noisier than neutral (+43%, +7%, +25%), and the 0.51 to 1.00 regime loses edge contrast. The RGB path's
+flat noise falls monotonically from slider 10 to 100 on all three. Its edge retention rises slightly below
+slider 30 (the RGB stage's built-in sharpening re-adds contrast; the same effect appears on the Sony
+files) and falls above it. Slider 50, which the decoder mapping used to send straight to 0.5, now gives
+−42%, −28% and −28% flat noise on the three files with edge 0.89, 0.87 and 0.91.
+
+**Cost.** The RGB Luminance tick is the RGB Colour NR tick in the KRMA-1183 cost table (about 3 ms
+p50 on these DNGs), against 9–12 ms for the decoder tick. Those DNG ticks now stay well inside the
+16.7 ms budget at any slider position.
+
+**Scope, and what is still open.**
+- *DNG-wide or device-specific.* The step is present on all three local DNGs: a Samsung SM-N960U1 Bayer
+  DNG and two Apple ProRAW DNGs, which are both phones and ISO 32–100. No non-phone DNG and no high-ISO DNG
+  is available locally, so whether the step is DNG-wide or specific to some devices or ISO ranges is not
+  known. The rule does not depend on the answer: DNG stays on the RGB path, and a DNG without the step would
+  lose only the decoder's edge retention at high amounts.
+- *macOS releases.* All measurements are on macOS 27.2. A DNG no longer depends on the decoder's Luminance
+  behaviour, so changes in that behaviour cannot reach DNG renders. Sony ARWs still depend on it, and
+  their behaviour has not been re-measured across releases.
+- *Unmeasured containers.* CR3, NEF, RAF, ORF and RW2 remain unmeasured and still route to the decoder.
 
 ## Engine actor contention (KRMA-1198)
 

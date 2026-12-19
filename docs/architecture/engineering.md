@@ -232,18 +232,22 @@ no-op.
   flag and default. `RenderEngine.routedForRendering(_:source:)` reads them from the live interactive
   session when it is the same file, otherwise once per file from a throwaway filter
   (`routingStateCache`), so an export or a neighbouring photo never evicts the interactive session.
-  `RenderPipeline.buildImage` reads a fresh filter. Both only when Luminance NR is active.
+  `RenderPipeline.buildImage` reads a fresh filter. Both only when Luminance NR is active on a non-DNG RAW.
 - **Unsupported controls.** If the decoder reports the control unsupported the channel stays RGB and
   nothing is written; `RAWDevelopSettings.apply` and the interactive baseline keep their own gates.
 - **Still RGB.** Colour noise reduction (decoder 0.5 → 1.0 changed flat-patch chroma noise by under 2%
   on all four files, so the decoder's upward range does not serve the control), Sharpening (Amount,
   Radius, Detail, Masking: the decoder has no radius or mask and its default leaves 0–0.17 headroom),
-  standard images, and local-mask noise reduction and sharpness.
+  standard images, and local-mask noise reduction and sharpness. **DNG sources keep Luminance NR in RGB
+  too** (KRMA-1184): on DNG the decoder's Luminance response is not monotonic (a step at exactly 0.5),
+  and the decoder still reports the control supported, so `ImageSource.isDNG` gates the routing and
+  `RAWCapabilities` is not changed. Decision and tables in
+  [Measured state](../research/measurements.md#dng-luminance-nr-routing-decision-krma-1184-2026-12-19).
 - **Cost.** A Luminance tick re-outputs the decoder (one filter, one property write) instead of an RGB
   blend, so the developed source and prefix no longer survive it; Sharpening and Colour ticks still do.
   Measured in [Measured state](../research/measurements.md#raw-noise-reduction-routing-krma-1175).
-- `pixelEpoch` is 41 for this change (RAW frames rendered with RGB Luminance NR are stale) and 42 after
-  the ProRAW exposure calibration (KRMA-1180).
+- `pixelEpoch` is 41 for this change (RAW frames rendered with RGB Luminance NR are stale), 42 after
+  the ProRAW exposure calibration (KRMA-1180), and 44 after the DNG decision (KRMA-1184; 43 is KRMA-1204).
 
 ## RAW colour routing
 

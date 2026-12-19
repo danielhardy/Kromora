@@ -374,7 +374,8 @@ final class RAWDetailRoutingBenchmark: XCTestCase {
     func testPrintDecoderLuminanceResponseSweep() throws {
         for (name, source) in try sources() {
             let caps = try capabilities(source)
-            let neutral = read(try developed(source, .neutral))
+            let neutralImage = try developed(source, .neutral)
+            let neutral = read(neutralImage)
             let a = anchor(neutral)
             func line(_ label: String, _ frame: Frame, amount: Double?) {
                 let m = metrics(frame, anchor: a)
@@ -393,14 +394,21 @@ final class RAWDetailRoutingBenchmark: XCTestCase {
                 explicit.luminanceNoiseReductionAmount = amount
                 line("decoder", read(try developed(source, explicit)), amount: amount)
             }
+            // The slider as the product renders it: decoder-routed for non-DNG; RGB for a DNG (KRMA-1184).
             for slider in [10.0, 20, 30, 40, 50, 60, 75, 100] {
                 let routed = EditDocument(
                     effects: EffectsAdjustments(detail: DetailAdjustments(luminanceNoise: slider))
-                ).routedForRendering(source: .raw, decoder: caps)
+                ).routedForRendering(source: .raw, isDNG: source.isDNG, decoder: caps)
                 line(
                     String(format: "slider=%3.0f", slider),
                     read(try developed(source, routed.rawDevelop)),
                     amount: routed.rawDevelop.luminanceNoiseReductionAmount)
+            }
+            // The RGB Luminance path on the same neutral development: what a DNG renders now.
+            for slider in [10.0, 20, 30, 40, 50, 60, 75, 100] {
+                line(
+                    String(format: "rgb-slider=%3.0f", slider),
+                    rgbFrame(neutralImage, luminance: slider, colour: 0), amount: nil)
             }
         }
     }

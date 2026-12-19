@@ -50,6 +50,11 @@ struct ImageSource: Sendable, Equatable {
 
     let backing: Backing
     let kind: Kind
+    /// Whether this RAW is a Digital Negative. Always false for a standard image. Routing keys on the
+    /// container as well as `kind` because DNG decoders show a Luminance NR response that other RAW
+    /// containers do not (KRMA-1184, `RAWDetailRouting`). Classified once, where the bytes are first
+    /// read, so the value never has to touch the file again.
+    let isDNG: Bool
     /// The source's full pixel dimensions, upright. Lets `RenderScale` compute a downscale factor
     /// without decoding the image again.
     let nativeExtent: CGSize
@@ -72,6 +77,7 @@ struct ImageSource: Sendable, Equatable {
     init(
         backing: Backing,
         kind: Kind,
+        isDNG: Bool,
         nativeExtent: CGSize,
         portableIdentity: PortablePhotoIdentity,
         fileChangeSignature: PhotoSourceFingerprint? = nil,
@@ -79,6 +85,7 @@ struct ImageSource: Sendable, Equatable {
     ) {
         self.backing = backing
         self.kind = kind
+        self.isDNG = isDNG
         self.nativeExtent = nativeExtent
         self.portableIdentity = portableIdentity
         self.fileChangeSignature = fileChangeSignature
@@ -96,6 +103,7 @@ struct ImageSource: Sendable, Equatable {
     ) {
         self.init(
             backing: .url(url), kind: Self.kind(forExtension: url.pathExtension),
+            isDNG: Self.isDNG(forExtension: url.pathExtension),
             nativeExtent: nativeExtent, portableIdentity: portableIdentity,
             fileChangeSignature: fileChangeSignature
         )
@@ -113,10 +121,12 @@ struct ImageSource: Sendable, Equatable {
         data: Data, nativeExtent: CGSize, dataFingerprint: String? = nil,
         portableIdentity: PortablePhotoIdentity? = nil
     ) {
-        let kind = Self.kind(forData: data)
+        let classification = Self.classify(data: data)
+        let kind = classification.kind
         let fingerprint = dataFingerprint ?? PhotoAssetID.contentDigest(data)
         self.init(
-            backing: .data(data), kind: kind, nativeExtent: nativeExtent,
+            backing: .data(data), kind: kind, isDNG: classification.isDNG,
+            nativeExtent: nativeExtent,
             portableIdentity: Self.dataIdentity(
                 data: data, kind: kind, nativeExtent: nativeExtent, existing: portableIdentity
             ),
@@ -214,8 +224,8 @@ struct ImageSource: Sendable, Equatable {
             currentFileChangeSignature: current
         )
         return ImageSource(
-            backing: .url(url), kind: kind, nativeExtent: nativeExtent,
-            portableIdentity: identity, fileChangeSignature: current
+            backing: .url(url), kind: kind, isDNG: Self.isDNG(forExtension: url.pathExtension),
+            nativeExtent: nativeExtent, portableIdentity: identity, fileChangeSignature: current
         )
     }
 
@@ -223,7 +233,7 @@ struct ImageSource: Sendable, Equatable {
     /// signature carry over, so preparing a source never rereads or rehashes the file.
     func withNativeExtent(_ extent: CGSize) -> ImageSource {
         ImageSource(
-            backing: backing, kind: kind, nativeExtent: extent,
+            backing: backing, kind: kind, isDNG: isDNG, nativeExtent: extent,
             portableIdentity: cacheIdentity.with(
                 geometry: PhotoPixelDimensions(width: Int(extent.width), height: Int(extent.height))
             ),
@@ -241,18 +251,40 @@ struct ImageSource: Sendable, Equatable {
     /// treated as standard: the standard path fails with a plain "cannot load" message, whereas
     /// pushing a non-RAW through `CIRAWFilter` fails less legibly.
     static func kind(forData data: Data) -> Kind {
+        classify(data: data).kind
+    }
+
+    /// Whether `ext` names a DNG. The same extension test `kind(forExtension:)` makes for RAW.
+    static func isDNG(forExtension ext: String) -> Bool {
+        ext.lowercased() == "dng"
+    }
+
+    /// The kind and container of a buffer, from one ImageIO source. A DNG is recognised by its
+    /// `{DNG}` metadata rather than by UTI alone, because a nameless payload can be reported as plain
+    /// TIFF (see below), and the UTI would then miss the container.
+    static func classify(data: Data) -> (kind: Kind, isDNG: Bool) {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let uti = CGImageSourceGetType(source),
               let type = UTType(uti as String)
-        else { return .standard }
+        else { return (.standard, false) }
         if type.conforms(to: .rawImage) {
-            return .raw
+            return (.raw, hasDNGMetadata(source))
         }
         // Some camera RAW payloads are TIFF containers without a filename, so ImageIO reports
         // public.tiff after the bytes lose their extension. CIRAWFilter's initializer identifies
         // those sources without asking for outputImage or developing pixels.
-        guard type.conforms(to: .tiff) else { return .standard }
-        return CIRAWFilter(imageData: data, identifierHint: nil) != nil ? .raw : .standard
+        guard type.conforms(to: .tiff) else { return (.standard, false) }
+        guard CIRAWFilter(imageData: data, identifierHint: nil) != nil
+        else { return (.standard, false) }
+        return (.raw, hasDNGMetadata(source))
+    }
+
+    /// ImageIO exposes a `{DNG}` dictionary for any file that carries the DNG version tag. Reads
+    /// metadata only; no pixels are decoded.
+    private static func hasDNGMetadata(_ source: CGImageSource) -> Bool {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        else { return false }
+        return properties[kCGImagePropertyDNGDictionary] != nil
     }
 
     /// A cache identity containing only the portable UUID, content hash, decoder revision, and

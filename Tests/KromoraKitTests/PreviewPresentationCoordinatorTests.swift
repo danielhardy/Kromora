@@ -289,7 +289,7 @@ final class PreviewPresentationCoordinatorTests: TempDirectoryTestCase {
         try await waitUntil("candidate delivery") { delivered }
         let request = RenderRequest(
             source: ImageSource(
-                backing: .data(Data("x".utf8)), kind: .standard,
+                backing: .data(Data("x".utf8)), kind: .standard, isDNG: false,
                 nativeExtent: CGSize(width: 4, height: 4), portableIdentity: identity
             ),
             document: EditDocument(), quality: .preview

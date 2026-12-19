@@ -104,8 +104,10 @@ extension RenderEngine {
     /// read only when one of those controls is active, from the live interactive session when it is
     /// the same file, otherwise once per file from a throwaway filter.
     func routedForRendering(_ document: EditDocument, source: ImageSource) -> EditDocument {
-        guard source.kind == .raw, RAWExposureRouting.needsDecoderState(document) else {
-            return document.routedForRendering(source: source.kind)
+        guard source.kind == .raw,
+              RAWExposureRouting.needsDecoderState(document, isDNG: source.isDNG)
+        else {
+            return document.routedForRendering(source: source.kind, isDNG: source.isDNG)
         }
         let fingerprint = source.decoderFingerprint
         let state: RAWCapabilities?
@@ -121,6 +123,6 @@ extension RenderEngine {
                 routingStateCache[fingerprint] = state
             }
         }
-        return document.routedForRendering(source: source.kind, decoder: state)
+        return document.routedForRendering(source: source.kind, isDNG: source.isDNG, decoder: state)
     }
 }

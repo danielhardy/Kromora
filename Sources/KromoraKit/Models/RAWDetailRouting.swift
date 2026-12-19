@@ -18,6 +18,18 @@ import Foundation
 ///   edge mask, and the decoder's default sits at 0.83–1.0 on the measured Sony files, leaving at most
 ///   0.17 of headroom and none on two of four. Routing would make the control a near no-op on exactly
 ///   the files that need it.
+/// - **DNG sources (KRMA-1184).** The decoder's Luminance response is not monotonic on DNG. Writing the
+///   amount directly, below 0.5 it removes flat noise smoothly with no edge loss, at exactly 0.5 it is
+///   noisier than doing nothing (+43%, +7%, +25% on the three DNGs measured), and above 0.5 it loses
+///   15–33% of edge contrast at 0.51 while removing *less* noise as the amount rises. The Sony ARWs
+///   show none of this. The DNG default is 0, so the slider reached this step directly: slider 50 made
+///   a DNG noisier than slider 0. Below 0.5 the decoder is monotonic on all three files, so a cap is a
+///   real option, but it was rejected: capped at 0.49 the decoder removes 81% of flat noise on the
+///   Samsung and 3% and 20% on the two iPhone ProRAWs, so on phone files the slider would be nearly
+///   inert. The RGB path removes 50% on the iPhone files and is monotonic on all three, so DNG stays in
+///   RGB, which renders the same as a standard image. The cost is the RGB edge softening on the Samsung
+///   at high amounts, where the decoder kept edges (the trade-off is in `docs/research/measurements.md`).
+///   The decoder flag is still reported truthfully (`RAWCapabilities.isLuminanceNoiseReductionSupported`).
 /// - Standard images; local-mask noise reduction and sharpness; and any RAW whose decoder reports
 ///   luminance noise reduction unsupported.
 ///
@@ -47,14 +59,16 @@ enum RAWDetailRouting {
         return min(1, base + (1 - base) * strength)
     }
 
-    /// Whether routing `document` needs the decoder's support flag and default.
-    static func needsDecoderState(_ document: EditDocument) -> Bool {
-        document.effects.detail.luminanceNoise > 0
+    /// Whether routing `document` needs the decoder's support flag and default. False for a DNG, which
+    /// never routes Luminance noise reduction (see above), so its decoder state is not read for this.
+    static func needsDecoderState(_ document: EditDocument, isDNG: Bool = false) -> Bool {
+        !isDNG && document.effects.detail.luminanceNoise > 0
     }
 }
 
 extension EditDocument {
     /// Fold supported global Luminance noise reduction into `rawDevelop`; see `RAWDetailRouting`.
+    /// Reached only for a non-DNG RAW: the caller has already checked `needsDecoderState`.
     func routingNoiseReduction(decoder: RAWCapabilities) -> EditDocument {
         var routed = self
         let detail = effects.detail

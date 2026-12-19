@@ -217,4 +217,54 @@ final class RAWDetailRoutingTests: XCTestCase {
     func testPixelEpochWasAdvancedForTheNoiseRoutingChange() {
         XCTAssertGreaterThanOrEqual(RenderPipeline.pixelEpoch, 41)
     }
+
+    func testPixelEpochWasAdvancedForTheDNGNoiseRoutingChange() {
+        XCTAssertGreaterThanOrEqual(RenderPipeline.pixelEpoch, 44)
+    }
+
+    // MARK: - DNG sources (KRMA-1184)
+
+    func testDNGLuminanceStaysRGBEvenWhereTheDecoderSupportsIt() {
+        let stored = document(luminance: 50)
+        let routed = stored.routedForRendering(source: .raw, isDNG: true, decoder: highISO)
+        XCTAssertEqual(routed, stored, "a DNG writes nothing to the decoder's Luminance NR")
+        XCTAssertNil(routed.rawDevelop.luminanceNoiseReductionAmount)
+        XCTAssertEqual(routed.effects.detail.luminanceNoise, 50, "the RGB stage keeps the control")
+    }
+
+    func testDNGKeepsTheDecoderFlagTruthfulForThePanel() {
+        // The decoder does report the control; only the routing rule declines it for DNG.
+        XCTAssertTrue(highISO.supports(.luminanceNoiseReduction))
+        XCTAssertTrue(RAWCapabilities.everyGateOpen.supports(.luminanceNoiseReduction))
+    }
+
+    func testDNGExposureStillRoutesToTheDecoderBesideRGBLuminance() throws {
+        var stored = document(luminance: 50)
+        stored.light.exposure = 1
+        let routed = stored.routedForRendering(source: .raw, isDNG: true, decoder: highISO)
+        XCTAssertEqual(try XCTUnwrap(routed.rawDevelop.exposure), 0.75, accuracy: 1e-12)
+        XCTAssertEqual(routed.light.exposure, 0)
+        XCTAssertNil(routed.rawDevelop.luminanceNoiseReductionAmount)
+        XCTAssertEqual(routed.effects.detail.luminanceNoise, 50)
+    }
+
+    func testDNGDoesNotNeedDecoderStateForLuminanceNoiseReduction() {
+        let lumaOnly = document(luminance: 50)
+        XCTAssertFalse(RAWDetailRouting.needsDecoderState(lumaOnly, isDNG: true))
+        XCTAssertFalse(RAWExposureRouting.needsDecoderState(lumaOnly, isDNG: true))
+        XCTAssertTrue(RAWDetailRouting.needsDecoderState(lumaOnly))
+        XCTAssertTrue(RAWExposureRouting.needsDecoderState(lumaOnly))
+        var exposed = lumaOnly
+        exposed.light.exposure = 1
+        XCTAssertTrue(
+            RAWExposureRouting.needsDecoderState(exposed, isDNG: true),
+            "a DNG still needs its decoder state for the Exposure calibration")
+    }
+
+    func testOnlyTheDNGExtensionMarksAContainerAsDNG() {
+        XCTAssertTrue(ImageSource.isDNG(forExtension: "dng"))
+        XCTAssertTrue(ImageSource.isDNG(forExtension: "DNG"))
+        XCTAssertFalse(ImageSource.isDNG(forExtension: "ARW"))
+        XCTAssertFalse(ImageSource.isDNG(forExtension: "jpg"))
+    }
 }

@@ -456,7 +456,8 @@ routing decision belongs in its own issue with semantic and visual evidence.
 The inspection's note that Detail controls run on developed RGB no longer holds for global Luminance
 noise reduction on a RAW whose decoder supports it: it is applied through
 `CIRAWFilter.luminanceNoiseReductionAmount`, above the decoder's per-image default. Colour noise
-reduction and Sharpening stay RGB. See
+reduction and Sharpening stay RGB. DNG sources are the exception: Luminance noise reduction stays in RGB
+for a DNG because the decoder's response to it is non-monotonic on DNG files (KRMA-1184). See
 [Engineering guide](../architecture/engineering.md#raw-noise-reduction-routing).
 
 ## Follow-up: RAW colour headroom and the Color controls (KRMA-1179)

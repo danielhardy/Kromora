@@ -23,15 +23,15 @@ extension ImageSource {
         case .url(let url):
             let resolved = ImageSource.resolveBlocking(url: url, nativeExtent: nativeExtent)
             self.init(
-                backing: backing, kind: kind, nativeExtent: nativeExtent,
-                portableIdentity: resolved.portableIdentity,
+                backing: backing, kind: kind, isDNG: kind == .raw && resolved.isDNG,
+                nativeExtent: nativeExtent, portableIdentity: resolved.portableIdentity,
                 fileChangeSignature: PhotoSourceFingerprint.file(at: url)
             )
         case .data(let data):
             let resolved = ImageSource(data: data, nativeExtent: nativeExtent)
             self.init(
-                backing: backing, kind: kind, nativeExtent: nativeExtent,
-                portableIdentity: resolved.portableIdentity,
+                backing: backing, kind: kind, isDNG: kind == .raw && resolved.isDNG,
+                nativeExtent: nativeExtent, portableIdentity: resolved.portableIdentity,
                 dataFingerprint: resolved.sourceDataFingerprint
             )
         }

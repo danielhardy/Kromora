@@ -67,8 +67,8 @@ enum RAWExposureRouting {
 
     /// Whether routing `document` needs the file's decoder state: a nonzero global Exposure (to pick
     /// the calibration) or active Luminance noise reduction (support flag and default).
-    static func needsDecoderState(_ document: EditDocument) -> Bool {
-        document.light.exposure != 0 || RAWDetailRouting.needsDecoderState(document)
+    static func needsDecoderState(_ document: EditDocument, isDNG: Bool = false) -> Bool {
+        document.light.exposure != 0 || RAWDetailRouting.needsDecoderState(document, isDNG: isDNG)
     }
 }
 
@@ -79,9 +79,10 @@ extension EditDocument {
     /// state, global Luminance noise reduction moves into the decoder when it supports
     /// it (`RAWDetailRouting`). `decoder` selects the exposure calibration for the file's family
     /// (without it the tone-curve ratio applies) and is required for the noise reduction, which
-    /// otherwise stays in RGB. A standard image is returned unchanged.
+    /// otherwise stays in RGB. `isDNG` keeps Luminance noise reduction in RGB for a DNG whatever the
+    /// decoder reports; Exposure is unaffected. A standard image is returned unchanged.
     func routedForRendering(
-        source kind: ImageSource.Kind, decoder: RAWCapabilities? = nil
+        source kind: ImageSource.Kind, isDNG: Bool = false, decoder: RAWCapabilities? = nil
     ) -> EditDocument {
         guard kind == .raw else { return self }
         var routed = self
@@ -90,7 +91,7 @@ extension EditDocument {
                 explicit: rawDevelop.exposure, sliderEV: light.exposure, decoder: decoder)
             routed.light.exposure = 0
         }
-        if let decoder, RAWDetailRouting.needsDecoderState(self) {
+        if let decoder, RAWDetailRouting.needsDecoderState(self, isDNG: isDNG) {
             routed = routed.routingNoiseReduction(decoder: decoder)
         }
         return routed

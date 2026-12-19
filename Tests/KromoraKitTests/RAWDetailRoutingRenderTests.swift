@@ -16,6 +16,21 @@ final class RAWDetailRoutingRenderTests: TempDirectoryTestCase {
         return urls.prefix(2).map { ImageSource(url: $0, nativeExtent: CGSize(width: 4000, height: 3000)) }
     }
 
+    /// A RAW whose decoder Luminance NR reaches the pixels: the first local file that is not a DNG
+    /// (the Sony ARWs in `realworldtest/`). DNG never routes Luminance NR (KRMA-1184).
+    private func decoderSource() throws -> ImageSource {
+        guard let url = Fixtures.localRAWURLs.first(where: { $0.pathExtension.lowercased() != "dng" })
+        else { throw XCTSkip("no local non-DNG RAW for the decoder path") }
+        return ImageSource(url: url, nativeExtent: CGSize(width: 4000, height: 3000))
+    }
+
+    /// The first local DNG, which keeps Luminance NR in RGB (KRMA-1184).
+    private func dngSource() throws -> ImageSource {
+        guard let url = Fixtures.localRAWURLs.first(where: { $0.pathExtension.lowercased() == "dng" })
+        else { throw XCTSkip("no local DNG; see Fixtures.localRAWURLs") }
+        return ImageSource(url: url, nativeExtent: CGSize(width: 4000, height: 3000))
+    }
+
     private func document(
         luminance: Double = 0, colour: Double = 0, sharpening: Double = 0
     ) -> EditDocument {
@@ -60,6 +75,14 @@ final class RAWDetailRoutingRenderTests: TempDirectoryTestCase {
         return try XCTUnwrap(capabilities)
     }
 
+    /// The routed form the renderer must reproduce for `source`. The container decides whether
+    /// Luminance NR reaches the decoder, so the spelling has to carry it too.
+    private func routedForm(
+        _ stored: EditDocument, _ source: ImageSource, _ capabilities: RAWCapabilities
+    ) -> EditDocument {
+        stored.routedForRendering(source: .raw, isDNG: source.isDNG, decoder: capabilities)
+    }
+
     /// The slider must be exactly the decoder amount: the document that spells that routed form
     /// renders identically, so nothing is applied twice.
     func testSliderNoiseReductionRendersExactlyTheRoutedForm() async throws {
@@ -67,7 +90,7 @@ final class RAWDetailRoutingRenderTests: TempDirectoryTestCase {
             let engine = RenderEngine()
             let stored = document(luminance: 60, colour: 40)
             let capabilities = try await capabilities(engine, source)
-            let spelled = stored.routedForRendering(source: .raw, decoder: capabilities)
+            let spelled = routedForm(stored, source, capabilities)
             let viaSlider = try await bytes(engine, source, stored)
             let viaSpelling = try await bytes(engine, source, spelled)
             let neutral = try await bytes(engine, source, EditDocument())
@@ -79,11 +102,11 @@ final class RAWDetailRoutingRenderTests: TempDirectoryTestCase {
     /// The decoder must be doing the denoising: the routed form with its decoder amounts withheld
     /// renders differently (and the RGB stage has nothing left to do for the routed channels).
     func testTheDecoderAmountIsWhatDenoisesTheRoutedFrame() async throws {
-        let source = try XCTUnwrap(rawSources().first)
+        let source = try decoderSource()
         let engine = RenderEngine()
         let stored = document(luminance: 100)
         let capabilities = try await capabilities(engine, source)
-        var withheldDocument = stored.routedForRendering(source: .raw, decoder: capabilities)
+        var withheldDocument = routedForm(stored, source, capabilities)
         withheldDocument.rawDevelop.luminanceNoiseReductionAmount = nil
         // Decoder noise reduction acts at sensor scale, so a 384 px frame averages most of it away.
         let routed = try await bytes(engine, source, stored, size: CGSize(width: 1600, height: 1600))
@@ -112,7 +135,7 @@ final class RAWDetailRoutingRenderTests: TempDirectoryTestCase {
         let engine = RenderEngine()
         let stored = document(luminance: 60, colour: 40)
         let capabilities = try await capabilities(engine, source)
-        let spelled = stored.routedForRendering(source: .raw, decoder: capabilities)
+        let spelled = routedForm(stored, source, capabilities)
         let scale = RenderScale.preview(maxSize: box)
         let exported = try await engine.encode(
             source: source, document: stored, lut: nil, scale: scale, format: .png, quality: 1, space: .current)
@@ -140,7 +163,7 @@ final class RAWDetailRoutingRenderTests: TempDirectoryTestCase {
     /// Moving a noise slider re-develops (it is a decoder input); revisiting a value reuses the
     /// developed source; moving Sharpening — an RGB control — never re-develops.
     func testNoiseTicksRedevelopRevisitsHitAndSharpeningNeverRedevelops() async throws {
-        let source = try XCTUnwrap(rawSources().first)
+        let source = try decoderSource()
         let engine = RenderEngine()
         func render(_ document: EditDocument) async throws { _ = try await bytes(engine, source, document) }
         try await render(document(luminance: 30))
@@ -158,8 +181,40 @@ final class RAWDetailRoutingRenderTests: TempDirectoryTestCase {
         XCTAssertEqual(sharpened.misses, revisited.misses, "Sharpening must not re-develop the RAW")
     }
 
+    /// A Photos-style payload has no filename, so the DNG test must come from the bytes: the `{DNG}`
+    /// metadata, not the extension. The Sony ARW payload must stay non-DNG.
+    func testBytesOfADNGAreClassifiedAsDNGAndBytesOfAnARWAreNot() throws {
+        guard let dngURL = Fixtures.localRAWURLs.first(where: { $0.pathExtension.lowercased() == "dng" })
+        else { throw XCTSkip("no local DNG; see Fixtures.localRAWURLs") }
+        let dng = ImageSource(
+            data: try Data(contentsOf: dngURL), nativeExtent: CGSize(width: 4000, height: 3000))
+        XCTAssertEqual(dng.kind, .raw)
+        XCTAssertTrue(dng.isDNG)
+
+        guard let arwURL = Fixtures.localRAWURLs.first(where: { $0.pathExtension.lowercased() == "arw" })
+        else { throw XCTSkip("no local ARW; see Fixtures.localRAWURLs") }
+        let arw = ImageSource(
+            data: try Data(contentsOf: arwURL), nativeExtent: CGSize(width: 4000, height: 3000))
+        XCTAssertEqual(arw.kind, .raw)
+        XCTAssertFalse(arw.isDNG)
+    }
+
+    /// A DNG never writes Luminance NR to its decoder: the slider renders the RGB path, which must
+    /// still denoise the frame. The decoder still reports the control, so the panel stays truthful.
+    func testDNGLuminanceNoiseReductionRendersInRGBAndNeverWritesTheDecoder() async throws {
+        let source = try dngSource()
+        let engine = RenderEngine()
+        let stored = document(luminance: 50)
+        let capabilities = try await capabilities(engine, source)
+        XCTAssertTrue(capabilities.isLuminanceNoiseReductionSupported, "the decoder still reports the control")
+        XCTAssertNil(routedForm(stored, source, capabilities).rawDevelop.luminanceNoiseReductionAmount)
+        let neutral = try await bytes(engine, source, EditDocument())
+        let viaSlider = try await bytes(engine, source, stored)
+        assertPixelsDiffer(viaSlider, neutral, "RGB Luminance NR must change the DNG frame")
+    }
+
     func testInteractiveNoiseTicksReuseOneDecoderFilterAndNeverRebuildItForRouting() async throws {
-        let source = try XCTUnwrap(rawSources().first)
+        let source = try decoderSource()
         let engine = RenderEngine()
         for amount in [20.0, 40, 60, 80] {
             _ = try await bytes(engine, source, document(luminance: amount), quality: .interactive)
