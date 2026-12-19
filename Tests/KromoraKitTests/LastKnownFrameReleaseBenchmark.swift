@@ -184,11 +184,8 @@ final class LastKnownFrameReleaseBenchmark: TempDirectoryTestCase {
 
         // First visit hydrates the actual visible grid and warms its in-memory thumbnails.
         let coldGridStart = CACurrentMediaTime()
-        let firstGridMount =
-            RenderDiagnostics.snapshot.gridMounts
-            - (model.navigation.isGrid ? 1 : 0)
         XCTAssertTrue(model.navigate(to: .grid))
-        try await waitForVisibleGrid(model, window: window, mountedAfter: firstGridMount)
+        try await waitForVisibleGrid(model, window: window)
         let coldGridMS = milliseconds(since: coldGridStart)
 
         guard
@@ -264,22 +261,20 @@ final class LastKnownFrameReleaseBenchmark: TempDirectoryTestCase {
         // cell populated.
         var gridTimes: [Double] = []
         var gridThumbnailSwaps = 0
-        var gridMounts = 0
+        var gridReentries = 0
         var gridBodyEvaluations = 0
         for _ in 0..<iterations {
-            let mountsBefore = RenderDiagnostics.snapshot.gridMounts
             let bodiesBefore = bodyEvaluations()
             let grid = try await returnToGrid(model, window: window)
             gridTimes.append(grid.milliseconds)
             gridThumbnailSwaps += grid.thumbnailSwaps
-            gridMounts += RenderDiagnostics.snapshot.gridMounts - mountsBefore
+            gridReentries += 1
             gridBodyEvaluations += bodyEvaluations() - bodiesBefore
             _ = try await selectAndAwaitDrawables(model, window: window, index: rawIndex)
         }
 
         let gridPassed =
             gridTimes.count == iterations
-            && gridMounts == iterations
             && percentile(gridTimes, 0.95) <= 100
         let gridReport = Report(
             context, "warm-30-cell-grid",
@@ -288,7 +283,7 @@ final class LastKnownFrameReleaseBenchmark: TempDirectoryTestCase {
             sampleCount: gridTimes.count, p50: percentile(gridTimes, 0.50),
             p95: percentile(gridTimes, 0.95), confirmedP95: nil,
             provisionalFrames: 0, confirmedFrames: 0, renderAdmissions: 0, crossfades: 0,
-            thumbnailSwaps: gridThumbnailSwaps, gridMounts: gridMounts,
+            thumbnailSwaps: gridThumbnailSwaps, gridMounts: gridReentries,
             bodyEvaluations: gridBodyEvaluations, mainActor: 0,
             fallbacks: zeroPresentedTimeFallbacks, budget: "p95 <= 100 ms",
             criteriaPassed: gridPassed
@@ -316,6 +311,13 @@ final class LastKnownFrameReleaseBenchmark: TempDirectoryTestCase {
         )
         try emit(gridReport)
         try emit(editReport)
+        // KRMA-1278 evidence: what the rebuildable thumbnail store holds on disk after the grid and
+        // Edit navigation above, so a budget can be set from bytes per photo.
+        let thumbnailStore = Self.thumbnailStoreFootprint(under: tempDirectory)
+        print(
+            "LAST_KNOWN_FRAME_THUMBNAIL_STORE bytes=\(thumbnailStore.bytes) files=\(thumbnailStore.files) "
+                + "photos=\(Self.gridCellCount) coldGridHydrationMS=\(format(coldGridMS))"
+        )
         print(
             "LAST_KNOWN_FRAME_BUDGET_SUMMARY exact=\(verdict(exactPassed)) "
                 + "stale=\(verdict(stalePassed)) grid=\(verdict(gridPassed)) "
@@ -470,7 +472,6 @@ final class LastKnownFrameReleaseBenchmark: TempDirectoryTestCase {
     private func selectAndAwaitDrawables(
         _ model: AppViewModel, window: NSWindow, index: Int
     ) async throws -> Handoff {
-        let gridUnmounts = RenderDiagnostics.snapshot.gridUnmounts
         let rendersBefore = model.previewRenderAdmissionCountForDiagnostics
         let crossfadesBefore = model.previewSurface.crossfadeAdmissionCount
         let bodiesBefore = bodyEvaluations()
@@ -481,7 +482,7 @@ final class LastKnownFrameReleaseBenchmark: TempDirectoryTestCase {
         print("LAST_KNOWN_FRAME_SELECTION_SYNC_MS \(mainActorMilliseconds)")
 
         try await waitForConfirmedPresentation(model, window: window, startedAt: startUptime)
-        try await waitForGridUnmount(after: gridUnmounts)
+        try await waitForEditorHandoffSettled(model)
         let session = try XCTUnwrap(model.presentationSessionForDiagnostics)
         let offset = Double(session.selectionUptime &- startUptime) / 1_000_000
         return Handoff(
@@ -502,28 +503,48 @@ final class LastKnownFrameReleaseBenchmark: TempDirectoryTestCase {
         _ model: AppViewModel, window: NSWindow
     ) async throws -> (milliseconds: Double, thumbnailSwaps: Int) {
         let thumbnailsBefore = thumbnailSnapshot(model)
-        let mountsBefore = RenderDiagnostics.snapshot.gridMounts
         let start = CACurrentMediaTime()
         XCTAssertTrue(model.navigate(to: .grid))
-        try await waitForVisibleGrid(model, window: window, mountedAfter: mountsBefore)
+        try await waitForVisibleGrid(model, window: window)
         try XCTUnwrap(window.contentView).layoutSubtreeIfNeeded()
         window.displayIfNeeded()
-        return (
-            milliseconds(since: start),
-            changedThumbnails(from: thumbnailsBefore, to: thumbnailSnapshot(model))
-        )
+        let elapsed = milliseconds(since: start)
+        let swaps = changedThumbnails(from: thumbnailsBefore, to: thumbnailSnapshot(model))
+        // The return flight animates after the grid is usable. Let it finish outside the measured
+        // interval so the next selection starts from a settled Library.
+        try await waitForLibraryHandoffSettled(model)
+        return (elapsed, swaps)
+    }
+
+    /// Bytes and file count of every packed-thumbnail store (`…/Derived/Thumbnails`) in a package tree.
+    private static func thumbnailStoreFootprint(under root: URL) -> (bytes: Int, files: Int) {
+        var bytes = 0
+        var files = 0
+        let keys: [URLResourceKey] = [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileSizeKey]
+        guard
+            let enumerator = FileManager.default.enumerator(
+                at: root, includingPropertiesForKeys: keys)
+        else { return (0, 0) }
+        for case let url as URL in enumerator where url.path.contains("/Derived/Thumbnails/") {
+            guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true
+            else { continue }
+            bytes += values.totalFileAllocatedSize ?? values.fileSize ?? 0
+            files += 1
+        }
+        return (bytes, files)
     }
 
     // MARK: - Waiting
 
-    private func waitForVisibleGrid(
-        _ model: AppViewModel, window: NSWindow, mountedAfter previousMounts: Int
-    ) async throws {
+    /// The Library grid stays mounted behind the editor (`ContentView.detailContent`), so mount and
+    /// unmount counts no longer mark a transition. The grid is ready when Library is the active
+    /// mode and every visible cell has its thumbnail.
+    private func waitForVisibleGrid(_ model: AppViewModel, window: NSWindow) async throws {
         let deadline = Date().addingTimeInterval(30)
         while Date() < deadline {
             try requireVisible(window)
             let visibleIDs = model.collection.visibleEditedThumbnailAssetIDs
-            if RenderDiagnostics.snapshot.gridMounts > previousMounts
+            if model.navigation.isGrid
                 && !visibleIDs.isEmpty
                 && visibleIDs.allSatisfy({ id in
                     model.collection.items.first(where: { $0.id == id })?.thumbnail != nil
@@ -533,19 +554,55 @@ final class LastKnownFrameReleaseBenchmark: TempDirectoryTestCase {
             }
             try await settle(.milliseconds(1))
         }
+        let visibleIDs = model.collection.visibleEditedThumbnailAssetIDs
+        let hydrated = visibleIDs.filter { id in
+            model.collection.items.first(where: { $0.id == id })?.thumbnail != nil
+        }
         throw BenchmarkError.presentationTimedOut(
-            "a newly mounted grid with hydrated visible cells did not appear before the deadline"
+            "the Library grid with hydrated visible cells did not appear before the deadline "
+                + "(mode=\(model.navigation.mode), isGrid=\(model.navigation.isGrid), "
+                + "visibleEdited=\(visibleIDs.count), hydrated=\(hydrated.count), "
+                + "items=\(model.collection.items.count))"
         )
     }
 
-    private func waitForGridUnmount(after previousUnmounts: Int) async throws {
+    /// Edit is in front of the Library and its entrance animation has finished.
+    private func waitForEditorHandoffSettled(_ model: AppViewModel) async throws {
         let deadline = Date().addingTimeInterval(10)
         while Date() < deadline {
-            if RenderDiagnostics.snapshot.gridUnmounts > previousUnmounts { return }
+            let handoff = model.libraryHandoff
+            if model.navigation.isEdit && !handoff.isEntering && !handoff.isLeaving
+                && handoff.flight == nil
+            {
+                return
+            }
             try await settle(.milliseconds(1))
         }
+        let handoff = model.libraryHandoff
         throw BenchmarkError.presentationTimedOut(
-            "LibraryGridView did not unmount after navigating to Edit"
+            "the Edit handoff did not settle (mode=\(model.navigation.mode), "
+                + "entering=\(handoff.isEntering), leaving=\(handoff.isLeaving), "
+                + "flight=\(handoff.flight != nil), appActive=\(NSApp.isActive))"
+        )
+    }
+
+    /// The return flight to the Library has finished.
+    private func waitForLibraryHandoffSettled(_ model: AppViewModel) async throws {
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline {
+            let handoff = model.libraryHandoff
+            if model.navigation.isGrid && !handoff.isLeaving && !handoff.isEntering
+                && handoff.flight == nil
+            {
+                return
+            }
+            try await settle(.milliseconds(1))
+        }
+        let handoff = model.libraryHandoff
+        throw BenchmarkError.presentationTimedOut(
+            "the Library return handoff did not settle (mode=\(model.navigation.mode), "
+                + "entering=\(handoff.isEntering), leaving=\(handoff.isLeaving), "
+                + "flight=\(handoff.flight != nil))"
         )
     }
 

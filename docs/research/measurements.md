@@ -2016,3 +2016,34 @@ included). "Bytes read" is the live payload the rewrite looks up, computed from 
   first record check, which was not decomposed.
 - **Not measured.** Writer-lane stall, and bytes read and written as instrumented counters. Neither
   is instrumented, and the revision-scan cost of tracking a dirty shard set was not measured.
+
+## Thumbnail store footprint and last-known-frame benchmark repair (2026-12-19, KRMA-1278)
+
+Three supervised `last-known-frame` runs (`--no-trace`, 30 iterations, commit `0a79da45` plus the harness
+repair below), Apple M1 Pro, macOS 27.2.1, `DSC01019.ARW` (9504×6336), viewport 1440×897 points, built-in
+display. The benchmark had been unrunnable since KRMA-1073 (October 22): it synchronized on
+`LibraryGridView` mount and unmount counts, but the Library layer now stays mounted behind the editor, so
+the first wait never completed on a grid that had mounted during window setup, and the Edit wait never saw
+an unmount. The waits now follow `navigation` mode and `libraryHandoff` state, and the benchmark prints
+`LAST_KNOWN_FRAME_THUMBNAIL_STORE` (allocated bytes and file count under `Derived/Thumbnails`).
+
+| Run | Store bytes | Store files | Cold grid hydration | Warm 30-cell grid p50 / p95 | Warm Edit p50 / p95 |
+|---|---|---|---|---|---|
+| 1 | 241,664 | 29 | 258.4 ms | 19.2 / 20.4 ms | 305.7 / 336.9 ms |
+| 2 | 241,664 | 30 | 254.0 ms | 19.5 / 21.0 ms | 124.5 / 132.1 ms |
+| 3 | 241,664 | 29 | 260.3 ms | 19.5 / 20.3 ms | 304.7 / 321.5 ms |
+
+- **Store size:** 241,664 allocated bytes for the 30-photo library (29 generated 160×120 JPEGs plus one 9504×6336
+  ARW), about 8 KiB per photo, identical across runs. Allocation is dominated by file-system block rounding
+  of small pack files, so this is an upper bound for small thumbnails, not a measurement of real-library
+  thumbnail sizes. Only one photo is a real RAW.
+- **Regeneration cost:** a cold first visit hydrated the visible grid in 254-260 ms (16 visible cells, 30
+  photos). Warm re-entry was about 20 ms.
+- **Not measurable here:** growth of the store over a large real library and eviction behavior. The fixture
+  is too small to set a byte budget; see the KRMA-1278 conclusion.
+- **Warm Edit navigation is bimodal:** p50 was about 125 ms in run 2 and about 305 ms in runs 1 and 3. The
+  cause is not attributed.
+- **Criteria failures, not caused by this change:** `exact-warm-edit` admitted one preview render (expected
+  zero) and `warm-edit-navigation` admitted a render on every sample (expected zero) in all three runs. Either
+  the exact stored-frame path no longer serves these selections or the harness's stored frame no longer
+  matches the package preview store. This needs its own investigation.
