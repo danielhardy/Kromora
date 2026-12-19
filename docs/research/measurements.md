@@ -1450,12 +1450,58 @@ p50 on these DNGs), against 9–12 ms for the decoder tick. Those DNG ticks now 
 - *DNG-wide or device-specific.* The step is present on all three local DNGs: a Samsung SM-N960U1 Bayer
   DNG and two Apple ProRAW DNGs, which are both phones and ISO 32–100. No non-phone DNG and no high-ISO DNG
   is available locally, so whether the step is DNG-wide or specific to some devices or ISO ranges is not
-  known. The rule does not depend on the answer: DNG stays on the RGB path, and a DNG without the step would
+  known when this section was written (measured in the follow-up below). The rule does not depend on the answer: DNG stays on the RGB path, and a DNG without the step would
   lose only the decoder's edge retention at high amounts.
 - *macOS releases.* All measurements are on macOS 27.2. A DNG no longer depends on the decoder's Luminance
   behaviour, so changes in that behaviour cannot reach DNG renders. Sony ARWs still depend on it, and
   their behaviour has not been re-measured across releases.
 - *Unmeasured containers.* CR3, NEF, RAF, ORF and RW2 remain unmeasured and still route to the decoder.
+
+#### Follow-up: five more DNGs, including a high-ISO file (KRMA-1184, 2026-12-19)
+
+The human blocker asked for a non-phone DNG and a high-ISO DNG. A search of the machine found files from
+both groups; the sweep above was run on them unchanged (`KROMORA_RAW_FIXTURE_DIR=<folder of symlinks>`,
+`RAWDetailRoutingBenchmark/testPrintDecoderLuminanceResponseSweep`, macOS 27.2, ISO from the file
+metadata). Flat-tile luma noise / edge retention; overshoot is at or below 0.00062 on every row (the largest values are on the RGB rows).
+
+**Provenance caveat.** The three Sony files are Lightroom outputs (two "Enhanced NR" DNGs and one HDR
+merge), not camera-native raw. They are the only non-phone DNGs on the machine, so they answer "does a
+non-phone DNG show the step", but not "does a camera-native non-phone DNG". A native one (Leica, Ricoh, or a
+Sony ARW converted with the DNG converter) is still unmeasured.
+
+| control | iPhone 17 Pro, ISO 500 | Samsung SM-N960U1, ISO 400 | Sony A7 II, ISO 100, HDR merge | Sony A7 II, ISO 2000, Enhanced NR | Sony A7R III, ISO 12800, Enhanced NR |
+| --- | --- | --- | --- | --- | --- |
+| decoder default | 0.0 | 0.1 | 0.0 | 0.7122 | 0.7296 |
+| neutral | 0.00037 / 1.000 | 0.00504 / 1.000 | 0.00306 / 0.999 | 0.00469 / 1.000 | 0.00358 / 1.001 |
+| decoder 0.30 | 0.00022 / 1.000 | 0.00295 / 0.995 | 0.00306 / 0.999 | 0.00765 / 1.011 | 0.00683 / 1.005 |
+| decoder 0.49 | 0.00015 / 1.000 | 0.00141 / 0.991 | 0.00306 / 0.999 | 0.00629 / 1.006 | 0.00527 / 1.001 |
+| **decoder 0.50** | **0.00062 / 1.000** | **0.00747 / 1.007** | 0.00306 / 0.999 | 0.00621 / 1.006 | 0.00519 / 1.001 |
+| decoder 0.51 | 0.00031 / 0.800 | 0.00188 / 0.872 | 0.00306 / 0.999 | 0.00614 / 1.006 | 0.00511 / 1.001 |
+| decoder 0.75 | 0.00026 / 0.925 | 0.00180 / 0.909 | 0.00306 / 0.999 | 0.00442 / 0.999 | 0.00345 / 1.001 |
+| decoder 1.00 | 0.00022 / 1.049 | 0.00110 / 0.955 | 0.00306 / 0.999 | 0.00013 / 0.992 | 0.00002 / 0.966 |
+| rgb slider 50 | 0.00025 / 0.910 | 0.00299 / 0.901 | 0.00246 / 0.853 | 0.00272 / 0.972 | 0.00213 / 0.950 |
+| rgb slider 100 | 0.00016 / 0.659 | 0.00137 / 0.617 | 0.00195 / 0.710 | 0.00109 / 0.419 | 0.00092 / 0.873 |
+
+What this shows:
+- **The step is not low-ISO only.** The ISO 500 iPhone and the ISO 400 Samsung both repeat it: 0.50 is
+  noisier than neutral (+68% and +48%), and 0.51 drops edge retention to 0.800 and 0.872. The decoder is
+  monotonic and edge-preserving at 0.49 on both.
+- **It is not DNG-wide.** None of the three Sony-derived DNGs has the step. Their decoder response is smooth
+  through 0.50 (or, for the HDR merge, absent: every decoder amount renders identically to neutral).
+  Every DNG that shows the step has a decoder default of 0.0–0.1; the two that behave smoothly have a
+  default near 0.72. On this evidence the step is specific to the phone-DNG decoder profile, not to the
+  container.
+- **The RGB rule is the right call for the phone files and a poor one for the Sony-derived ones.** At slider 100
+  the RGB path keeps edge 0.419 on the A7 II Enhanced-NR file, where decoder 1.00 removes about 97% of flat
+  noise at edge 0.992. The same holds for the A7R III file (decoder 1.00: 0.00002 / 0.966, RGB 100:
+  0.00092 / 0.873). Those files are pre-denoised linear DNGs and the decoder below its default is noisier
+  than neutral (0.30 gives +63% on the A7 II), so mapping the slider straight through would also be wrong
+  for them. A discriminator on the decoder default, or on the device, could separate the two groups. This is
+  not done here: it rests on three Lightroom-derived files and no camera-native non-phone DNG.
+
+Still open and not answerable on one machine: whether the decoder's behaviour changes between macOS
+releases. All of the above is macOS 27.2. DNG renders no longer depend on it (the rule above), so this
+matters only if the routing is later split by device.
 
 ## Engine actor contention (KRMA-1198)
 
