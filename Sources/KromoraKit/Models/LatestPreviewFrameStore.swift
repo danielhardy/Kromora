@@ -580,6 +580,7 @@ actor LatestPreviewFrameStore {
                 }
             }
             didLoadIndex = true
+            lastIndexLoadError = nil
             enforceCap()
             scheduleLegacyCleanup(legacy)
             Task { [weak self] in await self?.schedulePlaceholderSweep() }
@@ -690,19 +691,28 @@ struct PreviewCacheWriteDiagnostics: Sendable {
     private var lastReportInstant: ContinuousClock.Instant?
     private var failedWritesAtLastReport = 0
 
+    init() {}
+
+    init(failedWrites: Int, lostWrites: Int, reasonCounts: [PreviewCacheWriteFailureReason: Int]) {
+        self.failedWrites = failedWrites
+        self.lostWrites = lostWrites
+        self.reasonCounts = reasonCounts
+    }
+
     /// Counts one failed write. Returns the report to log when this failure is due one, or nil
     /// while the interval since the last report has not elapsed.
     mutating func record(
         reason: PreviewCacheWriteFailureReason, retry: RetryOutcome,
         at now: ContinuousClock.Instant, reportInterval: Duration
     ) -> String? {
-        failedWrites += 1
-        if retry != .recovered { lostWrites += 1 }
-        reasonCounts[reason, default: 0] += 1
+        failedWrites = incrementSaturated(failedWrites)
+        if retry != .recovered { lostWrites = incrementSaturated(lostWrites) }
+        reasonCounts[reason] = incrementSaturated(reasonCounts[reason, default: 0])
         if let lastReportInstant, lastReportInstant.duration(to: now) < reportInterval {
             return nil
         }
-        let suppressed = failedWrites - failedWritesAtLastReport - 1
+        let suppressed = failedWrites > failedWritesAtLastReport
+            ? failedWrites - failedWritesAtLastReport - 1 : 0
         lastReportInstant = now
         failedWritesAtLastReport = failedWrites
         let reasons = reasonCounts
@@ -711,5 +721,9 @@ struct PreviewCacheWriteDiagnostics: Sendable {
             .joined(separator: ",")
         return "failedWrites=\(failedWrites) lostWrites=\(lostWrites) reasons={\(reasons)} "
             + "reason=\(reason.rawValue) retry=\(retry.rawValue) suppressed=\(suppressed)"
+    }
+
+    private func incrementSaturated(_ value: Int) -> Int {
+        value == .max ? .max : value + 1
     }
 }

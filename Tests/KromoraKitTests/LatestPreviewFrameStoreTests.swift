@@ -873,6 +873,21 @@ final class LatestPreviewFrameStoreTests: TempDirectoryTestCase {
         XCTAssertEqual(diagnostics.lostWrites, 3)
     }
 
+    func testWriteFailureCountersSaturateInsteadOfOverflowing() {
+        var diagnostics = PreviewCacheWriteDiagnostics()
+        diagnostics = PreviewCacheWriteDiagnostics(
+            failedWrites: .max, lostWrites: .max, reasonCounts: [.noSpace: .max]
+        )
+
+        _ = diagnostics.record(
+            reason: .noSpace, retry: .lost, at: .now, reportInterval: .seconds(60)
+        )
+
+        XCTAssertEqual(diagnostics.failedWrites, .max)
+        XCTAssertEqual(diagnostics.lostWrites, .max)
+        XCTAssertEqual(diagnostics.reasonCounts[.noSpace], .max)
+    }
+
     func testSettledHitSkipsTheRendererAndStillAdmitsHistogram() async throws {
         let imageURL = try Fixtures.writeGradientPNG(
             width: 64, height: 48, named: "cache-hit.png", in: tempDirectory
