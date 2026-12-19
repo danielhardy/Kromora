@@ -2047,3 +2047,67 @@ an unmount. The waits now follow `navigation` mode and `libraryHandoff` state, a
   zero) and `warm-edit-navigation` admitted a render on every sample (expected zero) in all three runs. Either
   the exact stored-frame path no longer serves these selections or the harness's stored frame no longer
   matches the package preview store. This needs its own investigation.
+
+## Thumbnail decode: full-image path versus embedded preview (KRMA-1229, 2026-12-19)
+
+`PlatformThumbnailProvider` passes `kCGImageSourceCreateThumbnailFromImageAlways`, so ImageIO decodes the
+full image before scaling it. The question was whether an embedded-preview-first tier is cheaper and
+equivalent enough to replace it. Method: a standalone ImageIO probe (not committed), one process per decode
+so each sample starts from an empty in-process cache, three samples per cell. `always` is the current
+options (`ThumbnailFromImageAlways`, `WithTransform`, max size); `embedded` is the same options without the
+always flag, where ImageIO returns the embedded preview. Peak RSS is the maximum resident set size from
+`/usr/bin/time -l` in a separate run. Apple M1 Pro, macOS 27.2.1. Fixtures are the five ARW and three DNG
+files in the local, gitignored `realworldtest/` folder. Timings are warm-file-cache decodes.
+
+| File | Max px | Mode | Median ms (range) | Median peak RSS | Output |
+|---|---|---|---|---|---|
+| DSC00324.ARW (6000×4000) | 240 | always | 206 (193–215) | 194 MB | 240×160 |
+| DSC00324.ARW | 240 | embedded | 55 (51–56) | 26 MB | 240×160 |
+| DSC00324.ARW | 1200 | always | 292 (233–307) | 215 MB | 1200×800 |
+| DSC00324.ARW | 1200 | embedded | 73 (72–83) | 46 MB | 1200×802 |
+| DSC01019.ARW (9504×6336, portrait) | 240 | always | 326 (324–448) | 416 MB | 160×240 |
+| DSC01019.ARW | 240 | embedded | 62 (61–74) | 25 MB | 160×240 |
+| DSC01019.ARW | 1200 | always | 414 (401–436) | 433 MB | 800×1200 |
+| DSC01019.ARW | 1200 | embedded | 77 (66–79) | 43 MB | 802×1200 |
+| DSC01104.ARW (9504×6336) | 240 | always | 330 (320–331) | 417 MB | 240×160 |
+| DSC01104.ARW | 240 | embedded | 62 (54–68) | 26 MB | 240×160 |
+| DSC01104.ARW | 1200 | always | 416 (390–417) | 461 MB | 1200×800 |
+| DSC01104.ARW | 1200 | embedded | 76 (72–84) | 43 MB | 1200×802 |
+| DSC01153.ARW (9504×6336, portrait) | 240 | always | 330 (322–337) | 416 MB | 160×240 |
+| DSC01153.ARW | 240 | embedded | 64 (62–98) | 25 MB | 160×240 |
+| DSC01153.ARW | 1200 | always | 400 (388–404) | 461 MB | 800×1200 |
+| DSC01153.ARW | 1200 | embedded | 76 (74–161) | 43 MB | 802×1200 |
+| DSC04513.ARW (7952×5304, portrait) | 240 | always | 265 (253–371) | 304 MB | 160×240 |
+| DSC04513.ARW | 240 | embedded | 62 (56–66) | 25 MB | 160×240 |
+| DSC04513.ARW | 1200 | always | 315 (289–320) | 330 MB | 800×1200 |
+| DSC04513.ARW | 1200 | embedded | 81 (67–85) | 43 MB | 802×1200 |
+| 20181011_181213.dng (4032×3024, portrait) | 240 | always | 279 (258–357) | 165 MB | 180×240 |
+| 20181011_181213.dng | 240 | embedded | 175 (173–205) | 165 MB | 180×240 |
+| 20181011_181213.dng | 1200 | always | 181 (168–186) | 192 MB | 900×1200 |
+| 20181011_181213.dng | 1200 | embedded | 178 (174–190) | 192 MB | 900×1200 |
+| IMG_0206.DNG (4032×3024, portrait) | 240 | always | 81 (78–124) | 39 MB | 180×240 |
+| IMG_0206.DNG | 240 | embedded | 75 (74–90) | 39 MB | 180×240 |
+| IMG_0206.DNG | 1200 | always | 76 (74–86) | 45 MB | 900×1200 |
+| IMG_0206.DNG | 1200 | embedded | 83 (79–85) | 46 MB | 900×1200 |
+| IMG_0695.DNG (4032×3024, portrait) | 240 | always | 76 (75–85) | 40 MB | 180×240 |
+| IMG_0695.DNG | 240 | embedded | 74 (63–75) | 40 MB | 180×240 |
+| IMG_0695.DNG | 1200 | always | 73 (70–86) | 47 MB | 900×1200 |
+| IMG_0695.DNG | 1200 | embedded | 79 (71–85) | 47 MB | 900×1200 |
+
+- **ARW:** the embedded tier decodes about 4–5× faster by median and peaks at roughly 5–17× less memory. The
+  full-image decode peaks at 194–461 MB per file; the embedded tier at 25–46 MB.
+- **DNG:** the two modes return identical pixels, and neither is consistently faster or smaller. The flag
+  makes no difference for these files, so an embedded tier gains nothing on this sample.
+- **Appearance (ARW):** both outputs were redrawn into the full-image size as 8-bit sRGB. The mean absolute
+  difference per RGB channel was 1.7–10.1 levels at 240 px and 1.8–8.3 levels at 1200 px, with a mean luma
+  shift of up to ±5 levels. The embedded JPEG is the camera's rendering, not Kromora's RAW develop, which is
+  what the editor's canvas shows. Thumbnail pixels would change, and so would frame-store signatures.
+- **Geometry (ARW):** every embedded output at 1200 px is 802 px on the long edge instead of 800 (the
+  preview's own aspect ratio), so the library's 2:1 crop shifts by two pixels.
+- **Orientation:** both modes returned the same orientation for every file. Portrait ARW (EXIF orientation 8)
+  and portrait DNG (orientation 6) came out portrait in both.
+
+Decision: keep the full-image decode. The embedded tier is a faster and smaller rendering with a visible
+appearance and geometry change, so adopting it is a product decision and needs a pixel-epoch bump plus a
+fallback for missing, too-small, or wrong-orientation previews. The comment in `Thumbnails.swift` now states
+the decode path that ships.

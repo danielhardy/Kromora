@@ -8,11 +8,17 @@ import Darwin
 /// Filmstrip and file-browser thumbnails.
 ///
 /// **Not part of the render stack, and deliberately not on `RenderEngine`.** These go through
-/// `CGImageSource`, which reads a file's embedded preview — for a RAW that is the camera's own JPEG,
-/// which is why a 30 MB DNG thumbnails in milliseconds without ever being demosaiced. There is no
-/// `CIImage`, no filter graph and no `CIContext` anywhere in here, so routing them through the
-/// engine would buy nothing and cost something: thumbnails for a folder would then queue behind
-/// every preview render on the actor's single execution context.
+/// `CGImageSource`, with no `CIImage`, filter graph or `CIContext` anywhere in here. Routing them
+/// through the engine would buy nothing and cost something: thumbnails for a folder would then queue
+/// behind every preview render on the actor's single execution context.
+///
+/// The decode is ImageIO's full-image path, not an embedded-preview read. The
+/// `kCGImageSourceCreateThumbnailFromImageAlways` option in `thumbnail(from:maxPixelSize:cacheKey:)`
+/// makes ImageIO decode the full image before scaling it down; for camera RAW that is the full
+/// sensor decode. Without the option, ImageIO returns the camera's embedded JPEG preview where the
+/// file has one. That is faster and smaller, but it is a different rendering, so switching would
+/// change thumbnail pixels and frame-store signatures. The measurements are in
+/// `docs/research/measurements.md`.
 ///
 /// The providers are stateless statics on a caseless `enum`, so a detached task captures no
 /// non-`Sendable` object and nothing crosses the boundary but a `URL` or a `Data`
@@ -56,7 +62,7 @@ enum PlatformThumbnailProvider {
     /// rescanned and also prevents tests from depending on another test's cache contents.
     static func invalidateCache() { cache.removeAll(countAsEviction: false) }
 
-    /// Generate a thumbnail from a file, using the embedded preview where there is one.
+    /// Generate a thumbnail from a file by decoding the full image (see the type documentation).
     static func generate(
         from url: URL,
         maxPixelSize: Int = defaultMaxPixelSize,
