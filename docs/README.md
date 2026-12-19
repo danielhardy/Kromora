@@ -59,6 +59,7 @@ These record a method and a result. They do not define current behavior.
 | [Library scale](research/library-scale.md) | Package-backed scale method and named-machine results. |
 | [Library baseline](research/library-baseline.md) | Frozen pre-package measurements. The reproduction steps describe a library mode that is gone. |
 | [Auto performance](research/auto-performance.md) | Dated Auto baseline, not a speed promise. |
+| [CI job review](research/ci-job-review-2026-12.md) | December 2026 inventory of the hosted CI jobs, their failure evidence, and the recommendation. |
 | [KRMA-829 verification sample](research/evidence/library-scale-krma-829-verification.json) | Verification evidence for the library-scale note. |
 | [KRMA-829 sample](research/evidence/library-scale-krma-829.json) | Library-scale measurement evidence. |
 | [KRMA-831 sample](research/evidence/library-scale-krma-831.json) | Library-scale measurement evidence. |

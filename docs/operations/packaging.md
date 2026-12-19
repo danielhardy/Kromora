@@ -65,4 +65,4 @@ Before archiving, the release owner needs Apple Developer Program membership and
 
 ## CI
 
-The `xcode-app` job in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) runs `scripts/app-store-build.sh` on pushes to `main` and manual workflow dispatches. It builds and verifies the Xcode Release app on the `xcode-27` runner and checks that the build did not modify tracked source files. CI verifies the packaged app structure; it does not create a release archive or upload a build.
+The `package` job in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) runs `scripts/app-store-build.sh` on every push and pull request. It builds and verifies the Xcode Release app on the `xcode-27` runner, checks the icon, signature, and bundle identity, and checks that the build did not modify tracked source files. CI verifies the packaged app structure; it does not create a release archive or upload a build.

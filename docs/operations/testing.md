@@ -28,10 +28,10 @@ evidence for their recorded machines and methods, not universal release claims.
 The required checks are deterministic build/test lanes. Hardware, AppKit, RAW, and Instruments
 work is opt-in because it needs a logged-in display or licensed local fixtures.
 
-The `xcode-app` CI job runs `scripts/app-store-build.sh` in verify mode to build the Release app
-through the Xcode project and verify the resulting app bundle, catching project-reference, asset,
-entitlement, Info.plist, and SwiftPM-versus-Xcode issues. It runs on pushes to `main` and manual
-workflow dispatches, not on pull requests.
+The `package` CI job runs `scripts/app-store-build.sh` in verify mode to build the Release app through
+the Xcode project, then verifies the bundle's icon, signature, and identity, catching project-reference,
+asset, entitlement, Info.plist, and SwiftPM-versus-Xcode issues. It runs on every push and pull request.
+The `smoke` job builds the app again only to launch it.
 
 Reading a cancelled CI run (see the `concurrency` block in `.github/workflows/ci.yml`):
 
@@ -306,6 +306,12 @@ The app imports into its own current library, so run it only in a disposable mac
 `KROMORA_SMOKE_DISPOSABLE_PROFILE=1` to confirm. CI sets it for the ephemeral hosted runner. Do not run it
 against a real photo library. The script quits only the instance it launched (matched by pid and
 executable path), removes only its own temporary fixtures, and bounds every wait; a failure names the stage.
+
+The hosted `smoke` job exits 0 when the script exits 2 (no accessible macOS UI session, no Accessibility
+grant, or UI automation refused). The job then shows green with a deferral warning, and the UI path did
+not run. A passing hosted run is confirmed only by the step log line `Application smoke passed:`; the line
+`Smoke path DEFERRED (not passed)` means nothing was exercised. The release evidence for the UI path is a
+local run on a disposable profile. See [CI job review](../research/ci-job-review-2026-12.md).
 
 To run the signed sandboxed app without a second user or VM, build it under a throwaway bundle id
 (`PRODUCT_BUNDLE_IDENTIFIER=com.example.kromora.smoke`, ad hoc signed, separate derived data), then clone a
