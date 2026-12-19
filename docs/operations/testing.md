@@ -35,9 +35,10 @@ workflow dispatches, not on pull requests.
 
 Reading a cancelled CI run (see the `concurrency` block in `.github/workflows/ci.yml`):
 
-- A newer push to the same pull request cancels that pull request's running run. Pushes to `main`
-  and manual dispatches never cancel a running run; a newer one takes the single pending slot, and
-  the run it replaces is shown as cancelled with "Canceling since a higher priority waiting request".
+- A newer push to the same pull request cancels that pull request's running run. The concurrency
+  policy does not cancel running runs for pushes to `main` or manual dispatches; a newer one takes
+  the single pending slot, and the run it replaces is shown as cancelled with "Canceling since a
+  higher priority waiting request".
 - A job annotated "The job was not acquired by Runner of type hosted even after multiple attempts"
   never reached a runner and ran no steps. That is hosted-runner capacity, not a test result and not
   a manual cancel. The commit has no validation from that run; re-run the workflow before treating

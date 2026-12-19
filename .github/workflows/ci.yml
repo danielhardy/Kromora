@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
 
 # Pull requests: a newer push to the same PR supersedes the older run, so cancel it.
-# main and manual dispatches: never cancel a running commit (its result stays real and
-# visible); GitHub still keeps only one pending run per group, so a burst of pushes ends
-# with the newest commit tested.
+# main and manual dispatches: concurrency does not cancel a running commit (its result
+# stays visible); GitHub still keeps only one pending run per group, so a burst of pushes
+# ends with the newest pending commit tested.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
