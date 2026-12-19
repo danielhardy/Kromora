@@ -31,7 +31,8 @@ work is opt-in because it needs a logged-in display or licensed local fixtures.
 The `package` CI job runs `scripts/app-store-build.sh` in verify mode to build the Release app through
 the Xcode project, then verifies the bundle's icon, signature, and identity, catching project-reference,
 asset, entitlement, Info.plist, and SwiftPM-versus-Xcode issues. It runs on every push and pull request.
-The `smoke` job builds the app again only to launch it.
+The `smoke` job is a manual gate: it runs only on `workflow_dispatch`, not on pushes or pull requests,
+and builds the app again only to launch it.
 
 Reading a cancelled CI run (see the `concurrency` block in `.github/workflows/ci.yml`):
 
@@ -307,11 +308,11 @@ The app imports into its own current library, so run it only in a disposable mac
 against a real photo library. The script quits only the instance it launched (matched by pid and
 executable path), removes only its own temporary fixtures, and bounds every wait; a failure names the stage.
 
-The hosted `smoke` job exits 0 when the script exits 2 (no accessible macOS UI session, no Accessibility
-grant, or UI automation refused). The job then shows green with a deferral warning, and the UI path did
-not run. A passing hosted run is confirmed only by the step log line `Application smoke passed:`; the line
-`Smoke path DEFERRED (not passed)` means nothing was exercised. The release evidence for the UI path is a
-local run on a disposable profile. See [CI job review](../research/ci-job-review-2026-12.md).
+The hosted `smoke` job runs only when dispatched manually from the Actions tab; run it, or the local
+disposable-profile run below, before a release. A push or pull request never exercises the UI path. When
+the script exits 2 (no accessible macOS UI session, no Accessibility grant, or UI automation refused) the
+job fails with an `Application smoke deferred` error, so a green run always means the path executed
+(the step log line `Application smoke passed:`). See [CI job review](../research/ci-job-review-2026-12.md).
 
 To run the signed sandboxed app without a second user or VM, build it under a throwaway bundle id
 (`PRODUCT_BUNDLE_IDENTIFIER=com.example.kromora.smoke`, ad hoc signed, separate derived data), then clone a

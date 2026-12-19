@@ -115,8 +115,11 @@ jobs:
             exit 1
           fi
 
+  # Manual gate: run from the Actions tab (workflow_dispatch) before a release. It is not part of
+  # the per-push or per-PR checks; see docs/research/ci-job-review-2026-12.md.
   smoke:
-    name: Application smoke path
+    name: Application smoke path (manual)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v7
@@ -130,13 +133,10 @@ jobs:
           # A hosted runner is an ephemeral profile; the script refuses to run without this.
           KROMORA_SMOKE_DISPOSABLE_PROFILE: "1"
         run: |
-          set +e
-          scripts/smoke-macos-app.sh .build/xcode/Build/Products/Release/Kromora.app
-          status=$?
-          set -e
-          if [[ "$status" == 2 ]]; then
-            echo "::warning title=Application smoke deferred::No accessible WindowServer session; the UI smoke did NOT execute."
-            echo "Smoke path DEFERRED (not passed): hosted runner has no accessible WindowServer session."
-            exit 0
-          fi
-          exit "$status"
+          scripts/smoke-macos-app.sh .build/xcode/Build/Products/Release/Kromora.app || {
+            status=$?
+            if [[ "$status" == 2 ]]; then
+              echo "::error title=Application smoke deferred::No accessible WindowServer session; the UI smoke did NOT execute."
+            fi
+            exit "$status"
+          }
