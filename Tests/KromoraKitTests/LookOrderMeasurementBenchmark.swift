@@ -172,6 +172,9 @@ final class LookOrderMeasurementBenchmark: TempDirectoryTestCase {
 
 extension SIMD3 where Scalar == Float {
     fileprivate var clamped01: SIMD3<Float> {
-        SIMD3(min(max(x, 0), 1), min(max(y, 0), 1), min(max(z, 0), 1))
+        SIMD3(
+            Swift.min(Swift.max(x, 0), 1),
+            Swift.min(Swift.max(y, 0), 1),
+            Swift.min(Swift.max(z, 0), 1))
     }
 }
