@@ -260,6 +260,10 @@ final class LibraryBrowsingCoordinator {
     /// supersedes a merge, the newest closures win), and a completion is discarded when the
     /// destination query changed meanwhile, because the query-change path republishes it.
     func publishIndexUpdate(_ update: IndexUpdate) {
+        // A next-page read belongs to the index generation that produced its visible window.
+        // Drop it before preparing/publishing a replacement generation so an old window cannot
+        // receive one page from the new ordering.
+        cancelNextPageDemand()
         var update = update
         if let pending = pendingIndexUpdate, pending.kind == .reload { update.kind = .reload }
         pendingIndexUpdate = update

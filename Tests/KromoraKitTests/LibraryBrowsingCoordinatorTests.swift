@@ -900,6 +900,28 @@ final class LibraryBrowsingCoordinatorTests: XCTestCase {
         XCTAssertEqual(collection.portablePageIndex, 1)
     }
 
+    func testIndexReplacementCancelsPendingNextPageBeforePublishingNewWindow() async throws {
+        let (coordinator, collection, library, destination, gate) = try makeGatedTail()
+        defer { withExtendedLifetime(destination) {} }
+        coordinator.loadMorePortableIfNeeded(currentIndex: 199)
+        while await gate.waiterCount == 0 { await Task.yield() }
+
+        library.replaceIndex()
+        library.committedCount = 500
+        coordinator.publishIndexUpdate(.init(
+            kind: .reload,
+            apply: { try coordinator.reloadPortableWindow() },
+            onFailure: { error in XCTFail("replacement index reload failed: \(error)") }
+        ))
+        await gate.open()
+        await coordinator.waitForNextPage()
+        await coordinator.waitForIndexUpdate()
+
+        XCTAssertEqual(collection.portablePageIndex, 0)
+        XCTAssertEqual(collection.items.count, 200)
+        XCTAssertEqual(library.requestedPages, [0, 0], "the stale demand never reads page one")
+    }
+
     func testShutdownDropsThePendingDemandAndItsKeyboardStep() async throws {
         let (coordinator, collection, library, destination, gate) = try makeGatedTail()
         defer { withExtendedLifetime(destination) {} }
