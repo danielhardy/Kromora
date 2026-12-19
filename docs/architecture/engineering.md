@@ -373,6 +373,15 @@ from its stored reference.
   never an exact edited-thumbnail match, so those pixels are replaced when the Look resolves.
 - `LUTFilterCache` and engine preview keys include the content hash, so a `.cube` replaced in place
   under the same `LUTID` can never be served stale; invalidation is memory hygiene, not correctness.
+- `StoredLookRegistry` keeps at most 32 parsed embedded Look tables resident
+  (`defaultResidentCapacity`), least recently used first. That working set covers the photo being
+  edited and the prefetch and thumbnail window read right after a `load`. `EditDocumentStore` keeps
+  a separate parse cache of 32 tables keyed by content hash. An evicted asset keeps its verified
+  package reference, and its next synchronous read reparses that blob on the calling thread, so
+  resolution stays exact and never falls back to a same-ID library file. This read-on-miss is the
+  one package read on the main actor. It happens only under churn, when more than 32 other Looks
+  were published since the asset was last read. Browser adoptions with no package reference yet are
+  pinned until the next save.
 - `LUTLibrary` publishes a `[LUTID: contentHash]` snapshot with each scan or import and reports a
   `LookLibraryDelta` (changed, appeared, disappeared). `AppViewModel` intersects it with the Looks the
   active document and published edited thumbnails reference. A byte-identical rescan, or a change to

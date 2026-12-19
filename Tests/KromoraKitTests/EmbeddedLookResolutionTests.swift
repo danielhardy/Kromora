@@ -457,6 +457,138 @@ final class EmbeddedLookResolutionTests: TempDirectoryTestCase {
         XCTAssertEqual(try h.fixture.package.readEmbeddedLook(reference), h.lookBytes)
     }
 
+    // MARK: Bounded working set
+
+    private struct DistinctLookPhoto {
+        let reference: EditSourceReference
+        let look: CubeLUT
+    }
+
+    /// Saves one photo per Look, each with its own grade, so no two photos share a table.
+    private func savePhotosWithDistinctLooks(_ h: Harness, count: Int) async throws
+        -> [DistinctLookPhoto]
+    {
+        var bytes: [String: Data] = [:]
+        var photos: [DistinctLookPhoto] = []
+        for index in 0..<count {
+            let lookURL = try Fixtures.writeCube(
+                cubeText(red: 0.5 + Float(index) * 0.03, blue: 0.7),
+                named: "Distinct-\(index).cube", in: h.looksDirectory)
+            let look = try CubeLUT(url: lookURL)
+            bytes[look.lutID.raw] = try Data(contentsOf: lookURL)
+            let photoURL = try Fixtures.writeGradientPNG(
+                width: 24, height: 16, named: "distinct-\(index).png", in: tempDirectory)
+            try h.fixture.register(photoURL)
+            photos.append(
+                DistinctLookPhoto(
+                    reference: EditSourceReference(assetID: .file(photoURL), url: photoURL),
+                    look: look))
+        }
+        let writer = h.fixture.store()
+        await writer.setEmbeddedLookBytes(bytes)
+        for photo in photos {
+            try await writer.save(
+                EditDocument(
+                    adjustments: [], lut: LUTSettings(lutID: photo.look.lutID, intensity: 1)),
+                for: photo.reference)
+        }
+        return photos
+    }
+
+    func testResidentLookTablesStayBoundedAndAnEvictedLookRevisitsToTheSameGrade() async throws {
+        let h = try makeHarness()
+        let capacity = StoredLookRegistry.defaultResidentCapacity
+        let photos = try await savePhotosWithDistinctLooks(h, count: capacity + 8)
+
+        let reopened = freshStore(h)
+        for photo in photos { _ = await reopened.load(for: photo.reference) }
+        XCTAssertEqual(reopened.storedLooks.count, photos.count)
+        XCTAssertEqual(reopened.storedLooks.residentCount, capacity)
+
+        // The first photo was evicted by the later loads. Reading it reparses the verified blob.
+        let first = photos[0]
+        let input = try TestImages.gradient(width: 16, height: 8)
+        let original = try Pixels.bytes(of: XCTUnwrap(first.look.apply(to: input, intensity: 1)))
+        let resolved = try XCTUnwrap(
+            coordinator(store: reopened).resolve(first.look.lutID, for: first.reference))
+        XCTAssertEqual(resolved.contentHash, first.look.contentHash)
+        XCTAssertEqual(
+            try Pixels.bytes(of: XCTUnwrap(resolved.apply(to: input, intensity: 1))), original)
+
+        // Every photo keeps its own grade through any number of evictions and reloads.
+        for photo in photos {
+            let stored = reopened.storedLooks.storedLook(for: photo.reference.portableAssetID)
+            XCTAssertEqual(stored?.contentHash, photo.look.contentHash)
+            XCTAssertLessThanOrEqual(reopened.storedLooks.residentCount, capacity)
+        }
+
+        // Revisiting through the store makes the Look resident again, still within the bound.
+        _ = await reopened.load(for: first.reference)
+        guard
+            case .embedded? = reopened.storedLooks.storedLook(for: first.reference.portableAssetID)
+        else {
+            return XCTFail("a revisited photo should hold its Look resident")
+        }
+        XCTAssertLessThanOrEqual(reopened.storedLooks.residentCount, capacity)
+    }
+
+    func testAnEvictedLookWhoseBlobIsGoneIsNeverSubstitutedByALibraryFileWithTheSameID()
+        async throws
+    {
+        let h = try makeHarness()
+        let capacity = StoredLookRegistry.defaultResidentCapacity
+        let photos = try await savePhotosWithDistinctLooks(h, count: capacity + 1)
+        let evicted = photos[0]
+        let reference = try XCTUnwrap(
+            h.fixture.package.readEditRevision(for: evicted.reference.portableAssetID)
+                .lookReferences.first)
+        let blob = try h.fixture.package.packageURL(for: reference.relativePath)
+
+        let reopened = freshStore(h)
+        for photo in photos { _ = await reopened.load(for: photo.reference) }
+        try FileManager.default.removeItem(at: blob)
+
+        XCTAssertEqual(
+            reopened.storedLooks.storedLook(for: evicted.reference.portableAssetID),
+            .unavailable(id: evicted.look.lutID, contentHash: evicted.look.contentHash)
+        )
+
+        // A different grade now sits at the same path under the same ID.
+        let replacementURL = try Fixtures.writeCube(
+            cubeText(red: 0.4, blue: 0.4), named: evicted.look.url.lastPathComponent,
+            in: h.looksDirectory)
+        let replacement = try CubeLUT(url: replacementURL)
+        XCTAssertEqual(replacement.lutID, evicted.look.lutID)
+        XCTAssertNil(
+            coordinator([replacement], store: reopened).resolve(
+                evicted.look.lutID, for: evicted.reference),
+            "an evicted Look must not be replaced by a different file under the same ID"
+        )
+    }
+
+    func testAnAdoptedLookIsPinnedWhileOtherLooksAreReleased() async throws {
+        let h = try makeHarness()
+        let capacity = StoredLookRegistry.defaultResidentCapacity
+        let photos = try await savePhotosWithDistinctLooks(h, count: capacity + 8)
+
+        // The browser adoption has no package reference until the next save, so it cannot be reloaded.
+        let reopened = freshStore(h)
+        let adoptedURL = try Fixtures.writeCube(
+            cubeText(red: 1.5, blue: 1.5), named: "Adopted.cube", in: h.looksDirectory)
+        let adopted = try CubeLUT(url: adoptedURL)
+        await reopened.adoptLook(adopted, for: photos[0].reference)
+        for photo in photos.dropFirst() { _ = await reopened.load(for: photo.reference) }
+
+        guard
+            case .embedded(let pinned)? = reopened.storedLooks.storedLook(
+                for: photos[0].reference.portableAssetID)
+        else {
+            return XCTFail("the adopted Look must stay resident until the next save")
+        }
+        XCTAssertEqual(pinned.contentHash, adopted.contentHash)
+        XCTAssertLessThanOrEqual(reopened.storedLooks.residentCount, capacity)
+    }
+
     // MARK: Export
 
     func testExportFromAPackageWithoutTheExternalLookMatchesTheOriginalRender() async throws {

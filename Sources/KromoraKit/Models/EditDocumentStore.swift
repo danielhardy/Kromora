@@ -170,8 +170,12 @@ actor EditDocumentStore {
     private var awaitsBinding = false
     private var embeddedLookBytes: [String: Data] = [:]
     /// Each asset's current stored Look, published for synchronous main-actor readers. See
-    /// `StoredLookRegistry`; the package, not the external Look browser, is its source.
+    /// `StoredLookRegistry`, which bounds the parsed tables it keeps resident. The package, not the
+    /// external Look browser, is its source.
     nonisolated let storedLooks = StoredLookRegistry()
+    /// Parsed tables shared by content hash, so assets that use one Look parse it once. This is a
+    /// separate bound from the registry's resident working set, so at most two bounded sets of
+    /// tables are retained.
     private var parsedEmbeddedLooks: [EmbeddedLookKey: CubeLUT] = [:]
     private var parsedEmbeddedLookOrder: [EmbeddedLookKey] = []
     /// Looks the user deliberately (re)selected from the browser since the asset's last save. The
@@ -219,6 +223,7 @@ actor EditDocumentStore {
         self.beforeEditCommitGate = beforeEditCommitGate
         self.writeStartSignal = writeStartSignal
         self.writeAcknowledgementGate = writeAcknowledgementGate
+        storedLooks.setReloader(Self.embeddedLookReloader(packageRoot: package.rootURL))
     }
 
     /// Convenience form for integration boundaries that retain only the package URL.
@@ -264,6 +269,7 @@ actor EditDocumentStore {
         packageRoot = package.rootURL
         packageLease = lease
         awaitsBinding = false
+        storedLooks.setReloader(Self.embeddedLookReloader(packageRoot: package.rootURL))
         status = .ready
         return true
     }
@@ -616,7 +622,8 @@ actor EditDocumentStore {
 
     /// Publishes the Look `revision` was written with. A revision without an embedded reference
     /// (no Look, or written before Looks were embedded) leaves nothing to pin, so readers use the
-    /// Look library for it as before.
+    /// Look library for it as before. A resident table for the same reference is already current,
+    /// so it is not reparsed. A released one is parsed again, which makes it resident.
     private func publishStoredLook(of revision: PortablePackageEditRevision, in package: PortableLibraryPackage) {
         guard let lutID = revision.document.lut.lutID,
               let reference = revision.lookReferences.first
@@ -624,23 +631,31 @@ actor EditDocumentStore {
             storedLooks.set(nil, for: revision.assetID)
             return
         }
-        if case .embedded(let existing)? = storedLooks.storedLook(for: revision.assetID),
-           existing.lutID == lutID, existing.contentHash == reference.contentHash
-        {
-            return
-        }
+        if storedLooks.isResident(lutID, reference: reference, for: revision.assetID) { return }
         storedLooks.set(
-            loadEmbeddedLook(lutID: lutID, reference: reference, in: package), for: revision.assetID
+            loadEmbeddedLook(lutID: lutID, reference: reference, in: package),
+            for: revision.assetID, reference: reference
         )
+    }
+
+    /// Reader for Looks the registry has released. It runs on whichever thread reads the Look, so it
+    /// opens the package anew and never touches the actor's caches.
+    private static func embeddedLookReloader(packageRoot: URL) -> StoredLookRegistry.Reloader {
+        { lutID, reference in
+            guard let package = try? PortableLibraryPackage.openForQuery(at: packageRoot) else {
+                return .unavailable(id: lutID, contentHash: reference.contentHash)
+            }
+            return Self.parseEmbeddedLook(lutID: lutID, reference: reference, in: package)
+        }
     }
 
     /// Reads the reference's blob, verifies it against the stored hash, and parses it under the
     /// document's own `LUTID` so every cache and signature keyed on that ID sees the same Look.
-    private func loadEmbeddedLook(
+    /// Any failure is `.unavailable`, and the stored hash is the only thing that makes a table
+    /// `.embedded`.
+    private static func parseEmbeddedLook(
         lutID: LUTID, reference: PortablePackageLookReference, in package: PortableLibraryPackage
     ) -> StoredLook {
-        let key = EmbeddedLookKey(contentHash: reference.contentHash, lutID: lutID)
-        if let cached = parsedEmbeddedLooks[key] { return .embedded(cached) }
         do {
             let url = try package.embeddedLookURL(reference)
             let name = URL(fileURLWithPath: lutID.raw).deletingPathExtension().lastPathComponent
@@ -652,15 +667,27 @@ actor EditDocumentStore {
             guard look.contentHash == reference.contentHash else {
                 return .unavailable(id: lutID, contentHash: reference.contentHash)
             }
-            parsedEmbeddedLooks[key] = look
-            parsedEmbeddedLookOrder.append(key)
-            if parsedEmbeddedLookOrder.count > Self.parsedEmbeddedLookCapacity {
-                parsedEmbeddedLooks.removeValue(forKey: parsedEmbeddedLookOrder.removeFirst())
-            }
             return .embedded(look)
         } catch {
             return .unavailable(id: lutID, contentHash: reference.contentHash)
         }
+    }
+
+    /// The actor's shared parse cache in front of `parseEmbeddedLook`. Only verified tables are
+    /// cached, so an `.unavailable` result is retried on the next publish, as before.
+    private func loadEmbeddedLook(
+        lutID: LUTID, reference: PortablePackageLookReference, in package: PortableLibraryPackage
+    ) -> StoredLook {
+        let key = EmbeddedLookKey(contentHash: reference.contentHash, lutID: lutID)
+        if let cached = parsedEmbeddedLooks[key] { return .embedded(cached) }
+        let look = Self.parseEmbeddedLook(lutID: lutID, reference: reference, in: package)
+        guard case .embedded(let parsed) = look else { return look }
+        parsedEmbeddedLooks[key] = parsed
+        parsedEmbeddedLookOrder.append(key)
+        if parsedEmbeddedLookOrder.count > Self.parsedEmbeddedLookCapacity {
+            parsedEmbeddedLooks.removeValue(forKey: parsedEmbeddedLookOrder.removeFirst())
+        }
+        return look
     }
 
     private func delayIfNeeded() async {

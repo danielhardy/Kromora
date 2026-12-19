@@ -374,6 +374,11 @@ content-addressed `PortablePackageLookReference` (`Looks/<sha256>.cube`) does. T
   `LookSelectionCoordinator.resolve(_:for:)`, which prefers that verified embedded Look over the
   browser. A package opened in a profile without the external Look folder therefore renders and
   exports the same pixels as the original session, for the current revision and restored snapshots.
+- **Memory.** The editor, thumbnail, and export lookups keep at most 32 parsed embedded Looks
+  resident. A photo whose Look was released reads it back from its verified package blob the next
+  time it is shown, exported, or prefetched, so a large batch with many distinct Looks does not grow
+  memory with the library. A reload is checked against the same stored hash, so it reproduces the
+  saved Look exactly.
 - **Save.** An ordinary save, snapshot, or edit of an unchanged Look carries the current revision's
   verified embedded reference forward, even when the external file is gone. Choosing a different
   Look embeds that Look's browser bytes.
