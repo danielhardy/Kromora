@@ -350,11 +350,12 @@ mask sources.
 
 [Storage](storage.md) is the source-of-truth matrix for the durable package,
 the Application Support projection, device caches, and user-visible output destinations.
-`PortableLibraryValidation` is the reusable read-only scrub boundary used by the unwired
-`PortableLibraryBackup` / `PortableLibraryRestore` model code; neither operation is exposed to users.
-It walks the manifest, all membership shards, reachable asset records, originals, edit revisions,
-XMP companions, and embedded Look blobs, verifying structure and the checksums stored in portable
-identity/reference values. These findings are reported in `criticalFailures`. Package `Derived/`
+`PortableLibraryValidation` is a read-only scrub kept in the test target
+(`Tests/KromoraKitTests/Support/`) as a test oracle. No shipping code calls it, and verified backup
+and restore were removed (ADR-936). It walks the manifest, all membership shards, reachable asset
+records, originals, edit revisions, XMP companions, and embedded Look blobs, verifying structure and
+the checksums stored in portable identity/reference values. These findings are reported in
+`criticalFailures`. Package `Derived/`
 artifacts and explicitly supplied local index, mask, and analysis-cache locations are inspected as
 `rebuildableGaps`; a missing or stale cache can never make a package invalid. Validation never
 deletes, quarantines, rebuilds, or writes any package or cache file.

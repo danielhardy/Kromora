@@ -16,14 +16,14 @@ are not opened as a fallback or alternate authority.
 
 | Artifact | Canonical owner | Location | Lifecycle | Backup / restore |
 | --- | --- | --- | --- | --- |
-| Package manifest, membership/catalog summaries, asset records | `PortableLibraryPackage` | `~/Pictures/Kromora Library.kromoralibrary/manifest.json`, `Catalog/`, `Assets/` | Durable; transactionally committed | Required and checksum-verified; restored before the local index is rebuilt |
-| Managed originals | `PortableLibraryPackage` | Package `Assets/<shard>/<asset>/Original/` | Durable; copied on import | Required and checksum-verified |
-| Supported metadata and XMP foreign packets | `PortableLibraryPackage` | Package `Assets/<shard>/<asset>/Metadata/` | Durable, revisioned when interoperable metadata changes | Required and checksum-verified; malformed sidecars are a critical validation finding |
-| Edit revisions and embedded Look bytes | `PortableLibraryPackage` | Package `Assets/<shard>/<asset>/Edits/` and content-addressed `Looks/` blobs | Durable and immutable by revision | Required and checksum-verified; an edit never depends on the external Look browser |
-| Latest presentation frame (one 2048 px preview per asset) | `LatestPreviewFrameStore` | Package `Derived/Previews/<asset-hash>.kframe` | Optional package-derived cache; one atomically replaced envelope per asset, 1 GB LRU cap, safe to delete and regenerate | Optional; omitted from verified backup and reported only as a rebuildable gap |
+| Package manifest, membership/catalog summaries, asset records | `PortableLibraryPackage` | `~/Pictures/Kromora Library.kromoralibrary/manifest.json`, `Catalog/`, `Assets/` | Durable; transactionally committed | Required; a copy must include it, and the local index is rebuilt from it |
+| Managed originals | `PortableLibraryPackage` | Package `Assets/<shard>/<asset>/Original/` | Durable; copied on import | Required; a copy must include it |
+| Supported metadata and XMP foreign packets | `PortableLibraryPackage` | Package `Assets/<shard>/<asset>/Metadata/` | Durable, revisioned when interoperable metadata changes | Required; a copy must include it |
+| Edit revisions and embedded Look bytes | `PortableLibraryPackage` | Package `Assets/<shard>/<asset>/Edits/` and content-addressed `Looks/` blobs | Durable and immutable by revision | Required; a copy must include it. An edit never depends on the external Look browser |
+| Latest presentation frame (one 2048 px preview per asset) | `LatestPreviewFrameStore` | Package `Derived/Previews/<asset-hash>.kframe` | Optional package-derived cache; one atomically replaced envelope per asset, 1 GB LRU cap, safe to delete and regenerate | Optional; a copy may omit it and it regenerates |
 | Packed thumbnails | `ThumbnailFrameStore` (actor facade over `PortablePackagePackedThumbnailStore`) | Package `Derived/Thumbnails/` | Optional package-derived cache; at most two live records per asset (`original` and latest `edited`) under stable asset-UUID keys; a replacement appends bytes and moves the index pointer; compacted during maintenance | Optional; missing, stale, or corrupt records regenerate from originals and never block open |
-| Recovery journals, transaction staging, quarantine and audit | `PortableLibraryPackage` | Package `Recovery/` | Package-local recovery boundary; journals/staging are removed after commit, while quarantine remains until reclaim/restore | Recovery is resolved before open; the built-in backup omits transient `Recovery/` internals and restore starts with a clean recovery boundary |
-| Library query/index projection | `LibraryIndexProjection` | `~/Library/Application Support/Kromora/Indexes/<library-id>/LibraryIndex.store` | Rebuildable projection; never package truth | Optional; restore rebuilds it from membership shards |
+| Recovery journals, transaction staging, quarantine and audit | `PortableLibraryPackage` | Package `Recovery/` | Package-local recovery boundary; journals/staging are removed after commit, while quarantine remains until reclaim/restore | Recovery is resolved before open; transient `Recovery/` journals and staging are not required in a copy |
+| Library query/index projection | `LibraryIndexProjection` | `~/Library/Application Support/Kromora/Indexes/<library-id>/LibraryIndex.store` | Rebuildable projection; never package truth | Optional; rebuilt from membership shards when missing or stale |
 | Launch hints | `LaunchHintsStore` | `~/Library/Application Support/Kromora/LaunchHints.json` | Device-local, bounded, atomically replaced operational hint; safe to delete and regenerate | Excluded from backup; never required to open or navigate the package |
 | Edit revision cache | `EditDocumentStore` (bounded in-memory cache) | In memory; no production standalone edit database is authoritative | Disposable cache updated after the package commit | Not required; edits are restored from package sidecars |
 | GPU/Core Image/Metal render caches and transient render intermediates | `RenderEngine` | Process memory and system cache boundary as applicable | Device-specific and disposable | Never required; recreated on demand |
@@ -133,18 +133,15 @@ Verified backup/restore is post-MVP (ADR-936). The supported path is manual:
 
 Restoring is the same copy in reverse. The local index and caches rebuild from the package.
 
-## Backup and restore semantics (unwired model code)
+## What a copy must keep
 
-> **Not shipped.** This section describes `PortableLibraryBackup` / `PortableLibraryRestore`, which
-> are tested but not wired to any menu, command, or UI. The "Backup / restore" column in the matrix
-> above likewise describes that dormant model, not a user-visible feature.
+> Verified backup and restore code is not in the app (ADR-936). The manual copy above is the only
+> supported path; the matrix's "Backup / restore" column describes what that copy must keep.
 
-The built-in verified backup copies the manifest, catalog, originals, metadata, edit revisions, and
-Look blobs, then writes its own verified `Recovery/Backup/` metadata. It excludes transient package
-recovery internals and may omit `Derived/` because previews and thumbnails are optional. Validation
-therefore has two explicit buckets: `criticalFailures` for package truth and
-`rebuildableGaps` for derived/package caches and supplied local projections. A missing cache, stale
-index, or incomplete analysis must never make a package fail to open.
+Canonical components are the manifest, catalog, originals, metadata, edit revisions, and Look blobs.
+Previews and thumbnails under `Derived/` are optional, and transient `Recovery/` journals and staging
+are not required in a copy. A missing cache, stale index, or incomplete analysis must never make a
+package fail to open.
 
 Finder and Time Machine see the package as an ordinary Pictures package and therefore copy whatever
 package-derived files happen to be present. iCloud Documents sync is out of scope; if a user puts a

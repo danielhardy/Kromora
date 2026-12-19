@@ -81,8 +81,7 @@ See [`docs/product/onboarding.md`](docs/product/onboarding.md), [`docs/product/l
   or shared multi-user libraries, Lightroom catalog migration or XMP develop compatibility, or broad
   metadata round-tripping. Package portability is by manual copy.
 - There is no in-app verified backup/restore and no Finder double-click handler for library
-  packages. `PortableLibraryBackup` and `PortableLibraryRestore` remain in the tree, tested but
-  unwired; the supported path is quit-and-copy.
+  packages. The supported path is quit-and-copy.
 - Proofing, print, and HDR display/export workflows are not provided. Export offers only the basic
   output-sharpening choice (screen, matte, or glossy at low, standard, or high). Embedded depth data
   is not universally supported.

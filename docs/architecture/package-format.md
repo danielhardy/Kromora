@@ -1,8 +1,8 @@
 # Portable library package format
 
 > **Format reference, not an implementation-phase plan.** The phase wording below records the
-> format's design origin. Current runtime ownership and data-safety behavior (backup/restore is
-> unwired model code) are specified in
+> format's design origin. Current runtime ownership and data-safety behavior (verified backup/restore
+> is not shipped) are specified in
 > [Storage](storage.md) and [Application](application.md).
 
 The format began as a read/write contract; the transaction journal, import, edit sidecars, and
@@ -20,8 +20,7 @@ the storage and architecture guides.
   Looks/<sha256>.cube
   Recovery/Quarantine/<asset-uuid>/          # package-owned removed assets
   Recovery/Transactions/, Recovery/Staging/  # in-flight journals and same-volume staging
-  Recovery/Backup/                           # verified-backup metadata
-  Derived/Previews/, Derived/Thumbnails/     # optional, rebuildable caches (STORAGE_POLICY)
+  Derived/Previews/, Derived/Thumbnails/     # optional, rebuildable caches (storage.md)
 ```
 
 All JSON objects are UTF-8. Writers emit sorted known keys. Unknown top-level members are retained

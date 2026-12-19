@@ -2,6 +2,12 @@ import CryptoKit
 import Foundation
 import ImageIO
 
+@testable import KromoraKit
+
+// Read-only package scrub, used only as a test oracle for package validation and path containment.
+// No shipping workflow calls it (verified backup/restore is out of the MVP, ADR-936), so it is kept
+// out of the KromoraKit module and the shipped app.
+
 /// The storage boundary that produced a validation finding.
 enum PortableLibraryValidationComponent: String, Codable, CaseIterable, Sendable {
     case manifest
