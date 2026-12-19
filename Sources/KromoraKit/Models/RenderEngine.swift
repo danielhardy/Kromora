@@ -409,12 +409,7 @@ extension RenderEngining {
         space: WorkingSpace
     ) async -> PerceptualDigest? {
         guard !Task.isCancelled else { return nil }
-        return RenderEngineResources.perceptualDigest(
-            of: image, space: space,
-            context: RenderEngineResources.makeOneShotContext(
-                workingColorSpace: space.cgColorSpace
-            )
-        )
+        return RenderEngineResources.perceptualDigest(of: image, space: space)
     }
 
     /// Thumbnail callers can use a CGImage without changing the established fake-render seam.

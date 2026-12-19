@@ -58,8 +58,23 @@ final class RenderEngineResources {
         return CIContext(options: options)
     }
 
+    /// The gamut every engine context evaluates its graph in: the linear variant of the current
+    /// space. Core Image runs the whole graph in its working space, so a gamma-encoded space changes
+    /// what each stage computes. The retained context and every one-shot helper that rasterizes an
+    /// engine-built graph take this value from here, so they cannot drift apart (KRMA-1236).
+    static var engineWorkingColorSpace: CGColorSpace {
+        WorkingSpace.current.linearWorkingColorSpace
+    }
+
+    /// A one-shot context in the engine's working gamut. The delivery space is only the output
+    /// colour space; it never becomes the working space.
+    static func makeEngineOneShotContext() -> CIContext {
+        makeOneShotContext(workingColorSpace: engineWorkingColorSpace)
+    }
+
     /// Rasterize a completed image at the durable preview size. The production overload uses the
-    /// engine's retained context; the static overload exists only for legacy/test samplers.
+    /// engine's retained context. The static overloads serve the `RenderEngining` default seam for
+    /// lightweight conformers and fakes; they evaluate in the same working gamut as the engine.
     func canonicalPreviewRaster(
         from image: CIImage,
         space: WorkingSpace,
@@ -103,9 +118,8 @@ final class RenderEngineResources {
         space: WorkingSpace,
         longEdge: Int
     ) -> CGImage? {
-        let context = makeOneShotContext(workingColorSpace: space.cgColorSpace)
-        return canonicalPreviewRaster(
-            from: image, space: space, longEdge: longEdge, context: context
+        canonicalPreviewRaster(
+            from: image, space: space, longEdge: longEdge, context: makeEngineOneShotContext()
         )
     }
 
@@ -123,8 +137,7 @@ final class RenderEngineResources {
         from image: CIImage, space: WorkingSpace, longEdge: Int
     ) -> CanonicalPreviewRaster? {
         canonicalPreviewFrame(
-            from: image, space: space, longEdge: longEdge,
-            context: makeOneShotContext(workingColorSpace: space.cgColorSpace)
+            from: image, space: space, longEdge: longEdge, context: makeEngineOneShotContext()
         )
     }
 
@@ -162,6 +175,10 @@ final class RenderEngineResources {
     /// image's size, so a 2048 px frame and a viewport-sized refinement of it are comparable.
     func perceptualDigest(of image: CIImage, space: WorkingSpace) -> PerceptualDigest? {
         Self.perceptualDigest(of: image, space: space, context: context)
+    }
+
+    static func perceptualDigest(of image: CIImage, space: WorkingSpace) -> PerceptualDigest? {
+        perceptualDigest(of: image, space: space, context: makeEngineOneShotContext())
     }
 
     static func perceptualDigest(
@@ -219,7 +236,7 @@ final class RenderEngineResources {
         // `CIToneCurve` clamp to the working gamut, so the default extended-linear-sRGB context would
         // clip a Display P3 photo to sRGB on the first Light edit.
         let options: [CIContextOption: Any] = [
-            .workingColorSpace: WorkingSpace.current.linearWorkingColorSpace
+            .workingColorSpace: Self.engineWorkingColorSpace
         ]
         if let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() {
             self.device = device

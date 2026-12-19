@@ -78,9 +78,7 @@ final class CanonicalPreviewRasterEdgeCoverageTests: XCTestCase {
                     translationX: -extent.minX, y: -extent.minY
                 ))
                 .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-            let context = RenderEngineResources.makeOneShotContext(
-                workingColorSpace: WorkingSpace.current.cgColorSpace
-            )
+            let context = RenderEngineResources.makeEngineOneShotContext()
             let expected = try XCTUnwrap(context.createCGImage(
                 expectedImage,
                 from: CGRect(x: 0, y: 0, width: width, height: height),
@@ -137,4 +135,66 @@ final class CanonicalPreviewRasterEdgeCoverageTests: XCTestCase {
             XCTAssertEqual(alpha(width - 1, y), 255, "right edge y=\(y)")
         }
     }
+
+    /// KRMA-1236 (audit S11): a helper rasterizes a graph the engine built, so it must evaluate that
+    /// graph in the engine's linear working gamut. A gamma-encoded working space changes what the
+    /// exposure and tone-curve stages compute, so a stored preview frame would disagree with the
+    /// settled render. The graph is nontrivial on purpose: a pass-through image cannot show the drift.
+    func testHelperRasterMatchesRetainedEngineContextForFilteredGraph() throws {
+        let graph = try Self.filteredGraph()
+        let engine = RenderEngineResources(configuration: RenderCacheConfiguration())
+        let production = try XCTUnwrap(engine.canonicalPreviewRaster(
+            from: graph, space: .current, longEdge: 320
+        ))
+        let helper = try XCTUnwrap(RenderEngineResources.canonicalPreviewRaster(
+            from: graph, space: .current, longEdge: 320
+        ))
+        XCTAssertEqual(helper.width, production.width)
+        XCTAssertEqual(helper.height, production.height)
+
+        let expected = try Pixels.bytes(of: production)
+        let actual = try Pixels.bytes(of: helper)
+        XCTAssertEqual(expected.count, actual.count)
+        let worst = zip(expected, actual).reduce(0) { max($0, abs(Int($1.0) - Int($1.1))) }
+        XCTAssertLessThanOrEqual(
+            worst, Self.parityTolerance,
+            "helper rasterization diverges from the retained engine context"
+        )
+    }
+
+    /// The perceptual digest is what the frame store matches on, so the helper's digest of a
+    /// filtered graph must agree with the retained context's digest of the same graph.
+    func testHelperDigestMatchesRetainedEngineContextForFilteredGraph() throws {
+        let graph = try Self.filteredGraph()
+        let engine = RenderEngineResources(configuration: RenderCacheConfiguration())
+        let production = try XCTUnwrap(engine.perceptualDigest(of: graph, space: .current))
+        let helper = try XCTUnwrap(RenderEngineResources.perceptualDigest(
+            of: graph, space: .current
+        ))
+        let worst = zip(production.bytes, helper.bytes).reduce(0) {
+            max($0, abs(Int($1.0) - Int($1.1)))
+        }
+        XCTAssertLessThanOrEqual(
+            worst, Self.parityTolerance,
+            "helper digest diverges from the retained engine context"
+        )
+    }
+
+    /// An exposure stage followed by a non-identity tone curve: both are nonlinear in the
+    /// working space, so evaluating them in the wrong gamut changes the output visibly.
+    private static func filteredGraph() throws -> CIImage {
+        try TestImages.gradient(width: 320, height: 240)
+            .applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: 1.0])
+            .applyingFilter("CIToneCurve", parameters: [
+                "inputPoint0": CIVector(x: 0, y: 0),
+                "inputPoint1": CIVector(x: 0.25, y: 0.12),
+                "inputPoint2": CIVector(x: 0.5, y: 0.5),
+                "inputPoint3": CIVector(x: 0.75, y: 0.88),
+                "inputPoint4": CIVector(x: 1, y: 1),
+            ])
+    }
+
+    /// CPU one-shot and retained (Metal-backed when available) contexts round differently at the
+    /// last bit; a real working-space mismatch moves pixels by tens of levels.
+    private static let parityTolerance = 2
 }
