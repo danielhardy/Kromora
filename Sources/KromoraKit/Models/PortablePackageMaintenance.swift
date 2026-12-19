@@ -207,7 +207,7 @@ final class PortablePackagePackedThumbnailStore {
     /// (package maintenance) replaces both packs and index, so a long-lived runtime instance must drop
     /// offsets it cached before.
     func reloadIndex() throws {
-        try withGenerationLock { try reloadIndexUnlocked() }
+        try withGenerationLock(exclusive: false) { try reloadIndexUnlocked() }
     }
 
     /// True when another writer (an append, a removal, or a compaction, in this process or another)
@@ -228,13 +228,14 @@ final class PortablePackagePackedThumbnailStore {
     /// takes it, from any instance in any process, so a reader never pairs an index with packs from
     /// another generation and a publication never lands between another writer's pack bytes and its
     /// index. The lock is not re-entrant: public entry points take it once and call `…Unlocked` helpers.
-    private func withGenerationLock<T>(_ body: () throws -> T) throws -> T {
+    private func withGenerationLock<T>(exclusive: Bool = true, _ body: () throws -> T) throws -> T {
         let descriptor = open(generationLockURL.path, O_RDWR | O_CREAT, 0o644)
         guard descriptor >= 0 else {
             throw PortablePackageError.invalidRelativePath("thumbnail generation lock unavailable")
         }
         defer { close(descriptor) }
-        while flock(descriptor, LOCK_EX) != 0 {
+        let operation = exclusive ? LOCK_EX : LOCK_SH
+        while flock(descriptor, operation) != 0 {
             guard errno == EINTR else {
                 throw PortablePackageError.invalidRelativePath("thumbnail generation lock unavailable")
             }
@@ -330,14 +331,14 @@ final class PortablePackagePackedThumbnailStore {
     }
 
     func lookup(_ key: String) throws -> LookupResult {
-        try withGenerationLock { () throws -> LookupResult in
+        try withGenerationLock(exclusive: false) { () throws -> LookupResult in
             try refreshUnlocked()
             return try lookupUnlocked(key)
         }
     }
 
     func coldScan() throws -> ScanResult {
-        try withGenerationLock { () throws -> ScanResult in
+        try withGenerationLock(exclusive: false) { () throws -> ScanResult in
             try refreshUnlocked()
             var stale = 0
             for entry in entries.values {
