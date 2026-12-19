@@ -22,6 +22,7 @@ final class EditHistoryCoordinatorTests: XCTestCase {
         private(set) var snapshots: [String] = []
         private(set) var savedDocuments: [EditDocument] = []
         private(set) var savedSources: [EditSourceReference] = []
+        private(set) var copiedFromSources: [EditSourceReference] = []
         private var gate: CheckedContinuation<Void, Never>?
         private var gateEntered: CheckedContinuation<Void, Never>?
         private var gating = false
@@ -105,6 +106,16 @@ final class EditHistoryCoordinatorTests: XCTestCase {
             calls.append("save")
             savedDocuments.append(document)
             savedSources.append(source)
+        }
+        func saveVirtualCopy(
+            _ document: EditDocument,
+            for copy: EditSourceReference,
+            copiedFrom source: EditSourceReference
+        ) async throws {
+            calls.append("copy")
+            savedDocuments.append(document)
+            savedSources.append(copy)
+            copiedFromSources.append(source)
         }
     }
 
@@ -571,8 +582,11 @@ final class EditHistoryCoordinatorTests: XCTestCase {
         let savedSources = await store.savedSources
         XCTAssertEqual(savedDocuments, [host.document], "the active edits are saved onto the copy")
         XCTAssertEqual(savedSources, [referenceB], "the edits target the independent copy identity")
+        let copiedFrom = await store.copiedFromSources
+        XCTAssertEqual(copiedFrom, [referenceA], "the store is told which photo the copy came from")
         let calls = await store.calls
-        XCTAssertEqual(calls.filter { $0 == "save" }.count, 1)
+        XCTAssertEqual(calls.filter { $0 == "copy" }.count, 1)
+        XCTAssertEqual(calls.filter { $0 == "save" }.count, 0)
 
         await coordinator.createVirtualCopy(
             of: referenceA, makeCopy: { throw CocoaError(.fileWriteUnknown) }, didCreate: { _ in

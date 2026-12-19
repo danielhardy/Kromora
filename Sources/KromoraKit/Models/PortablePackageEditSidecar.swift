@@ -408,12 +408,17 @@ extension PortableLibraryPackage {
     /// pointer, discarding forward edits, or touching the presented geometry. A named snapshot
     /// uses it so the captured value can never displace a newer accepted edit; the decision is
     /// made under the writer lock, against the record as it is at commit time.
+    ///
+    /// `carriedLookReferences` are Look references the revision keeps as they are. Nothing is
+    /// staged for them, so a caller passes one whose blob it cannot verify, and the revision stays
+    /// unresolved instead of being re-pointed at other bytes.
     func commitEditRevision(
         for assetID: PortablePhotoAssetID,
         document: EditDocument,
         snapshotName: String? = nil,
         preservingCurrent: Bool = false,
         lookBytes: [Data] = [],
+        carriedLookReferences: [PortablePackageLookReference] = [],
         lease: PortablePackageLease,
         now: Date = Date(),
         isCancelled: @Sendable () -> Bool = { false },
@@ -423,7 +428,8 @@ extension PortableLibraryPackage {
             try commitEditRevisionUnderWriterLock(
                 for: assetID, document: document, snapshotName: snapshotName,
                 preservingCurrent: preservingCurrent,
-                lookBytes: lookBytes, lease: lease, now: now,
+                lookBytes: lookBytes, carriedLookReferences: carriedLookReferences,
+                lease: lease, now: now,
                 isCancelled: isCancelled, faultInjector: faultInjector
             )
         }
@@ -435,6 +441,7 @@ extension PortableLibraryPackage {
         snapshotName: String? = nil,
         preservingCurrent: Bool = false,
         lookBytes: [Data] = [],
+        carriedLookReferences: [PortablePackageLookReference] = [],
         lease: PortablePackageLease,
         now: Date = Date(),
         isCancelled: @Sendable () -> Bool = { false },
@@ -469,6 +476,11 @@ extension PortableLibraryPackage {
 
         var references: [PortablePackageLookReference] = []
         var seenHashes = Set<String>()
+        for reference in carriedLookReferences {
+            try validateLookReference(reference)
+            guard seenHashes.insert(reference.contentHash).inserted else { continue }
+            references.append(reference)
+        }
         for bytes in lookBytes {
             let reference = PortablePackageLookReference(data: bytes)
             guard seenHashes.insert(reference.contentHash).inserted else { continue }

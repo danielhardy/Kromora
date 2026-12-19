@@ -9,6 +9,12 @@ protocol EditHistoryStore: Sendable {
     func selectRevision(_ revision: UInt64, for source: EditSourceReference) async throws
     func saveSnapshot(_ document: EditDocument, named name: String, for source: EditSourceReference) async throws
     func save(_ document: EditDocument, for source: EditSourceReference) async throws
+    /// The first edit of a virtual copy created from `source`; the copy pins the source's Look.
+    func saveVirtualCopy(
+        _ document: EditDocument,
+        for copy: EditSourceReference,
+        copiedFrom source: EditSourceReference
+    ) async throws
 }
 
 extension EditDocumentStore: EditHistoryStore {}
@@ -235,7 +241,9 @@ final class EditHistoryCoordinator {
                 let document: EditDocument
                 if let storedDocument { document = try await storedDocument() } else { document = activeDocument }
                 let copy = try await makeCopy()
-                try await store.save(document, for: copy.sourceReference)
+                try await store.saveVirtualCopy(
+                    document, for: copy.sourceReference, copiedFrom: reference
+                )
                 guard isStillValid() else { return }
                 try await didCreate(copy)
             } catch {

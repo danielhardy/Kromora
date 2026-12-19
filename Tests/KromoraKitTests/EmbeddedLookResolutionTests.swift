@@ -282,6 +282,148 @@ final class EmbeddedLookResolutionTests: TempDirectoryTestCase {
             same.contentHash)
     }
 
+    // MARK: Virtual copies
+
+    /// A virtual copy is a new asset with no revision of its own. Registering a second photo stands
+    /// in for the copy the library creates; the store sees only the asset identity.
+    private func registerCopy(_ h: Harness) throws -> EditSourceReference {
+        let copyURL = try Fixtures.writeGradientPNG(
+            width: 24, height: 16, named: "copy-\(UUID().uuidString).png", in: tempDirectory)
+        try h.fixture.register(copyURL)
+        return EditSourceReference(assetID: .file(copyURL), url: copyURL)
+    }
+
+    private func references(
+        of source: EditSourceReference, _ h: Harness
+    ) throws -> [PortablePackageLookReference] {
+        try h.fixture.package.readEditRevision(for: source.portableAssetID).lookReferences
+    }
+
+    func testVirtualCopyCarriesTheSourceLookWhenTheExternalFileIsGone() async throws {
+        let h = try makeHarness()
+        let source = h.fixture.store()
+        await source.setEmbeddedLookBytes([h.lookID.raw: h.lookBytes])
+        try await source.save(lookedDocument(h), for: h.reference)
+        let sourceReferences = try currentReferences(h)
+        try FileManager.default.removeItem(at: h.looksDirectory)
+        let copy = try registerCopy(h)
+
+        // A fresh store never saw the Look browser's bytes, as after a relaunch without the folder.
+        let copier = freshStore(h)
+        try await copier.saveVirtualCopy(
+            lookedDocument(h, exposure: 0.2), for: copy, copiedFrom: h.reference
+        )
+        XCTAssertEqual(
+            try references(of: copy, h), sourceReferences, "the copy pins the source's Look"
+        )
+
+        // Editing the source afterwards leaves the copy's edit and its Look untouched.
+        try await source.save(lookedDocument(h, exposure: 0.9), for: h.reference)
+        XCTAssertEqual(try references(of: copy, h), sourceReferences)
+
+        let reopened = freshStore(h)
+        let loaded = await reopened.load(for: copy)
+        XCTAssertTrue(loaded.found)
+        XCTAssertEqual(loaded.document.lut.lutID, h.lookID)
+        XCTAssertEqual(loaded.document.adjustments, [.exposure(ev: 0.2)])
+        let stored = try XCTUnwrap(reopened.storedLooks.storedLook(for: copy.portableAssetID))
+        guard case .embedded(let embedded) = stored else {
+            return XCTFail("the copy should reproduce its Look from the package")
+        }
+        XCTAssertEqual(embedded.contentHash, h.look.contentHash)
+
+        let resolved = try XCTUnwrap(coordinator(store: reopened).resolve(h.lookID, for: copy))
+        let input = try TestImages.gradient(width: 16, height: 8)
+        let original = try Pixels.bytes(of: XCTUnwrap(h.look.apply(to: input, intensity: 1)))
+        let reproduced = try Pixels.bytes(of: XCTUnwrap(resolved.apply(to: input, intensity: 1)))
+        XCTAssertEqual(reproduced, original)
+    }
+
+    func testVirtualCopyOfAnUnloadableLookKeepsTheReferenceWithoutSubstitution() async throws {
+        let h = try makeHarness()
+        let source = h.fixture.store()
+        await source.setEmbeddedLookBytes([h.lookID.raw: h.lookBytes])
+        try await source.save(lookedDocument(h), for: h.reference)
+        let reference = try XCTUnwrap(currentReferences(h).first)
+        let blob = try h.fixture.package.packageURL(for: reference.relativePath)
+        try Data("corrupt".utf8).write(to: blob)
+
+        // A different grade now sits at the same path under the same ID.
+        let replacementURL = try Fixtures.writeCube(
+            cubeText(red: 0.5, blue: 0.5), named: h.look.url.lastPathComponent, in: h.looksDirectory
+        )
+        let replacement = try CubeLUT(url: replacementURL)
+        XCTAssertEqual(replacement.lutID, h.lookID)
+        let copy = try registerCopy(h)
+
+        let copier = freshStore(h)
+        try await copier.saveVirtualCopy(
+            lookedDocument(h, exposure: 0.2), for: copy, copiedFrom: h.reference
+        )
+        XCTAssertEqual(
+            try references(of: copy, h), [reference], "the copy retains the unresolved reference"
+        )
+
+        let reopened = freshStore(h)
+        let loaded = await reopened.load(for: copy)
+        XCTAssertEqual(loaded.document.lut.lutID, h.lookID)
+        XCTAssertEqual(
+            reopened.storedLooks.storedLook(for: copy.portableAssetID),
+            .unavailable(id: h.lookID, contentHash: reference.contentHash)
+        )
+        XCTAssertNil(
+            coordinator([replacement], store: reopened).resolve(h.lookID, for: copy),
+            "a different file under the same ID must not stand in for the copy's Look"
+        )
+
+        // The copy's next ordinary edit carries the same unresolved reference forward.
+        try await reopened.save(lookedDocument(h, exposure: 0.4), for: copy)
+        XCTAssertEqual(try references(of: copy, h), [reference])
+        XCTAssertEqual(
+            reopened.storedLooks.storedLook(for: copy.portableAssetID),
+            .unavailable(id: h.lookID, contentHash: reference.contentHash)
+        )
+    }
+
+    func testVirtualCopyOfACorruptBlobKeepsTheReferenceDespiteBrowserBytes() async throws {
+        let h = try makeHarness()
+        let source = h.fixture.store()
+        await source.setEmbeddedLookBytes([h.lookID.raw: h.lookBytes])
+        try await source.save(lookedDocument(h), for: h.reference)
+        let reference = try XCTUnwrap(currentReferences(h).first)
+        let blob = try h.fixture.package.packageURL(for: reference.relativePath)
+        try Data("corrupt".utf8).write(to: blob)
+        let copy = try registerCopy(h)
+
+        // The browser holds exactly the saved bytes, but the existing blob is immutable: the save
+        // must carry the reference rather than fail trying to write over it.
+        let copier = h.fixture.store()
+        await copier.setEmbeddedLookBytes([h.lookID.raw: h.lookBytes])
+        try await copier.saveVirtualCopy(
+            lookedDocument(h, exposure: 0.2), for: copy, copiedFrom: h.reference
+        )
+        XCTAssertEqual(try references(of: copy, h), [reference])
+    }
+
+    func testVirtualCopyRestoresAMissingBlobFromAMatchingBrowserFile() async throws {
+        let h = try makeHarness()
+        let source = h.fixture.store()
+        await source.setEmbeddedLookBytes([h.lookID.raw: h.lookBytes])
+        try await source.save(lookedDocument(h), for: h.reference)
+        let reference = try XCTUnwrap(currentReferences(h).first)
+        let blob = try h.fixture.package.packageURL(for: reference.relativePath)
+        try FileManager.default.removeItem(at: blob)
+        let copy = try registerCopy(h)
+
+        let copier = h.fixture.store()
+        await copier.setEmbeddedLookBytes([h.lookID.raw: h.lookBytes])
+        try await copier.saveVirtualCopy(
+            lookedDocument(h, exposure: 0.2), for: copy, copiedFrom: h.reference
+        )
+        XCTAssertEqual(try references(of: copy, h), [reference])
+        XCTAssertEqual(try h.fixture.package.readEmbeddedLook(reference), h.lookBytes)
+    }
+
     // MARK: Export
 
     func testExportFromAPackageWithoutTheExternalLookMatchesTheOriginalRender() async throws {

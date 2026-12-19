@@ -387,9 +387,11 @@ content-addressed `PortablePackageLookReference` (`Looks/<sha256>.cube`) does. T
   Look with exactly the stored content hash may stand in. No nearest or successor Look is
   substituted. The revision keeps its `LUTID` and reference, the inspector reports the Look as
   unavailable, the preview is ungraded, and a per-asset export of that photo fails visibly.
+- **Virtual copies.** A copy has no revision of its own, so its first save pins the same embedded
+  reference as the source's current revision. The copy reproduces that Look without the browser's
+  file. An unavailable source Look stays unavailable in the copy; no other file stands in for it.
 - **Not covered.** A session-only derived Look (`derived://`) has no bytes to embed until it is
-  saved as a file. A virtual copy starts from the source photo's document but not its embedded
-  reference, so it embeds the browser's bytes when available.
+  saved as a file.
 
 ### Retired Looks (KRMA-1131)
 

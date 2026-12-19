@@ -448,9 +448,20 @@ actor EditDocumentStore {
         try await save(document, for: source, snapshotName: normalized, preservingCurrent: true)
     }
 
+    /// Saves the first edit of a virtual copy the package just created from `source`. The copy has
+    /// no revision to inherit a Look from, so it pins the reference the source's current revision
+    /// names, rather than whatever file the Look browser holds under that ID.
+    func saveVirtualCopy(
+        _ document: EditDocument,
+        for copy: EditSourceReference,
+        copiedFrom source: EditSourceReference
+    ) async throws {
+        try await save(document, for: copy, snapshotName: nil, copiedFrom: source.portableAssetID)
+    }
+
     private func save(
         _ document: EditDocument, for source: EditSourceReference, snapshotName: String?,
-        preservingCurrent: Bool = false
+        preservingCurrent: Bool = false, copiedFrom origin: PortablePhotoAssetID? = nil
     ) async throws {
         markIO()
         await awaitEmbeddedLooks()
@@ -471,10 +482,13 @@ actor EditDocumentStore {
             }
             let package = try PortableLibraryPackage.openForQuery(at: packageRoot)
             await beforeEditCommitGate?()
+            let pin = lookPin(
+                for: document, source: source.portableAssetID, copiedFrom: origin, in: package
+            )
             let commit = try package.commitEditRevision(
                 for: source.portableAssetID, document: document,
                 snapshotName: snapshotName, preservingCurrent: preservingCurrent,
-                lookBytes: sourceLookBytes(for: document, source: source, in: package),
+                lookBytes: pin.bytes, carriedLookReferences: pin.carriedReferences,
                 lease: packageLease
             )
             let sidecar = commit.sidecar
@@ -515,35 +529,74 @@ actor EditDocumentStore {
 
     private(set) var writeStartSignal: AsyncStream<Void>.Continuation?
 
-    /// The Look bytes a save embeds. An ordinary save of an unchanged Look carries the revision's
-    /// verified embedded bytes forward, so neither a missing nor a replaced external file can change
-    /// or drop it. A different Look, or one the user deliberately re-selected (`adoptLook`), embeds
-    /// the browser's current bytes.
-    private func sourceLookBytes(
-        for document: EditDocument, source: EditSourceReference, in package: PortableLibraryPackage
-    ) -> [Data] {
-        guard let lutID = document.lut.lutID else { return [] }
+    /// The Look a save pins for `document`. An ordinary save of an unchanged Look keeps the
+    /// revision's reference: verified embedded bytes are carried forward, and a reference that cannot
+    /// be verified is carried as written, so neither a missing nor a replaced external file can
+    /// change or drop it. A virtual copy has no revision yet, so it pins the reference its source's
+    /// current revision names. A different Look, or one the user deliberately re-selected
+    /// (`adoptLook`), embeds the browser's current bytes.
+    private func lookPin(
+        for document: EditDocument,
+        source: PortablePhotoAssetID,
+        copiedFrom origin: PortablePhotoAssetID?,
+        in package: PortableLibraryPackage
+    ) -> LookPin {
+        guard let lutID = document.lut.lutID else { return LookPin() }
         let external = embeddedLookBytes[lutID.raw]
-        if let adopted = adoptedLooks[source.portableAssetID], adopted.lutID == lutID {
-            if let external, PortablePackageLookReference(data: external).contentHash == adopted.contentHash {
-                return [external]
+        if let adopted = adoptedLooks[source], adopted.lutID == lutID {
+            if let external, Self.isLook(external, contentHash: adopted.contentHash) {
+                return LookPin(bytes: [external])
             }
-            if let bytes = try? Data(contentsOf: adopted.url),
-               PortablePackageLookReference(data: bytes).contentHash == adopted.contentHash {
-                return [bytes]
+            let browsed = try? Data(contentsOf: adopted.url)
+            if let browsed, Self.isLook(browsed, contentHash: adopted.contentHash) {
+                return LookPin(bytes: [browsed])
             }
         }
-        if let current = try? package.readEditRevision(for: source.portableAssetID),
-           current.document.lut.lutID == lutID,
-           let reference = current.lookReferences.first
-        {
-            if let bytes = try? package.readEmbeddedLook(reference) { return [bytes] }
-            if let external, PortablePackageLookReference(data: external).contentHash == reference.contentHash {
-                return [external]
-            }
-            return []
+        var pinned = pinnedLookReference(for: lutID, of: source, in: package)
+        if pinned == nil, let origin {
+            pinned = pinnedLookReference(for: lutID, of: origin, in: package)
         }
-        return external.map { [$0] } ?? []
+        guard let reference = pinned else {
+            return LookPin(bytes: external.map { [$0] } ?? [])
+        }
+        if let bytes = try? package.readEmbeddedLook(reference) {
+            return LookPin(bytes: [bytes])
+        }
+        // The external file may restore a missing blob. An existing blob that fails verification is
+        // immutable, so the commit could not replace it; the reference is carried instead.
+        let blobMissing = !embeddedLookBlobExists(reference, in: package)
+        if blobMissing, let external, Self.isLook(external, contentHash: reference.contentHash) {
+            return LookPin(bytes: [external])
+        }
+        return LookPin(carriedReferences: [reference])
+    }
+
+    private static func isLook(_ bytes: Data, contentHash: String) -> Bool {
+        PortablePackageLookReference(data: bytes).contentHash == contentHash
+    }
+
+    /// The Look reference `assetID`'s current revision pins for `lutID`. Nil when that revision has
+    /// no Look, names a different one, or does not exist yet.
+    private func pinnedLookReference(
+        for lutID: LUTID, of assetID: PortablePhotoAssetID, in package: PortableLibraryPackage
+    ) -> PortablePackageLookReference? {
+        guard let revision = try? package.readEditRevision(for: assetID) else { return nil }
+        guard revision.document.lut.lutID == lutID else { return nil }
+        return revision.lookReferences.first
+    }
+
+    private func embeddedLookBlobExists(
+        _ reference: PortablePackageLookReference, in package: PortableLibraryPackage
+    ) -> Bool {
+        guard let url = try? package.packageURL(for: reference.relativePath) else { return false }
+        return FileManager.default.fileExists(atPath: url.path)
+    }
+
+    /// What a save writes for a Look: bytes to store, and references the package already pins that
+    /// are recorded without being staged.
+    private struct LookPin {
+        var bytes: [Data] = []
+        var carriedReferences: [PortablePackageLookReference] = []
     }
 
     /// Records that the user chose `look` from the Look browser for this asset. The look becomes the
