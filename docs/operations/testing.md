@@ -33,6 +33,16 @@ through the Xcode project and verify the resulting app bundle, catching project-
 entitlement, Info.plist, and SwiftPM-versus-Xcode issues. It runs on pushes to `main` and manual
 workflow dispatches, not on pull requests.
 
+Reading a cancelled CI run (see the `concurrency` block in `.github/workflows/ci.yml`):
+
+- A newer push to the same pull request cancels that pull request's running run. Pushes to `main`
+  and manual dispatches never cancel a running run; a newer one takes the single pending slot, and
+  the run it replaces is shown as cancelled with "Canceling since a higher priority waiting request".
+- A job annotated "The job was not acquired by Runner of type hosted even after multiple attempts"
+  never reached a runner and ran no steps. That is hosted-runner capacity, not a test result and not
+  a manual cancel. The commit has no validation from that run; re-run the workflow before treating
+  it as checked.
+
 ## Photos permission verification
 
 Use the packaged `Kromora` Xcode scheme to verify PhotoKit-backed Photos thumbnails and filenames.

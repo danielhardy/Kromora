@@ -7,9 +7,13 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Pull requests: a newer push to the same PR supersedes the older run, so cancel it.
+# main and manual dispatches: never cancel a running commit (its result stays real and
+# visible); GitHub still keeps only one pending run per group, so a burst of pushes ends
+# with the newest commit tested.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   SWIFT_FORMAT_CONFIGURATION: .swift-format
