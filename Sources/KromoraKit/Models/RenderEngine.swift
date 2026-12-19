@@ -234,6 +234,10 @@ struct RenderBuildPlan: Sendable, Equatable {
     let scale: RenderScale
     let sourceROI: CGRect?
     let presentationROI: CGRect?
+    /// Post-geometry rectangle, normalized to the post-geometry frame, that a geometry ROI evaluates.
+    /// It is `presentationROI` padded by the isotropic spatial support. Nil without a geometry
+    /// transform or a presentation rectangle.
+    let geometryProcessingROI: CGRect?
     let processingROI: CGRect?
     let fullFrameExtent: CGRect
     let hasEarlyCrop: Bool
@@ -278,6 +282,14 @@ struct RenderBuildPlan: Sendable, Equatable {
                 needsSpatialSupport: document.hasSpatialWork
             )
         }
+        let geometryProcessingROI = document.crop.hasGeometryTransform
+            ? presentationROI.map {
+                RenderPipeline.geometryProcessingROI(
+                    presentationROI: $0, nativeExtent: nativeExtent, crop: document.crop,
+                    needsSpatialSupport: document.hasSpatialWork
+                )
+            }
+            : nil
         // This is the geometry of the complete scaled source, even when the graph below is
         // evaluated from a smaller ROI. Spatial effects use it as their photographic reference.
         let geometryNativeExtent = RenderPipeline.geometryExtent(
@@ -303,6 +315,7 @@ struct RenderBuildPlan: Sendable, Equatable {
         }()
         return Self(
             scale: scale, sourceROI: effectiveROI, presentationROI: presentationROI,
+            geometryProcessingROI: geometryProcessingROI,
             processingROI: processingROI,
             fullFrameExtent: fullFrameExtent, hasEarlyCrop: hasEarlyCrop,
             finalFrameExtent: finalFrameExtent,
@@ -331,6 +344,7 @@ struct RenderBuildPlan: Sendable, Equatable {
         }()
         return Self(
             scale: scale, sourceROI: sourceROI, presentationROI: presentationROI,
+            geometryProcessingROI: geometryProcessingROI,
             processingROI: processingROI,
             fullFrameExtent: fullFrameExtent, hasEarlyCrop: hasEarlyCrop,
             finalFrameExtent: finalFrameExtent,
@@ -1654,21 +1668,20 @@ actor RenderEngine: RenderEngining {
         let processingROI = effectivePlan.processingROI
         let working: CIImage
         if !scale.isFull, effectivePlan.hasEarlyCrop, document.crop.hasGeometryTransform,
-           let presentationROI = effectivePlan.presentationROI
+           let geometryProcessingROI = effectivePlan.geometryProcessingROI
         {
             // Geometry changes the source coordinate system, so crop the already-transformed
             // graph in post-geometry coordinates. This lets Core Image propagate the viewport
             // demand through straighten/flip/perspective without treating a native ROI as if it
-            // were still in the transformed image's coordinate space.
+            // were still in the transformed image's coordinate space. The planned rectangle is
+            // already padded by the same source-pixel support on every side and clipped to the frame.
             let extent = geometricallyDeveloped.extent
-            let support = document.hasSpatialWork ? RenderPipeline.spatialSupportFraction : CGFloat(0.001)
-            let expanded = CGRect(
-                x: max(0, presentationROI.minX - support) * extent.width + extent.minX,
-                y: max(0, presentationROI.minY - support) * extent.height + extent.minY,
-                width: min(1, presentationROI.width + support * 2) * extent.width,
-                height: min(1, presentationROI.height + support * 2) * extent.height
-            ).intersection(extent)
-            working = geometricallyDeveloped.cropped(to: expanded)
+            working = geometricallyDeveloped.cropped(to: CGRect(
+                x: extent.minX + geometryProcessingROI.minX * extent.width,
+                y: extent.minY + geometryProcessingROI.minY * extent.height,
+                width: geometryProcessingROI.width * extent.width,
+                height: geometryProcessingROI.height * extent.height
+            ))
         } else if !scale.isFull, let processingROI {
             working = RenderPipeline.cropSourceROI(
                 processingROI,

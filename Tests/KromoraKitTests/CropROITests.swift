@@ -433,4 +433,157 @@ final class CropROITests: TempDirectoryTestCase {
         XCTAssertNotNil(aware.sourceROI)
         XCTAssertTrue(aware.hasEarlyCrop)
     }
+
+    // MARK: - Geometry ROI support
+
+    /// Each planned side must pad the presentation rectangle by the same distance in source pixels.
+    /// The distance is the support fraction times the shortest side of the post-geometry frame,
+    /// the same frame the spatial radii are measured against.
+    func testGeometryROISupportIsIsotropicInSourcePixelsForEveryFrameShape() throws {
+        let presentation = CGRect(x: 0.2, y: 0.25, width: 0.5, height: 0.6)
+        let shapes: [(name: String, size: CGSize)] = [
+            ("landscape", CGSize(width: 512, height: 320)),
+            ("portrait", CGSize(width: 320, height: 512)),
+            ("panorama", CGSize(width: 960, height: 240)),
+        ]
+        let crops: [(name: String, crop: CropAdjustments)] = [
+            ("straightened", CropAdjustments(straightenAngle: 10)),
+            ("flipped", CropAdjustments(flipHorizontal: true)),
+        ]
+        for shape in shapes {
+            for geometry in crops {
+                for needsSpatialSupport in [true, false] {
+                    let planned = RenderPipeline.geometryProcessingROI(
+                        presentationROI: presentation, nativeExtent: shape.size,
+                        crop: geometry.crop, needsSpatialSupport: needsSpatialSupport)
+                    try assertPlannedSupportIsIsotropic(
+                        planned, presentation: presentation, native: shape.size,
+                        crop: geometry.crop, needsSpatialSupport: needsSpatialSupport,
+                        "\(shape.name) \(geometry.name) spatial=\(needsSpatialSupport)")
+                }
+            }
+        }
+    }
+
+    /// A landscape frame with a flip keeps its native extent, so the spatial margin is exactly
+    /// 0.084 of its 320-pixel short side (26.88 px), not 0.084 of its 512-pixel width.
+    func testGeometryROISupportIsTheShortSideFractionOfTheFrameInSourcePixels() throws {
+        let planned = RenderPipeline.geometryProcessingROI(
+            presentationROI: CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.2),
+            nativeExtent: CGSize(width: 512, height: 320),
+            crop: CropAdjustments(flipHorizontal: true), needsSpatialSupport: true)
+
+        XCTAssertEqual(planned.minX, 0.4 - 26.88 / 512, accuracy: 1e-9)
+        XCTAssertEqual(planned.maxX, 0.6 + 26.88 / 512, accuracy: 1e-9)
+        XCTAssertEqual(planned.minY, 0.4 - 26.88 / 320, accuracy: 1e-9)
+        XCTAssertEqual(planned.maxY, 0.6 + 26.88 / 320, accuracy: 1e-9)
+    }
+
+    func testGeometryROISupportStaysInsideTheFullFrame() {
+        let planned = RenderPipeline.geometryProcessingROI(
+            presentationROI: CGRect(x: 0, y: 0.9, width: 0.3, height: 0.1),
+            nativeExtent: CGSize(width: 960, height: 240),
+            crop: CropAdjustments(flipHorizontal: true), needsSpatialSupport: true)
+
+        XCTAssertEqual(planned.minX, 0, "an edge that touches the frame gets no outward support")
+        XCTAssertEqual(planned.maxY, 1, "the planned rectangle must not extend past the frame")
+        XCTAssertEqual(planned.maxX, 0.3 + 20.16 / 960, accuracy: 1e-9)
+        XCTAssertEqual(planned.minY, 0.9 - 20.16 / 240, accuracy: 1e-9)
+    }
+
+    func testGeometryROIMatchesFullExportCropForALandscapeFrame() async throws {
+        try await assertGeometryROIMatchesExportCrop(
+            named: "landscape", size: CGSize(width: 512, height: 320))
+    }
+
+    func testGeometryROIMatchesFullExportCropForAPortraitFrame() async throws {
+        try await assertGeometryROIMatchesExportCrop(
+            named: "portrait", size: CGSize(width: 320, height: 512))
+    }
+
+    func testGeometryROIMatchesFullExportCropForAPanoramaFrame() async throws {
+        try await assertGeometryROIMatchesExportCrop(
+            named: "panorama", size: CGSize(width: 960, height: 240))
+    }
+
+    private func assertGeometryROIMatchesExportCrop(named name: String, size: CGSize) async throws {
+        let url = try Fixtures.writeClarityPNG(
+            width: Int(size.width), height: Int(size.height),
+            named: "geometry-\(name)-roi.png", in: tempDirectory)
+        let source = ImageSource(url: url, nativeExtent: size)
+        let crop = CropAdjustments(straightenAngle: 10)
+        let document = EditDocument(effects: EffectsAdjustments(clarity: 60), crop: crop)
+        let engine = RenderEngine()
+        let export = try await engine.render(
+            RenderRequest(source: source, document: document, quality: .export, output: .raster))
+        let exportImage = try Pixels.decode(export.data)
+
+        // Choose the visible crop on whole export pixels. A fractional edge samples differently
+        // in the preview and in the `.integral` export crop, which would test resampling, not ROI.
+        let exportCrop = CGRect(
+            x: (0.2 * CGFloat(exportImage.width)).rounded(),
+            y: (0.25 * CGFloat(exportImage.height)).rounded(),
+            width: (0.5 * CGFloat(exportImage.width)).rounded(),
+            height: (0.5 * CGFloat(exportImage.height)).rounded())
+        let presentation = CGRect(
+            x: exportCrop.minX / CGFloat(exportImage.width),
+            y: exportCrop.minY / CGFloat(exportImage.height),
+            width: exportCrop.width / CGFloat(exportImage.width),
+            height: exportCrop.height / CGFloat(exportImage.height))
+        let sourceROI = RenderPipeline.sourceROI(
+            forPresentationROI: presentation, nativeExtent: size, crop: crop)
+
+        let plan = RenderBuildPlan.make(
+            source: source, document: document, identity: RenderDocumentIdentity(document),
+            scale: .preview(maxSize: size), sourceROI: sourceROI, presentationROI: presentation)
+        try assertPlannedSupportIsIsotropic(
+            plan.geometryProcessingROI, presentation: presentation, native: size,
+            crop: crop, needsSpatialSupport: true, "\(name) planned support")
+
+        let preview = try await engine.render(
+            RenderRequest(
+                source: source, document: document, targetSize: size,
+                sourceROI: sourceROI, presentationROI: presentation,
+                quality: .preview, output: .raster
+            ))
+        // Core Image rectangles count rows from the bottom, while a CGImage's rows count from the
+        // top. Flip the crop before cropping the decoded export.
+        let topOriginCrop = CGRect(
+            x: exportCrop.minX,
+            y: CGFloat(exportImage.height) - exportCrop.maxY,
+            width: exportCrop.width, height: exportCrop.height)
+        XCTAssertEqual(preview.extent, exportCrop.size, "\(name) geometry ROI extent")
+        assertPixelsEqual(
+            try Pixels.bytes(of: try Pixels.decode(preview.data)),
+            try Pixels.bytes(of: XCTUnwrap(exportImage.cropping(to: topOriginCrop))), tolerance: 2,
+            "\(name) geometry ROI with spatial support must match the full export crop")
+    }
+
+    /// Converts the planned normalized edges back to source pixels and checks that every side is
+    /// padded by the same distance. The distance is the support fraction times the shortest side of
+    /// the post-geometry frame, and the spatial fraction is used only when spatial work is active.
+    private func assertPlannedSupportIsIsotropic(
+        _ planned: CGRect?, presentation: CGRect, native: CGSize, crop: CropAdjustments,
+        needsSpatialSupport: Bool, _ message: String,
+        file: StaticString = #filePath, line: UInt = #line
+    ) throws {
+        let planned = try XCTUnwrap(planned, message, file: file, line: line)
+        let frame = RenderPipeline.geometryExtent(of: native, for: crop)
+        let fraction = needsSpatialSupport
+            ? RenderPipeline.spatialSupportFraction
+            : RenderPipeline.geometryEdgeSupportFraction
+        let distance = fraction * min(frame.width, frame.height)
+        XCTAssertEqual(
+            (presentation.minX - planned.minX) * frame.width, distance, accuracy: 1e-6,
+            "\(message): left support", file: file, line: line)
+        XCTAssertEqual(
+            (planned.maxX - presentation.maxX) * frame.width, distance, accuracy: 1e-6,
+            "\(message): right support", file: file, line: line)
+        XCTAssertEqual(
+            (presentation.minY - planned.minY) * frame.height, distance, accuracy: 1e-6,
+            "\(message): bottom support", file: file, line: line)
+        XCTAssertEqual(
+            (planned.maxY - presentation.maxY) * frame.height, distance, accuracy: 1e-6,
+            "\(message): top support", file: file, line: line)
+    }
 }

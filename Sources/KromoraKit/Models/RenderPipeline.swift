@@ -743,6 +743,37 @@ enum RenderPipeline {
     /// the full frame's shortest side and its Gaussian footprint reaches about three radii.
     static let spatialSupportFraction: CGFloat = 0.084
 
+    /// Edge support, as a fraction of the shortest side, that a geometry ROI keeps when no spatial
+    /// stage is active. It covers only the resampling at the geometry boundary.
+    static let geometryEdgeSupportFraction: CGFloat = 0.001
+
+    /// The post-geometry rectangle the geometry-ROI path evaluates, normalized to the post-geometry
+    /// full frame. The presentation rectangle is padded by one source-pixel distance on every side,
+    /// clipped to that frame.
+    ///
+    /// The distance is the support fraction times the shortest side of the post-geometry frame, the
+    /// same reference the spatial radii use (`applySpatialEffects`). It is divided by each axis to
+    /// get normalized margins, so every side is padded by the same number of source pixels. The long
+    /// axis of a landscape or panorama frame gets no more padding than the short axis.
+    static func geometryProcessingROI(
+        presentationROI: CGRect,
+        nativeExtent: CGSize,
+        crop: CropAdjustments,
+        needsSpatialSupport: Bool
+    ) -> CGRect {
+        let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
+        let frame = geometryExtent(of: nativeExtent, for: crop)
+        guard frame.width.isFinite, frame.height.isFinite, frame.width > 0, frame.height > 0 else {
+            return unit
+        }
+        let fraction = needsSpatialSupport ? spatialSupportFraction : geometryEdgeSupportFraction
+        let distance = min(frame.width, frame.height) * fraction
+        let padded = presentationROI
+            .insetBy(dx: -distance / frame.width, dy: -distance / frame.height)
+            .intersection(unit)
+        return padded.isNull ? unit : padded
+    }
+
     static func expandedSourceROI(
         _ roi: CGRect, nativeExtent: CGSize, needsSpatialSupport: Bool
     ) -> CGRect {
