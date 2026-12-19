@@ -1,16 +1,20 @@
 # BEGIN DispatchGraph
-# Disposable runtime files — managed by dg init / dg project update. Do not edit this block.
+# Disposable runtime files and large planner output — managed by dg init / dg project update. Do not edit this block.
+# Plan JSON remains canonical, reviewable project data; only raw model output is ignored.
 .project/index.json
 .project/index.sqlite
 .project/index.sqlite-*
 .project/pickup/
 .project/runs.json
+.project/runs.jsonl
 .project/runs-retry.json
 .project/runs-drain.json
 .project/locks/
+.project/landing-locks/
 .project/mutations/
 .project/mutations.json
 .project/mutations.json.corrupt-*
+plans/*.raw.txt
 PROJ-*-finish.sh
 # END DispatchGraph
 

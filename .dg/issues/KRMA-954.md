@@ -53,10 +53,10 @@ labels:
   - render
   - needs-decomposition
 created: 2026-10-13T14:48:04.666Z
-updated: 2026-10-24T15:22:42.712Z
+updated: 2026-12-18T23:30:37.695Z
 parent: KRMA-922
 blockers: []
-order: zzq
+order: sbp1a1t0
 board: product
 context:
   files: []

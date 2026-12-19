@@ -17,6 +17,9 @@ columns:
   - id: verification
     name: Verification
     status: verification
+  - id: integrating
+    name: Integrating
+    status: integrating
   - id: done
     name: Done
     status: done

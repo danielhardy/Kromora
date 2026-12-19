@@ -1,4 +1,5 @@
 # BEGIN DispatchGraph
-# Append-only JSONL merge rules — managed by dg init / dg project update. Do not edit this block.
+# Append-only JSONL merge rules and canonical plan text — managed by dg init / dg project update. Do not edit this block.
 .project/events.jsonl merge=union
+plans/*.json text eol=lf
 # END DispatchGraph

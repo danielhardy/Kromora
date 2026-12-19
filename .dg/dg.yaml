@@ -9,12 +9,22 @@ statuses:
   - claimed
   - review
   - verification
+  - integrating
   - done
 git:
   mode: manual
   auto_commit: false
-  target_branch: main
-  branch_per_issue: false
+  target_branch: development
+  branch_per_issue: true
+  landing:
+    mode: queue
+    gate_commands:
+      - swift build
+    command_timeout_minutes: 20
+    max_land_attempts: 5
+    max_rework_attempts: 2
+    resolvers: {}
+    conflict_runner: off
 agents:
   claim_ttl_minutes: 60
   default_actor: claude
@@ -25,6 +35,8 @@ agents:
     - codex
     - pi
   ai_ticket_creation: ready
+  telemetry:
+    mode: local
   options:
     cursor:
       skip_permissions: true
@@ -41,23 +53,45 @@ agents:
     yolo: true
     runner:
       kind: claude
-      model: sonnet
-    max_concurrency: 1
+      model: haiku
+      thinking: xhigh
+    max_concurrency: 3
     labels: []
     context_budget: 12000
     retry:
       on_limit: true
       fallback_delay_minutes: 60
     worktrees:
-      enabled: false
+      enabled: true
+    occupancy:
+      mode: files
+      unplanned: serialize
+      conflict: write_write
+      shared_paths: []
+      on_drift: hold_promotion
+      drift_interval_seconds: 45
+  planner:
+    enabled: false
+    runner:
+      kind: claude
+    max_tickets_per_call: 25
+    max_runs_per_hour: 6
+    max_tickets_per_run: 25
+    auto_plan: off
+    auto_apply: none
+    auto_apply_edge_confidence: 0.95
+    timeout_minutes: 15
+    use_history: true
   verification:
     enabled: true
-    max_concurrency: 1
+    max_concurrency: 2
     default_actor: codex
     runner:
       kind: codex
       model: gpt-6-luna
+      thinking: xhigh
     action_mode: safe_fixes
     completion: auto
     different_agent: warn
     merge_on_done: false
+    rebase_before: true

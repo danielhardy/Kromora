@@ -37,7 +37,7 @@ labels:
   - must-fix
   - ci
 created: 2026-10-13T14:47:40.853Z
-updated: 2026-10-24T13:05:09.129Z
+updated: 2026-12-18T23:30:36.781Z
 parent: KRMA-922
 depends_on:
   - KRMA-1090
@@ -70,7 +70,7 @@ blockers:
     created_at: 2026-10-21T14:19:37.135Z
     resolved_at: 2026-10-22T18:51:57.487Z
     resolved_by: cli
-order: zr
+order: pefprld0
 board: product
 blocked_reason: The smoke and AppKit test fixes are committed locally; full CI verification requires a human push.
 blocked_action: Push commit d158e448849e993bb531672e3845d7494a9b7e40 to main and share the new GitHub Actions run URL.
