@@ -854,6 +854,31 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         )
     }
 
+    func testImageRejectsMalformedExtentsWithoutTrapping() {
+        // `Int(_:)` traps on NaN, infinity, and out-of-range values, so the extent must be
+        // rejected before it becomes pixel dimensions. The finite control shows the same payload
+        // renders, so each nil below comes from the extent rather than the payload.
+        let renderer = LocalMaskRenderer()
+        let payload = LocalMaskPayload(
+            sourceFingerprint: "malformed-extent", targetSize: PixelDimensions(width: 8, height: 4),
+            quality: .preview, descriptor: .brush(BrushMaskDefinition(strokes: []))
+        )
+        XCTAssertNotNil(renderer.image(
+            for: payload, extent: CGRect(x: 0, y: 0, width: 8, height: 4), transform: .identity
+        ), "the finite control must render")
+
+        let malformed: [(name: String, extent: CGRect)] = [
+            ("NaN width", CGRect(x: 0, y: 0, width: CGFloat.nan, height: 4)),
+            ("infinite height", CGRect(x: 0, y: 0, width: 8, height: CGFloat.infinity)),
+            ("negative infinite width", CGRect(x: 0, y: 0, width: -CGFloat.infinity, height: 4)),
+            ("beyond Int range", CGRect(x: 0, y: 0, width: 1e300, height: 4)),
+            ("byte-size product beyond Int", CGRect(x: 0, y: 0, width: 4e9, height: 4e9)),
+        ]
+        for (name, extent) in malformed {
+            XCTAssertNil(renderer.image(for: payload, extent: extent, transform: .identity), name)
+        }
+    }
+
     func testBrushTilesKeepTheirVerticalPositionInFramesTallerThanOneTile() throws {
         // Brush rasters are top-down (normalized y = 0 is the top row) and are emitted in
         // 256-pixel tiles. Core Image is bottom-up, so a tile must be placed from the top of the

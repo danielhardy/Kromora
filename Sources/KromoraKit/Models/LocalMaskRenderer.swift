@@ -68,14 +68,30 @@ final class LocalMaskRenderer {
 
     private let combineKernel: CIKernel? = CIKernelLibrary.kernel(named: "localCombineMask")
 
+    /// Pixel dimensions for a render extent, or nil when the extent cannot describe a non-empty
+    /// pixel grid. Every check runs on the floating-point extent before any `Int` conversion,
+    /// because `Int(_:)` traps on NaN, infinity, and out-of-range values.
+    private static func pixelDimensions(for extent: CGRect) -> PixelDimensions? {
+        let width = extent.width
+        let height = extent.height
+        guard width.isFinite, height.isFinite, width > 0, height > 0 else { return nil }
+        // Brush staging holds one Float per pixel, so the pixel count's byte size must fit in Int.
+        // Each product is compared in Double space; `CGFloat(Int.max)` is exactly 2^63, and a
+        // rounded product below 2^63 can only come from an exact product below 2^63.
+        guard width * height * CGFloat(MemoryLayout<Float>.size) < CGFloat(Int.max) else {
+            return nil
+        }
+        guard let pixelWidth = Int(exactly: width.rounded(.towardZero)),
+              let pixelHeight = Int(exactly: height.rounded(.towardZero)) else { return nil }
+        return PixelDimensions(width: pixelWidth, height: pixelHeight)
+    }
+
     func image(
         for payload: LocalMaskPayload,
         extent: CGRect,
         transform: LocalMaskRenderTransform
     ) -> CIImage? {
-        let dimensions = PixelDimensions(width: Int(extent.width), height: Int(extent.height))
-        guard extent.width.isFinite, extent.height.isFinite,
-              extent.width > 0, extent.height > 0 else { return nil }
+        guard let dimensions = Self.pixelDimensions(for: extent) else { return nil }
 
         switch payload.descriptor {
         case .raster(let mask):
