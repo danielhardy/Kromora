@@ -444,6 +444,150 @@ final class LibraryQueryControllerTests: TempDirectoryTestCase {
         XCTAssertNotNil(summary.captureSettings)
     }
 
+    /// KRMA-1245: a warm index is an optimization, so reconciling it must produce what a cold
+    /// rebuild produces. Ratings, flags, labels, and presented geometry all change in the package
+    /// after the index was written (an interrupted index write leaves it behind), including
+    /// non-nil-to-non-nil changes and resets to nil. Asset records are canaries, so any record read
+    /// fails the reconcile: it must be shard-only.
+    func testWarmReconcileMatchesColdRebuildAfterPackageCullingAndGeometryChanges() throws {
+        let package = try PortableLibraryPackage.create(
+            at: tempDirectory.appendingPathComponent("WarmCulling.kromoralibrary")
+        )
+        var assetIDs: [PortablePhotoAssetID] = []
+        var indexByID: [PortablePhotoAssetID: Int] = [:]
+        var entriesByShard = Dictionary(
+            uniqueKeysWithValues: PortableLibraryPackage.allShards.map { ($0, [PortablePackageMembershipEntry]()) }
+        )
+        for index in 0..<120 {
+            let assetID = PortablePhotoAssetID(uuid: UUID(uuidString: String(
+                format: "%08x-0000-4000-8000-%012x", index, index
+            ))!)
+            assetIDs.append(assetID)
+            indexByID[assetID] = index
+            let shard = PortableLibraryPackage.shard(for: assetID)
+            entriesByShard[shard, default: []].append(.init(
+                assetID: assetID,
+                recordPath: "Assets/\(shard)/\(assetID.raw)/asset.json",
+                summary: .init(
+                    rating: index % 6,
+                    flag: index.isMultiple(of: 3) ? PhotoFlag.pick.rawValue : PhotoFlag.none.rawValue,
+                    presentedAspectRatio: 1.5,
+                    displayName: String(format: "Photo-%04d.jpg", index),
+                    assetRevision: 1
+                )
+            ))
+        }
+        for shard in PortableLibraryPackage.allShards {
+            var membership = try package.readMembershipShard(shard)
+            membership.entries = entriesByShard[shard, default: []]
+            try package.writeMembershipShard(membership)
+        }
+        for assetID in assetIDs {
+            let url = package.rootURL.appendingPathComponent(
+                "Assets/\(PortableLibraryPackage.shard(for: assetID))/\(assetID.raw)/asset.json"
+            )
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+            )
+            try Data("asset-record-canary".utf8).write(to: url)
+        }
+
+        // The index as it was when the package last agreed with it.
+        let staleIndex = try LibraryIndexProjection(package: package)
+
+        // Package-side changes committed after that index was written.
+        for shard in PortableLibraryPackage.allShards {
+            var membership = try package.readMembershipShard(shard)
+            for entryIndex in membership.entries.indices {
+                let index = try XCTUnwrap(indexByID[membership.entries[entryIndex].assetID])
+                var summary = membership.entries[entryIndex].summary
+                switch index % 4 {
+                case 0:  // non-nil to non-nil culling
+                    summary.rating = 5
+                    summary.flag = PhotoFlag.pick.rawValue
+                case 1:  // reset culling to the empty state
+                    summary.rating = 0
+                    summary.flag = PhotoFlag.none.rawValue
+                case 2:  // non-nil to non-nil geometry
+                    summary.presentedAspectRatio = 0.75
+                default:  // reset geometry to unknown, and a label the index never saw
+                    summary.presentedAspectRatio = nil
+                    summary.label = "Reset"
+                }
+                summary.assetRevision += 1
+                membership.entries[entryIndex].summary = summary
+            }
+            try package.writeMembershipShard(membership)
+        }
+
+        let reconciled = try staleIndex.reconcilingMembership(with: package)
+        let cold = try LibraryIndexProjection(package: package)
+        XCTAssertEqual(reconciled, cold)
+        XCTAssertNotEqual(reconciled, staleIndex)
+
+        let culled = try XCTUnwrap(reconciled.entry(for: assetIDs[4]))
+        XCTAssertEqual(culled.summary.rating, 5)
+        XCTAssertEqual(culled.summary.flag, PhotoFlag.pick.rawValue)
+        XCTAssertEqual(reconciled.entry(for: assetIDs[2])?.summary.presentedAspectRatio, 0.75)
+        XCTAssertNil(reconciled.entry(for: assetIDs[3])?.summary.presentedAspectRatio)
+        XCTAssertEqual(reconciled.entry(for: assetIDs[3])?.summary.label, "Reset")
+
+        let queries = [
+            LibraryQuery(
+                filter: .init(flag: .picks, rating: .minimum(3)),
+                sort: .init(key: .rating, direction: .descending)
+            ),
+            LibraryQuery(searchText: "Reset", sort: .init(key: .assetRevision, direction: .ascending)),
+            LibraryQuery(filter: .init(rating: .exact(0)), sort: .init(key: .displayName)),
+        ]
+        let warmController = LibraryQueryController(index: reconciled, pageSize: 25)
+        let coldController = LibraryQueryController(index: cold, pageSize: 25)
+        for query in queries {
+            XCTAssertEqual(
+                warmController.page(at: 0, query: query), coldController.page(at: 0, query: query)
+            )
+            XCTAssertEqual(
+                warmController.orderedAssetIDs(query: query),
+                coldController.orderedAssetIDs(query: query)
+            )
+        }
+        XCTAssertEqual(warmController.facetCounts(query: .all), coldController.facetCounts(query: .all))
+
+        // The reconcile opened membership shards only: every asset record is still a canary.
+        XCTAssertTrue(assetIDs.allSatisfy { assetID in
+            let url = package.rootURL.appendingPathComponent(
+                "Assets/\(PortableLibraryPackage.shard(for: assetID))/\(assetID.raw)/asset.json"
+            )
+            return (try? Data(contentsOf: url)) == Data("asset-record-canary".utf8)
+        })
+    }
+
+    /// The durable projection must equal a rebuild from membership, so projection-only ratios are
+    /// removed from the entries they were resolved for and nothing else changes.
+    func testClearingPresentedAspectRatiosRemovesOnlyTheNamedProjectionValues() throws {
+        let kept = PortablePhotoAssetID()
+        let hydrated = PortablePhotoAssetID()
+        func entry(_ assetID: PortablePhotoAssetID, ratio: Double?) -> LibraryIndexEntry {
+            LibraryIndexEntry(from: .init(
+                assetID: assetID,
+                recordPath: "Assets/" + PortableLibraryPackage.shard(for: assetID) + "/"
+                    + assetID.raw + "/asset.json",
+                summary: .init(rating: 4, flag: "pick", presentedAspectRatio: ratio, displayName: "x.jpg")
+            ))
+        }
+        let projection = try LibraryIndexProjection(
+            libraryID: UUID(), entries: [entry(kept, ratio: 1.5), entry(hydrated, ratio: 0.5)]
+        )
+
+        let cleared = projection.clearingPresentedAspectRatios(for: [hydrated])
+        XCTAssertEqual(cleared.entry(for: kept), projection.entry(for: kept))
+        XCTAssertNil(cleared.entry(for: hydrated)?.summary.presentedAspectRatio)
+        XCTAssertEqual(cleared.entry(for: hydrated)?.summary.rating, 4)
+        XCTAssertEqual(cleared.entry(for: hydrated)?.summary.flag, "pick")
+        XCTAssertEqual(cleared.entries.map(\.assetID), projection.entries.map(\.assetID))
+        XCTAssertEqual(projection.clearingPresentedAspectRatios(for: []), projection)
+    }
+
     func testIndexProjectionExcludesTombstonesAndKeepsSelectionUUIDBased() throws {
         let packageURL = tempDirectory.appendingPathComponent("DeletionProjection.kromoralibrary")
         let package = try PortableLibraryPackage.create(at: packageURL)

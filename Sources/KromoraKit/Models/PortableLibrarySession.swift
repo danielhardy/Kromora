@@ -100,8 +100,11 @@ final class PortableLibrarySession {
     private var detachedPresentedAspectRatioRepairTask: Task<Void, Never>?
     private var detachedSourceFingerprintBackfillTask: Task<Void, Never>?
     private var didStartPresentedAspectRatioRepair = false
-    /// Assets whose ratio was resolved in memory for the first page but is not yet durable, so the
-    /// repair pass still has to write their summaries.
+    /// Projection-only presented ratios: assets whose in-memory ratio was resolved from the original
+    /// so the first page can reserve its final geometry, but which membership does not carry yet.
+    /// They are not package facts, so they are cleared from every projection written to disk
+    /// (`persistedProjection`), and any canonical membership value for the asset supersedes them.
+    /// The repair pass commits them durably and removes them from this set.
     private var hydratedAspectRatioAssetIDs: Set<PortablePhotoAssetID> = []
     private var presentedAspectRatioRepairShards: [String] = []
     private var nextPresentedAspectRatioRepairShard = 0
@@ -550,7 +553,6 @@ final class PortableLibrarySession {
             uniquingKeysWith: { _, latest in latest }
         )
         guard !updates.isEmpty else { return }
-        hydratedAspectRatioAssetIDs.subtract(updates.keys)
         _ = try? applyIndexDelta(.init(presentedAspectRatioUpdates: updates))
     }
 
@@ -793,7 +795,7 @@ final class PortableLibrarySession {
     /// that lost its lease must not overwrite the file a new owner may be using. A failure is
     /// reported through the same path as other index write failures.
     private func writeShutdownIndex() async {
-        let projection = queryController.index
+        let projection = persistedProjection(queryController.index)
         let indexURL = self.indexURL
         let lease = self.lease
         let now = clock.now
@@ -993,6 +995,8 @@ final class PortableLibrarySession {
         startupFirstPage = nil
         let projection = try LibraryIndexProjection(package: package)
         try projection.write(to: indexURL)
+        // A rebuild from membership carries no projection-only ratios.
+        hydratedAspectRatioAssetIDs.removeAll()
         indexGeneration &+= 1
         queryController = LibraryQueryController(
             index: projection,
@@ -1013,10 +1017,11 @@ final class PortableLibrarySession {
     {
         let projection = try queryController.index.applying(delta)
         installIndexProjection(projection, delta: delta)
+        let durable = persistedProjection(projection)
         if persistSynchronously {
-            try projection.write(to: indexURL)
+            try durable.write(to: indexURL)
         } else {
-            enqueueIndexWrite(projection)
+            enqueueIndexWrite(durable)
         }
         return projection
     }
@@ -1027,6 +1032,11 @@ final class PortableLibrarySession {
         _ projection: LibraryIndexProjection, delta: LibraryIndexDelta
     ) {
         startupFirstPage = nil
+        // Membership values in the delta are canonical, so they supersede any projection-only ratio
+        // for the same asset.
+        hydratedAspectRatioAssetIDs.subtract(delta.upserts.map(\.assetID))
+        hydratedAspectRatioAssetIDs.subtract(delta.removals)
+        hydratedAspectRatioAssetIDs.subtract(delta.presentedAspectRatioUpdates.keys)
         let selectedAssetIDs = queryController.selectedIDs
         let activeAssetID = queryController.activeID
         indexGeneration &+= 1
@@ -1063,7 +1073,7 @@ final class PortableLibrarySession {
             guard generation == indexGeneration else { continue }
             guard !isShuttingDown else { return }
             installIndexProjection(projection, delta: .init(removals: assetIDs))
-            enqueueIndexWrite(projection)
+            enqueueIndexWrite(persistedProjection(projection))
             return
         }
     }
@@ -1100,7 +1110,7 @@ final class PortableLibrarySession {
             guard generation == indexGeneration else { continue }
             guard !isShuttingDown else { return }
             installIndexProjection(projection, delta: .empty)
-            enqueueIndexWrite(projection)
+            enqueueIndexWrite(persistedProjection(projection))
             return
         }
     }
@@ -1115,6 +1125,12 @@ final class PortableLibrarySession {
         removing assetIDs: [PortablePhotoAssetID], from snapshot: LibraryIndexProjection
     ) async -> LibraryIndexProjection {
         snapshot.removing(assetIDs)
+    }
+
+    /// The projection as it is written to disk. Projection-only ratios are removed, so the file
+    /// always equals a rebuild from membership and a warm reopen can be checked against one.
+    private func persistedProjection(_ projection: LibraryIndexProjection) -> LibraryIndexProjection {
+        projection.clearingPresentedAspectRatios(for: hydratedAspectRatioAssetIDs)
     }
 
     private final class IndexWriteGeneration: Sendable {

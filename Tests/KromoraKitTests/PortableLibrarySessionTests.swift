@@ -647,6 +647,65 @@ final class PortableLibrarySessionTests: TempDirectoryTestCase {
         try session.lease.release()
     }
 
+    /// KRMA-1245: package-side culling and geometry commits whose disposable index write was lost
+    /// must not survive a warm reopen. The reopened projection must equal a cold rebuild, and a later
+    /// one-field culling action must keep the field it does not change from the package.
+    func testReopenAfterInterruptedIndexWriteMatchesColdRebuildAndKeepsOneFieldCulling() throws {
+        let packageURL = tempDirectory.appendingPathComponent("InterruptedIndex.kromoralibrary")
+        let indexURL = tempDirectory.appendingPathComponent("Index/LibraryIndex.store")
+        // Distinct sizes keep the imports from de-duplicating by content; every size is 2:1.
+        let sources = try (1...3).map {
+            try Fixtures.writeJPEG(
+                width: 40 * $0, height: 20 * $0, orientation: 1, named: "interrupted\($0).jpg",
+                in: tempDirectory)
+        }
+        let session = try PortableLibrarySession(at: packageURL, indexURL: indexURL)
+        let ids = try session.importURLs(sources).imported.map(\.assetID)
+        XCTAssertEqual(ids.count, 3)
+        try session.updateLibraryState(for: ids[1], rating: 4, flag: .reject)
+
+        // The index file as the last successful write left it.
+        let persistedIndex = try Data(contentsOf: indexURL)
+
+        try session.updateLibraryState(for: ids[0], rating: 5, flag: .pick)
+        try session.updateLibraryState(for: ids[1], rating: 0, flag: .none)
+        let halfWidth = EditDocument(
+            crop: CropAdjustments(normalizedRect: CGRect(x: 0, y: 0, width: 0.5, height: 1))
+        )
+        _ = try session.package.commitEditRevision(
+            for: ids[2], document: halfWidth, lease: session.lease
+        )
+        // Simulate the lost disposable write: the package moved on, the index file did not.
+        try persistedIndex.write(to: indexURL)
+        try session.lease.release()
+
+        let reopened = try PortableLibrarySession(at: packageURL, indexURL: indexURL)
+        XCTAssertTrue(reopened.didRepairIndexOnOpen)
+        let cold = try LibraryIndexProjection(package: reopened.package)
+        XCTAssertEqual(reopened.queryController.index, cold)
+        XCTAssertEqual(reopened.queryController.index.entry(for: ids[0])?.summary.rating, 5)
+        XCTAssertEqual(reopened.queryController.index.entry(for: ids[1])?.summary.flag, PhotoFlag.none.rawValue)
+        XCTAssertEqual(
+            try XCTUnwrap(reopened.queryController.index.entry(for: ids[2])?.summary.presentedAspectRatio),
+            1.0, accuracy: 1e-9
+        )
+
+        // A one-field culling action fills the other field from the reopened projection, which must
+        // now carry the package's value rather than the lost index write's.
+        let flag = try XCTUnwrap(reopened.queryController.index.entry(for: ids[0])?.summary.flag)
+        try reopened.updateLibraryState(
+            for: ids[0], rating: 2, flag: PhotoFlag(rawValue: flag) ?? .none
+        )
+        let membership = try reopened.package.readMembershipShard(
+            PortableLibraryPackage.shard(for: ids[0])
+        )
+        let summary = try XCTUnwrap(membership.entries.first { $0.assetID == ids[0] }?.summary)
+        XCTAssertEqual(summary.rating, 2)
+        XCTAssertEqual(summary.flag, PhotoFlag.pick.rawValue)
+        XCTAssertEqual(reopened.queryController.index, try LibraryIndexProjection(package: reopened.package))
+        try reopened.lease.release()
+    }
+
     func testFirstLaunchReopenAndPackageCopyPreserveImportedOriginals() async throws {
         let packageURL = tempDirectory.appendingPathComponent(
             KromoraStorage.portableLibraryPackageName

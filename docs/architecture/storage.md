@@ -167,6 +167,15 @@ field and can always be rebuilt from the membership shards. The summary field is
 `asset.json`, so a missing or stale summary remains safe and is repaired without making the package
 unavailable.
 
+## Warm index reconciliation
+
+Every open that finds a disposable index reconciles it against the membership shards, and the result
+equals a rebuild from membership. A live entry takes its whole membership summary (rating, flag,
+label, presented geometry, source identity, and capture metadata), so a lost index write cannot leave
+any of them stale. The pass reads shards only and never opens an asset record. Presented ratios that
+were resolved from originals for the first page are projection-only until the repair pass commits
+them, so they are removed before the index is written.
+
 ## Membership summary presented geometry
 
 Older packages also decode a missing `presentedAspectRatio` as `nil`. Once the package index is

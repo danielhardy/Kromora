@@ -175,6 +175,41 @@ struct LibraryIndexProjection: Codable, Equatable, Sendable {
             libraryID: package.manifest.libraryID, entries: Self.readEntries(from: package))
     }
 
+    /// Wraps entries that are already sorted and whose position map is already built, so a copy
+    /// that changes only field values need not validate or sort them again.
+    private init(
+        libraryID: UUID, sortedEntries: [LibraryIndexEntry], positions: [PortablePhotoAssetID: Int]
+    ) {
+        schemaVersion = Self.currentSchemaVersion
+        self.libraryID = libraryID
+        entries = sortedEntries
+        self.positions = positions
+    }
+
+    /// The same projection with `presentedAspectRatio` cleared for `assetIDs`.
+    ///
+    /// Those ratios are projection-only: they were resolved from the originals so the first page
+    /// can reserve its final geometry before the repair pass commits them to membership. The
+    /// durable file has to equal a rebuild from membership, so they must be removed before it is
+    /// written. Ids, order, and record paths do not change, so the position map is reused.
+    func clearingPresentedAspectRatios(for assetIDs: Set<PortablePhotoAssetID>) -> Self {
+        guard entries.contains(where: {
+            assetIDs.contains($0.assetID) && $0.summary.presentedAspectRatio != nil
+        }) else { return self }
+        let cleared = entries.map { entry -> LibraryIndexEntry in
+            guard assetIDs.contains(entry.assetID), entry.summary.presentedAspectRatio != nil
+            else { return entry }
+            var summary = entry.summary
+            summary.presentedAspectRatio = nil
+            return LibraryIndexEntry(
+                assetID: entry.assetID, recordPath: entry.recordPath,
+                addedRevision: entry.addedRevision, deletedRevision: entry.deletedRevision,
+                summary: summary
+            )
+        }
+        return Self(libraryID: libraryID, sortedEntries: cleared, positions: positions)
+    }
+
     /// Applies a transaction's membership delta while retaining the projection's current
     /// contents. This deliberately does not touch the package, so callers can publish the
     /// in-memory query state immediately and coalesce the durable index write separately.
@@ -307,54 +342,22 @@ struct LibraryIndexProjection: Codable, Equatable, Sendable {
         return self
     }
 
-    /// Reconcile the projection against the canonical membership summaries. The package is
-    /// authoritative: live members missing from the index are added (an index write lost after a
-    /// committed import), indexed assets that are tombstoned or absent from membership are
-    /// dropped, and the denormalized source identity is repaired. It is a shard-only pass that
-    /// never opens asset records, and it leaves all other disposable index fields alone.
+    /// Reconcile the projection against the canonical membership shards.
+    ///
+    /// Membership is authoritative for every field it carries. Each live member is replaced by its
+    /// membership copy, so the result is exactly what a cold rebuild (`init(package:)`) produces. A
+    /// warm index can then never serve a rating, flag, label, geometry, or source identity that the
+    /// package no longer holds. Members missing from the index are added, and tombstoned or removed
+    /// assets are dropped. The pass is shard-only: it never opens an asset record, an original, or
+    /// an XMP packet.
+    ///
+    /// Values that exist only in the projection are not carried over from `self`. They are not
+    /// package facts, so the session tracks them itself and never writes them to the index file.
     func reconcilingMembership(with package: PortableLibraryPackage) throws -> Self {
         guard libraryID == package.manifest.libraryID else {
             throw LibraryQueryError.invalidIndex("library ID does not match the package")
         }
-        let indexed = Dictionary(entries.map { ($0.assetID, $0) }, uniquingKeysWith: { first, _ in first })
-        var reconciled: [LibraryIndexEntry] = []
-        reconciled.reserveCapacity(entries.count)
-        for shardName in PortableLibraryPackage.allShards {
-            let shard = try package.readMembershipShard(shardName)
-            for membership in shard.entries where !membership.isTombstone {
-                guard let existing = indexed[membership.assetID] else {
-                    reconciled.append(LibraryIndexEntry(from: membership))
-                    continue
-                }
-                var updated = existing.summary
-                updated.sourceFingerprint = membership.summary.sourceFingerprint
-                // The capture-metadata backfill may have run in another process (or an earlier
-                // build) and committed to the package after this index was written. The index is
-                // only a projection, so adopt what the package has and the index still lacks.
-                if PortableLibraryPackage.needsCaptureMetadata(updated),
-                   !PortableLibraryPackage.needsCaptureMetadata(membership.summary) {
-                    let source = membership.summary
-                    updated.captureSettings = updated.captureSettings ?? source.captureSettings
-                    updated.coarseLocation = updated.coarseLocation ?? source.coarseLocation
-                    updated.captureDateISO = updated.captureDateISO ?? source.captureDateISO
-                    if updated.cameraModel == nil {
-                        updated.cameraMake = source.cameraMake
-                        updated.cameraModel = source.cameraModel
-                        updated.lens = source.lens
-                    }
-                }
-                guard updated != existing.summary else {
-                    reconciled.append(existing)
-                    continue
-                }
-                reconciled.append(LibraryIndexEntry(
-                    assetID: existing.assetID, recordPath: existing.recordPath,
-                    addedRevision: existing.addedRevision, deletedRevision: existing.deletedRevision,
-                    summary: updated
-                ))
-            }
-        }
-        let candidate = try Self(libraryID: libraryID, entries: reconciled)
+        let candidate = try Self(libraryID: libraryID, entries: Self.readEntries(from: package))
         return candidate.entries == entries ? self : candidate
     }
 
