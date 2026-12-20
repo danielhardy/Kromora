@@ -38,6 +38,10 @@ final class LiveEditReleaseReplayTests: XCTestCase {
 
     private enum Control: String {
         case exposure, localExposure, hue, textureUp, textureDown
+        /// Grain is downstream of the prefix, so a grain-only tick must never move it.
+        case grain
+        /// Plain RAW decoder exposure. It changes the developed source, not a processing prefix.
+        case decoderExposure
 
         /// A monotonic ramp of distinct values, so no two frames in a pass are identical.
         var ramp: [Double] {
@@ -49,6 +53,8 @@ final class LiveEditReleaseReplayTests: XCTestCase {
                 case .hue: return 60 * fraction
                 case .textureUp: return 60 * fraction
                 case .textureDown: return -60 * fraction
+                case .grain: return 100 * fraction
+                case .decoderExposure: return 1.2 * fraction
                 }
             }
         }
@@ -56,9 +62,12 @@ final class LiveEditReleaseReplayTests: XCTestCase {
 
     private enum Mask: String {
         case none, gradient, semantic, mixed
+        /// Four gradient layers, so the processing stack is deep as well as wide.
+        case deep
 
         var hasGradient: Bool { self == .gradient || self == .mixed }
         var hasSemantic: Bool { self == .semantic || self == .mixed }
+        var gradientLayerCount: Int { self == .deep ? 4 : (hasGradient ? 1 : 0) }
     }
 
     private struct Case {
@@ -85,6 +94,12 @@ final class LiveEditReleaseReplayTests: XCTestCase {
         Case(control: .localExposure, mask: .gradient, look: false),
         Case(control: .localExposure, mask: .semantic, look: false),
         Case(control: .localExposure, mask: .mixed, look: false),
+        Case(control: .hue, mask: .semantic, look: false),
+        Case(control: .textureUp, mask: .semantic, look: false),
+        Case(control: .textureDown, mask: .semantic, look: false),
+        Case(control: .exposure, mask: .deep, look: false),
+        Case(control: .grain, mask: .none, look: false),
+        Case(control: .decoderExposure, mask: .none, look: false),
     ]
 
     private struct Row: Encodable {
@@ -333,7 +348,7 @@ final class LiveEditReleaseReplayTests: XCTestCase {
         control: Control, mask: Mask, look: Bool, value: Double, lut: CubeLUT
     ) -> EditDocument {
         var layers: [LocalAdjustmentLayer] = []
-        if mask.hasGradient {
+        for _ in 0..<mask.gradientLayerCount {
             layers.append(LocalAdjustmentLayer(
                 components: [MaskComponent(source: .linear(LinearGradientDefinition()))],
                 adjustments: LocalAdjustments(exposure: 0.5)
@@ -350,6 +365,8 @@ final class LiveEditReleaseReplayTests: XCTestCase {
         case .exposure: document.light.exposure = value
         case .hue: document.color.mixer.red.hue = value
         case .textureUp, .textureDown: document.effects.texture = value
+        case .grain: document.effects.grain.amount = value
+        case .decoderExposure: document.rawDevelop.exposure = value
         case .localExposure:
             if !layers.isEmpty { layers[0].adjustments.exposure = value }
         }

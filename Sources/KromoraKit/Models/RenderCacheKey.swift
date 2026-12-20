@@ -170,6 +170,38 @@ struct ProcessingPrefixCacheKey: Hashable, Sendable {
     }
 }
 
+/// The last grade key each photo was decided on, so an interactive miss can tell a control that is
+/// moving from one that is holding still (KRMA-1263).
+///
+/// Only a decision records a key: a request that starts new work. A request that joins an in-flight
+/// prefix or hits the cache leaves the ledger alone, so overlapping or repeated requests cannot
+/// change how a later request is judged. Keys are kept per photo because a drag's neighbours (a
+/// thumbnail, a second photo) must not hide its move. The ledger is bounded, since a session can
+/// touch many photos, and an evicted photo's next interactive miss simply reads as stable.
+struct InteractivePrefixMovementLedger: Sendable {
+    static let capacity = 16
+
+    private var keys: [RenderSourceFingerprint: ProcessingPrefixCacheKey] = [:]
+    /// Least recently decided first.
+    private var order: [RenderSourceFingerprint] = []
+
+    /// Records `key` as the latest decision for its photo. Returns `true` when the key differs from
+    /// the photo's previous decision.
+    mutating func recordDecision(_ key: ProcessingPrefixCacheKey) -> Bool {
+        let source = key.source
+        let previous = keys.updateValue(key, forKey: source)
+        if let index = order.firstIndex(of: source) {
+            order.remove(at: index)
+        }
+        order.append(source)
+        if order.count > Self.capacity {
+            keys.removeValue(forKey: order.removeFirst())
+        }
+        guard let previous else { return false }
+        return previous != key
+    }
+}
+
 /// Identity for one resolved local-mask component. It deliberately contains no document/global
 /// slider hash: changing exposure or a LUT must not invalidate a reusable mask payload.
 struct LocalMaskCacheKey: Hashable, Sendable {

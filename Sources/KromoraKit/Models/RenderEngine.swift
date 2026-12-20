@@ -854,9 +854,9 @@ actor RenderEngine: RenderEngining {
     private var nextPrefixFlightToken: UInt64 = 0
     private var documentIdentityMemo = RenderDocumentIdentityMemo()
     private var processingPrefixFlights: [ProcessingPrefixCacheKey: PrefixMaterializationFlight] = [:]
-    /// The key each prefix stage last saw from an interactive request. A key that moved since then
-    /// belongs to the control being dragged. See `interactiveKeyMoved(_:)`.
-    private var lastInteractivePrefixKeys: [ProcessingPrefixStage: ProcessingPrefixCacheKey] = [:]
+    /// The grade keys interactive misses last decided on, per photo. A key that moved since then
+    /// belongs to the control being dragged. See `InteractivePrefixMovementLedger`.
+    private var interactiveMovement = InteractivePrefixMovementLedger()
     private var nextDevelopedSourceFlightToken: UInt64 = 0
     private var developedSourceFlights: [DevelopedSourceCacheKey: DevelopedSourceFlight] = [:]
     private var thumbnailDevelopedSourceFlights: [DevelopedSourceCacheKey: DevelopedSourceFlight] = [:]
@@ -2548,7 +2548,6 @@ actor RenderEngine: RenderEngining {
             includePostRenderWhiteBalance: includePostRenderWhiteBalance,
             pipelineVersion: RenderPipeline.pixelEpoch
         )
-        let movedInteractiveKey = quality == .interactive && interactiveKeyMoved(key)
         if let flight = processingPrefixFlights[key] {
             return await flight.task.value?.image
         }
@@ -2559,6 +2558,9 @@ actor RenderEngine: RenderEngining {
         }
         KromoraObservability.event(.cacheMiss, source: source, quality: quality,
                                 detail: "layer=processingPrefix")
+        // Only the grade is composed lazily. The post-local result is always completed: composing it
+        // into the final texture was measured slower on semantic and mixed local stacks (KRMA-1263).
+        let movedInteractiveKey = quality == .interactive && interactiveMovement.recordDecision(key)
 
         let prefix = RenderPipeline.buildGradedImage(
             developed: developed, document: document, lut: lut, space: space, lutCache: lutCache,
@@ -2629,7 +2631,6 @@ actor RenderEngine: RenderEngining {
             includePostRenderWhiteBalance: includePostRenderWhiteBalance,
             pipelineVersion: RenderPipeline.pixelEpoch
         )
-        let movedInteractiveKey = quality == .interactive && interactiveKeyMoved(key)
         if let flight = processingPrefixFlights[key] {
             return await flight.task.value?.image ?? localAdjusted
         }
@@ -2640,9 +2641,6 @@ actor RenderEngine: RenderEngining {
         }
         KromoraObservability.event(.cacheMiss, source: source, quality: quality,
                                 detail: "layer=postLocalProcessingPrefix state=\(cacheIdentity.resolutionState)")
-        // The post-local result of a moved interactive key has no reader but the final texture, so
-        // it is composed lazily like the grade above.
-        if movedInteractiveKey { return localAdjusted }
 
         nextPrefixFlightToken &+= 1
         let token = nextPrefixFlightToken
@@ -2665,16 +2663,6 @@ actor RenderEngine: RenderEngining {
             }
         }
         return completed?.image ?? localAdjusted
-    }
-
-    /// Records an interactive request's key for its stage and reports whether that key moved since
-    /// the previous interactive request for the same source. Only interactive requests update it,
-    /// so settled and export renders never change which stage is treated as moving. A key equal to
-    /// its predecessor is not moving even when it misses, for example after an eviction.
-    private func interactiveKeyMoved(_ key: ProcessingPrefixCacheKey) -> Bool {
-        let previous = lastInteractivePrefixKeys.updateValue(key, forKey: key.stage)
-        guard let previous, previous.source == key.source else { return false }
-        return previous != key
     }
 
     /// The prefix is corrections → Look → global finishing, so the correction values, the Look's

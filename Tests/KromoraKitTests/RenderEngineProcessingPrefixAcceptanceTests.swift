@@ -378,6 +378,88 @@ final class RenderEngineProcessingPrefixAcceptanceTests: TempDirectoryTestCase {
         XCTAssertEqual(after.processingPrefixTextureSubmissions - before.processingPrefixTextureSubmissions, 0)
     }
 
+    /// Movement is a property of one control on one photo. Requests for another photo between two
+    /// ticks of a drag must not hide the move, or the drag's next value is completed as if stable.
+    func testMovedInteractiveGradeIsDetectedAcrossAlternatingSources() async throws {
+        try XCTSkipUnless(
+            MTLCreateSystemDefaultDevice() != nil,
+            "Metal is unavailable on this host"
+        )
+
+        let dragged = try makeSource(named: "dragged.png")
+        let other = try makeSource(named: "other.png", width: 80, height: 60)
+        let engine = RenderEngine()
+        func document(_ exposure: Double) -> EditDocument {
+            EditDocument(light: LightAdjustments(exposure: exposure, contrast: 10))
+        }
+        func interactive(_ source: ImageSource, _ exposure: Double) -> RenderRequest {
+            request(source: source, document: document(exposure), quality: .interactive)
+        }
+
+        _ = await engine.makeCGImage(interactive(dragged, 0.2))
+        _ = await engine.makeCGImage(interactive(other, 0.2))
+
+        let before = await engine.workStatistics()
+        _ = await engine.makeCGImage(interactive(dragged, 0.6))
+        let afterMove = await engine.workStatistics()
+        XCTAssertEqual(
+            afterMove.processingPrefixTextureSubmissions - before.processingPrefixTextureSubmissions, 0,
+            "the dragged photo's moved value must stay lazy although another photo was requested in between"
+        )
+
+        _ = await engine.makeCGImage(interactive(other, 0.6))
+        let afterOther = await engine.workStatistics()
+        XCTAssertEqual(
+            afterOther.processingPrefixTextureSubmissions - afterMove.processingPrefixTextureSubmissions, 0,
+            "the other photo's own move is detected from its own last key"
+        )
+    }
+
+    /// A request that joins an in-flight prefix must not change how a later request is judged. The
+    /// two runs differ only by the joining request, so the final request must submit the same work.
+    func testOverlappingSameKeyRequestDoesNotChangeLaterMovementDecisions() async throws {
+        try XCTSkipUnless(
+            MTLCreateSystemDefaultDevice() != nil,
+            "Metal is unavailable on this host"
+        )
+
+        let withoutJoin = try await submissionsForRepeatedValueAfterOverlap(joiningInFlightKey: false)
+        let withJoin = try await submissionsForRepeatedValueAfterOverlap(joiningInFlightKey: true)
+        XCTAssertEqual(withJoin, withoutJoin,
+                       "a request that joins an in-flight prefix must leave movement state untouched")
+    }
+
+    /// Runs: a stable 0.2 flight paused mid-completion, a moved 0.6 request, an optional request
+    /// for 0.2 that overlaps the paused flight, then a repeated 0.6. Returns the texture submissions
+    /// of that final request.
+    private func submissionsForRepeatedValueAfterOverlap(joiningInFlightKey: Bool) async throws -> Int {
+        let source = try makeSource()
+        let engine = RenderEngine()
+        func interactive(_ exposure: Double) -> RenderRequest {
+            request(source: source, document: EditDocument(
+                light: LightAdjustments(exposure: exposure, contrast: 10)
+            ), quality: .interactive)
+        }
+
+        let gate = PrefixCompletionGate()
+        await engine.setProcessingPrefixCompletionHook { await gate.pause() }
+        let firstTick = Task { await engine.makeCGImage(interactive(0.2)) }
+        try await waitUntil("the first prefix to reach its completion gate") {
+            await gate.entered
+        }
+
+        _ = await engine.makeCGImage(interactive(0.6))
+        let overlap = joiningInFlightKey ? Task { await engine.makeCGImage(interactive(0.2)) } : nil
+        await gate.release()
+        _ = await firstTick.value
+        _ = await overlap?.value
+
+        let before = await engine.workStatistics()
+        _ = await engine.makeCGImage(interactive(0.6))
+        let after = await engine.workStatistics()
+        return after.processingPrefixTextureSubmissions - before.processingPrefixTextureSubmissions
+    }
+
     func testSettledRenderAfterMovedInteractiveTicksMatchesAFreshPreview() async throws {
         try XCTSkipUnless(
             MTLCreateSystemDefaultDevice() != nil,
@@ -410,11 +492,14 @@ final class RenderEngineProcessingPrefixAcceptanceTests: TempDirectoryTestCase {
         )
     }
 
-    private func makeSource() throws -> ImageSource {
+    /// Source identity is the file's content hash, so a second photo needs different pixels.
+    private func makeSource(
+        named name: String = "prefix-acceptance.png", width: Int = 96, height: Int = 64
+    ) throws -> ImageSource {
         let url = try Fixtures.writeGradientPNG(
-            width: 96, height: 64, named: "prefix-acceptance.png", in: tempDirectory
+            width: width, height: height, named: name, in: tempDirectory
         )
-        return ImageSource(url: url, nativeExtent: CGSize(width: 96, height: 64))
+        return ImageSource(url: url, nativeExtent: CGSize(width: width, height: height))
     }
 
     private func request(

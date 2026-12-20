@@ -2573,7 +2573,7 @@ These tests check behavior, not timing.
 
 ### Completion and byte accounting
 
-Per changed interactive value on a non-branched grade, a 4032×3024 frame has one completed grade texture of RGBA16Float, about 1.5 MP × 8 bytes ≈ 12 MB, before reads. That write, its command-buffer commit and its wait are gone. The final RGBA8 preview texture is unchanged. Post-local writes on moved keys are gone as well. A visible local layer still completes the grade, because its blend reads that grade twice. The `exposure/gradient` row confirms that path is unchanged.
+Per changed interactive value on a non-branched grade, a 4032×3024 frame has one completed grade texture of RGBA16Float, about 1.5 MP × 8 bytes ≈ 12 MB, before reads. That write, its command-buffer commit and its wait are gone. The final RGBA8 preview texture is unchanged. Post-local writes are not changed: the re-verification below reverted their lazy composition after it slowed semantic and mixed stacks. A visible local layer still completes the grade, because its blend reads that grade twice. The `exposure/gradient` row confirms that path is unchanged.
 
 ### Correctness
 
@@ -2583,7 +2583,7 @@ Per changed interactive value on a non-branched grade, a 4032×3024 frame has on
 
 ### Decision
 
-Kept. Global Exposure, Hue and Texture on the non-branched path lose one prefix submission and about 0.6–1.0 ms warm p50 across three repeated pairs. Masked and local controls are unchanged. Open items: the warm peak-footprint increase on the 1600-px textured or semantic case, and no RAW or semantic-mask replay. The semantic post-local path needs a supervised replay with subject fixtures before release qualification.
+Superseded by the re-verification below, which reverts the post-local part and leaves the grade and the memory and tail questions open. Kept. Global Exposure, Hue and Texture on the non-branched path lose one prefix submission and about 0.6–1.0 ms warm p50 across three repeated pairs. Masked and local controls are unchanged. Open items: the warm peak-footprint increase on the 1600-px textured or semantic case, and no RAW or semantic-mask replay. The semantic post-local path needs a supervised replay with subject fixtures before release qualification.
 
 ### Reproducing
 
@@ -2592,4 +2592,42 @@ KROMORA_LIVE_EDIT_REPLAY=1 KROMORA_LIVE_EDIT_REPLAY_OUTPUT=<path outside the rep
   swift test -c release --filter LiveEditReleaseReplayTests
 ```
 
-Compare the lazy path against the eager path by building a binary that makes `interactiveKeyMoved(_:)` return `false`.
+Compare the lazy path against the eager path by building a binary whose moved-key decision in `processingPrefix` returns `false`. The re-verification below used a temporary environment switch in one binary and did not commit it.
+
+### Re-verification (2026-12-20)
+
+This re-verification answers the open items from the verification blocker. It changes two things, and both are narrower than the earlier candidate:
+
+- **Movement is tracked per photo and only by decisions.** The ledger (`InteractivePrefixMovementLedger`) keys the last grade key by photo, so another photo's requests cannot hide a move. A request that joins an in-flight prefix or hits the cache does not record a key, so shared-flight requests cannot change later decisions. Regressions: `testMovedInteractiveGradeIsDetectedAcrossAlternatingSources`, `testOverlappingSameKeyRequestDoesNotChangeLaterMovementDecisions`, and `InteractivePrefixMovementLedgerTests`.
+- **Only the grade is composed lazily.** The post-local path is reverted to completion. The paired data below shows that its lazy composition slows semantic and mixed local stacks, and the grade path is identical in both arms on those rows, so the post-local change is the only cause.
+
+**Conditions.** Same Apple Silicon host, windowless `swift test -c release`, `LiveEditReleaseReplayTests`. The baseline arm (every moved key completed, as before KRMA-1263) and the candidate ran in one Release binary, selected by a temporary environment switch that was removed before commit. The arms were alternated across three pairs (eager→lazy, lazy→eager, eager→lazy), each run a separate process, after a discarded warm-up run. The candidate measured below had both grade and post-local composed lazily. The reverted post-local path was not re-timed; it is the pre-change path.
+
+**Fixtures.** Generated JPEG 4032×3024 and HEIC 4032×3024, the committed portrait JPEG 1600×1066 (semantic), and two local RAW files: a DNG 4032×3024 (marked subjectless, so its semantic cases were skipped) and an ARW 6000×4000. The RAW files come from the gitignored local fixture folder through `KROMORA_RAW_FIXTURE_DIR`; their paths are not recorded. The matrix is 18 cases × fit and zoom100 × cold and warm × 12 values, 276 rows per run. Controls added to the harness: grain-only, plain decoder Exposure (RAW develop exposure), a deep stack (four gradient layers), and semantic Hue and ±Texture.
+
+**Harness anomaly.** Eager pair 1 recorded one failed frame (ARW zoom100 `textureDown/semantic`, warm). No other run did. It was not investigated.
+
+**Targeted rows: grade composed lazily (warm pass, median of 3 pairs; ms).** Prefix submissions per value went from 1 to 0 in every pair. `cpu` is `makeCIImage`; `total` adds the final render.
+
+| Fixture, view, case | submissions | cpu p50 eager→lazy | total p50 eager→lazy |
+| --- | ---: | ---: | ---: |
+| JPEG 4032, fit, Exposure | 1→0 | 2.86→2.25 | 3.20→2.65 |
+| JPEG 4032, zoom100, Exposure | 1→0 | 3.62→2.52 | 4.07→2.96 |
+| JPEG 4032, zoom100, Texture − | 1→0 | 4.94→2.76 | 5.34→3.19 |
+| HEIC 4032, fit, Exposure | 1→0 | 2.94→1.82 | 3.39→2.24 |
+| HEIC 4032, zoom100, Exposure | 1→0 | 3.78→2.56 | 4.29→3.01 |
+| Portrait 1600, fit, Exposure | 1→0 | 2.79→1.98 | 3.12→2.32 |
+| ARW 6000, fit, Hue | 1→0 | 2.49→1.70 | 2.81→2.02 |
+| DNG 4032, zoom100, Texture + | 1→0 | 4.38→2.82 | — |
+
+The final render changes by a median of +0.01 ms across the rows that lost a submission (range −0.08 to +0.08 ms). The cpu gain is therefore the total gain. On every row in the table except portrait fit Exposure, the cpu ranges of the two arms do not overlap; portrait fit Exposure touches (eager 2.78–2.91, lazy 1.92–2.88).
+
+**Semantic and mixed local stacks: post-local lazy regressed, now reverted.** These are the only rows where the post-local path acts (its one submission per value is removed by the lazy composition), and they got slower end to end. Total p50, eager→lazy: portrait zoom100 Local Exposure/mixed 120.8→123.8 ms (pair ranges 119.3–121.5 and 122.1–123.3, not overlapping); ARW fit Local Exposure/mixed 109.2→112.2 ms (108.7–109.6 and 111.1–112.2, not overlapping); ARW zoom100 Exposure/mixed 320.3→332.3 ms (318.0–322.9 and 316.4–331.8). Local Exposure over a gradient, which has no post-local prefix, is unchanged at 0→0.
+
+**Controls.** Grain-only (0→0), local-only Exposure over a gradient (0→0), and the deep stack (Exposure, four gradient layers, 1→1, branched grade still completed) show no change beyond run spread. Plain decoder Exposure on JPEG and portrait has no prefix submissions and no change beyond spread. On HEIC, decoder Exposure redevelops each value (median 225→319 ms, pair ranges 222–357 and 235–364, overlapping). It has no prefix path, so the change is not attributed to this work, but it was not re-measured. Exposure on RAW (DNG and ARW) stays at 1→1 per value. The RAW interactive output is completed by the decoder session (`developedSource` → `materializedPrefixImage`), a separate one-use write outside the grade and post-local scope. It is a follow-up candidate, not part of this change.
+
+**Tail (warm p95 is effectively the 12th value).** On several fit rows, lazy p95 is higher than eager: JPEG 4032 Exposure 3.97→7.82 ms, HEIC Exposure 4.25→7.43 ms, JPEG Hue 3.63→7.88 ms, portrait Exposure 3.44→7.24 ms. The per-pair maxima show one frame of 7–10 ms in two of three lazy pairs on each of these rows, though not always the same pair (HEIC fit Exposure lazy 7.43, 9.65, 2.63 ms against eager 4.56, 4.25, 3.17 ms; portrait fit Exposure lazy 3.95, 7.34, 7.24 ms against eager 4.25, 3.44, 3.20 ms). The cause is not isolated. This is an open tail question, not a settled regression or non-regression.
+
+**Warm peak footprint (MB, per pair eager | lazy).** The Portrait 1600 fit Texture Up row gives [0, 7.7, 7.7] | [12.8, 12.8, 12.8]. The JPEG 4032 fit Exposure row gives [8.8, 8.8, 8.8] | [14.5, 14.5, 14.5]. HEIC, DNG, and ARW fit Exposure are unchanged within 0.1 MB. The JPEG increase repeats exactly in all three pairs, but the figure is not a like-for-like peak. It is measured from the start of each warm pass, and the arms leave different amounts retained by the cold pass: eager keeps one completed grade texture per value in the prefix cache, lazy keeps none. The harness records no absolute footprint, so this data cannot settle whether the increase is material.
+
+**Status and decision.** Not verified as a no-regression change. The improvement repeats (one submission per value and a cpu gain of about 0.5–1.5 ms on the targeted rows), and the post-local regression is removed. Three items remain open: the warm tail spike on lazy frames (two of three pairs), the repeatable +5–6 MB warm footprint delta on JPEG fit rows, and the missing absolute footprint. Closing them needs either absolute footprint sampling in the harness plus repeated JPEG pairs, or a human decision to accept the trade-off. The RAW decoder completion is a follow-up.
