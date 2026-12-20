@@ -1605,30 +1605,29 @@ struct PreviewSurfaceView: NSViewRepresentable {
             for frame in frames {
                 guard let texture = frame.texture,
                     let textureExtent = frame.textureExtent,
-                    var geometry = Self.quadGeometry(
+                    var uniforms = Self.quadGeometry(
                         imageExtent: frame.layoutImageExtent ?? textureExtent,
                         navigation: frame.navigation,
                         destination: destination,
                         virtualExtent: frame.presentationImageExtent,
                         viewSpaceRotationAngle: rotation, alpha: frame.alpha
-                    ),
-                    let vertexBuffer = geometry.vertices.withUnsafeBytes({ rawBuffer in
-                        device.makeBuffer(
-                            bytes: rawBuffer.baseAddress!,
-                            length: rawBuffer.count, options: .storageModeShared)
-                    }),
-                    let uniformBuffer = device.makeBuffer(
-                        bytes: &geometry.uniforms,
-                        length: MemoryLayout<Uniforms>.stride,
-                        options: .storageModeShared)
+                    )
                 else { continue }
-                encoder.setVertexBuffer(vertexBuffer, offset: 0, index: 0)
-                encoder.setVertexBuffer(uniformBuffer, offset: 0, index: 1)
-                encoder.setFragmentBuffer(uniformBuffer, offset: 0, index: 1)
+                // Metal copies each `setBytes` payload into the encoder during the call, so the
+                // quad allocates no MTLBuffer and nothing it references can be overwritten while
+                // the command buffer is in flight. Each payload is far below the 4 KB limit.
+                Self.quadVertices.withUnsafeBytes { rawBuffer in
+                    encoder.setVertexBytes(
+                        rawBuffer.baseAddress!, length: rawBuffer.count, index: 0)
+                }
+                encoder.setVertexBytes(
+                    &uniforms, length: MemoryLayout<Uniforms>.stride, index: 1)
+                encoder.setFragmentBytes(
+                    &uniforms, length: MemoryLayout<Uniforms>.stride, index: 1)
                 encoder.setFragmentTexture(texture, index: 0)
                 encoder.drawPrimitives(
                     type: .triangleStrip, vertexStart: 0,
-                    vertexCount: geometry.vertices.count)
+                    vertexCount: Self.quadVertices.count)
             }
         }
 
@@ -1923,10 +1922,18 @@ struct PreviewSurfaceView: NSViewRepresentable {
                 y: origin.y + quadY.rounded() - quadY)
         }
 
+        /// Every quad is the same unit square; only its uniforms vary.
+        private static let quadVertices: [Vertex] = [
+            Vertex(position: SIMD2(0, 0), texcoord: SIMD2(0, 0)),
+            Vertex(position: SIMD2(1, 0), texcoord: SIMD2(1, 0)),
+            Vertex(position: SIMD2(0, 1), texcoord: SIMD2(0, 1)),
+            Vertex(position: SIMD2(1, 1), texcoord: SIMD2(1, 1)),
+        ]
+
         private static func quadGeometry(
             imageExtent: CGRect, navigation: CanvasNavigation, destination: CGRect,
             virtualExtent: CGRect?, viewSpaceRotationAngle: Double = 0, alpha: Float = 1
-        ) -> (vertices: [Vertex], uniforms: Uniforms)? {
+        ) -> Uniforms? {
             let transformExtent = viewSpaceExtent(
                 for: virtualExtent ?? imageExtent, angle: viewSpaceRotationAngle)
             let transform = navigation.transform(
@@ -1969,26 +1976,18 @@ struct PreviewSurfaceView: NSViewRepresentable {
                 viewSpaceRotationAngle,
             ]
             guard values.allSatisfy({ $0.isFinite }) else { return nil }
-            return (
-                vertices: [
-                    Vertex(position: SIMD2(0, 0), texcoord: SIMD2(0, 0)),
-                    Vertex(position: SIMD2(1, 0), texcoord: SIMD2(1, 0)),
-                    Vertex(position: SIMD2(0, 1), texcoord: SIMD2(0, 1)),
-                    Vertex(position: SIMD2(1, 1), texcoord: SIMD2(1, 1)),
-                ],
-                uniforms: Uniforms(
-                    transformOrigin: SIMD2(Float(transformOrigin.x), Float(transformOrigin.y)),
-                    imageOrigin: SIMD2(
-                        Float(imageOrigin.x), Float(imageOrigin.y)),
-                    imageSize: SIMD2(Float(imageExtent.width), Float(imageExtent.height)),
-                    scale: Float(transform.scale),
-                    viewportSize: SIMD2(Float(destination.width), Float(destination.height)),
-                    rotationCenter: SIMD2(Float(center.x), Float(center.y)),
-                    // CIImage uses a y-up coordinate system while the presenter uses y-down
-                    // screen pixels, so the visual transform is the inverse mathematical angle.
-                    rotationRadians: Float(-viewSpaceRotationAngle * .pi / 180),
-                    alpha: alpha
-                )
+            return Uniforms(
+                transformOrigin: SIMD2(Float(transformOrigin.x), Float(transformOrigin.y)),
+                imageOrigin: SIMD2(
+                    Float(imageOrigin.x), Float(imageOrigin.y)),
+                imageSize: SIMD2(Float(imageExtent.width), Float(imageExtent.height)),
+                scale: Float(transform.scale),
+                viewportSize: SIMD2(Float(destination.width), Float(destination.height)),
+                rotationCenter: SIMD2(Float(center.x), Float(center.y)),
+                // CIImage uses a y-up coordinate system while the presenter uses y-down
+                // screen pixels, so the visual transform is the inverse mathematical angle.
+                rotationRadians: Float(-viewSpaceRotationAngle * .pi / 180),
+                alpha: alpha
             )
         }
 

@@ -604,6 +604,167 @@ final class PreviewSurfaceTests: XCTestCase {
         )
     }
 
+    /// The quad's vertex and uniform bytes are copied into each encoder at encode time, so several
+    /// renders with different sizes, zoom, and rotation can be in flight on one queue without any
+    /// frame reading another frame's transform. Every in-flight result must match its own serial
+    /// reference, which is rendered and waited on before the overlapping batch is issued.
+    func testConcurrentInFlightRetainedRendersKeepEachQuadsUniforms() async throws {
+        let surface = PreviewSurface()
+        let source = CIImage(cgImage: try makeOrientationAsymmetricCGImage(width: 8, height: 6))
+        XCTAssertTrue(
+            surface.present(
+                source, presentationImageExtent: CGRect(x: 0, y: 0, width: 8, height: 6),
+                coversPresentationExtent: true
+            ))
+        _ = try await waitForPresentationTexture(surface)
+
+        var zoomed = CanvasNavigation()
+        zoomed.setZoom(3)
+        let cases: [(navigation: CanvasNavigation, size: CGSize, rotation: Double)] = [
+            (CanvasNavigation(), CGSize(width: 40, height: 30), 0),
+            (zoomed, CGSize(width: 24, height: 16), 0),
+            (CanvasNavigation(), CGSize(width: 40, height: 30), 24),
+            (zoomed, CGSize(width: 64, height: 48), 90),
+        ]
+        let coordinator = PreviewSurfaceView.Coordinator()
+        let references = try cases.map { testCase in
+            let texture = try XCTUnwrap(
+                coordinator.renderRetainedTexture(
+                    surface: surface, navigation: testCase.navigation,
+                    destinationSize: testCase.size, viewSpaceRotationAngle: testCase.rotation))
+            return bgraBytes(of: texture)
+        }
+        // Without distinct references, a mixed-up uniform could still match by accident.
+        for (index, reference) in references.enumerated().dropFirst() {
+            XCTAssertNotEqual(
+                reference, references[index - 1], "case \(index) must differ from its neighbour")
+        }
+
+        assertOverlappingRendersMatchReferences(
+            coordinator: coordinator, surface: surface, cases: cases, references: references)
+    }
+
+    /// A complete photo underlay and a partial ROI detail overlap in one encoder: two quads, each
+    /// with its own uniforms. Blue is the complete photo and red is the ROI at 1:1, so the red
+    /// region must be exactly the ROI rectangle and every other pixel must stay underlay blue.
+    func testUnderlayAndDetailQuadsOverlapWithTheirOwnUniforms() async throws {
+        let surface = PreviewSurface()
+        let identity = PreviewFrameIdentity(
+            sourceToken: "source", document: EditDocument(), space: .current)
+        let viewport = CGSize(width: 800, height: 600)
+        let fullExtent = CGRect(origin: .zero, size: viewport)
+        let complete = CIImage(color: .blue).cropped(to: fullExtent)
+        let publishedNavigation = CanvasNavigation()
+
+        XCTAssertTrue(
+            surface.present(
+                complete,
+                detailIdentity: identity,
+                detailFactor: 0.5,
+                presentationImageExtent: fullExtent,
+                coversPresentationExtent: true,
+                presentationNavigation: publishedNavigation
+            ))
+        let completeRevision = try XCTUnwrap(surface.pendingDisplayRevision())
+        surface.markPresentationSucceeded(displayRevision: completeRevision)
+        _ = try await waitForPresentationTexture(surface)
+
+        let roiRect = CGRect(x: 240, y: 180, width: 160, height: 120)
+        let roi = CIImage(color: .red).cropped(to: roiRect)
+        XCTAssertTrue(
+            surface.present(
+                roi,
+                detailIdentity: identity,
+                detailFactor: 1,
+                presentationImageExtent: fullExtent,
+                coversPresentationExtent: false,
+                layoutImageExtent: roi.extent,
+                presentationNavigation: publishedNavigation
+            ))
+        _ = try await waitForPresentationTexture(surface)
+
+        // A 1:1 navigation that differs from the published one exposes the complete underlay, so
+        // the stack holds both the underlay and the materialized ROI detail.
+        var shiftedNavigation = CanvasNavigation()
+        shiftedNavigation.setZoom(1)
+        let texture = try XCTUnwrap(
+            PreviewSurfaceView.Coordinator().renderRetainedTexture(
+                surface: surface, navigation: shiftedNavigation, destinationSize: viewport
+            ))
+        let bytes = bgraBytes(of: texture)
+
+        var redCount = 0
+        var blueCount = 0
+        var minRedX = Int.max
+        var maxRedX = Int.min
+        var minRedY = Int.max
+        var maxRedY = Int.min
+        for y in 0..<Int(viewport.height) {
+            for x in 0..<Int(viewport.width) {
+                // rgba(fromBGRA:) is [R, G, B, A].
+                let pixel = rgba(fromBGRA: bytes, width: Int(viewport.width), at: (x, y))
+                if pixel[0] > 150, pixel[2] < 100 {
+                    redCount += 1
+                    minRedX = min(minRedX, x)
+                    maxRedX = max(maxRedX, x)
+                    minRedY = min(minRedY, y)
+                    maxRedY = max(maxRedY, y)
+                } else if pixel[2] > 150, pixel[0] < 100 {
+                    blueCount += 1
+                }
+            }
+        }
+        // The underlay fills the whole viewport, so every pixel must be one of the two colors.
+        XCTAssertEqual(redCount + blueCount, Int(viewport.width * viewport.height))
+        XCTAssertEqual(redCount, Int(roiRect.width * roiRect.height))
+        XCTAssertEqual(maxRedX - minRedX + 1, Int(roiRect.width))
+        XCTAssertEqual(maxRedY - minRedY + 1, Int(roiRect.height))
+    }
+
+    /// Synchronous on purpose: command buffers cannot cross an `await` under Swift 6 region
+    /// isolation, and `waitUntilCompleted` is unavailable in async contexts.
+    private func assertOverlappingRendersMatchReferences(
+        coordinator: PreviewSurfaceView.Coordinator, surface: PreviewSurface,
+        cases: [(navigation: CanvasNavigation, size: CGSize, rotation: Double)],
+        references: [[UInt8]]
+    ) {
+        // Three passes over the cases keep several frames of each kind overlapping in the queue.
+        var inFlight: [(caseIndex: Int, texture: MTLTexture, commandBuffer: MTLCommandBuffer)] = []
+        for pass in 0..<3 {
+            for (caseIndex, testCase) in cases.enumerated() {
+                guard
+                    let render = coordinator.commitRetainedTextureRender(
+                        surface: surface, navigation: testCase.navigation,
+                        destinationSize: testCase.size, viewSpaceRotationAngle: testCase.rotation)
+                else {
+                    XCTFail("pass \(pass) case \(caseIndex) did not encode")
+                    return
+                }
+                inFlight.append((caseIndex, render.texture, render.commandBuffer))
+            }
+        }
+        XCTAssertEqual(inFlight.count, 3 * cases.count)
+
+        for render in inFlight {
+            render.commandBuffer.waitUntilCompleted()
+            XCTAssertEqual(render.commandBuffer.status, .completed)
+            XCTAssertEqual(
+                bgraBytes(of: render.texture), references[render.caseIndex],
+                "in-flight case \(render.caseIndex) must match its serial reference")
+        }
+    }
+
+    /// Reads a completed `.bgra8Unorm` render target. Tests call this only after the GPU finishes.
+    private func bgraBytes(of texture: MTLTexture) -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: texture.width * texture.height * 4)
+        bytes.withUnsafeMutableBytes { raw in
+            texture.getBytes(
+                raw.baseAddress!, bytesPerRow: texture.width * 4,
+                from: MTLRegionMake2D(0, 0, texture.width, texture.height), mipmapLevel: 0)
+        }
+        return bytes
+    }
+
     func testPresentStoresTheWorkingSpaceForThePresentedImage() {
         let surface = PreviewSurface()
         let image = CIImage(color: CIColor(red: 0.5, green: 0.25, blue: 0.75))

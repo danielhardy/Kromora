@@ -2273,3 +2273,89 @@ the stall and cancellation numbers. Single run, dated evidence; not a release pr
   report bytes.
 - **Not measured.** Dirty-shard or revision-cursor tracking (KRMA-1280). Peak RSS of the yielding pass. Writer
   stall under editor contention, which the scheduler already gates separately.
+
+## Retained quad encode without per-quad buffers (KRMA-1210, 2026-12-19)
+
+Paired, windowless Release measurement of the retained-texture quad path in `PreviewSurfaceView.Coordinator`
+(`PreviewQuadPresentationBenchmark`, opt-in with `KROMORA_QUAD_BENCHMARK=1`). Each frame goes through
+`commitRetainedTextureRender`, the same encoder that draws the drawable, into an offscreen `.bgra8Unorm` target. There is
+no window and no presentation callback, so the figures are encode-and-commit CPU time and GPU time.
+
+### Conditions
+
+- **Host:** MacBook Pro (`MacBookPro18,3`), Apple M1 Pro, 16 GB, macOS 27.2.1 (26B131).
+- **Toolchain:** Swift 6.4.2 (`swiftlang-6.4.2.1.9`), `swift test -c release`.
+- **Base:** `agent/krma-1210` on `8e4ab3b9`. The baseline is that commit; the after-change tree adds the `setBytes`
+  change, the two tests, and this section.
+- **Isolation:** no window, no display capture, no concurrent Swift build or test process at the start of each series.
+  The one-minute load average read 1.8–2.0 before and during the after-change series and 3.1–6.0 during the baseline
+  series, so other desktop activity was present for the baseline.
+- **Series:** three independent processes per build, each with 30 unmeasured warm-up frames and 600 measured frames,
+  identical inputs. The baseline series ran first, then the after-change series. A first baseline series sampled device
+  allocation after the wait, when the quad buffers were already released, and read 0 for the baseline. The harness was
+  changed to sample before the wait and the baseline was re-run. The re-run is the paired baseline below. The first
+  series gave CPU p50 0.0530–0.0538 ms, in line with the re-run.
+- **Frames:** a 1600 × 1200 gradient presented once and then rendered alternately at fit and at 2× zoom into a
+  1600 × 1200 target. Each frame has one quad (the detail frame; no underlay or transition). Allocation counts confirm
+  this, see below.
+
+### Results
+
+| Measure (3 runs each; median, run range) | Baseline: two `MTLBuffer`s per quad | After: `setBytes` |
+| --- | ---: | ---: |
+| CPU encode + commit, p50 (ms) | 0.0549 (0.0531–0.0556) | **0.0470 (0.0460–0.0498)** |
+| CPU encode + commit, p95 (ms) | 0.0642 (0.0632–0.0660) | 0.0559 (0.0535–0.0683) |
+| CPU encode + commit, mean (ms) | 0.0554 (0.0540–0.0567) | 0.0482 (0.0466–0.0519) |
+| GPU, p50 (ms) | 0.1437 (0.1429–0.1440) | 0.1437 (0.1436–0.1446) |
+| GPU, p95 (ms) | 0.1881 (0.1879–0.1899) | 0.1892 (0.1891–0.1897) |
+| `MTLBuffer` creations per quad | 2 | 0 |
+| Per-quad bytes copied into the encoder | 0 (bytes copied into buffers: 64 + 56 + 56) | 176 (64 vertex + 56 vertex uniforms + 56 fragment uniforms) |
+| Device allocation growth per in-flight frame (bytes, p50 and max) | 7,913,472 | 7,913,472 |
+
+The baseline allocation count came from temporary instrumentation on the unchanged encode path, not committed:
+260 `makeBuffer` calls over 130 renders (30 warm-up plus 100 measured), which is two per quad with one quad per
+frame. The instrumentation was removed before the timed series. After the change the quad path has no `makeBuffer`
+call, and the only remaining `makeBuffer` in `PreviewSurface.swift` is the histogram readback buffer, which is outside
+this ticket.
+
+The device allocation column does not separate the builds. The 7,680,000-byte offscreen target
+(1600 × 1200 × 4) accounts for most of the 7.9 MB, and the two 64- and 56-byte buffers did not move
+`MTLDevice.currentAllocatedSize` at this resolution. Bytes retained by the quad path are therefore not measurable
+with this counter, and the figure is recorded only to show that the target dominates.
+
+### Observations
+
+- The CPU encode-and-commit p50 separates: the baseline runs were 0.0531–0.0556 ms, and the after-change runs were
+  0.0460–0.0498 ms. That is roughly 8 µs (about 14%) per single-quad frame, the removed `MTLBuffer` creations.
+- The p95 ranges overlap (baseline 0.0632–0.0660, after 0.0535–0.0683), so the tail is not shown to improve. The
+  after-change run that reached 0.0683 is the source of the upper bound.
+- GPU time is unchanged within run noise, as expected: the removed work is CPU-side allocation, and the shader and
+  draw calls are identical. The change does not affect pixels; the quad geometry and uniforms are byte-identical.
+- The saving scales with quads per frame (two buffer creations each). Frames with an underlay plus a detail quad
+  should save more, but this series measured one quad and does not claim that.
+
+### Decision
+
+Retain the simpler implementation. Two buffer creations and their lifetimes per quad are gone, the vertex table is
+constant, and the CPU p50 separates from the baseline across all three runs. The GPU figures show no regression.
+The processing-texture and presentation-texture pool from finding 14 is not part of this result and remains separate
+(KRMA-1029 declined pooling for engine output).
+
+### Missing or not captured
+
+- Multi-quad frames (underlay plus detail, or transition), which is where the saving should grow.
+- A drawable and presentation path. This series is windowless by design; no display capture was run.
+- A per-quad retained-bytes figure. `currentAllocatedSize` cannot see sub-page buffers.
+
+### Reproducing
+
+```sh
+# Compile the Release test bundle once (a filter that matches nothing).
+swift test -c release --filter NoSuchTestForCompileOnly
+
+KROMORA_QUAD_BENCHMARK=1 KROMORA_QUAD_BENCHMARK_FRAMES=600 \
+swift test -c release --skip-build --filter PreviewQuadPresentationBenchmark
+```
+
+The allocation count needs a temporary counter at the `makeBuffer` sites on the baseline tree, which is not committed.
+Run the series with nothing else building, and repeat it three times to get the spread.
