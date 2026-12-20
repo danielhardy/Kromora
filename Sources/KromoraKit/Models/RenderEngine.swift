@@ -857,6 +857,15 @@ actor RenderEngine: RenderEngining {
     /// The grade keys interactive misses last decided on, per photo. A key that moved since then
     /// belongs to the control being dragged. See `InteractivePrefixMovementLedger`.
     private var interactiveMovement = InteractivePrefixMovementLedger()
+    /// The earlier-layer input keys interactive misses last decided on, per photo (KRMA-1266). A
+    /// separate ledger, because a grade key and a local-input key for one photo would otherwise
+    /// register as movement against each other on every request.
+    private var localInputMovement = InteractivePrefixMovementLedger()
+    private struct LocalInputDigestMemo {
+        let identity: LocalInputPrefixIdentity
+        let digest: String
+    }
+    private var localInputDigestMemo: LocalInputDigestMemo?
     private var nextDevelopedSourceFlightToken: UInt64 = 0
     private var developedSourceFlights: [DevelopedSourceCacheKey: DevelopedSourceFlight] = [:]
     private var thumbnailDevelopedSourceFlights: [DevelopedSourceCacheKey: DevelopedSourceFlight] = [:]
@@ -1732,18 +1741,54 @@ actor RenderEngine: RenderEngining {
         if let gradeStart { stageTiming?.value.grade = LiveEditTelemetryClock.now - gradeStart }
         let masksStart = stageTiming.map { _ in LiveEditTelemetryClock.now }
         stageTiming?.value.masksStart = masksStart
-        let resolvedMasks = try await resolvedLocalMasks(
-            for: document.localAdjustments, source: source, extent: upstream.extent,
-            maskExtent: fullFrameExtent,
-            quality: quality, transform: maskTransform, assetID: assetID,
-            requestRevision: requestRevision,
-            maskIdentity: identity.maskRecipe, documentIdentity: identity.sessionKey,
-            componentDigests: identity.maskComponents,
-            resolveSemanticMasks: resolveSemanticMasks,
-            geometry: MaskSourceGeometry(
-                nativeSize: source.nativeExtent, rotation: document.rotation, crop: document.crop
-            )
+        let maskGeometry = MaskSourceGeometry(
+            nativeSize: source.nativeExtent, rotation: document.rotation, crop: document.crop
         )
+        func resolveMasks(for layers: [LocalAdjustmentLayer]) async throws -> ResolvedLocalMaskSet {
+            try await resolvedLocalMasks(
+                for: layers, source: source, extent: upstream.extent,
+                maskExtent: fullFrameExtent,
+                quality: quality, transform: maskTransform, assetID: assetID,
+                requestRevision: requestRevision,
+                maskIdentity: identity.maskRecipe, documentIdentity: identity.sessionKey,
+                componentDigests: identity.maskComponents,
+                resolveSemanticMasks: resolveSemanticMasks,
+                geometry: maskGeometry
+            )
+        }
+        // A last-layer edit leaves every earlier layer unchanged, yet a lazy graph rebuilds and
+        // re-resolves all of them each tick. Reuse the completed input to the last visible layer
+        // once its key has held still (KRMA-1266). Any other case keeps the full lazy stack.
+        var localBase = upstream
+        var localLayers = document.localAdjustments
+        if let split = localInputSplit(
+            document.localAdjustments, scale: scale, quality: quality,
+            resolveSemanticMasks: resolveSemanticMasks
+        ) {
+            let earlier = document.localAdjustments[..<split]
+            let inputKey = localInputKey(
+                source: source, identity: identity, lut: lut, document: document,
+                earlier: earlier, maskTransform: maskTransform, quality: quality,
+                scale: scale, sourceROI: processingROI, space: space,
+                includePostRenderWhiteBalance: includePostRenderWhiteBalance
+            )
+            if let input = try await localInputSnapshot(
+                key: inputKey, source: source, quality: quality, space: space,
+                build: {
+                    let earlierLayers = Array(earlier)
+                    let earlierMasks = try await resolveMasks(for: earlierLayers)
+                    return RenderPipeline.applyLocalAdjustments(
+                        earlierLayers, masks: earlierMasks.images, to: upstream,
+                        spatialReferenceExtent: fullFrameExtent,
+                        renderScale: detailScale
+                    )
+                }
+            ) {
+                localBase = input
+                localLayers = Array(document.localAdjustments[split...])
+            }
+        }
+        let resolvedMasks = try await resolveMasks(for: localLayers)
         if let masksStart { stageTiming?.value.masks = LiveEditTelemetryClock.now - masksStart }
         // Give a newer request a chance to run between value resolution and final graph material-
         // ization. This is the handoff point used by the GPU-submit fence below.
@@ -1757,7 +1802,7 @@ actor RenderEngine: RenderEngining {
         stageTiming?.value.compositionStart = compositionStart
         defer { if let compositionStart { stageTiming?.value.composition = LiveEditTelemetryClock.now - compositionStart } }
         let localAdjustedGraph = RenderPipeline.applyLocalAdjustments(
-            document.localAdjustments, masks: resolvedMasks.images, to: upstream,
+            localLayers, masks: resolvedMasks.images, to: localBase,
             spatialReferenceExtent: fullFrameExtent,
             renderScale: detailScale
         )
@@ -2663,6 +2708,123 @@ actor RenderEngine: RenderEngining {
             }
         }
         return completed?.image ?? localAdjusted
+    }
+
+    /// The index of the last visible local layer when the visible layers before it can be reused as
+    /// one completed input (KRMA-1266). Nil for a single visible layer, for export and settled
+    /// requests, for deferred semantic frames, and whenever an earlier visible layer depends on a
+    /// semantic mask. A semantic earlier layer would need its resolution state and payload versions
+    /// in the key, so it keeps the full lazy stack.
+    private func localInputSplit(
+        _ layers: [LocalAdjustmentLayer],
+        scale: RenderScale,
+        quality: RenderQuality,
+        resolveSemanticMasks: Bool
+    ) -> Int? {
+        guard !scale.isFull, quality == .interactive, resolveSemanticMasks,
+              let split = layers.lastIndex(where: \.hasVisibleLook), split > 0 else { return nil }
+        let earlier = layers[..<split]
+        guard earlier.contains(where: \.hasVisibleLook),
+              !earlier.contains(where: { layer in
+                  layer.components.contains { $0.source.semanticDefinition != nil }
+              }) else { return nil }
+        return split
+    }
+
+    /// Identity for the input to the last visible local layer. It is the global prefix identity plus
+    /// every input the earlier layers' pixels depend on. Those are their adjustments, component
+    /// definitions and inversions, the crop and rotation that project their masks, the mask
+    /// transform, quality and renderer version. Current-layer edits leave it unchanged.
+    private func localInputKey(
+        source: ImageSource,
+        identity: RenderDocumentIdentity,
+        lut: CubeLUT?,
+        document: EditDocument,
+        earlier: ArraySlice<LocalAdjustmentLayer>,
+        maskTransform: LocalMaskRenderTransform,
+        quality: RenderQuality,
+        scale: RenderScale,
+        sourceROI: CGRect?,
+        space: WorkingSpace,
+        includePostRenderWhiteBalance: Bool
+    ) -> ProcessingPrefixCacheKey {
+        ProcessingPrefixCacheKey(
+            source: RenderSourceFingerprint(source),
+            developHash: identity.rawDevelop,
+            upstreamHash: prefixUpstreamHash(
+                identity, lut: lut, includePostRenderWhiteBalance: includePostRenderWhiteBalance
+            ),
+            stage: .localInput,
+            localAdjustmentsHash: localInputDigest(LocalInputPrefixIdentity(
+                layers: Array(earlier),
+                crop: document.crop,
+                rotation: document.rotation,
+                maskTransform: maskTransform,
+                quality: quality,
+                rendererVersion: LocalMaskRenderer.version
+            )),
+            maskResolutionState: "analytic",
+            scale: RenderScaleKey(scale, nativeExtent: source.nativeExtent),
+            sourceROI: sourceROI,
+            geometry: PrefixGeometryKey(document),
+            space: space,
+            includePostRenderWhiteBalance: includePostRenderWhiteBalance,
+            pipelineVersion: RenderPipeline.pixelEpoch
+        )
+    }
+
+    /// Digest of the earlier-layer identity, reused while its value is unchanged. A global drag or an
+    /// edit of the last layer leaves those inputs equal, so the layers are not re-encoded every tick.
+    /// Equal values always digest equally, so reuse cannot change a key.
+    private func localInputDigest(_ identity: LocalInputPrefixIdentity) -> String {
+        if let memo = localInputDigestMemo, memo.identity == identity { return memo.digest }
+        let digest = RenderCacheHash.digest(identity)
+        localInputDigestMemo = LocalInputDigestMemo(identity: identity, digest: digest)
+        return digest
+    }
+
+    /// The completed input to the last visible local layer, or nil when the lazy stack should be
+    /// used instead (KRMA-1266). A hit reuses the materialized image and skips the earlier layers'
+    /// mask resolution and adjustments. A key that moved since this photo's last interactive decision
+    /// returns nil with no materialization, so a drag of a global control or of an earlier layer
+    /// never pays for a snapshot it will discard on the next tick.
+    private func localInputSnapshot(
+        key: ProcessingPrefixCacheKey,
+        source: ImageSource,
+        quality: RenderQuality,
+        space: WorkingSpace,
+        build: () async throws -> CIImage
+    ) async throws -> CIImage? {
+        if let flight = processingPrefixFlights[key] {
+            return await flight.task.value?.image
+        }
+        if let cached = processingPrefixCache.value(for: key) {
+            KromoraObservability.event(.cacheHit, source: source, quality: quality,
+                                    detail: "layer=localInput")
+            return cached
+        }
+        guard !localInputMovement.recordDecision(key) else { return nil }
+        KromoraObservability.event(.cacheMiss, source: source, quality: quality,
+                                detail: "layer=localInput")
+        let earlierLayers = try await build()
+        nextPrefixFlightToken &+= 1
+        let token = nextPrefixFlightToken
+        let task = Task { [self] in
+            await materializedPrefixImage(
+                earlierLayers, space: space,
+                maxWorkingSetBytes: resources.configuration.processingPrefixMaxCostBytes
+            )
+        }
+        processingPrefixFlights[key] = PrefixMaterializationFlight(task: task, token: token)
+        let completed = await task.value
+        if processingPrefixFlights[key]?.token == token {
+            processingPrefixFlights.removeValue(forKey: key)
+            if let completed {
+                processingPrefixMaterializationCount += 1
+                processingPrefixCache.insert(completed.image, for: key, cost: completed.costBytes)
+            }
+        }
+        return completed?.image
     }
 
     /// The prefix is corrections → Look → global finishing, so the correction values, the Look's

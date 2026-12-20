@@ -1710,6 +1710,131 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
             maskResolution: maskResolution
         )
     }
+
+    // MARK: - Earlier-layer input reuse (KRMA-1266)
+
+    /// Earlier layers that exercise every mask operation a reused input has to carry: subtract and
+    /// intersect components, an inverted layer, and radial masks. The last layer is the one a drag
+    /// edits, so it is the only layer whose exposure changes between ticks.
+    private func snapshotStack() -> [LocalAdjustmentLayer] {
+        [
+            layer(adjustments: LocalAdjustments(exposure: 0.5)),
+            LocalAdjustmentLayer(
+                isInverted: true,
+                components: [
+                    MaskComponent(mode: .replace, source: .linear(LinearGradientDefinition())),
+                    MaskComponent(mode: .subtract, source: .radial(RadialGradientDefinition())),
+                    MaskComponent(mode: .intersect, source: .linear(LinearGradientDefinition())),
+                ],
+                adjustments: LocalAdjustments(exposure: -0.4)
+            ),
+            layer(adjustments: LocalAdjustments(exposure: 1)),
+        ]
+    }
+
+    /// Interactive renders take the earlier-layer snapshot once its key holds still. Preview
+    /// renders never do, so a fresh preview engine is the lazy-stack reference for the same document.
+    private func renderPixels(
+        _ engine: RenderEngine,
+        source: ImageSource,
+        document: EditDocument,
+        quality: RenderQuality,
+        sourceROI: CGRect? = nil
+    ) async throws -> [UInt8] {
+        let result = try await engine.render(RenderRequest(
+            source: source, document: document, targetSize: CGSize(width: 32, height: 20),
+            sourceROI: sourceROI, quality: quality, output: .raster
+        ))
+        return try Pixels.bytes(of: image(from: result))
+    }
+
+    func testRepeatedLastLayerDragReusesEarlierLayersWithoutChangingPixels() async throws {
+        let source = try source(width: 64, height: 40)
+        var stack = snapshotStack()
+        let engine = RenderEngine()
+        var reusedInputs = 0
+        for exposure in [0.2, 0.4, 0.6] {
+            stack[2].adjustments.exposure = exposure
+            let document = EditDocument(localAdjustments: stack)
+            let hitsBefore = await engine.cacheStatistics().processingPrefix.hits
+            let interactive = try await renderPixels(
+                engine, source: source, document: document, quality: .interactive
+            )
+            reusedInputs += await engine.cacheStatistics().processingPrefix.hits - hitsBefore
+            let reference = try await renderPixels(
+                RenderEngine(), source: source, document: document, quality: .preview
+            )
+            assertPixelsEqual(interactive, reference, tolerance: 2,
+                              "a reused earlier-layer input must match the lazy stack at exposure \(exposure)")
+        }
+        XCTAssertGreaterThanOrEqual(reusedInputs, 1,
+                                    "a repeated last-layer key must reuse the earlier-layer input")
+    }
+
+    func testEarlierLayerEditNeverServesTheSnapshotOfTheOldStack() async throws {
+        let source = try source(width: 64, height: 40)
+        var stack = snapshotStack()
+        let engine = RenderEngine()
+        for _ in 0..<2 {
+            _ = try await renderPixels(
+                engine, source: source, document: EditDocument(localAdjustments: stack), quality: .interactive
+            )
+        }
+
+        stack[0].adjustments.exposure = -0.8
+        let document = EditDocument(localAdjustments: stack)
+        let hitsBefore = await engine.cacheStatistics().processingPrefix.hits
+        let edited = try await renderPixels(engine, source: source, document: document, quality: .interactive)
+        let hitsAfter = await engine.cacheStatistics().processingPrefix.hits
+        XCTAssertEqual(hitsAfter, hitsBefore, "a changed earlier layer must miss the snapshot")
+        let reference = try await renderPixels(RenderEngine(), source: source, document: document, quality: .preview)
+        assertPixelsEqual(edited, reference, tolerance: 2, "an earlier-layer edit must render the new stack")
+
+        // Memory pressure drops the snapshot with the other prefixes. The next stable drag rebuilds
+        // it from the same inputs and must still match the lazy stack.
+        await engine.evictForMemoryPressure()
+        var rebuilt = document
+        rebuilt.localAdjustments[2].adjustments.exposure = 0.9
+        for _ in 0..<2 {
+            _ = try await renderPixels(engine, source: source, document: rebuilt, quality: .interactive)
+        }
+        let rebuiltReference = try await renderPixels(
+            RenderEngine(), source: source, document: rebuilt, quality: .preview
+        )
+        let rebuiltPixels = try await renderPixels(engine, source: source, document: rebuilt, quality: .interactive)
+        assertPixelsEqual(rebuiltPixels, rebuiltReference, tolerance: 2,
+                          "a snapshot rebuilt after eviction must match the lazy stack")
+    }
+
+    func testReusedEarlierLayersMatchTheLazyStackAcrossRotationFlipAndZoom() async throws {
+        let source = try source(width: 64, height: 40)
+        var flipped = CropAdjustments()
+        flipped.flipHorizontal = true
+        let variants: [(name: String, rotated: Bool, roi: CGRect?)] = [
+            ("rotated and flipped", true, nil),
+            ("zoomed crop", false, CGRect(x: 16, y: 10, width: 32, height: 20)),
+        ]
+        for variant in variants {
+            var stack = snapshotStack()
+            let engine = RenderEngine()
+            for exposure in [0.3, 0.5, 0.7] {
+                stack[2].adjustments.exposure = exposure
+                var document = EditDocument(localAdjustments: stack)
+                if variant.rotated {
+                    document.rotation = .clockwise90
+                    document.crop = flipped
+                }
+                let interactive = try await renderPixels(
+                    engine, source: source, document: document, quality: .interactive, sourceROI: variant.roi
+                )
+                let reference = try await renderPixels(
+                    RenderEngine(), source: source, document: document, quality: .preview, sourceROI: variant.roi
+                )
+                assertPixelsEqual(interactive, reference, tolerance: 2,
+                                  "\(variant.name) at exposure \(exposure) must match the lazy stack")
+            }
+        }
+    }
 }
 
 /// Records which component definitions each pass asked for. Its masks are flat, so the rendered

@@ -50,6 +50,11 @@ final class LiveEditReleaseReplayTests: XCTestCase {
         case grain
         /// Plain RAW decoder exposure. It changes the developed source, not a processing prefix.
         case decoderExposure
+        /// Local Exposure on the last gradient layer of a deep stack, so every earlier layer sits
+        /// between the grade and the edit (KRMA-1266).
+        case localExposureLast
+        /// Local Texture on the first and last gradient layers of a deep stack (KRMA-1266).
+        case localTexture, localTextureLast
 
         /// A monotonic ramp of distinct values, so no two frames in a pass are identical.
         var ramp: [Double] {
@@ -57,12 +62,13 @@ final class LiveEditReleaseReplayTests: XCTestCase {
             return (1...LiveEditReleaseReplayTests.valuesPerPass).map { step in
                 let fraction = Double(step) / steps
                 switch self {
-                case .exposure, .localExposure: return 1.2 * fraction
+                case .exposure, .localExposure, .localExposureLast: return 1.2 * fraction
                 case .hue: return 60 * fraction
                 case .textureUp: return 60 * fraction
                 case .textureDown: return -60 * fraction
                 case .grain: return 100 * fraction
                 case .decoderExposure: return 1.2 * fraction
+                case .localTexture, .localTextureLast: return 60 * fraction
                 }
             }
         }
@@ -72,10 +78,14 @@ final class LiveEditReleaseReplayTests: XCTestCase {
         case none, gradient, semantic, mixed
         /// Four gradient layers, so the processing stack is deep as well as wide.
         case deep
+        /// The deep stack with only the last layer visible. Its earlier layers are present but
+        /// identity, so they add no mask or adjustment work. Measured against `deep`, the
+        /// difference is the work the earlier layers add to a last-layer edit (KRMA-1266).
+        case lastLayerOnly
 
         var hasGradient: Bool { self == .gradient || self == .mixed }
         var hasSemantic: Bool { self == .semantic || self == .mixed }
-        var gradientLayerCount: Int { self == .deep ? 4 : (hasGradient ? 1 : 0) }
+        var gradientLayerCount: Int { self == .deep || self == .lastLayerOnly ? 4 : (hasGradient ? 1 : 0) }
     }
 
     private struct Case {
@@ -108,6 +118,14 @@ final class LiveEditReleaseReplayTests: XCTestCase {
         Case(control: .textureUp, mask: .semantic, look: false),
         Case(control: .textureDown, mask: .semantic, look: false),
         Case(control: .exposure, mask: .deep, look: false),
+        // KRMA-1266: first vs last layer of the deep stack, the single-gradient control, the
+        // last layer alone (prior-layer work removed), and global Hue over the same fixed masks.
+        Case(control: .localExposure, mask: .deep, look: false),
+        Case(control: .localExposureLast, mask: .deep, look: false),
+        Case(control: .localExposureLast, mask: .lastLayerOnly, look: false),
+        Case(control: .localTexture, mask: .deep, look: false),
+        Case(control: .localTextureLast, mask: .deep, look: false),
+        Case(control: .hue, mask: .deep, look: false),
         Case(control: .grain, mask: .none, look: false),
         Case(control: .decoderExposure, mask: .none, look: false),
     ]
@@ -369,19 +387,30 @@ final class LiveEditReleaseReplayTests: XCTestCase {
 
     // MARK: - Document and request shapes
 
+    /// Layer and component identities stay fixed across a ramp, as they do in the app: a drag edits a
+    /// layer, it does not recreate it. Fresh UUIDs per value would make every identity-keyed cache
+    /// miss and would measure a pattern a user cannot produce.
+    private static let layerIDs: [UUID] = (0..<5).map { _ in UUID() }
+    private static let componentIDs: [UUID] = (0..<5).map { _ in UUID() }
+
     private static func document(
         control: Control, mask: Mask, look: Bool, value: Double, lut: CubeLUT
     ) -> EditDocument {
         var layers: [LocalAdjustmentLayer] = []
-        for _ in 0..<mask.gradientLayerCount {
+        for index in 0..<mask.gradientLayerCount {
+            let isEarlierThanLast = index < mask.gradientLayerCount - 1
             layers.append(LocalAdjustmentLayer(
-                components: [MaskComponent(source: .linear(LinearGradientDefinition()))],
-                adjustments: LocalAdjustments(exposure: 0.5)
+                id: layerIDs[index],
+                components: [MaskComponent(id: componentIDs[index], source: .linear(LinearGradientDefinition()))],
+                adjustments: mask == .lastLayerOnly && isEarlierThanLast
+                    ? LocalAdjustments()
+                    : LocalAdjustments(exposure: 0.5)
             ))
         }
         if mask.hasSemantic {
             layers.append(LocalAdjustmentLayer(
-                components: [MaskComponent(source: .semantic(SemanticMaskDefinition(target: .subject)))],
+                id: layerIDs[4],
+                components: [MaskComponent(id: componentIDs[4], source: .semantic(SemanticMaskDefinition(target: .subject)))],
                 adjustments: LocalAdjustments(exposure: 0.5)
             ))
         }
@@ -394,6 +423,12 @@ final class LiveEditReleaseReplayTests: XCTestCase {
         case .decoderExposure: document.rawDevelop.exposure = value
         case .localExposure:
             if !layers.isEmpty { layers[0].adjustments.exposure = value }
+        case .localExposureLast:
+            if !layers.isEmpty { layers[layers.count - 1].adjustments.exposure = value }
+        case .localTexture:
+            if !layers.isEmpty { layers[0].adjustments.texture = value }
+        case .localTextureLast:
+            if !layers.isEmpty { layers[layers.count - 1].adjustments.texture = value }
         }
         if look { document.lut = LUTSettings(lutID: lut.lutID, intensity: 1) }
         document.localAdjustments = layers

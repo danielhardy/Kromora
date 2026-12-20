@@ -82,6 +82,20 @@ struct DevelopedSourceCacheKey: Hashable, Sendable {
 enum ProcessingPrefixStage: String, Hashable, Sendable {
     case graded
     case postLocal
+    /// The completed input to the last visible local layer (KRMA-1266).
+    case localInput
+}
+
+/// Everything a completed input to the last visible local layer depends on beyond the upstream grade:
+/// the earlier layers' adjustments and component definitions, the crop and rotation that project
+/// their masks, the mask transform, the resolution quality, and the mask renderer's version.
+struct LocalInputPrefixIdentity: Encodable, Equatable, Sendable {
+    let layers: [LocalAdjustmentLayer]
+    let crop: CropAdjustments
+    let rotation: ImageRotation
+    let maskTransform: LocalMaskRenderTransform
+    let quality: RenderQuality
+    let rendererVersion: Int
 }
 
 /// The geometry applied to the developed source before the prefix is built. The prefix document

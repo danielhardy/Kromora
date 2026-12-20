@@ -3002,6 +3002,100 @@ On the target rows, the reuse path raised warm `makeCIImage` p50 by about 0.8–
 
 Limits of this result: the only Look tested is a single cube pass. It does not test an expensive stacked Look, which is what the audit's premise rests on. Negative-Texture blur reuse depends on the checkpoint and was not tested separately. Retained bytes were not sampled. The decision applies to this workload and this build only.
 
+## Earlier-layer input reuse for masked drags (KRMA-1266, 2026-12-20)
+
+Paired, windowless Release measurement of a local edit on the last of four gradient layers, against the
+same edit on the first layer, a single gradient, and a last layer with the earlier layers removed.
+Decision: keep the earlier-layer input reuse for the interactive preview. It removes about 1.7 ms of CPU
+from a last-layer masked tick. It does not change first-layer, middle-layer, or global ticks beyond
+run-to-run noise.
+
+### Conditions
+
+- **Host:** the KRMA-1262 host, macOS 27.2.1 (26B131). Release test bundle (`swift test -c release`),
+  windowless, no display capture.
+- **Fixture:** `jpeg-4032x3024` (generated gradient). Views `fit` (1600 × 1200 box) and `zoom100`.
+  Twelve monotonic values per pass, cold then warm, on a fresh engine per case.
+- **Series:** five pairs. Each arm was a separate process, and the arm order alternated across pairs.
+  The arms were one binary with a temporary `KROMORA_LOCAL_INPUT_SNAPSHOT=0` switch, removed before commit.
+  The baseline arm is the pre-change lazy path exactly.
+- **Stacks.** `deep` is four gradient layers at exposure +0.5 EV. `lastLayerOnly` is the same four layers with
+  only the last visible, so prior-layer work is removed. The edited layer is the one named in the row.
+- **Harness fix before the series.** Earlier runs recreated layer and component UUIDs on every value. Identity-keyed
+  reuse then never hit, so those runs were discarded. The harness now keeps identities stable across a ramp, as the app does.
+
+### Results (JPEG 4032 × 3024; CPU p50 in ms, warm pass)
+
+| Row | Base CPU p50 (median, range) | Candidate CPU p50 | Paired Δ median (min–max) | Mask p50 base → cand | Hits per pass |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `localExposureLast/deep`, fit | 4.27 (4.23–5.00) | 2.59 (2.54–3.04) | **−1.73** (−2.41 … −1.20) | 2.19 → 0.69 | 12 |
+| `localExposureLast/deep`, zoom100 | 4.39 (4.27–5.10) | 2.71 (2.68–3.22) | **−1.65** (−1.88 … −1.55) | 2.15 → 0.67 | 12 |
+| `localExposureLast/lastLayerOnly`, fit (control) | 2.69 (2.54–2.81) | 2.58 (2.52–2.66) | −0.02 (−0.24 … +0.03) | 0.57 → 0.57 | 0 |
+| `localTextureLast/deep`, fit | 4.63 (4.51–4.70) | 3.94 (3.92–4.17) | **−0.66** (−0.76 … −0.36) | 2.17 → 0.68 | 12 |
+| `localTextureLast/deep`, zoom100 | 4.85 (4.72–5.01) | 4.78 (4.68–5.18) | −0.07 (−0.08 … +0.32) | 2.14 → 0.68 | 12 |
+| `localExposure/deep` (first layer), fit | 5.36 (5.27–6.42) | 5.50 (5.43–6.24) | +0.22 (−0.99 … +0.90) | 2.15 → 2.33 | 1 |
+| `localExposure/deep` (first layer), zoom100 | 5.91 (5.87–7.01) | 5.95 (5.91–5.97) | +0.04 (−1.06 … +0.08) | 2.16 → 2.32 | 1 |
+| `hue/deep` (global), fit | 6.72 (6.61–6.78) | 7.02 (6.77–7.29) | +0.31 (−0.01 … +0.57) | 2.18 → 2.28 | 0 |
+| `hue/deep` (global), zoom100 | 7.43 (7.27–7.64) | 7.83 (7.47–8.33) | +0.28 (−0.18 … +1.06) | 2.17 → 2.30 | 0 |
+| `exposure/deep` (global), fit | 6.71 (6.27–7.42) | 6.79 (6.36–7.26) | +0.08 (−0.83 … +0.68) | 2.23 → 2.28 | 0 |
+| `hue/none` (no mask), fit | 2.41 (2.19–3.25) | 2.27 (2.18–3.63) | −0.05 (−0.22 … +0.38) | 0.04 → 0.04 | 1 |
+
+Cold passes show the same last-layer effect: `localExposureLast/deep` fit cold 4.56 → 2.70 ms
+(Δ −1.87, range −2.56 … −1.63). A cold pass also pays one snapshot materialization, so submissions per value are
+0.08 cold and 0.00 warm. Global drags add one submission on the first tick of a cold pass, where the snapshot key is first seen (1.08 against 1.00 per value). Warm passes are unchanged at 1.00. That is one materialization at the start of a drag on a deep stack, and it is not yet removed.
+
+Per-tick GPU time in the replay's `gpu` column is about 0.1 ms on every row, base and candidate alike. Final
+presentation p50 is 0.33–0.42 ms on every row in both arms. These masked edits are CPU-bound in graph and mask
+construction, not in GPU work.
+
+### Attribution
+
+Earlier layers dominate a last-layer masked tick. Removing them with `lastLayerOnly` leaves 2.6–2.7 ms of CPU, against
+4.3 ms with them present. Mask resolution accounts for most of that difference (2.2 → 0.7 ms p50). Per-layer mask composition is about 0.5 ms of CPU graph construction for a
+gradient. Projection and combination are not timed separately, because the mask graph is lazy and a per-stage split
+would need production seams. The `lastLayerOnly` differential isolates the prior-layer work as a whole.
+
+### What changed
+
+- `RenderEngine.buildImage` reuses the completed input to the last visible local layer. It applies only to interactive,
+  non-full-scale requests with semantic resolution on, and only when at least one earlier visible layer exists and no
+  earlier layer has a semantic component. Anything else keeps the lazy stack.
+- The key is the global prefix identity plus the earlier layers' full identity: layers (adjustments, IDs, components,
+  inversions), crop, rotation, mask transform, quality, and mask renderer version. It is stored in the existing bounded prefix cache as a new
+  `localInput` stage. Its digest is memoized by value, so a tick that does not reuse the snapshot does not re-encode the layers.
+- A snapshot is materialized only when its key held still since the photo's last interactive decision. A moved key,
+  such as a global drag or an earlier-layer edit, returns the lazy path with no materialization. This keeps
+  first-layer and global ticks free of extra submissions.
+- Retained cost: one RGBA16F snapshot per photo and prefix state, 12.0 MB at fit (1,501,315 px × 8 B) and 15.4 MB at zoom100
+  (1,920,000 px × 8 B). It counts against `processingPrefixMaxCostBytes`, which is shared with the grade and post-local prefixes.
+  Memory pressure and invalidation drop it with the other prefixes.
+
+### Correctness and tests
+
+`LocalMaskRenderingTests` gains three tests. Each compares interactive output to a preview-quality render of the same
+document, which never takes the snapshot path. The comparison covers the full frame at tolerance 2, so every pixel,
+inside, outside, and at edges, is included.
+
+- `testRepeatedLastLayerDragReusesEarlierLayersWithoutChangingPixels` asserts reuse on repeated ticks and pixel parity.
+- `testEarlierLayerEditNeverServesTheSnapshotOfTheOldStack` asserts an earlier-layer edit misses, parity holds, and a
+  rebuild after `evictForMemoryPressure` matches.
+- `testReusedEarlierLayersMatchTheLazyStackAcrossRotationFlipAndZoom` covers a 90° rotation with a horizontal flip, and
+  a ROI zoom. The earlier layers include subtract and intersect components, a radial mask, and an inverted layer.
+
+The class passes in Release: 47 run, 0 failures, one opt-in skip.
+
+### Missing or not captured
+
+- **RAW.** `realworldtest/` holds only its README, so no RAW or DNG rows ran. The ticket's RAW and changing-mask verification
+  is not covered. No camera fixture was available.
+- **Changing masks.** The replay keeps mask geometry fixed during a ramp. Mask-moving drags are not measured.
+- **HEIC and semantic masks.** Not replayed in this series. The semantic path keeps the full lazy stack
+  (`localInputSplit` rejects semantic earlier layers), so it is unchanged by construction, not measured.
+- **Retained footprint.** The byte figures above are computed from the snapshot size. The replay's footprint columns were not
+  compared between arms.
+- **Serial and fast lanes.** The affected suite passed. The full `ci-tests.sh serial` lane was not run in this session.
+- **Display capture.** Not run. Per the repository policy, this is release-qualification evidence only.
+
 ### Reproducing
 
 ```
@@ -3116,3 +3210,11 @@ KROMORA_LOOK_CHECKPOINT=0 KROMORA_LIVE_EDIT_REPLAY=1 KROMORA_LIVE_EDIT_REPLAY_LO
   KROMORA_LIVE_EDIT_REPLAY_OUTPUT=<path outside the repo>.json \
   swift test -c release --filter LiveEditReleaseReplayTests
 ```
+
+  KROMORA_LIVE_EDIT_REPLAY_VIEWS=fit,zoom100 KROMORA_LIVE_EDIT_REPLAY_CASES=localExposureLast/deep,localExposureLast/lastLayerOnly \
+  KROMORA_LIVE_EDIT_REPLAY_OUTPUT=<path outside the repo>.json \
+  swift test -c release --skip-build --filter LiveEditReleaseReplayTests
+```
+
+The baseline arm needs a temporary build in which the earlier-layer eligibility check returns `nil`. That switch
+is not committed, and the arms must come from one binary.
