@@ -129,7 +129,11 @@ final class PersonSignalWarmingTests: TempDirectoryTestCase {
             let requested = await provider.requestedKinds
             return requested.contains(.face) && requested.contains(.foregroundInstance(0))
         }
-        XCTAssertEqual(viewModel.maskingState.maskResolveEpoch, epochBefore + 1)
+        // The provider records its requests before warming returns; the epoch bump follows that
+        // return on the main actor, so wait for it rather than reading it at the first observation.
+        try await waitUntil("retry to force the overlay to re-resolve") {
+            viewModel.maskingState.maskResolveEpoch == epochBefore + 1
+        }
     }
 
     // MARK: - Epoch unit
