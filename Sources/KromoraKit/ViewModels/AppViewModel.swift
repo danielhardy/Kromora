@@ -830,7 +830,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         collection.visibleEditedThumbnailAssetIDs
     }
     func editedThumbnailItem(for assetID: PhotoAssetID) -> ImageCollection.Item? {
-        collection.items.first { $0.id == assetID }
+        collection.itemIndex(for: assetID).map { collection.items[$0] }
     }
     func editedThumbnailDocument(for assetID: PhotoAssetID) -> EditDocument? {
         editorDocument.session(for: assetID)?.document

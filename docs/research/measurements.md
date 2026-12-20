@@ -2359,3 +2359,67 @@ swift test -c release --skip-build --filter PreviewQuadPresentationBenchmark
 
 The allocation count needs a temporary counter at the `makeBuffer` sites on the baseline tree, which is not committed.
 Run the series with nothing else building, and repeat it three times to get the spread.
+
+## Slider first-value ordering and per-tick main-actor work (KRMA-1265, 2026-12-19)
+
+Ordering check for the first slider value, and review of the main-actor work done per slider tick before
+admission. This is a source and event-ordering review, not a timing run. It makes no latency claim.
+
+### Ordering: the first value is not lost
+
+The ticket's hypothesis was that a press's first value could precede tracking, so `beginInteraction`
+would cancel its queued debounce. Windowless event delivery through a real `NSWindow` (the `EventRig` in
+`NeutralOriginSliderTests`) shows the opposite order on macOS 27.2:
+
+| Gesture | Observed sequence of cell callbacks and actions |
+| --- | --- |
+| Track press, 40 to the left edge | `tracking:true`, `action` (−100), `tracking:false`, `action` (unchanged) |
+| Thumb drag to +40 px | `tracking:true`, `action`, `action`, … (continuous), `tracking:false`, `action` (unchanged) |
+
+`onEditingChanged(true)` runs before the first value is written, so that value takes the interactive path. The
+trailing action after `tracking:false` writes an unchanged value and is a no-op. No lost-value fallback was added,
+because no value is lost. The ordering is pinned by `testTrackPressBeginsTrackingBeforeItsFirstActionWhichCarriesThePressedValue`
+and `testThumbDragBeginsTrackingBeforeItsFirstAction`. The admission side is pinned by
+`PreviewCoordinatorTests/testAStationaryHoldAdmitsItsSingleValueOnceAndReleaseSettlesIt`: one interactive render
+while the pointer rests, no re-admission, and one settled render on release at the same exposure.
+
+### Per-tick work changed
+
+Every `updateDocument` on the active photo, which is every slider tick, ran two linear scans of the library
+before admission:
+
+- `ImageCollectionPresentationModel.setPresentedCrop(_:rotation:for:)` used `items.first(where:)`.
+- `AppViewModel.editedThumbnailItem(for:)` used `collection.items.first { … }`, and it is reached on each tick through
+  `invalidateEditedThumbnailWork` → `markEditedThumbnailStale`.
+
+Both now use the cached `itemIndex(for:)`, the same O(1) amortized lookup the thumbnail paths already use. Per
+tick, the cost moves from O(library items) to O(1). The time saved has not been measured.
+
+### Per-tick work reviewed and left unchanged
+
+- **Look status** (`refreshLUTResolutionStatus`). A photo without a Look returns `.cleared` with no scan. A Look
+  that is not embedded in the saved revision runs `library.allLUTs.first(matching:)`, a linear scan of the Look
+  library, on each tick. Its result depends on scan state, so it cannot be skipped without a new invalidation path.
+- **Persistence enqueue.** `EditPersistenceCoordinator.enqueue` replaces the pending snapshot in O(1) and starts a
+  worker only when none is running. No disk I/O happens on the tick. The forced save that ends a gesture is the
+  checkpoint described in `EditorDocumentCoordinator`, and it stays, including for a gesture that changed nothing.
+- **Viewport planning** (`scheduleInteractivePreview`). `displayRequest` and `plan(for:)` run per value because each
+  request depends on that value's document. They are not coalesced, so first feedback is unchanged.
+- **Equal-value `@Observable` writes do not notify.** A guard on `AutoLookStatusState.setLUTResolutionStatus` was
+  tried and removed. With the guard removed, a test that expected no notification on a repeated `nil` write still
+  passed, so the guard changed nothing observable.
+
+### Not run
+
+- **Paired windowless Release A/B** (`LiveEditReleaseReplayTests`). That harness drives `RenderEngine.makeCIImage` and
+  does not reach the main-actor `updateDocument` path changed here. `realworldtest/` holds no RAW fixture, so the
+  masked RAW with a Look comparison could not run either. No p95, first-frame, or action-to-admission figure is
+  reported.
+- **Supervised display capture.** Release-time evidence only, not part of this change.
+
+### Gates
+
+- `scripts/test-affected.sh`: six suites, 141 tests, exit 0.
+- `scripts/ci-tests.sh fast`: 2,546 tests, exit 0, about six minutes.
+- `scripts/ci-tests.sh serial` was not run. The change touches no render, Core Image, Metal, or AppKit code. The only
+  AppKit-side edit is test code.

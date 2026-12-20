@@ -812,6 +812,44 @@ final class NeutralOriginSliderTests: XCTestCase {
         XCTAssertTrue(rig.trackingChanges.isEmpty, "a non-pointer change is not a drag")
     }
 
+    /// KRMA-1265: the preview admission path assumes that tracking begins before a press's first
+    /// action. `beginInteraction` cancels any settled debounce queued before the gesture, so if the
+    /// first action could arrive first, that value would be dropped rather than admitted.
+    /// AppKit delivers tracking start first, and the first action carries the pressed value.
+    func testTrackPressBeginsTrackingBeforeItsFirstActionWhichCarriesThePressedValue() throws {
+        let rig = makeEventRig(value: 40)
+        defer { rig.close() }
+        var events: [String] = []
+        var firstActionValue: Double?
+        rig.cell.trackingDidChange = { events.append("tracking:\($0)") }
+        rig.actionHandler = {
+            if firstActionValue == nil { firstActionValue = rig.slider.doubleValue }
+            events.append("action")
+        }
+
+        try rig.click(at: NSPoint(x: 10, y: rig.thumbCenter.y), clickCount: 1)
+
+        XCTAssertEqual(Array(events.prefix(2)), ["tracking:true", "action"])
+        XCTAssertEqual(events.filter { $0 == "tracking:false" }.count, 1)
+        XCTAssertLessThan(firstActionValue ?? 0, 0, "the press moved the value to the left edge")
+    }
+
+    func testThumbDragBeginsTrackingBeforeItsFirstAction() throws {
+        let rig = makeEventRig(value: 0)
+        defer { rig.close() }
+        var events: [String] = []
+        rig.cell.trackingDidChange = { events.append("tracking:\($0)") }
+        rig.actionHandler = { events.append("action") }
+        let center = rig.thumbCenter
+
+        try rig.click(
+            at: center, clickCount: 1, dragTo: NSPoint(x: center.x + 40, y: center.y)
+        )
+
+        XCTAssertEqual(Array(events.prefix(2)), ["tracking:true", "action"])
+        XCTAssertGreaterThan(events.filter { $0 == "action" }.count, 1, "the drag is continuous")
+    }
+
     private func makeSlider(
         range: ClosedRange<Double>, neutral: Double, value: Double,
         trackStyle: SliderTrackStyle = .neutral

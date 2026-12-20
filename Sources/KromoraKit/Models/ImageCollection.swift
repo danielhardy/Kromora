@@ -1059,11 +1059,13 @@ final class ImageCollectionPresentationModel {
             revision: revision, metadata: metadata
         ) ?? false
     }
+    /// Called on every slider tick for the active photo, so it uses the cached index rather than a
+    /// scan of the whole library.
     func setPresentedCrop(
         _ crop: CropAdjustments, rotation: ImageRotation = .zero, for id: PhotoAssetID
     ) {
-        guard let item = items.first(where: { $0.id == id }),
-              item.setPresentedCrop(crop, rotation: rotation) else { return }
+        guard let index = itemIndex(for: id),
+              items[index].setPresentedCrop(crop, rotation: rotation) else { return }
         cropGeneration += 1
         invalidateCollectionProjection(notify: true)
     }

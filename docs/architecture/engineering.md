@@ -611,6 +611,12 @@ keyboard handling, and the native accessibility element stay AppKit's. What it c
 active fill starts: at the control's own neutral rather than at the left edge, so a bipolar row at
 neutral shows an empty track and a drag fills only the side between neutral and the thumb.
 
+Preview admission depends on one ordering: AppKit reports tracking start (`onEditingChanged(true)`)
+before a press's first action. The first value of a press therefore reaches the interactive path, and
+`beginInteraction` cancels only a settled debounce queued before the press. `NeutralOriginSliderTests`
+pins this order with real mouse events. If it ever changes, a press's first value can be dropped or
+delayed, so revisit `PreviewAdmissionCoordinator.beginInteraction` together with that test.
+
 A new row must pass its baseline through `neutral:`, and that baseline belongs to the control model
 (`LightControl.neutral`, `VignetteControl.neutral`, `LocalAdjustments.neutral[keyPath:]`, the
 decoder default from `developNeutral(for:)`) rather than being derived from the range. Neither the

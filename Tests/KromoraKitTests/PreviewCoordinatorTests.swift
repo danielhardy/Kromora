@@ -189,6 +189,42 @@ final class PreviewCoordinatorTests: XCTestCase {
         coordinator.endInteraction()
     }
 
+    /// KRMA-1265: a track press that changes one value and then rests. The value is admitted once,
+    /// nothing further renders while the pointer is still, and release settles that same value at
+    /// preview quality exactly once.
+    func testAStationaryHoldAdmitsItsSingleValueOnceAndReleaseSettlesIt() async throws {
+        let fake = ControlledRenderEngine()
+        let coordinator = PreviewCoordinator(
+            engine: fake, interactiveDelay: .zero, settleDelay: .seconds(10)
+        )
+        var publications: [PreviewCoordinator.Publication] = []
+        coordinator.onPublication = { publications.append($0) }
+        coordinator.beginInteraction()
+        let source = makeSource()
+
+        coordinator.submit(request(source: source, exposure: 0.7), phase: .interactive)
+        try await waitUntil("the one interactive request") { await fake.requests.count == 1 }
+        await fake.releaseNext()
+        try await waitUntil("the interactive publication") { publications.count == 1 }
+        try await Task.sleep(for: .milliseconds(30))
+
+        let requestsWhileHeld = await fake.requests.count
+        XCTAssertEqual(requestsWhileHeld, 1, "a resting pointer admits nothing further")
+        XCTAssertEqual(publications[0].phase, .interactive)
+        XCTAssertEqual(publications[0].request.document.rawDevelop.exposure, 0.7)
+
+        coordinator.endInteraction()
+        try await waitUntil("the settled request") { await fake.requests.count == 2 }
+        await fake.releaseNext()
+        try await waitUntil("the settled publication") { publications.count == 2 }
+
+        XCTAssertEqual(publications[1].phase, .settled)
+        XCTAssertEqual(publications[1].request.quality, .preview)
+        XCTAssertEqual(publications[1].request.document.rawDevelop.exposure, 0.7)
+        let totalRequests = await fake.requests.count
+        XCTAssertEqual(totalRequests, 2, "release renders the held value once at preview quality")
+    }
+
     func testSlowInteractiveRendersPublishDuringDragAndSettledReplacesThem() async throws {
         let fake = ControlledRenderEngine()
         let coordinator = PreviewCoordinator(

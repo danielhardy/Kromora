@@ -1040,9 +1040,11 @@ final class PreviewAdmissionCoordinator {
 
     func beginInteraction() {
         cancelIdlePreviewBuild()
-        // A slider's first value is delivered before tracking reports that a drag started, so a
-        // settled debounce is already queued. If it fires mid-drag it advances the display
-        // revision and the engine discards every interactive frame for the gesture.
+        // AppKit reports tracking start before a slider press's first action (pinned by
+        // `NeutralOriginSliderTests`), so this runs before any value of the gesture is admitted and
+        // the first value takes the interactive path. A settled debounce queued before the press,
+        // such as from a key edit, is cancelled here: if it fired mid-drag it would advance the
+        // display revision and the engine would discard every interactive frame for the gesture.
         cancelPreviewDebounce()
         deferredSettledPreview = nil
         destination?.admissionPresentation.advanceDisplayRevision()
