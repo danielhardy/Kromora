@@ -109,6 +109,99 @@ final class RAWExposureRoutingBenchmark: XCTestCase {
         }
     }
 
+    /// KRMA-1264: a decoder-changing Exposure drag at a 10% visible ROI, at the shipping interactive
+    /// ceiling (36 MP of developed source) and at a 16 MP source box the ROI budget does not cap.
+    /// The only variable is the decoder's output size. Prints effective decoded pixels, the stage
+    /// split (development includes decoder output and its materialization; composition and texture
+    /// are the final render), materialization skips and developed-source cache counters. It asserts
+    /// nothing about wall-clock time, and is not a visible-latency claim.
+    func testPrintZoomedExposureROIDecodeCost() async throws {
+        let urls = Fixtures.localRAWURLs
+        guard !urls.isEmpty else { throw XCTSkip("no local RAWs; see Fixtures.localRAWURLs") }
+        let roiAreaFraction = 0.1
+        let contrastBoxPixels = 16_000_000.0
+        for url in urls {
+            let probe = ImageSource(url: url, nativeExtent: CGSize(width: 1, height: 1))
+            guard let native = RenderPipeline.rawFilter(for: probe.backing)?.nativeSize else { continue }
+            let source = ImageSource(url: url, nativeExtent: native)
+            let nativePixels = Double(native.width * native.height)
+            let roiSide = CGFloat(roiAreaFraction.squareRoot())
+            let roi = CGRect(
+                x: native.width * (1 - roiSide) / 2, y: native.height * (1 - roiSide) / 2,
+                width: native.width * roiSide, height: native.height * roiSide)
+            // The shipping box is the whole native frame, so the ROI budget (36 MP) binds. The
+            // contrast box is scaled so its own 16 MP fit is the only limit. The preview rows decode
+            // the same 36 MP with and without the ROI, to ask whether a region limits decoder work.
+            func sizedBox(_ megapixels: Double) -> CGSize {
+                let scale = (megapixels / nativePixels).squareRoot()
+                return CGSize(width: native.width * scale, height: native.height * scale)
+            }
+            let cases: [(label: String, box: CGSize, quality: RenderQuality, roi: CGRect?)] = [
+                ("ceiling36", native, .interactive, roi),
+                ("box16", sizedBox(contrastBoxPixels), .interactive, roi),
+                ("preview36-roi", sizedBox(36_000_000), .preview, roi),
+                ("preview36-full", sizedBox(36_000_000), .preview, nil),
+            ]
+            for (label, box, quality, caseROI) in cases {
+                let engine = RenderEngine()
+                var develop: [Double] = []
+                var grade: [Double] = []
+                var finalStage: [Double] = []
+                var totals: [Double] = []
+                var decodedPixels = 0.0
+                var peakMB = 0.0
+                func request(_ ev: Double) -> RenderRequest {
+                    var request = RenderRequest(
+                        source: source,
+                        document: EditDocument(light: LightAdjustments(exposure: ev)),
+                        targetSize: box, sourceROI: caseROI, quality: quality)
+                    request.stageTraceID = UUID()
+                    return request
+                }
+                func render(_ ev: Double) async -> (total: Double, stages: RenderStageTimings?) {
+                    let r = request(ev)
+                    if decodedPixels == 0 {
+                        decodedPixels = nativePixels * Double(r.renderScale.factor(for: native)) *
+                            Double(r.renderScale.factor(for: native))
+                    }
+                    let clock = ContinuousClock()
+                    let start = clock.now
+                    _ = await engine.makeCIImage(r)
+                    let d = clock.now - start
+                    let total = Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15
+                    let stages = await engine.takeStageTiming(id: r.stageTraceID!)
+                    peakMB = max(peakMB, footprintMB())
+                    return (total, stages)
+                }
+                _ = await render(0.1)  // Cold: filter construction and first decode.
+                for i in 1...ticks {
+                    let result = await render(0.1 + Double(i) * 0.08)
+                    totals.append(result.total)
+                    if let s = result.stages {
+                        develop.append((s.development ?? 0) * 1000)
+                        grade.append((s.grade ?? 0) * 1000)
+                        let composition = (s.composition ?? 0) + (s.texture ?? 0)
+                        finalStage.append(composition * 1000)
+                    }
+                }
+                let work = await engine.workStatistics()
+                let caches = await engine.cacheStatistics()
+                print(
+                    "KRMA-1264-BENCH", url.lastPathComponent, label,
+                    String(format: "native=%.0fx%.0f decodedMP=%.1f visibleMP=%.2f",
+                           native.width, native.height, decodedPixels / 1e6, decodedPixels * roiAreaFraction / 1e6),
+                    String(format: "total p50=%.1fms p95=%.1fms", percentile(totals, 0.5), percentile(totals, 0.95)),
+                    String(format: "develop p50=%.1f p95=%.1fms grade p50=%.1fms final p50=%.1f p95=%.1fms",
+                           percentile(develop, 0.5), percentile(develop, 0.95), percentile(grade, 0.5),
+                           percentile(finalStage, 0.5), percentile(finalStage, 0.95)),
+                    String(format: "footprint=%.0fMB", peakMB),
+                    "rawOutputs=\(work.rawOutputRequests) materializations=\(work.processingPrefixMaterializations)",
+                    "materializationBudgetSkips=\(work.materializationBudgetSkips)",
+                    "developedSource hit/miss=\(caches.developedSource.hits)/\(caches.developedSource.misses)")
+            }
+        }
+    }
+
     func testPrintInteractiveCostComparison() async throws {
         let urls = Fixtures.localRAWURLs
         guard !urls.isEmpty else { throw XCTSkip("no local RAWs; see Fixtures.localRAWURLs") }
