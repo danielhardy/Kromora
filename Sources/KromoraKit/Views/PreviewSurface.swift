@@ -1746,9 +1746,6 @@ struct PreviewSurfaceView: NSViewRepresentable {
                 return
             }
             guard let surface else { return }
-            // Draw first, sample second: this runs after every exit below, including the commit, so
-            // the frame's histogram sample is queued behind the drawable it describes.
-            defer { surface.encodeDeferredPresentationHistogramSample() }
             // The drawable is written in the published frame's space (texture blit and the Core
             // Image fallback alike), so the layer tag must follow it rather than a global default.
             let frameColorSpace = surface.space.cgColorSpace
@@ -1933,6 +1930,9 @@ struct PreviewSurfaceView: NSViewRepresentable {
                 }
             }
             commandBuffer.commit()
+            // Draw first, sample second: queue the sample only after this drawable was submitted.
+            // Early exits above leave it pending for the next successful draw.
+            surface.encodeDeferredPresentationHistogramSample()
             // Recorded only after commit: a draw that exits before submitting must not leave a
             // texture marked as mip-mapped while its levels were never generated.
             mipmappedTextures.append(contentsOf: mipmapTargets)
