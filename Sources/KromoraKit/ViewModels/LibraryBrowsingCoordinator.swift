@@ -290,11 +290,16 @@ final class LibraryBrowsingCoordinator {
     /// Folds assets committed by a running import into the window, preparing the new index
     /// generation's ordering off the main actor first.
     func publishMergedImports() {
-        publishIndexUpdate(.init(
+        let merge = IndexUpdate(
             kind: .merge,
             apply: { [weak self] in try self?.mergeCommittedImports() },
-            onFailure: { _ in }
-        ))
+            onFailure: { [weak self] error in
+                self?.destination?.presentLibraryError(
+                    "The imported photos could not be added to the library: "
+                        + error.localizedDescription)
+            }
+        )
+        publishIndexUpdate(merge)
     }
 
     private func isOrderingReady(for kind: IndexUpdate.Kind) -> Bool {
@@ -336,6 +341,17 @@ final class LibraryBrowsingCoordinator {
         guard let library, let destination else { return }
         let query = destination.portableQuery
         let window = try library.browsingWindow(pageIndex: pageIndex, query: query)
+        publishPortableWindow(window, pageIndex: pageIndex, query: query)
+    }
+
+    /// Installs a window already read for `query`. Callers read first, so a read that throws leaves
+    /// the grid and selection exactly as they were.
+    private func publishPortableWindow(
+        _ window: (assets: [PhotoAsset], totalCount: Int, pageSize: Int),
+        pageIndex: Int,
+        query: LibraryQuery
+    ) {
+        guard let destination else { return }
         if pageIndex == 0, metrics.timeToFirstIndexPageMilliseconds == nil {
             hasPublishedFirstIndexPage = true
             metrics.timeToFirstIndexPageMilliseconds = elapsedMilliseconds
@@ -670,9 +686,30 @@ final class LibraryBrowsingCoordinator {
             guard let self, !Task.isCancelled,
                   let destination = self.destination, destination.portableQuery == query
             else { return }
-            self.library?.restrictPortableSelection(to: query)
-            try? self.reloadPortableWindow(pageIndex: 0)
+            self.publishPortableQuery(query, library: library, destination: destination)
         }
+    }
+
+    /// Reads the first page of `query`, and only then narrows the selection and installs the page.
+    /// A failed read changes nothing on screen: the query reverts to the one the grid still shows,
+    /// so the filter controls match the window and selection, and the failure is reported.
+    private func publishPortableQuery(
+        _ query: LibraryQuery,
+        library: any LibraryBrowsingProviding,
+        destination: any LibraryBrowsingDestination
+    ) {
+        let window: (assets: [PhotoAsset], totalCount: Int, pageSize: Int)
+        do {
+            window = try library.browsingWindow(pageIndex: 0, query: query)
+        } catch {
+            destination.portableQuery = collection.portableQuery
+            destination.presentLibraryError(
+                "The library could not apply that filter, sort, or search: "
+                    + error.localizedDescription)
+            return
+        }
+        library.restrictPortableSelection(to: query)
+        publishPortableWindow(window, pageIndex: 0, query: query)
     }
 
     /// The Select All command. A package-backed library selects every id the current query
@@ -946,7 +983,13 @@ final class LibraryBrowsingCoordinator {
             while !Task.isCancelled, let query = self.destination?.portableQuery {
                 await library.prepareOrdering(query: query)
                 guard self.destination?.portableQuery == query else { continue }
-                try? self.reloadPortableWindow(pageIndex: 0)
+                do {
+                    try self.reloadPortableWindow(pageIndex: 0)
+                } catch {
+                    // The repaired index is kept, and the open below reads the photo's own page.
+                    self.destination?.presentLibraryError(
+                        "The library index could not be refreshed: \(error.localizedDescription)")
+                }
                 guard !Task.isCancelled, library.portableSelectionRevision == revision else { return }
                 self.openPortableAsset(assetID, allowIndexRebuild: false)
                 return

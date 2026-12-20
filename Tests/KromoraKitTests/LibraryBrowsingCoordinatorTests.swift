@@ -70,6 +70,8 @@ final class LibraryBrowsingCoordinatorTests: XCTestCase {
         private(set) var persistedStates: [(PortablePhotoAssetID, Int, PhotoFlag)] = []
         /// Ids whose browsing projection throws, failing any lookup that includes them.
         var failingIDs = Set<PortablePhotoAssetID>()
+        /// Window and bulk reads throw while set, like an unreadable package record.
+        var failingWindowReads = false
         private(set) var lookupSizes: [Int] = []
 
         init(count: Int, pageSize: Int, presentedAspectRatio: Double? = nil) {
@@ -126,6 +128,7 @@ final class LibraryBrowsingCoordinatorTests: XCTestCase {
             requestedPages.append(pageIndex)
             requestedQueries.append(query)
             noteRead(query)
+            if failingWindowReads { throw CocoaError(.fileReadCorruptFile) }
             let visible = visibleAssets(for: query)
             let start = pageIndex * pageSize
             let end = min(start + pageSize, visible.count)
@@ -206,7 +209,8 @@ final class LibraryBrowsingCoordinatorTests: XCTestCase {
             return ids.compactMap { id in assets.first { $0.source.portableIdentity.assetID == id } }
         }
         func browsingAssets(for items: [LibraryQueryItem]) throws -> [PhotoAsset] {
-            items.compactMap { item in
+            if failingWindowReads { throw CocoaError(.fileReadCorruptFile) }
+            return items.compactMap { item in
                 assets.first { $0.source.portableIdentity.assetID == item.assetID }
             }
         }
@@ -230,7 +234,13 @@ final class LibraryBrowsingCoordinatorTests: XCTestCase {
             activeID = selectedIDs.first
         }
 
-        func restrictPortableSelection(to query: LibraryQuery) {}
+        /// Mirrors the query controller: selected ids the query no longer matches are dropped.
+        func restrictPortableSelection(to query: LibraryQuery) {
+            let matching = Set(visibleAssets(for: query).map { $0.source.portableIdentity.assetID })
+            selectedIDs.formIntersection(matching)
+            if let activeID, selectedIDs.contains(activeID) { return }
+            activeID = selectedIDs.first
+        }
 
         func togglePortableSelection(_ assetID: PortablePhotoAssetID) {
             portableSelectionRevision += 1
@@ -719,6 +729,85 @@ final class LibraryBrowsingCoordinatorTests: XCTestCase {
         XCTAssertEqual(library.requestedQueries.count, loads)
         XCTAssertEqual(collection.portableQuery.sort, second)
         XCTAssertEqual(destination.portableQuery.sort, second)
+    }
+
+    func testFailedQueryReadKeepsTheShownWindowSelectionAndQueryCoherent() async throws {
+        let (coordinator, collection, library, destination) = makeCoordinator(count: 5, pageSize: 2)
+        try coordinator.reloadPortableWindow()
+        let first = library.assets[0].source.portableIdentity.assetID
+        library.excludedByFilterIDs = [first]
+        coordinator.selectPortableItem(at: 0)
+        let shownIDs = collection.items.map(\.id)
+        library.failingWindowReads = true
+
+        coordinator.setPortableFilter(LibraryFilter(flag: .picks))
+        await coordinator.waitForQueryPreparation()
+
+        XCTAssertEqual(
+            destination.portableQuery, .all, "the query reverts to the one the grid shows")
+        XCTAssertEqual(collection.portableQuery, .all)
+        XCTAssertEqual(
+            collection.items.map(\.id), shownIDs, "the last usable window stays on screen")
+        XCTAssertEqual(
+            library.portableSelectedIDs, [first], "a query that did not publish narrows nothing")
+        XCTAssertEqual(library.portableActiveID, first)
+        XCTAssertEqual(collection.selectedItems.map(\.id), [shownIDs[0]])
+        XCTAssertEqual(destination.errors.count, 1)
+        XCTAssertTrue(destination.errors[0].hasPrefix("The library could not apply that filter"))
+    }
+
+    func testQueryRetriesAfterAFailedReadAndNarrowsTheSelectionOnSuccess() async throws {
+        let (coordinator, collection, library, destination) = makeCoordinator(count: 5, pageSize: 2)
+        try coordinator.reloadPortableWindow()
+        let first = library.assets[0].source.portableIdentity.assetID
+        library.excludedByFilterIDs = [first]
+        coordinator.selectPortableItem(at: 0)
+        library.failingWindowReads = true
+        coordinator.setPortableFilter(LibraryFilter(flag: .picks))
+        await coordinator.waitForQueryPreparation()
+
+        library.failingWindowReads = false
+        coordinator.setPortableFilter(LibraryFilter(flag: .picks))
+        await coordinator.waitForQueryPreparation()
+
+        XCTAssertEqual(collection.portableQuery, destination.portableQuery)
+        XCTAssertEqual(collection.portableQuery.filter, LibraryFilter(flag: .picks))
+        XCTAssertEqual(collection.items.count, 2)
+        XCTAssertFalse(
+            library.portableSelectedIDs.contains(first),
+            "the successful query narrows the selection")
+        XCTAssertEqual(destination.errors.count, 1, "only the failed attempt reports")
+    }
+
+    func testFailedImportMergeReportsAndKeepsTheShownWindow() async throws {
+        let (coordinator, collection, library, destination) = makeCoordinator(count: 4, pageSize: 2)
+        try coordinator.reloadPortableWindow()
+        let shownIDs = collection.items.map(\.id)
+        library.newestFirst = true
+        library.committedCount = 6
+        library.failingWindowReads = true
+
+        coordinator.publishMergedImports()
+        await coordinator.waitForIndexUpdate()
+
+        XCTAssertEqual(collection.items.map(\.id), shownIDs)
+        XCTAssertEqual(destination.errors.count, 1)
+        XCTAssertTrue(destination.errors[0].hasPrefix("The imported photos could not be added"))
+    }
+
+    func testFailedRepairRefreshIsReportedInsteadOfDropped() async throws {
+        let (coordinator, _, library, destination) = makeCoordinator(count: 6, pageSize: 2)
+        try coordinator.reloadPortableWindow()
+        let missing = library.assets[4].source.portableIdentity.assetID
+        library.unindexedIDs = [missing]
+        library.failingWindowReads = true
+
+        coordinator.openPortableAsset(missing)
+        await coordinator.waitForIndexUpdate()
+
+        XCTAssertEqual(library.rebuildOffMainCount, 1)
+        XCTAssertEqual(destination.errors.count, 1)
+        XCTAssertTrue(destination.errors[0].hasPrefix("The library index could not be refreshed"))
     }
 
     func testClearPortableFiltersResetsFiltersAndPreservesSort() async throws {
