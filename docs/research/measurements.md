@@ -2752,7 +2752,6 @@ lazy-only regression.
 
 The regressions named in the verification blocker are unchanged: `testMovedInteractiveGradeIsDetectedAcrossAlternatingSources`,
 `testOverlappingSameKeyRequestDoesNotChangeLaterMovementDecisions` and `InteractivePrefixMovementLedgerTests`.
-The `NeutralOriginSliderTests` results are in the record below.
 
 #### Rule check
 
