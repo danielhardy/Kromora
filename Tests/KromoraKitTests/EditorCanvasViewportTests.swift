@@ -7,6 +7,8 @@ import XCTest
 
 @MainActor
 final class EditorCanvasViewportTests: TempDirectoryTestCase {
+    /// Keeps the hosted SwiftUI tree in a window, so its frame changes are laid out as they are in the app.
+    private var hostWindow: NSWindow?
     private struct Scene: View {
         var model: AppViewModel
         var inset: CGFloat
@@ -24,7 +26,10 @@ final class EditorCanvasViewportTests: TempDirectoryTestCase {
             CIImage(color: .white).cropped(to: CGRect(x: 0, y: 0, width: 800, height: 600)),
             quality: .preview))
         let hosting = NSHostingView(rootView: Scene(model: model, inset: 130))
-        hosting.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
+        hostWindow = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.borderless],
+            backing: .buffered, defer: false)
+        hostWindow?.contentView = hosting
         hosting.layoutSubtreeIfNeeded()
         let original = try XCTUnwrap(findPreview(in: hosting))
         var renderSizes: [CGSize] = []
@@ -33,24 +38,34 @@ final class EditorCanvasViewportTests: TempDirectoryTestCase {
 
         for crop in [true, false] {
             if crop { model.canvasState.beginCrop(using: .neutral) } else { model.canvasState.finishCrop() }
+            // Crop animates its margin in over 0.3 s; let that settle before measuring the mode.
+            RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+            // The drawable's stable size is per mode: crop reserves its handle margin.
+            renderSizes.removeAll()
+            // Only crop reserves a handle margin on each side; ordinary Edit uses the whole surface.
+            let margin: CGFloat = crop ? 8 : 0
             let insets = stride(from: CGFloat(0), through: 130, by: 10).map { crop ? 130 - $0 : $0 }
             for inset in insets {
                 hosting.rootView = Scene(model: model, inset: inset)
+                // The crop state is observed, so its margin lands on the next run-loop turn.
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
                 hosting.layoutSubtreeIfNeeded()
                 let view = try XCTUnwrap(findPreview(in: hosting))
                 XCTAssertTrue(view === original, "crop/edit must keep the same Metal destination")
-                XCTAssertEqual(view.bounds.size, CGSize(width: 884, height: 684))
-                XCTAssertEqual(view.effectiveViewportSize, CGSize(width: 884, height: 684 - inset))
+                XCTAssertEqual(view.bounds.size, CGSize(width: 900 - 2 * margin, height: 700 - 2 * margin))
+                XCTAssertEqual(
+                    view.effectiveViewportSize,
+                    CGSize(width: 900 - 2 * margin, height: 700 - inset - 2 * margin))
                 // Exercise the native size callback too: quality admission receives the full
                 // drawable, while navigation reconciles the intermediate visible viewport.
                 coordinator.onDrawableSizeChange = { renderSizes.append($0) }
                 coordinator.mtkView(view, drawableSizeWillChange: view.drawableSize)
                 XCTAssertEqual(view.ignoresHits, crop)
             }
+            XCTAssertFalse(renderSizes.isEmpty)
+            XCTAssertTrue(renderSizes.allSatisfy { $0 == renderSizes.first },
+                          "viewport animation must not drive render resolution")
         }
-        XCTAssertFalse(renderSizes.isEmpty)
-        XCTAssertTrue(renderSizes.allSatisfy { $0 == renderSizes.first },
-                      "viewport animation must not drive render resolution")
     }
 
     func testReducedMotionLayoutUsesEndpointViewportAndKeepsChromeMeasuredWhenHidden() throws {
@@ -69,14 +84,14 @@ final class EditorCanvasViewportTests: TempDirectoryTestCase {
         hosting.layoutSubtreeIfNeeded()
         hosting.layoutSubtreeIfNeeded()
         let view = try XCTUnwrap(findPreview(in: hosting))
-        XCTAssertEqual(view.effectiveViewportSize.height, 554, accuracy: 0.001)
+        XCTAssertEqual(view.effectiveViewportSize.height, 570, accuracy: 0.001)
         hosting.rootView = scene(hidden: true)
         hosting.layoutSubtreeIfNeeded()
         XCTAssertTrue(findPreview(in: hosting) === view)
-        XCTAssertEqual(view.effectiveViewportSize.height, 684, accuracy: 0.001)
+        XCTAssertEqual(view.effectiveViewportSize.height, 700, accuracy: 0.001)
         hosting.rootView = scene(hidden: false)
         hosting.layoutSubtreeIfNeeded()
-        XCTAssertEqual(view.effectiveViewportSize.height, 554, accuracy: 0.001)
+        XCTAssertEqual(view.effectiveViewportSize.height, 570, accuracy: 0.001)
     }
 
     /// KRMA-1073: a handoff photo flies to the canvas while the chrome is hidden. If the hidden

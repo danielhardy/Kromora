@@ -38,6 +38,16 @@ struct PreviewView: View {
     /// The Metal surface resolves the same token for its letterbox; see `PreviewSurfaceView`.
     private var bgColor: Color { KromoraTheme.canvasBackground }
 
+    /// Crop handles sit on the photo's edges, so crop reserves this much canvas around the photo.
+    /// Ordinary Edit reserves none; a photo that stops short of the viewport edge shows a seam.
+    private static let cropHandleMargin: CGFloat = 8
+
+    /// The canvas margin for the current mode. It is applied to the canvas and to the crop overlay
+    /// together, so the handles and the transform's viewport always describe the same rectangle.
+    private var canvasMargin: CGFloat {
+        canvasState.isCropToolActive ? Self.cropHandleMargin : 0
+    }
+
     private var isPreviewLoading: Bool {
         viewModel.isLoading || viewModel.previewState == .loading
     }
@@ -287,8 +297,13 @@ struct PreviewView: View {
         GeometryReader { geometry in
             ZStack {
                     if showsCanvas {
-                        canvasSurface(previewSurface, showsMaskOverlay: true)
-                            .padding(LibraryHandoffState.canvasContentInset)
+                        // Ordinary Edit fills the whole viewport, so the photo meets the chrome
+                        // edges with no canvas-colored border. Only crop reserves a margin, and the
+                        // crop overlay below uses the same one, keeping handles and photo registered.
+                        canvasSurface(
+                            previewSurface, showsMaskOverlay: true, margin: canvasMargin
+                        )
+                        .padding(canvasMargin)
                     }
 
                     if canvasState.isCropToolActive, viewModel.sourceSize != .zero {
@@ -302,7 +317,7 @@ struct PreviewView: View {
                             pixelAspectRatio: canvasState.cropPixelAspectRatio,
                             onChange: viewModel.updateCropDraft
                         )
-                        .padding(8)
+                        .padding(Self.cropHandleMargin)
                     }
 
                     if previewSurface.image != nil, !canvasState.isCropToolActive {
@@ -365,9 +380,12 @@ struct PreviewView: View {
     /// click path. The same navigation value is passed to both comparison panels.
     @ViewBuilder
     private func canvasSurface(
-        _ surface: PreviewSurface, showsMaskOverlay: Bool = true
+        _ surface: PreviewSurface, showsMaskOverlay: Bool = true, margin: CGFloat = 0
     ) -> some View {
         GeometryReader { geometry in
+            // The stable drawable spans the whole editor surface, top-aligned, so the visible
+            // viewport can shrink for the chrome without resizing the Metal destination. Only the
+            // crop margin, applied on both axes, is subtracted from it.
             let preview = PreviewSurfaceView(
                 surface: surface,
                 navigation: canvasState.navigation,
@@ -402,7 +420,7 @@ struct PreviewView: View {
             )
             .frame(
                 width: geometry.size.width,
-                height: surfaceHeight.map { max(1, $0 - 16) } ?? geometry.size.height
+                height: surfaceHeight.map { max(1, $0 - 2 * margin) } ?? geometry.size.height
             )
             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
             .clipped()

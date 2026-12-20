@@ -301,7 +301,16 @@ final class CanvasWorkflowCoordinator {
     func zoomCanvas(by factor: CGFloat) {
         guard factor.isFinite, factor > 0 else { return }
         synchronizeCanvasGeometry()
-        setCanvasZoom(interactionState.navigation.zoom * factor)
+        // Like the pointer gesture, a keyboard or menu step scales what is on screen. Without a
+        // known viewport the stored zoom is the best available baseline.
+        let currentZoom: CGFloat
+        if let canvasBackingSize, let imageExtent = destination?.canvasWorkflowImageExtent {
+            currentZoom = interactionState.navigation.fitRelativeZoom(
+                imageExtent: imageExtent, viewportSize: canvasBackingSize)
+        } else {
+            currentZoom = interactionState.navigation.zoom
+        }
+        setCanvasZoom(currentZoom * factor)
     }
 
     func zoomCanvas(by factor: CGFloat, at point: CGPoint, viewportSize: CGSize) {

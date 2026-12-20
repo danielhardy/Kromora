@@ -191,6 +191,12 @@ struct RenderRequest: Sendable, Equatable {
 
     /// Where an uncovered ROI texture sits in `presentationImageExtent`'s coordinate system.
     ///
+    /// The result is snapped to whole pixels. The renderer encodes a whole-pixel raster with one texel
+    /// per pixel, so mapping it onto a fractional rectangle would stretch every texel and register
+    /// the detail a fraction of a pixel away from the complete frame, which is a visible jump at deep
+    /// zoom. The planner already snaps `presentationROI` to the decode grid; this keeps the layout on
+    /// that grid for any caller.
+    ///
     /// Interactive quality may decode below `targetSize` (the 1.5 MP frame budget), so the GPU
     /// image's own extent is in that smaller space. Placing it with that origin on the planner-sized
     /// virtual crop puts the fragment in the wrong corner of a zoomed canvas — the viewport goes
@@ -230,7 +236,7 @@ struct RenderRequest: Sendable, Equatable {
                 y: presented.minY + fromTop,
                 width: roi.width,
                 height: roi.height
-            )
+            ).integral
         }
         let presented = CGRect(
             x: crop.minX * native.width,
@@ -244,7 +250,7 @@ struct RenderRequest: Sendable, Equatable {
             y: (presented.minY + fromTop) / native.height * targetSize.height,
             width: sourceROI.width / native.width * targetSize.width,
             height: sourceROI.height / native.height * targetSize.height
-        )
+        ).integral
     }
 
     private static func rect(_ lhs: CGRect, matches rhs: CGRect) -> Bool {

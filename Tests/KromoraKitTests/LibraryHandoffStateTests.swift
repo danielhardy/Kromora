@@ -174,12 +174,24 @@ final class LibraryHandoffStateTests: XCTestCase {
         XCTAssertEqual(state.libraryScrim, 0, "no handoff may leave the Library dimmed")
     }
 
-    func testCanvasFittedRectAccountsForTheCanvasPadding() {
-        // The canvas draws its image 8 pt inside the preview view; the handoff photo must match.
-        let canvas = CGRect(x: 0, y: 0, width: 116, height: 116)
+    func testCanvasFittedRectUsesTheWholeCanvasFrame() {
+        // Ordinary Edit has no canvas padding: a square photo at Fit fills the reported frame.
+        let canvas = CGRect(x: 0, y: 104, width: 116, height: 116)
+        let fitted = LibraryHandoffState.canvasFittedRect(
+            imageSize: CGSize(width: 50, height: 50), in: canvas)
+        XCTAssertEqual(fitted.minX, canvas.minX, accuracy: 0.000_1)
+        XCTAssertEqual(fitted.minY, canvas.minY, accuracy: 0.000_1)
+        XCTAssertEqual(fitted.width, canvas.width, accuracy: 0.000_1)
+        XCTAssertEqual(fitted.height, canvas.height, accuracy: 0.000_1)
+    }
+
+    func testCanvasFittedRectLetterboxesOnlyTheAxisThatCannotBeCovered() {
+        // A landscape photo at Fit spans the full width of a portrait frame and letterboxes only
+        // the vertical axis, which cannot be covered without cropping.
+        let canvas = CGRect(x: 10, y: 104, width: 200, height: 400)
         XCTAssertEqual(
-            LibraryHandoffState.canvasFittedRect(imageSize: CGSize(width: 50, height: 50), in: canvas),
-            CGRect(x: 8, y: 8, width: 100, height: 100))
+            LibraryHandoffState.canvasFittedRect(imageSize: CGSize(width: 400, height: 200), in: canvas),
+            CGRect(x: 10, y: 254, width: 200, height: 100))
     }
 
     func testFinalCanvasFrameTakesTheInspectorsWidthFromTheTrailingEdge() {

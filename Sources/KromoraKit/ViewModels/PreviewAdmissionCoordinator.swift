@@ -958,7 +958,7 @@ final class PreviewAdmissionCoordinator {
             sourceROI: canonical || cropInteractionActive ? nil : plan.previewSourceROI(
                 nativeExtent: document.rotation.orientedExtent(source.nativeExtent)
             ),
-            presentationROI: canonical || cropInteractionActive ? nil : plan.visiblePresentationRect,
+            presentationROI: canonical || cropInteractionActive ? nil : plan.renderPresentationROI,
             presentationImageExtent: plan.presentationImageExtent,
             presentationNavigation: destination?.admissionCanvasNavigation ?? CanvasNavigation(),
             quality: .preview, output: .raster, space: .current, requestRevision: requestRevision
@@ -985,7 +985,7 @@ final class PreviewAdmissionCoordinator {
             sourceROI: destination.admissionCropToolActive ? nil : plan.previewSourceROI(
                 nativeExtent: requested.rotation.orientedExtent(source.nativeExtent)
             ),
-            presentationROI: destination.admissionCropToolActive ? nil : plan.visiblePresentationRect,
+            presentationROI: destination.admissionCropToolActive ? nil : plan.renderPresentationROI,
             presentationImageExtent: plan.presentationImageExtent,
             presentationNavigation: destination.admissionCanvasNavigation,
             quality: .interactive, output: .raster, space: .current,

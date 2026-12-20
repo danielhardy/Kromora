@@ -4831,7 +4831,7 @@ extension AppViewModel: PreviewAdmissionDestination {
             sourceROI: canonical ? nil : plan.previewSourceROI(
                 nativeExtent: document.rotation.orientedExtent(source.nativeExtent)
             ),
-            presentationROI: canonical ? nil : plan.visiblePresentationRect,
+            presentationROI: canonical ? nil : plan.renderPresentationROI,
             presentationImageExtent: plan.presentationImageExtent,
             presentationNavigation: canvasState.navigation,
             quality: .preview, output: .raster, space: .current

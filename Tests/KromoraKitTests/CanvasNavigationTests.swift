@@ -63,6 +63,75 @@ final class CanvasNavigationTests: XCTestCase {
         XCTAssertLessThan(transform.origin.y, 0)
     }
 
+    /// Fill's base scale is 2× Fit for this landscape image in a square viewport. A gesture factor
+    /// is a change to what is on screen, so the first zoom step must start from the Fill scale.
+    func testZoomInFromFillStartsFromTheDisplayedFillScale() {
+        var navigation = CanvasNavigation()
+        navigation.fill()
+        let before = navigation.transform(imageExtent: landscape, viewportSize: viewport).scale
+        XCTAssertEqual(before, 1.5, accuracy: 0.000_001)
+
+        navigation.zoom(by: 1.01, at: CGPoint(x: 150, y: 150),
+                        imageExtent: landscape, viewportSize: viewport)
+        let after = navigation.transform(imageExtent: landscape, viewportSize: viewport).scale
+
+        XCTAssertEqual(navigation.mode, .custom)
+        XCTAssertEqual(after / before, 1.01, accuracy: 0.000_001,
+                       "Fill must enlarge by the gesture factor, not snap back toward Fit")
+    }
+
+    func testZoomOutFromFillIsContinuousAndNeverJumpsToFit() {
+        var navigation = CanvasNavigation()
+        navigation.fill()
+        let before = navigation.transform(imageExtent: landscape, viewportSize: viewport).scale
+
+        navigation.zoom(by: 0.99, at: CGPoint(x: 150, y: 150),
+                        imageExtent: landscape, viewportSize: viewport)
+        let after = navigation.transform(imageExtent: landscape, viewportSize: viewport).scale
+
+        XCTAssertEqual(after / before, 0.99, accuracy: 0.000_001)
+    }
+
+    func testZoomOutPastFitStopsAtFitAndStaysThere() {
+        var navigation = CanvasNavigation()
+        // The canvas reports its geometry before any gesture; that sets the Fit minimum.
+        navigation.updateGeometry(imageExtent: landscape, viewportSize: viewport)
+        navigation.fill()
+        navigation.zoom(by: 0.1, at: CGPoint(x: 150, y: 150),
+                        imageExtent: landscape, viewportSize: viewport)
+        let fit = navigation.transform(imageExtent: landscape, viewportSize: viewport).scale
+        XCTAssertEqual(fit, 0.75, accuracy: 0.000_001)
+
+        let atLimit = navigation
+        navigation.zoom(by: 0.5, at: CGPoint(x: 150, y: 150),
+                        imageExtent: landscape, viewportSize: viewport)
+        XCTAssertEqual(navigation, atLimit, "a gesture at the minimum must be stationary")
+    }
+
+    func testZoomInFromFillKeepsThePointerImagePointFixed() {
+        var navigation = CanvasNavigation()
+        navigation.fill()
+        let pointer = CGPoint(x: 150, y: 150)
+        let before = navigation.transform(imageExtent: landscape, viewportSize: viewport)
+        let imagePoint = CGPoint(
+            x: (pointer.x - before.origin.x) / before.scale,
+            y: (pointer.y - before.origin.y) / before.scale)
+
+        navigation.zoom(by: 1.2, at: pointer, imageExtent: landscape, viewportSize: viewport)
+        let after = navigation.transform(imageExtent: landscape, viewportSize: viewport)
+
+        XCTAssertEqual(after.origin.x + imagePoint.x * after.scale, pointer.x, accuracy: 0.000_001)
+        XCTAssertEqual(after.origin.y + imagePoint.y * after.scale, pointer.y, accuracy: 0.000_001)
+    }
+
+    func testZoomAtTheMaximumIsStationary() {
+        var navigation = CanvasNavigation()
+        navigation.setZoom(CanvasNavigation.maximumZoom)
+        let atLimit = navigation
+        navigation.zoom(by: 2, at: CGPoint(x: 10, y: 10), imageExtent: landscape, viewportSize: viewport)
+        XCTAssertEqual(navigation, atLimit)
+    }
+
     func testPanIsClampedToKeepTheImageCoveringTheViewport() {
         var navigation = CanvasNavigation()
         navigation.setZoom(4)

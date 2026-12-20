@@ -314,15 +314,11 @@ final class LibraryHandoffState {
         !reduceMotion && hasImage
     }
 
-    /// The padding `PreviewView` draws around the single-image canvas. The handoff photo must sit
-    /// where the canvas will draw it, so both read this one value.
-    static let canvasContentInset: CGFloat = 8
-
-    /// Where the canvas draws `imageSize` inside the frame reported for the preview view.
+    /// Where the single-image canvas draws `imageSize` inside the frame reported for the preview
+    /// view. Ordinary Edit uses the whole frame, so the photo reaches the toolbar and the filmstrip
+    /// edges at Fit; the handoff photo must land on that same rectangle.
     static func canvasFittedRect(imageSize: CGSize, in canvas: CGRect) -> CGRect {
-        fittedRect(
-            imageSize: imageSize,
-            in: canvas.insetBy(dx: canvasContentInset, dy: canvasContentInset))
+        fittedRect(imageSize: imageSize, in: canvas)
     }
 
     /// The canvas frame once the inspector arrives. The held canvas already has its final height

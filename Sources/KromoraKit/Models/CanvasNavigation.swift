@@ -427,6 +427,22 @@ struct CanvasNavigation: Equatable, Sendable {
         }
     }
 
+    /// The scale on screen as a multiple of Fit for this source and viewport. Fit is 1 and Fill is
+    /// its covering scale, so the stored `zoom` is only the displayed multiple in Custom mode. Any
+    /// gesture arithmetic must start here or the first step out of Fill jumps back to Fit.
+    func fitRelativeZoom(imageExtent: CGRect, viewportSize: CGSize) -> CGFloat {
+        guard Self.isValidSize(imageExtent.size), Self.isValidSize(viewportSize) else { return zoom }
+        let fitScale = Self.fitScale(imageExtent: imageExtent, viewportSize: viewportSize)
+        let displayedScale = transform(imageExtent: imageExtent, viewportSize: viewportSize).scale
+        guard fitScale.isFinite, fitScale > 0, displayedScale.isFinite, displayedScale > 0 else {
+            return zoom
+        }
+        return displayedScale / fitScale
+    }
+
+    /// Scales the stored zoom only. Gestures on screen must use `zoom(by:at:...)`, which starts from
+    /// the displayed Fit-relative scale; this multiplier is valid only where the stored zoom is that
+    /// scale, that is, from Fit or in Custom mode.
     mutating func multiplyZoom(by factor: CGFloat) {
         guard factor.isFinite, factor > 0 else { return }
         setZoom(zoom * factor)
@@ -447,10 +463,15 @@ struct CanvasNavigation: Equatable, Sendable {
             imageExtent: imageExtent, viewportSize: viewportSize)
         guard before.scale.isFinite, before.scale > 0 else { return }
 
-        let targetZoom = Self.clampZoom(zoom * factor, minimum: minimumZoomMultiplier)
+        // Start from what is displayed. In Fill the stored zoom is 1 over Fill's larger base scale,
+        // so multiplying `zoom` would shrink the photo on the first zoom-in gesture.
+        let fitScale = Self.fitScale(imageExtent: imageExtent, viewportSize: viewportSize)
+        guard fitScale.isFinite, fitScale > 0 else { return }
+        let currentZoom = before.scale / fitScale
+        let targetZoom = Self.clampZoom(currentZoom * factor, minimum: minimumZoomMultiplier)
         // A gesture at a limit must not turn into an implicit pan or leave Fit mode merely
         // because its pointer is away from the current focal point.
-        guard targetZoom != zoom else { return }
+        guard abs(targetZoom - currentZoom) > Self.zoomEpsilon else { return }
         let target = Self.transform(
             imageExtent: imageExtent, viewportSize: viewportSize,
             mode: .custom, zoom: targetZoom,
@@ -516,9 +537,17 @@ struct CanvasNavigation: Equatable, Sendable {
     }
 
     static let center = CGPoint(x: 0.5, y: 0.5)
+    /// Differences below this are identical to the eye and to the transform, so a clamped gesture
+    /// is treated as stationary rather than as a zero-length change of focal point.
+    private static let zoomEpsilon: CGFloat = 0.000_000_1
 
     static func clampZoom(_ value: CGFloat) -> CGFloat {
         value.clamped(to: minimumZoom...maximumZoom, default: 1)
+    }
+
+    /// The scale at which the whole image fits inside the viewport. Fill uses the covering scale.
+    private static func fitScale(imageExtent: CGRect, viewportSize: CGSize) -> CGFloat {
+        min(viewportSize.width / imageExtent.width, viewportSize.height / imageExtent.height)
     }
 
     private static func clampZoom(_ value: CGFloat, minimum: CGFloat) -> CGFloat {

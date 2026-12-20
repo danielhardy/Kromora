@@ -29,6 +29,12 @@ struct ResolutionPlan: Equatable, Sendable {
     /// this remains meaningful after a flip/straighten/perspective transform and is carried to
     /// the renderer so it can crop and place the transformed result safely.
     let visiblePresentationRect: CGRect
+    /// `visiblePresentationRect` snapped outward to whole pixels of the decode grid and clipped to
+    /// the committed crop. A preview render is requested over this rectangle and lays it out, so
+    /// its texels land on the same pixel grid as the complete frame.
+    let renderPresentationROI: CGRect
+    /// The native-space counterpart of `renderPresentationROI`, for the decode and graph crop.
+    let renderSourceROI: CGRect
     let hasGeometryTransform: Bool
     let isNativeResolution: Bool
 
@@ -60,8 +66,8 @@ struct ResolutionPlan: Equatable, Sendable {
         // viewport strip, where the transformed ROI is materially smaller than the frame.
         if hasGeometryTransform, coversPresentedPhoto(nativeExtent: nativeExtent) { return nil }
         let full = CGRect(origin: .zero, size: nativeExtent)
-        guard !Self.rect(visibleSourceRect, matches: full) else { return nil }
-        return visibleSourceRect
+        guard !Self.rect(renderSourceROI, matches: full) else { return nil }
+        return renderSourceROI
     }
 
     /// Whether the current visible rectangle is the complete presented photo. A fit cropped
@@ -196,6 +202,8 @@ struct ResolutionPlanner: Equatable, Sendable {
             presentationGeometrySize: geometryNativeSize, cropRect: rect,
             visibleSourceRect: visibleSourceRect,
             visiblePresentationRect: visiblePresentationRect,
+            renderPresentationROI: visiblePresentationRect,
+            renderSourceROI: visibleSourceRect,
             hasGeometryTransform: crop.hasGeometryTransform, isNativeResolution: true
         ).coversPresentedPhoto(nativeExtent: native)
         let adequateLevel = Self.level(for: requiredScale, current: nil)
@@ -213,6 +221,15 @@ struct ResolutionPlanner: Equatable, Sendable {
                 1, min(native.height, (native.height * scale).rounded(.toNearestOrAwayFromZero)))
         )
 
+        let renderPresentationROI = Self.renderPresentationROI(
+            visible: visiblePresentationRect, cropRect: rect,
+            plannerGeometrySize: RenderPipeline.geometryExtent(of: sourceSize, for: crop)
+        )
+        let renderSourceROI = Self.sourceROI(
+            forPresentationROI: renderPresentationROI, native: native, crop: crop,
+            geometryNativeSize: geometryNativeSize
+        )
+
         return ResolutionPlan(
             level: level,
             scale: scale,
@@ -222,8 +239,69 @@ struct ResolutionPlanner: Equatable, Sendable {
             cropRect: rect,
             visibleSourceRect: visibleSourceRect,
             visiblePresentationRect: visiblePresentationRect,
+            renderPresentationROI: renderPresentationROI,
+            renderSourceROI: renderSourceROI,
             hasGeometryTransform: crop.hasGeometryTransform,
             isNativeResolution: level == Self.detailScales.count - 1 || requiredScale >= 1
+        )
+    }
+
+    /// Snaps a visible post-geometry rectangle outward to whole pixels of the planner's decode grid
+    /// and clips it to the committed crop. A rectangle the crop already covers stays exactly the crop.
+    ///
+    /// The snap is what makes a partial render register with the complete frame. The render path
+    /// resamples a fractional origin, which shifts the detail by the fraction and blurs it, while a
+    /// whole-pixel origin passes through unchanged. Rounding outward also keeps the render's
+    /// boundary texels on whole pixels, so they never straddle the viewport edge.
+    private static func renderPresentationROI(
+        visible: CGRect, cropRect: CGRect, plannerGeometrySize: CGSize
+    ) -> CGRect {
+        guard isValidSize(plannerGeometrySize), visible.width > 0, visible.height > 0 else {
+            return visible
+        }
+        let frame = CGRect(origin: .zero, size: plannerGeometrySize)
+        let pixels = CGRect(
+            x: visible.minX * plannerGeometrySize.width,
+            y: visible.minY * plannerGeometrySize.height,
+            width: visible.width * plannerGeometrySize.width,
+            height: visible.height * plannerGeometrySize.height
+        )
+        .integral
+        .intersection(frame)
+        guard !pixels.isNull, pixels.width > 0, pixels.height > 0 else { return visible }
+        let normalized = CGRect(
+            x: pixels.minX / plannerGeometrySize.width,
+            y: pixels.minY / plannerGeometrySize.height,
+            width: pixels.width / plannerGeometrySize.width,
+            height: pixels.height / plannerGeometrySize.height
+        )
+        let clipped = normalized.intersection(cropRect)
+        guard !clipped.isNull, clipped.width > 0, clipped.height > 0 else { return visible }
+        return clipped
+    }
+
+    /// The native rectangle that a post-geometry presentation rectangle requires. Geometry crops use
+    /// the conservative pre-transform mapping, matching `visibleSourceRect`.
+    private static func sourceROI(
+        forPresentationROI roi: CGRect, native: CGSize, crop: CropAdjustments,
+        geometryNativeSize: CGSize
+    ) -> CGRect {
+        guard crop.hasGeometryTransform else {
+            return CGRect(
+                x: roi.minX * native.width,
+                y: roi.minY * native.height,
+                width: roi.width * native.width,
+                height: roi.height * native.height
+            )
+        }
+        return RenderPipeline.sourceROI(
+            forPresentationROI: CGRect(
+                x: roi.minX * geometryNativeSize.width,
+                y: roi.minY * geometryNativeSize.height,
+                width: roi.width * geometryNativeSize.width,
+                height: roi.height * geometryNativeSize.height
+            ),
+            nativeExtent: native, crop: crop
         )
     }
 

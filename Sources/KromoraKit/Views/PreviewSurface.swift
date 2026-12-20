@@ -490,8 +490,11 @@ final class PreviewSurface {
         return image
     }
 
+    /// Maps the raster the Metal texture is made from onto `target`. A texture covers the whole-pixel
+    /// extent of its image, so this uses that extent too; a fractional graph extent would place the
+    /// fallback a fraction of a pixel away from the drawable the Metal path draws.
     fileprivate static func imageMapped(_ image: CIImage, onto target: CGRect) -> CIImage {
-        let src = image.extent
+        let src = image.extent.integral
         guard src.width > 0, src.height > 0,
             target.width > 0, target.height > 0,
             src.width.isFinite, src.height.isFinite,
@@ -1119,13 +1122,18 @@ final class PreviewSurface {
     /// The navigation applied to the visible photo. Live pan uses the pointer whenever a complete
     /// underlay can fill newly exposed edges; a lone partial ROI stays at its publish-time
     /// transform so it cannot uncover the canvas.
-    func navigationForPresentation(_ current: CanvasNavigation) -> CanvasNavigation {
-        presentationStack(for: current)?.detail.navigation ?? current
+    func navigationForPresentation(
+        _ current: CanvasNavigation, viewport: CGSize? = nil
+    ) -> CanvasNavigation {
+        presentationStack(for: current, viewport: viewport)?.detail.navigation ?? current
     }
 
-    /// True when a confirmed complete photo is drawn under a partial ROI during pointer motion.
-    func presentsCompleteCoverageUnderlay(for current: CanvasNavigation) -> Bool {
-        presentationStack(for: current)?.underlay != nil
+    /// True when a confirmed complete photo is drawn under a partial ROI during pointer motion, or
+    /// whenever the ROI no longer covers what `viewport` shows at `current`.
+    func presentsCompleteCoverageUnderlay(
+        for current: CanvasNavigation, viewport: CGSize? = nil
+    ) -> Bool {
+        presentationStack(for: current, viewport: viewport)?.underlay != nil
     }
 
     /// True when the previous partial ROI stays drawn while the newest ROI's texture is pending.
@@ -1155,17 +1163,49 @@ final class PreviewSurface {
         var heldDetail: PresentationFrame? = nil
     }
 
+    /// Whether the published ROI's texture covers every part of the photo that `viewport` shows at
+    /// `navigation`. Areas outside the photo are letterbox and need no coverage. A complete frame
+    /// covers itself, and a missing layout or viewport is treated as covered.
+    private func detailCoversViewport(_ viewport: CGSize?, navigation: CanvasNavigation) -> Bool {
+        guard let viewport, viewport.width > 0, viewport.height > 0,
+            let extent = presentationImageExtent, extent.width > 0, extent.height > 0,
+            let layout = coversPresentationExtent ? extent : layoutImageExtent,
+            layout.width > 0, layout.height > 0
+        else { return true }
+        let transform = navigation.transform(imageExtent: extent, viewportSize: viewport)
+        guard transform.scale.isFinite, transform.scale > 0 else { return true }
+        // The transform places the extent's origin at `transform.origin`; the viewport's corners
+        // map back into the extent's own coordinates from there.
+        let visible = CGRect(
+            x: extent.minX - transform.origin.x / transform.scale,
+            y: extent.minY - transform.origin.y / transform.scale,
+            width: viewport.width / transform.scale,
+            height: viewport.height / transform.scale
+        )
+        let shown = visible.intersection(extent)
+        guard !shown.isNull, shown.width > 0, shown.height > 0 else { return true }
+        let tolerance: CGFloat = 0.000_1
+        return layout.insetBy(dx: -tolerance, dy: -tolerance).contains(shown)
+    }
+
     /// Select the pixels that may be moved under the pointer. A partial ROI is detail: it follows
     /// the pointer so the already-visible region stays sharp. The last complete photo is coverage:
     /// it is drawn underneath at the same transform so a pan cannot expose the canvas. Only when
     /// that complete frame does not yet exist does the ROI freeze at its publish-time navigation.
-    fileprivate func presentationStack(for current: CanvasNavigation) -> PresentationStack? {
+    fileprivate func presentationStack(
+        for current: CanvasNavigation, viewport: CGSize? = nil
+    ) -> PresentationStack? {
         guard let image else { return nil }
 
+        // The complete photo is admitted under a partial ROI when the ROI was planned for another
+        // navigation, or when it does not cover what the viewport shows now. The second case is a
+        // resize at an unchanged navigation: the same transform reveals more of the photo, and
+        // without the underlay the newly visible edge would show the canvas until the next ROI.
+        let movedSincePublication = presentationNavigation != nil
+            && presentationNavigation != current
         let hasCompleteUnderlay =
             !coversPresentationExtent
-            && presentationNavigation != nil
-            && presentationNavigation != current
+            && (movedSincePublication || !detailCoversViewport(viewport, navigation: current))
             && retainedCompleteImage != nil
 
         let detailNavigation: CanvasNavigation
@@ -1823,7 +1863,9 @@ struct PreviewSurfaceView: NSViewRepresentable {
                 navigation = updatedNavigation
             }
             onDrawableSizeChange?(backingSize)
-            guard let stack = surface.presentationStack(for: navigation) else { return }
+            guard let stack = surface.presentationStack(
+                for: navigation, viewport: viewportBackingSize
+            ) else { return }
             let frame = stack.detail
             let drawNavigation = frame.navigation
             let drawTextureGeneration = Self.textureGeneration(for: stack)

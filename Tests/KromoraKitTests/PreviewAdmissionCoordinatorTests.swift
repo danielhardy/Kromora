@@ -47,7 +47,9 @@ final class PreviewAdmissionCoordinatorTests: TempDirectoryTestCase {
         try await waitUntil("visible-viewport ROI") { await engine.renderRequests.count == 1 }
         let requests = await engine.renderRequests
         let request = try XCTUnwrap(requests.first)
-        XCTAssertEqual(request.presentationROI, expected.visiblePresentationRect)
+        // The render covers the visible rectangle plus its sampling support, never less.
+        XCTAssertEqual(request.presentationROI, expected.renderPresentationROI)
+        XCTAssertTrue(expected.renderPresentationROI.contains(expected.visiblePresentationRect))
         XCTAssertEqual(request.sourceROI, expected.previewSourceROI(nativeExtent: destination.source.nativeExtent))
         coordinator.shutdown()
         await destination.scheduler.cancelAllAndWait()

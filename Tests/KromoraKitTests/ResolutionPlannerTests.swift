@@ -277,4 +277,50 @@ final class ResolutionPlannerTests: TempDirectoryTestCase {
             "the source box must account for both crop dimensions, not only its area"
         )
     }
+
+    /// KRMA-1286: a zoomed partial render is requested over whole pixels of the decode grid. A
+    /// fractional origin is resampled by the render path and shifts the detail, so the request must
+    /// land on the grid the texture is encoded on.
+    func testRenderROISnapsOutwardToWholePixelsOfTheDecodeGrid() {
+        var navigation = CanvasNavigation()
+        let viewport = CGSize(width: 301, height: 201)
+        navigation.updateGeometry(imageExtent: CGRect(origin: .zero, size: native), viewportSize: viewport)
+        navigation.setZoom(8)
+        var planner = ResolutionPlanner()
+        let plan = planner.plan(
+            nativeExtent: native, viewportSize: viewport, navigation: navigation
+        )
+        XCTAssertFalse(plan.coversPresentedPhoto(nativeExtent: native))
+
+        let grid = plan.renderPresentationROI
+        let pixels = CGRect(
+            x: grid.minX * plan.presentationGeometrySize.width,
+            y: grid.minY * plan.presentationGeometrySize.height,
+            width: grid.width * plan.presentationGeometrySize.width,
+            height: grid.height * plan.presentationGeometrySize.height
+        )
+        for edge in [pixels.minX, pixels.minY, pixels.maxX, pixels.maxY] {
+            XCTAssertEqual(edge, edge.rounded(), accuracy: 0.000_01,
+                           "the render ROI must start and end on whole pixels")
+        }
+        XCTAssertTrue(
+            pixels.insetBy(dx: -0.000_1, dy: -0.000_1).contains(
+                CGRect(
+                    x: plan.visiblePresentationRect.minX * plan.presentationGeometrySize.width,
+                    y: plan.visiblePresentationRect.minY * plan.presentationGeometrySize.height,
+                    width: plan.visiblePresentationRect.width * plan.presentationGeometrySize.width,
+                    height: plan.visiblePresentationRect.height * plan.presentationGeometrySize.height)),
+            "the snapped ROI must still contain every visible pixel")
+        XCTAssertEqual(plan.renderSourceROI.width, grid.width * native.width, accuracy: 0.000_1,
+                       "at native detail the source ROI and the presentation ROI share one grid")
+    }
+
+    func testRenderROIIsTheWholeCropWhenTheViewportCoversIt() {
+        var planner = ResolutionPlanner()
+        let plan = planner.plan(
+            nativeExtent: native, viewportSize: CGSize(width: 1_600, height: 1_200)
+        )
+        XCTAssertEqual(plan.renderPresentationROI, CGRect(x: 0, y: 0, width: 1, height: 1))
+        XCTAssertNil(plan.previewSourceROI(nativeExtent: native))
+    }
 }

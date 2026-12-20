@@ -1800,6 +1800,48 @@ final class PreviewSurfaceTests: XCTestCase {
         )
     }
 
+    /// KRMA-1286: a window that grows at an unchanged navigation reveals photo the ROI never covered.
+    /// The complete photo must stand in for that area, while the ROI still covers what it covered.
+    func testUnderlayAdmitsTheCompletePhotoWhenAResizeOutgrowsTheROI() async throws {
+        let surface = PreviewSurface()
+        let identity = PreviewFrameIdentity(
+            sourceToken: "source", document: EditDocument(), space: .current)
+        let photo = CGRect(x: 0, y: 0, width: 800, height: 600)
+        var navigation = CanvasNavigation()
+        navigation.setZoom(8)
+
+        XCTAssertTrue(
+            surface.present(
+                CIImage(color: .blue).cropped(to: photo),
+                detailIdentity: identity, detailFactor: 0.5,
+                presentationImageExtent: photo, coversPresentationExtent: true,
+                presentationNavigation: navigation))
+        let completeRevision = try XCTUnwrap(surface.pendingDisplayRevision())
+        surface.markPresentationSucceeded(displayRevision: completeRevision)
+        _ = try await waitForPresentationTexture(surface)
+
+        // At zoom 8 in an 800×600 viewport, this ROI is exactly what that viewport shows.
+        let smallViewport = CGSize(width: 800, height: 600)
+        let shown = CGRect(x: 350, y: 262.5, width: 100, height: 75)
+        let roi = CIImage(color: .red).cropped(to: shown)
+        XCTAssertTrue(
+            surface.present(
+                roi,
+                detailIdentity: identity, detailFactor: 1,
+                presentationImageExtent: photo, coversPresentationExtent: false,
+                layoutImageExtent: shown, presentationNavigation: navigation))
+
+        XCTAssertFalse(
+            surface.presentsCompleteCoverageUnderlay(for: navigation, viewport: smallViewport),
+            "an ROI that covers the viewport needs no underlay")
+
+        // The same navigation in a larger viewport reveals photo beyond the ROI.
+        let grownViewport = CGSize(width: 1_000, height: 700)
+        XCTAssertTrue(
+            surface.presentsCompleteCoverageUnderlay(for: navigation, viewport: grownViewport),
+            "a resize at an unchanged navigation must admit the complete photo under the ROI")
+    }
+
     func testPendingROIKeepsPriorDetailDrawnAndNeverAcrossSources() async throws {
         let surface = PreviewSurface()
         let identity = PreviewFrameIdentity(
