@@ -81,8 +81,11 @@ private func validateStarterLookPackage() throws {
         var size: Int?
         var rows = 0
         for rawLine in text.split(whereSeparator: \.isNewline) {
+            // Keep the empty piece a comment-only line leaves behind. With empty pieces omitted, a
+            // bare `#` yields no piece to index, and `# 0.1 0.2 0.3` would be read as a table row.
+            // CubeLUT's parser strips comments the same way.
             let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-                .split(separator: "#", maxSplits: 1)[0]
+                .split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)[0]
                 .trimmingCharacters(in: .whitespaces)
             let parts = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
             guard !parts.isEmpty else { continue }

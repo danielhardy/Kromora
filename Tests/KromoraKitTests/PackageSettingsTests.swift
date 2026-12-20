@@ -80,6 +80,22 @@ final class PackageSettingsTests: XCTestCase {
         )
     }
 
+    /// The manifest evaluates the starter-Look gate on every build, so a trap there breaks `swift build`
+    /// for everyone. Its comment strip must keep the empty piece: with empty pieces omitted, a bare `#`
+    /// has nothing to index and `# 0.1 0.2 0.3` reads as a table row. The manifest cannot be imported
+    /// by a test, so this reads its source, like the other manifest checks in this file.
+    func testStarterLookGateKeepsTheEmptyCommentPiece() throws {
+        let manifest = try Self.manifest
+        let strips = manifest.split(separator: "\n").filter { $0.contains("separator: \"#\"") }
+        XCTAssertEqual(
+            strips.count, 1, "Expected one starter-Look comment strip, found \(strips.count)"
+        )
+        XCTAssertTrue(
+            strips.allSatisfy { $0.contains("omittingEmptySubsequences: false") },
+            "The starter-Look comment strip must keep empty pieces: \(strips)"
+        )
+    }
+
     /// Every target, not just the library. `KromoraKit` was clean before this step; the executable and
     /// the test target were never checked at all, and the test target is where the one remaining
     /// diagnostic actually lived.

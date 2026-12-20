@@ -74,6 +74,34 @@ final class CubeLUTTests: TempDirectoryTestCase {
         XCTAssertEqual(try CubeLUT(url: url).size, 2)
     }
 
+    /// A bare `#`, a comment that holds three numbers, and a trailing comment after a row are never
+    /// table data. The starter-Look gate in Package.swift strips comments the same way; this test
+    /// pins the runtime side of that agreement.
+    func testCommentOnlyLinesAreNeverTableRows() throws {
+        let identity = Fixtures.identityCubeText(size: 2)
+        let firstRow = "0.000000 0.000000 0.000000"
+        let commented = identity.replacingOccurrences(of: firstRow, with: "\(firstRow) # 1 2 3")
+        let probed = [
+            "#",
+            "##",
+            "   #   ",
+            "# 0.5 0.5 0.5",
+            commented,
+            "#",
+            "# 0.25 0.25 0.25",
+        ].joined(separator: "\n")
+        let plainURL = try Fixtures.writeCube(
+            identity, named: "plain-identity.cube", in: tempDirectory)
+        let probedURL = try Fixtures.writeCube(
+            probed, named: "probed-identity.cube", in: tempDirectory)
+
+        let plain = try CubeLUT(url: plainURL)
+        let lut = try CubeLUT(url: probedURL)
+
+        XCTAssertEqual(lut.size, 2)
+        XCTAssertEqual(lut.tableFloats, plain.tableFloats)
+    }
+
     func testParsesBOMTabsInlineCommentsAndVendorMetadata() throws {
         let text = """
             \u{FEFF}# metadata emitted by a vendor
