@@ -539,6 +539,13 @@ Rules that keep this safe:
 - A presentation is recorded the first time each kind (base or resolved) reaches the drawable. A repeated
   draw of the same frame never moves its timestamp.
 - Only a resolved frame counts as correct for a masked value. A deferred base frame has no masked edit.
+- A draw that finds no drawable or command buffer submits nothing. The pending publication stays the
+  candidate and is redrawn on the paced retry; each such attempt is counted in
+  `unavailableDrawAttempts`. The retry shares the skipped-drawable bound, and a drawable presenting or a
+  visibility restore refills it, so a starved frame is never stranded without a wake-up.
+- A failed command buffer rolls back its candidate to the last valid frame and is counted as discarded.
+  With no candidate to roll back, it takes the same bounded retry instead of an immediate redraw.
+- A candidate replaced before any drawable took it is marked stale, not presented.
 - Retention is bounded. `measurements` reports the newest `maximumRetainedSamples`; storage is trimmed in
   batches (`trimBatch`). Trimming per insert rebuilds the index every value and costs ~35 µs once the
   window is full.

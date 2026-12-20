@@ -351,6 +351,12 @@ final class PreviewSurface {
                 !submittedTelemetryRevisions.contains(previous)
                     && !submittedPresentationConfirmations.contains(previous)
             {
+                // A base and its resolved refinement share a revision; only a different value is
+                // superseded here, so the refinement never marks its own base as stale.
+                if previous != revision, revision > previous {
+                    telemetryByRevision[previous]?.telemetry.stale(
+                        previous, age: revision - previous)
+                }
                 telemetryByRevision.removeValue(forKey: previous)
                 presentationConfirmations.removeValue(forKey: previous)
             }
@@ -968,7 +974,16 @@ final class PreviewSurface {
         }
     }
 
+    /// A draw attempt reached the surface but found no drawable or command buffer. The pending
+    /// publication remains the candidate, so only the attempt is recorded here.
+    func markDrawUnavailable() {
+        guard let revision = pendingGPURevision else { return }
+        telemetryByRevision[revision]?.telemetry.markUnavailableDraw(revision)
+    }
+
     fileprivate func markPresentationFailed(revision: UInt64) {
+        // The candidate never reached pixels, so it is discarded rather than counted as presented.
+        telemetryByRevision[revision]?.telemetry.discard(revision)
         presentationConfirmations.removeValue(forKey: revision)
         submittedPresentationConfirmations.remove(revision)
         skippedPresentationConfirmations.remove(revision)
@@ -978,13 +993,21 @@ final class PreviewSurface {
         if pendingGPURevision == revision { pendingGPURevision = nil }
     }
 
+    /// Presented callbacks that matched no pending record and so were not applied: a duplicate
+    /// confirmation for a drawable already counted, or a late callback for a frame that a newer
+    /// publication, a source switch, or `clear()` already retired.
+    @ObservationIgnored private(set) var ignoredPresentationConfirmations = 0
+
     /// Returns `true` when Metal skipped this drawable and the caller should request another draw.
     /// A skipped drawable remains pending: it is a valid render candidate, but it has not reached
     /// visible pixels, so the producer's visible-frame confirmation must wait for a real retry.
     @discardableResult
     func markDrawablePresented(revision: UInt64, time: TimeInterval) -> Bool {
         let pending = telemetryByRevision[revision]
-        guard pending != nil || presentationConfirmations[revision] != nil else { return false }
+        guard pending != nil || presentationConfirmations[revision] != nil else {
+            ignoredPresentationConfirmations &+= 1
+            return false
+        }
         if time > 0 {
             pending?.recordPresentation(revision: revision, at: time)
         } else if let fallback = zeroPresentedTimeFallback {
@@ -1491,6 +1514,12 @@ struct PreviewSurfaceView: NSViewRepresentable {
         private var skippedPresentationRevision: UInt64?
         private var consecutiveSkippedDraws = 0
         private var skippedDrawRetriesSuppressed = false
+        /// Set by `stopDisplayObservation`. A draw completing after teardown must not schedule a
+        /// retry for a view the representable has already dismantled.
+        private var isStopped = false
+        /// Supplies the drawable for one draw attempt. Production asks the view, which returns nil
+        /// when the drawable pool is exhausted; a gated test substitutes nil to model that outage.
+        var drawableSource: (MTKView) -> (any CAMetalDrawable)? = { $0.currentDrawable }
         fileprivate static let maximumConsecutiveSkippedDraws = 3
         /// Keep one drawable submission in flight and redraw only the newest surface state when it
         /// completes. Processing has already completed on RenderEngine's queue; this pacer bounds
@@ -1585,6 +1614,7 @@ struct PreviewSurfaceView: NSViewRepresentable {
         /// published image. Repaint the retained texture into the new drawable, while keeping the
         /// settled-frame confirmation attached to the publication rather than to each repaint.
         func startDisplayObservation() {
+            isStopped = false
             guard displayNotificationTokens.isEmpty else { return }
             let center = NotificationCenter.default
             let names: [Notification.Name] = [
@@ -1602,6 +1632,7 @@ struct PreviewSurfaceView: NSViewRepresentable {
         }
 
         func stopDisplayObservation() {
+            isStopped = true
             retryTask?.cancel()
             retryTask = nil
             retryScheduled = false
@@ -1751,9 +1782,12 @@ struct PreviewSurfaceView: NSViewRepresentable {
             let frameColorSpace = surface.space.cgColorSpace
             if view.colorspace?.name != frameColorSpace.name { view.colorspace = frameColorSpace }
             let drawableAcquisitionStart = LiveEditTelemetryClock.now
-            guard let drawable = view.currentDrawable,
+            guard let drawable = drawableSource(view),
                 let commandBuffer = commandQueue.makeCommandBuffer()
-            else { return }
+            else {
+                drawUnavailable(surface: surface)
+                return
+            }
 
             let drawableAcquisitionMS = max(
                 0, (LiveEditTelemetryClock.now - drawableAcquisitionStart) * 1_000
@@ -1884,35 +1918,21 @@ struct PreviewSurfaceView: NSViewRepresentable {
                     presentationEncodingMS: presentationEncodingMS
                 )
             }
+            let submitted = SubmittedDraw(
+                drawRevision: drawRevision, navigation: drawNavigation,
+                viewSpaceRotationAngle: drawViewSpaceRotationAngle,
+                drawableSize: drawableSize, viewportSize: viewportBackingSize,
+                textureGeneration: drawTextureGeneration,
+                presentationRevision: presentationRevision, displayRevision: displayRevision
+            )
             commandBuffer.addCompletedHandler { [weak self, weak surface] commandBuffer in
                 let succeeded = commandBuffer.status == .completed
                 let gpuCompletion =
                     commandBuffer.gpuEndTime > 0
                     ? commandBuffer.gpuEndTime : LiveEditTelemetryClock.now
                 Task { @MainActor in
-                    if let surface {
-                        if succeeded, let displayRevision {
-                            surface.markPresentationSucceeded(displayRevision: displayRevision)
-                        } else if let displayRevision,
-                            !surface.isAwaitingPresentationTexture(surfaceRevision: drawRevision)
-                        {
-                            // A failed Core Image command buffer must not poison the drawable's
-                            // last valid frame. Reject only the candidate this draw attempted;
-                            // a newer publication may already be waiting behind it. A texture
-                            // materialization still in flight gets to draw before that rollback.
-                            surface.rejectPresentation(displayRevision: displayRevision)
-                        }
-                        if let revision = presentationRevision {
-                            if !succeeded { surface.markPresentationFailed(revision: revision) }
-                            surface.markGPUCompletion(revision: revision, time: gpuCompletion)
-                        }
-                    }
-                    self?.drawingFinished(
-                        drawRevision: drawRevision, navigation: drawNavigation,
-                        drawableSize: drawableSize, viewportSize: viewportBackingSize,
-                        textureGeneration: drawTextureGeneration,
-                        succeeded: succeeded
-                    )
+                    self?.finishSubmittedDraw(
+                        submitted, on: surface, succeeded: succeeded, gpuCompletion: gpuCompletion)
                 }
             }
             if let revision = presentationRevision {
@@ -1925,6 +1945,8 @@ struct PreviewSurfaceView: NSViewRepresentable {
                             ) == true
                         if skipped {
                             self?.handleSkippedDrawable(revision: revision)
+                        } else {
+                            self?.drawableDidPresent(surface: surface)
                         }
                     }
                 }
@@ -2119,12 +2141,47 @@ struct PreviewSurfaceView: NSViewRepresentable {
                 size: CropOverlayInteraction.rotatedImageExtent(of: extent.size, angle: angle))
         }
 
-        private func drawingFinished(
-            drawRevision: UInt64, navigation: CanvasNavigation,
-            drawableSize: (width: Int, height: Int), viewportSize: CGSize,
-            textureGeneration: UInt64,
-            succeeded: Bool
+        /// What one submitted draw reports back when its command buffer completes. Captured at
+        /// commit time, so a completion describes the frame it drew, not the surface's later state.
+        struct SubmittedDraw: Sendable {
+            let drawRevision: UInt64
+            let navigation: CanvasNavigation
+            let viewSpaceRotationAngle: Double
+            let drawableSize: (width: Int, height: Int)
+            let viewportSize: CGSize
+            let textureGeneration: UInt64
+            /// The publication this draw tried to present, if any, and its display confirmation.
+            let presentationRevision: UInt64?
+            let displayRevision: UInt64?
+        }
+
+        /// Completion of one submitted draw, delivered on the main actor. Internal so tests can
+        /// report a command-buffer failure without a GPU.
+        func finishSubmittedDraw(
+            _ draw: SubmittedDraw, on surface: PreviewSurface?, succeeded: Bool,
+            gpuCompletion: TimeInterval
         ) {
+            if let surface {
+                if succeeded, let displayRevision = draw.displayRevision {
+                    surface.markPresentationSucceeded(displayRevision: displayRevision)
+                } else if let displayRevision = draw.displayRevision,
+                    !surface.isAwaitingPresentationTexture(surfaceRevision: draw.drawRevision)
+                {
+                    // A failed Core Image command buffer must not poison the drawable's last valid
+                    // frame. Reject only the candidate this draw attempted; a newer publication may
+                    // already be waiting behind it. A texture materialization still in flight gets
+                    // to draw before that rollback.
+                    surface.rejectPresentation(displayRevision: displayRevision)
+                }
+                if let revision = draw.presentationRevision {
+                    if !succeeded { surface.markPresentationFailed(revision: revision) }
+                    surface.markGPUCompletion(revision: revision, time: gpuCompletion)
+                }
+            }
+            drawingFinished(draw, succeeded: succeeded)
+        }
+
+        private func drawingFinished(_ draw: SubmittedDraw, succeeded: Bool) {
             let retry = skippedDrawNeedsRetry
             skippedDrawNeedsRetry = false
             isDrawing = false
@@ -2133,21 +2190,20 @@ struct PreviewSurfaceView: NSViewRepresentable {
             // Do not record a draw as complete until its command buffer completed successfully.
             // The surface may also have advanced while the buffer evaluated; in that case this
             // completion only frees the pacer and the newest revision is redrawn below.
-            let surfaceAdvanced = surface?.revision != drawRevision
+            let surfaceAdvanced = surface?.revision != draw.drawRevision
             if retry || displayChanged || surfaceAdvanced || !succeeded {
                 lastDrawnRevision = nil
                 lastDrawnNavigation = nil
                 lastDrawnViewSpaceRotationAngle = nil
                 lastDrawnTextureGeneration = nil
                 lastDrawableSize = nil
-            } else if succeeded, let surface, surface.revision == drawRevision, surface.image != nil
-            {
-                lastDrawnRevision = drawRevision
-                lastDrawnNavigation = navigation
-                lastDrawnViewSpaceRotationAngle = viewSpaceRotationAngle
-                lastDrawnTextureGeneration = textureGeneration
-                lastDrawableSize = drawableSize
-                lastDrawnViewportSize = viewportSize
+            } else if let surface, surface.revision == draw.drawRevision, surface.image != nil {
+                lastDrawnRevision = draw.drawRevision
+                lastDrawnNavigation = draw.navigation
+                lastDrawnViewSpaceRotationAngle = draw.viewSpaceRotationAngle
+                lastDrawnTextureGeneration = draw.textureGeneration
+                lastDrawableSize = draw.drawableSize
+                lastDrawnViewportSize = draw.viewportSize
             } else {
                 lastDrawnRevision = nil
                 lastDrawnNavigation = nil
@@ -2161,9 +2217,36 @@ struct PreviewSurfaceView: NSViewRepresentable {
             // request the newest publication immediately.
             if retry {
                 scheduleSkippedDrawRetry()
-            } else if displayChanged || surfaceAdvanced || !succeeded {
+            } else if displayChanged || surfaceAdvanced {
                 view?.setNeedsDisplay(view?.bounds ?? .zero)
+            } else if !succeeded {
+                // A failed buffer with no candidate to roll back leaves nothing new to show. An
+                // immediate redraw would resubmit the same failing work, so it takes the bounded
+                // retry path that skipped and unavailable draws use.
+                handleSkippedDrawable(revision: draw.drawRevision)
             }
+        }
+
+        /// A draw attempt found no drawable or command buffer. Nothing was submitted, so the
+        /// surface's pending publication is still the newest eligible frame. Without a retry,
+        /// nothing wakes this paused view and the frame waits for the next input; with one, it
+        /// presents as soon as the drawable pool returns. The retry shares the skipped-drawable bound.
+        private func drawUnavailable(surface: PreviewSurface) {
+            guard surface.image != nil else { return }
+            surface.markDrawUnavailable()
+            handleSkippedDrawable(
+                revision: surface.pendingPresentationRevision() ?? surface.revision)
+        }
+
+        /// A drawable reached the screen, so the pool is delivering again. A publication that has not
+        /// yet reached a drawable gets a fresh retry budget and is drawn now. This is the resume path
+        /// once a starved frame has spent its bounded retries.
+        func drawableDidPresent(surface: PreviewSurface?) {
+            guard surface?.pendingPresentationRevision() != nil else { return }
+            consecutiveSkippedDraws = 0
+            skippedDrawRetriesSuppressed = false
+            skippedPresentationRevision = nil
+            view?.setNeedsDisplay(view?.bounds ?? .zero)
         }
 
         // Internal (not private) so PreviewSurfaceTests can drive the bounded-retry
@@ -2202,7 +2285,7 @@ struct PreviewSurfaceView: NSViewRepresentable {
         }
 
         private func scheduleSkippedDrawRetry() {
-            guard !retryScheduled, !skippedDrawRetriesSuppressed else { return }
+            guard !retryScheduled, !skippedDrawRetriesSuppressed, !isStopped else { return }
             retryScheduled = true
             retryTask = Task { @MainActor [weak self] in
                 // Yield once so multiple presented handlers/completion callbacks in the same

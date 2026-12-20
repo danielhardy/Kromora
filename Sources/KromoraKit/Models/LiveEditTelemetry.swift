@@ -89,6 +89,9 @@ struct LiveEditMeasurement: Sendable, Equatable {
     /// measurement for diagnostics, but do not let a later retry turn this into a slow-frame
     /// sample in the presentation statistics.
     var skippedDrawable = false
+    /// Draw attempts that found no drawable or command buffer while this value was the pending
+    /// candidate. Nothing was submitted; each attempt is retried on the bounded pacer.
+    var unavailableDrawAttempts = 0
     /// Filled from Instruments/Metal System Trace when a capture is imported into a report.
     var cpuTimeMS: Double?
     var gpuTimeMS: Double?
@@ -96,7 +99,8 @@ struct LiveEditMeasurement: Sendable, Equatable {
     var memoryGrowthBytes: Int64?
     var coalescedValues: Int = 0
     var staleRevisionAge: UInt64 = 0
-    /// Set when the coordinator refused to publish this revision because a newer one superseded it.
+    /// Set when a newer value superseded this one before it reached a drawable: the coordinator
+    /// refused to publish it, or the surface replaced the candidate before a draw took it.
     var isStale = false
     /// Set when the render produced nothing to publish (a failed render).
     var isDiscarded = false
@@ -466,6 +470,11 @@ final class LiveEditTelemetry {
     func markSkippedDrawable(_ revision: UInt64) {
         guard let i = index[revision] else { return }
         storage[i].skippedDrawable = true
+    }
+
+    func markUnavailableDraw(_ revision: UInt64) {
+        guard let i = index[revision] else { return }
+        storage[i].unavailableDrawAttempts += 1
     }
 
     func coalesced(_ revision: UInt64) {

@@ -1134,13 +1134,290 @@ final class PreviewSurfaceTests: XCTestCase {
         try await waitForRedrawCount(view, toBecome: baseline + 4)
     }
 
+    /// A device-backed paused view that is never placed in a window. Each `draw(in:)` the test
+    /// makes plays one display tick of the paused MTKView; redraw requests are the retries under test.
+    private struct PresenterHarness {
+        let surface: PreviewSurface
+        let coordinator: PreviewSurfaceView.Coordinator
+        let view: TrackingMTKView
+        let source: ImageSource
+    }
+
+    private func makePresenterHarness() -> PresenterHarness {
+        let surface = PreviewSurface()
+        surface.attachPresentationLifecycle()
+        surface.zeroPresentedTimeFallback = { 1 }
+        let coordinator = PreviewSurfaceView.Coordinator()
+        let view = TrackingMTKView(
+            frame: CGRect(x: 0, y: 0, width: 64, height: 48), device: RenderEngine.presentationDevice)
+        view.enableSetNeedsDisplay = true
+        view.isPaused = true
+        view.colorPixelFormat = PreviewSurface.presentationPixelFormat
+        surface.attachDisplayView(view)
+        coordinator.surface = surface
+        coordinator.view = view
+        let source = ImageSource(
+            url: URL(fileURLWithPath: "/tmp/starved-drawable-test.png"),
+            nativeExtent: CGSize(width: 16, height: 16)
+        )
+        return PresenterHarness(surface: surface, coordinator: coordinator, view: view, source: source)
+    }
+
+    private func patch(_ color: CIColor) -> CIImage {
+        CIImage(color: color).cropped(to: CGRect(x: 0, y: 0, width: 16, height: 16))
+    }
+
+    private func recordInput(_ telemetry: LiveEditTelemetry, source: ImageSource, revision: UInt64) {
+        let request = RenderRequest(
+            source: source, document: EditDocument(), quality: .interactive, output: .raster)
+        telemetry.input(source: source, request: request, revision: revision, time: 10)
+    }
+
+    func testStarvedDrawableRedrawsTheFrameWithoutAnyNewInput() async throws {
+        let harness = makePresenterHarness()
+        let telemetry = LiveEditTelemetry()
+        recordInput(telemetry, source: harness.source, revision: 1)
+        var confirmed = false
+        // The drawable pool is exhausted: the view hands out no drawable.
+        harness.coordinator.drawableSource = { _ in nil }
+        XCTAssertTrue(
+            harness.surface.present(
+                patch(.red), revision: 1, telemetry: telemetry, source: harness.source,
+                materializesPresentationTexture: false, onPresented: { confirmed = true }))
+        let baseline = harness.view.redrawRequestCount
+
+        harness.coordinator.draw(in: harness.view)
+
+        XCTAssertEqual(
+            harness.surface.pendingPresentationRevision(), 1,
+            "a starved draw must leave the publication as the eligible candidate")
+        try await waitForRedrawCount(harness.view, toBecome: baseline + 1)
+
+        // Delivery resumes. The retry that the starved draw scheduled is the only wake-up; the
+        // test adds no further input.
+        harness.coordinator.drawableSource = { $0.currentDrawable }
+        harness.coordinator.draw(in: harness.view)
+
+        XCTAssertNil(
+            harness.surface.pendingPresentationRevision(),
+            "the frame should be submitted to the drawable on the retry tick")
+        XCTAssertEqual(telemetry.measurements[0].unavailableDrawAttempts, 1)
+        var waits = 0
+        while !confirmed, waits < 200 {
+            try await Task.sleep(nanoseconds: 5_000_000)
+            waits += 1
+        }
+        XCTAssertTrue(confirmed, "the submitted frame should confirm once its drawable presents")
+        XCTAssertEqual(
+            harness.view.redrawRequestCount, baseline + 1,
+            "a confirmed frame with nothing newer pending must not request another redraw")
+    }
+
+    func testBoundedStarvationKeepsTheNewestCompatibleFrameUntilDeliveryResumes() async throws {
+        let harness = makePresenterHarness()
+        let telemetry = LiveEditTelemetry()
+        harness.coordinator.drawableSource = { _ in nil }
+        recordInput(telemetry, source: harness.source, revision: 1)
+        recordInput(telemetry, source: harness.source, revision: 2)
+        // Revision 1 is superseded before any drawable is offered. Revision 2 arrives as a base
+        // frame and then its resolved refinement under the same revision: the newest phase wins.
+        XCTAssertTrue(
+            harness.surface.present(
+                patch(.red), revision: 1, telemetry: telemetry, source: harness.source,
+                materializesPresentationTexture: false))
+        XCTAssertTrue(
+            harness.surface.present(
+                patch(.green), revision: 2, telemetry: telemetry, source: harness.source,
+                materializesPresentationTexture: false, semanticCoveragePending: true))
+        let resolved = patch(.blue)
+        XCTAssertTrue(
+            harness.surface.present(
+                resolved, revision: 2, telemetry: telemetry, source: harness.source,
+                materializesPresentationTexture: false))
+
+        // Each tick is one attempt and each attempt schedules one paced retry, until the bound.
+        var redraws = harness.view.redrawRequestCount
+        for _ in 0..<2 {
+            harness.coordinator.draw(in: harness.view)
+            try await waitForRedrawCount(harness.view, toBecome: redraws + 1)
+            redraws += 1
+        }
+        harness.coordinator.draw(in: harness.view)
+        try await assertRedrawCountSettles(harness.view, at: redraws)
+
+        XCTAssertTrue(harness.surface.image === resolved, "the newest phase stays eligible")
+        XCTAssertEqual(harness.surface.pendingPresentationRevision(), 2)
+        let measurements = telemetry.measurements
+        XCTAssertTrue(measurements[0].isStale, "revision 1 was superseded before any drawable")
+        XCTAssertFalse(measurements[1].isStale, "the resolved phase replaced its own base")
+        XCTAssertEqual(measurements[1].unavailableDrawAttempts, 3)
+
+        // Delivery resumes. A drawable presenting is the event that refills the bound.
+        harness.coordinator.drawableSource = { $0.currentDrawable }
+        harness.coordinator.drawableDidPresent(surface: harness.surface)
+        try await waitForRedrawCount(harness.view, toBecome: redraws + 1)
+        harness.coordinator.draw(in: harness.view)
+
+        XCTAssertNil(harness.surface.pendingPresentationRevision())
+        XCTAssertTrue(harness.surface.image === resolved)
+        XCTAssertNil(
+            telemetry.measurements[0].drawablePresentation,
+            "a superseded frame must never reach a drawable")
+        XCTAssertEqual(telemetry.measurements[0].unavailableDrawAttempts, 0)
+    }
+
+    func testFailedCommandBufferRollsBackToTheLastValidFrameAndRetriesBounded() async throws {
+        let harness = makePresenterHarness()
+        let telemetry = LiveEditTelemetry()
+        var failures = 0
+        harness.surface.onPresentationFailure = { failures += 1 }
+        recordInput(telemetry, source: harness.source, revision: 1)
+        recordInput(telemetry, source: harness.source, revision: 2)
+        let previous = patch(.red)
+        // Frames that skip the texture materialization keep the rollback deterministic: a candidate
+        // whose texture is still in flight is deliberately allowed to draw before any rollback.
+        XCTAssertTrue(
+            harness.surface.present(
+                previous, revision: 1, telemetry: telemetry, source: harness.source,
+                materializesPresentationTexture: false))
+        let confirmedDisplay = try XCTUnwrap(harness.surface.pendingDisplayRevision())
+        harness.surface.markPresentationSucceeded(displayRevision: confirmedDisplay)
+
+        XCTAssertTrue(
+            harness.surface.present(
+                patch(.blue), revision: 2, telemetry: telemetry, source: harness.source,
+                materializesPresentationTexture: false))
+        let candidate = PreviewSurfaceView.Coordinator.SubmittedDraw(
+            drawRevision: harness.surface.revision, navigation: CanvasNavigation(),
+            viewSpaceRotationAngle: 0, drawableSize: (64, 48),
+            viewportSize: CGSize(width: 64, height: 48), textureGeneration: 0,
+            presentationRevision: 2,
+            displayRevision: harness.surface.pendingDisplayRevision())
+        let baseline = harness.view.redrawRequestCount
+
+        harness.coordinator.finishSubmittedDraw(
+            candidate, on: harness.surface, succeeded: false, gpuCompletion: 1)
+
+        XCTAssertTrue(
+            harness.surface.image === previous,
+            "a failed buffer must restore the last valid frame's pixels")
+        XCTAssertEqual(failures, 1)
+        XCTAssertNil(harness.surface.pendingDisplayRevision())
+        XCTAssertGreaterThan(
+            harness.view.redrawRequestCount, baseline,
+            "the rollback requests a redraw of the restored frame")
+        XCTAssertTrue(telemetry.measurements[1].isDiscarded)
+        XCTAssertNil(telemetry.measurements[1].drawablePresentation)
+        try await assertRedrawCountSettles(
+            harness.view, at: harness.view.redrawRequestCount)
+
+        // A failure with no candidate has nothing to roll back. It must not redraw immediately,
+        // and repeated failures are bounded by the same retry budget as skipped draws.
+        let failing = PreviewSurfaceView.Coordinator.SubmittedDraw(
+            drawRevision: harness.surface.revision, navigation: CanvasNavigation(),
+            viewSpaceRotationAngle: 0, drawableSize: (64, 48),
+            viewportSize: CGSize(width: 64, height: 48), textureGeneration: 0,
+            presentationRevision: nil, displayRevision: nil)
+        let beforeNoCandidate = harness.view.redrawRequestCount
+        harness.coordinator.finishSubmittedDraw(
+            failing, on: harness.surface, succeeded: false, gpuCompletion: 1)
+        XCTAssertEqual(
+            harness.view.redrawRequestCount, beforeNoCandidate,
+            "an unchanged-surface failure must not redraw synchronously")
+        var redraws = harness.view.redrawRequestCount
+        try await waitForRedrawCount(harness.view, toBecome: redraws + 1)
+        redraws += 1
+        // The second consecutive failure takes the last paced retry; the third exhausts the bound.
+        harness.coordinator.finishSubmittedDraw(
+            failing, on: harness.surface, succeeded: false, gpuCompletion: 1)
+        try await waitForRedrawCount(harness.view, toBecome: redraws + 1)
+        redraws += 1
+        harness.coordinator.finishSubmittedDraw(
+            failing, on: harness.surface, succeeded: false, gpuCompletion: 1)
+        try await assertRedrawCountSettles(harness.view, at: redraws)
+    }
+
+    func testPublicationDuringAnInFlightDrawIsDrawnOnceWhenThatDrawCompletes() async throws {
+        let harness = makePresenterHarness()
+        let telemetry = LiveEditTelemetry()
+        recordInput(telemetry, source: harness.source, revision: 1)
+        recordInput(telemetry, source: harness.source, revision: 2)
+        XCTAssertTrue(
+            harness.surface.present(
+                patch(.red), revision: 1, telemetry: telemetry, source: harness.source,
+                materializesPresentationTexture: false))
+        harness.coordinator.draw(in: harness.view)
+        XCTAssertNil(
+            harness.surface.pendingPresentationRevision(),
+            "the first frame was submitted and its command buffer is in flight")
+
+        // A newer publication overlaps the in-flight draw. The draw is deferred, not duplicated.
+        XCTAssertTrue(
+            harness.surface.present(
+                patch(.blue), revision: 2, telemetry: telemetry, source: harness.source,
+                materializesPresentationTexture: false))
+        let baseline = harness.view.redrawRequestCount
+        harness.coordinator.draw(in: harness.view)
+        XCTAssertEqual(
+            harness.view.redrawRequestCount, baseline,
+            "an overlapping draw waits for the in-flight completion instead of requesting one")
+
+        // The in-flight completion requests the redraw. The presented callback of the same drawable
+        // may also request one, so wait for at least one rather than an exact count.
+        var waits = 0
+        while harness.view.redrawRequestCount == baseline, waits < 2_000 {
+            try await Task.sleep(nanoseconds: 2_000_000)
+            waits += 1
+        }
+        XCTAssertGreaterThan(harness.view.redrawRequestCount, baseline)
+        harness.coordinator.draw(in: harness.view)
+        XCTAssertNil(
+            harness.surface.pendingPresentationRevision(),
+            "the newest publication is submitted once the in-flight draw completes")
+    }
+
+    func testStaleAndDuplicateConfirmationsAreCountedAndNeverApplied() {
+        let surface = PreviewSurface()
+        surface.attachPresentationLifecycle()
+        let telemetry = LiveEditTelemetry()
+        let source = ImageSource(
+            url: URL(fileURLWithPath: "/tmp/confirmation-test.png"),
+            nativeExtent: CGSize(width: 2, height: 2)
+        )
+        recordInput(telemetry, source: source, revision: 1)
+        var confirmations = 0
+        surface.present(
+            patch(.red), revision: 1, telemetry: telemetry, source: source,
+            onPresented: { confirmations += 1 })
+
+        XCTAssertFalse(surface.markDrawablePresented(revision: 1, time: 1))
+        XCTAssertFalse(
+            surface.markDrawablePresented(revision: 1, time: 2),
+            "a duplicate callback for a confirmed drawable is not a second presentation")
+        XCTAssertFalse(surface.markDrawablePresented(revision: 9, time: 3))
+
+        XCTAssertEqual(confirmations, 1)
+        XCTAssertEqual(surface.ignoredPresentationConfirmations, 2)
+        XCTAssertEqual(telemetry.measurements[0].drawablePresentation, 1)
+    }
+
+    func testTeardownFencesRetriesThatCompleteAfterStop() async throws {
+        let harness = makePresenterHarness()
+        harness.coordinator.stopDisplayObservation()
+        let baseline = harness.view.redrawRequestCount
+
+        harness.coordinator.handleSkippedDrawable(revision: 4)
+
+        try await assertRedrawCountSettles(harness.view, at: baseline)
+    }
+
     /// The retry scheduler paces invalidations through a yielded main-actor task, so poll
     /// briefly rather than assuming a fixed number of yields drains it.
     private func waitForRedrawCount(
-        _ view: TrackingMTKView, toBecome expected: Int,
+        _ view: TrackingMTKView, toBecome expected: Int, attempts: Int = 200,
         file: StaticString = #filePath, line: UInt = #line
     ) async throws {
-        for _ in 0..<200 {
+        for _ in 0..<attempts {
             if view.redrawRequestCount == expected { return }
             try await Task.sleep(nanoseconds: 2_000_000)
         }
