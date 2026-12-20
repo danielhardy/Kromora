@@ -78,6 +78,13 @@ applied by the decoder and not again in the corrections. Corrections, the Look a
 form the one graded prefix that the engine may materialize, so correction values and Look identity
 and intensity are all part of the prefix cache identity, and an RGB-only change (a Look, an
 intensity, a slider, an effect) never re-decodes a RAW because the developed source is keyed apart.
+Interactive preview has one exception to "always completed" (KRMA-1263). A grade that moved since the same
+photo's previous interactive decision, with no visible local layer branching from it, is handed to the final
+texture as a lazy graph instead of being written to a prefix texture first. Only `.interactive` requests take
+this path. The movement ledger records a key only when a request starts new work, so joins to an in-flight
+prefix and cache hits cannot change later decisions. Settled, canonical, thumbnail and export output always
+complete the prefix. Post-local results are always completed, because lazy composition measured slower on
+semantic and mixed local stacks.
 Local layers, crop, vignette and grain sit outside the prefix and reuse it. The exact order and
 cache invalidation version live with `RenderPipeline.buildGradedImage`/`buildCorrectedImage` and
 `pixelEpoch`; do not copy that volatile list into another document. `../product/looks.md` records the

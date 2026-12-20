@@ -18,6 +18,11 @@ import XCTest
 ///
 ///     KROMORA_LIVE_EDIT_REPLAY=1 swift test -c release --filter LiveEditReleaseReplayTests
 ///
+/// Set `KROMORA_LIVE_EDIT_REPLAY_FIXTURES` (for example `jpeg-4032x3024,jpeg-portrait-1600x1066`)
+/// and `KROMORA_LIVE_EDIT_REPLAY_VIEWS` (`fit`, `zoom100`) to measure only the named rows, and
+/// `KROMORA_LIVE_EDIT_REPLAY_CASES` (case labels such as `exposure/none`) to measure one case per
+/// process. Unset means every row.
+///
 /// Set `KROMORA_LIVE_EDIT_REPLAY_OUTPUT=<path>` to also write the rows as JSON. Camera RAW and
 /// linear DNG come from `Fixtures.localRAWURLs` (`realworldtest/` or `KROMORA_RAW_FIXTURE_DIR`) and
 /// are reported as missing when no local files exist. Set `KROMORA_LIVE_EDIT_SUBJECTLESS_RAW` to
@@ -127,6 +132,12 @@ final class LiveEditReleaseReplayTests: XCTestCase {
         let prefixCacheMisses: Int
         let localMaskCacheHits: Int
         let localMaskCacheMisses: Int
+        /// Absolute `phys_footprint` at the start, end and peak of the pass, in MB. Compare these only
+        /// within one process and one case: the start of a warm pass carries what the cold pass kept
+        /// (for example cached prefixes), so the peak delta is relative to that start, not to zero.
+        let footprintStartMB: Double
+        let footprintEndMB: Double
+        let footprintPeakMB: Double
         let footprintPeakDeltaMB: Double
     }
 
@@ -176,12 +187,17 @@ final class LiveEditReleaseReplayTests: XCTestCase {
             ))
         }
 
+        // Selections narrow a run to the rows a paired A/B comparison needs; unset means every row.
+        // One case per process gives an absolute footprint that earlier rows do not carry over.
+        let fixtureSelection = Self.selection("KROMORA_LIVE_EDIT_REPLAY_FIXTURES")
+        let viewSelection = Self.selection("KROMORA_LIVE_EDIT_REPLAY_VIEWS")
+        let caseSelection = Self.selection("KROMORA_LIVE_EDIT_REPLAY_CASES")
         var rows: [Row] = []
         var skipped: [String] = []
         var revision: UInt64 = 0
-        for (name, source, hasSubject) in sources {
-            for view in View.allCases {
-                for item in Self.cases {
+        for (name, source, hasSubject) in sources where fixtureSelection?.contains(name) ?? true {
+            for view in View.allCases where viewSelection?.contains(view.rawValue) ?? true {
+                for item in Self.cases where caseSelection?.contains(item.label) ?? true {
                     // Vision reports no subject for a subjectless frame, and that failure ends the
                     // whole render. Measure semantic cases only where a subject exists.
                     if item.mask.hasSemantic, !hasSubject {
@@ -202,7 +218,7 @@ final class LiveEditReleaseReplayTests: XCTestCase {
 
         let telemetry = await Self.telemetryCostMicroseconds()
         var missing: [String] = []
-        if Fixtures.localRAWURLs.isEmpty {
+        if fixtureSelection == nil, Fixtures.localRAWURLs.isEmpty {
             missing.append("camera RAW and linear DNG: none in realworldtest/ or KROMORA_RAW_FIXTURE_DIR")
         }
         if !skipped.isEmpty {
@@ -308,6 +324,7 @@ final class LiveEditReleaseReplayTests: XCTestCase {
             footprintPeak = max(footprintPeak, physFootprint())
         }
 
+        let footprintEnd = physFootprint()
         let after = await engine.workStatistics()
         let afterCache = await engine.cacheStatistics()
         let submissions = after.processingPrefixTextureSubmissions
@@ -336,7 +353,10 @@ final class LiveEditReleaseReplayTests: XCTestCase {
             prefixCacheMisses: afterCache.processingPrefix.misses - beforeCache.processingPrefix.misses,
             localMaskCacheHits: afterCache.localMask.hits - beforeCache.localMask.hits,
             localMaskCacheMisses: afterCache.localMask.misses - beforeCache.localMask.misses,
-            footprintPeakDeltaMB: Double(footprintPeak &- footprintStart) / 1_048_576
+            footprintStartMB: megabytes(footprintStart),
+            footprintEndMB: megabytes(footprintEnd),
+            footprintPeakMB: megabytes(footprintPeak),
+            footprintPeakDeltaMB: megabytes(footprintPeak &- footprintStart)
         )
     }
 
@@ -502,6 +522,16 @@ final class LiveEditReleaseReplayTests: XCTestCase {
         return result == KERN_SUCCESS ? UInt64(info.phys_footprint) : 0
     }
 
+    private static func megabytes(_ bytes: UInt64) -> Double {
+        Double(bytes) / 1_048_576
+    }
+
+    /// Comma-separated names from an environment variable, or nil when it is unset so every row runs.
+    private static func selection(_ variable: String) -> Set<String>? {
+        guard let raw = ProcessInfo.processInfo.environment[variable], !raw.isEmpty else { return nil }
+        return Set(raw.split(separator: ",").map(String.init))
+    }
+
     /// Cost of the instrumentation a single live value records on the main actor: admission, two
     /// stage marks, and one presentation. Measured on its own so the render numbers stay unchanged
     /// by the instrumentation being on or off.
@@ -552,7 +582,9 @@ final class LiveEditReleaseReplayTests: XCTestCase {
                 + "| cpu readbacks/value \(String(format: "%.2f", row.prefixCPUReadbacksPerValue)) "
                 + "| prefix hit/miss \(row.prefixCacheHits)/\(row.prefixCacheMisses) "
                 + "| mask hit/miss \(row.localMaskCacheHits)/\(row.localMaskCacheMisses) "
-                + "| footprint +\(String(format: "%.0f", row.footprintPeakDeltaMB)) MB "
+                + "| footprint start/end/peak \(String(format: "%.1f", row.footprintStartMB))/"
+                + "\(String(format: "%.1f", row.footprintEndMB))/\(String(format: "%.1f", row.footprintPeakMB)) MB "
+                + "(peak +\(String(format: "%.1f", row.footprintPeakDeltaMB)) MB) "
                 + "| failures \(row.failures)")
         }
     }

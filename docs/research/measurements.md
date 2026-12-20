@@ -2630,4 +2630,155 @@ The final render changes by a median of +0.01 ms across the rows that lost a sub
 
 **Warm peak footprint (MB, per pair eager | lazy).** The Portrait 1600 fit Texture Up row gives [0, 7.7, 7.7] | [12.8, 12.8, 12.8]. The JPEG 4032 fit Exposure row gives [8.8, 8.8, 8.8] | [14.5, 14.5, 14.5]. HEIC, DNG, and ARW fit Exposure are unchanged within 0.1 MB. The JPEG increase repeats exactly in all three pairs, but the figure is not a like-for-like peak. It is measured from the start of each warm pass, and the arms leave different amounts retained by the cold pass: eager keeps one completed grade texture per value in the prefix cache, lazy keeps none. The harness records no absolute footprint, so this data cannot settle whether the increase is material.
 
-**Status and decision.** Not verified as a no-regression change. The improvement repeats (one submission per value and a cpu gain of about 0.5–1.5 ms on the targeted rows), and the post-local regression is removed. Three items remain open: the warm tail spike on lazy frames (two of three pairs), the repeatable +5–6 MB warm footprint delta on JPEG fit rows, and the missing absolute footprint. Closing them needs either absolute footprint sampling in the harness plus repeated JPEG pairs, or a human decision to accept the trade-off. The RAW decoder completion is a follow-up.
+**Status and decision (superseded).** The decision below resolves the three open items. The text that follows is kept as the record of the earlier state. Not verified as a no-regression change. The improvement repeats (one submission per value and a cpu gain of about 0.5–1.5 ms on the targeted rows), and the post-local regression is removed. Three items remain open: the warm tail spike on lazy frames (two of three pairs), the repeatable +5–6 MB warm footprint delta on JPEG fit rows, and the missing absolute footprint. Closing them needs either absolute footprint sampling in the harness plus repeated JPEG pairs, or a human decision to accept the trade-off. The RAW decoder completion is a follow-up.
+
+### Decision: grade-only lazy composition kept (KRMA-1263, 2026-12-20)
+
+**Branch taken.** The keep branch of the decision rule. Grade-only lazy composition stays, with
+the per-photo movement ledger it needs. Post-local composition stays eager, as in the reverted
+re-verification above. The RAW developed-source write is out of scope and is tracked as KRMA-1285.
+
+**Conditions.** Revision `b901a382`, plus the harness changes described below. Both arms came from one
+Release binary (`swift test -c release`) with a temporary environment switch that forced the pre-change
+eager completion. The switch was removed before commit, so `Sources/` matches `b901a382` exactly. Each
+run was a separate process on the same Apple Silicon host, windowless. Arms alternated across five pairs.
+Eager is labelled E and lazy is labelled L.
+
+**Harness changes (test target only).** `LiveEditReleaseReplayTests` now records absolute `phys_footprint`
+at the start, end and peak of each pass, as `footprintStartMB`, `footprintEndMB` and `footprintPeakMB`
+in the JSON, next to the existing peak delta. Three environment selections narrow a run:
+`KROMORA_LIVE_EDIT_REPLAY_FIXTURES`, `KROMORA_LIVE_EDIT_REPLAY_VIEWS` and `KROMORA_LIVE_EDIT_REPLAY_CASES`.
+A case selection runs one case per process.
+
+**Why the absolute footprint needed isolating.** In a single process the rows run in sequence, so the
+absolute numbers carry history from earlier rows. In the control run, identical eager runs gave
+148.7–150.6 MB on JPEG Exposure and 633.5–708.4 MB on the portrait row. The grain row, which never takes
+the lazy path, differed by about 200 MB between arms only because of earlier rows. The one-case-per-process
+series below removes that history.
+
+**Two discarded attempts.** The first pass set the lazy arm's variable to an empty value. The switch
+tests for presence, so both arms ran eager. Those ten runs are kept as an eager-vs-eager control and are
+not used in any comparison. The results below come from the rerun with the variable unset for lazy.
+
+#### Warm pass, JPEG 4032 and portrait 1600, fit view (5 pairs, medians)
+
+Prefix submissions per value and cpu times in ms. The p95 of 12 values is the 12th value, so it is
+effectively the maximum.
+
+| Row | submissions E→L | cpu p50 E→L | cpu p95 E→L |
+| --- | ---: | ---: | ---: |
+| JPEG 4032, Exposure | 1→0 | 3.13→2.15 | 5.03→2.93 |
+| JPEG 4032, Exposure + Look | 1→0 | 3.36→2.24 | 4.55→3.59 |
+| JPEG 4032, Hue | 1→0 | 3.32→2.34 | 4.14→3.11 |
+| JPEG 4032, Texture + | 1→0 | 3.34→2.37 | 4.48→2.94 |
+| JPEG 4032, Texture − | 1→0 | 3.34→2.33 | 4.49→3.02 |
+| JPEG 4032, Texture + + Look | 1→0 | 3.42→2.44 | 4.62→3.00 |
+| Portrait 1600, Exposure | 1→0 | 2.96→2.17 | 4.29→2.76 |
+| Portrait 1600, Hue | 1→0 | 3.18→2.42 | 4.54→2.97 |
+| Portrait 1600, Texture + | 1→0 | 3.54→2.37 | 4.42→3.04 |
+| Portrait 1600, Texture + + Look | 1→0 | 3.58→2.36 | 4.93→3.55 |
+| JPEG 4032, Grain (control) | 0→0 | 2.28→2.28 | 4.23→2.95 |
+| JPEG 4032, decoder Exposure (control) | 0→0 | 33.4→32.9 | 35.5→35.7 |
+| JPEG 4032, Exposure over a gradient (control, branched) | 1→1 | 4.01→3.81 | 5.31→5.45 |
+
+Masked and local-only controls match within run spread. The semantic and mixed Exposure rows on the
+portrait stay at about 109 ms cpu with 2 submissions on both arms, as before.
+
+#### Absolute footprint, one case per process (5 pairs each, MB)
+
+| Row | warm start E→L | warm end E→L (range) | warm peak E→L | in-pass rise (peak − start) E→L |
+| --- | ---: | ---: | ---: | ---: |
+| JPEG 4032, Exposure | 141→105 | 150 (149.3–150.0) → 119 (119.0–119.6) | 150→119 | 8.7–9.5 → 14.5–15.5 |
+| JPEG 4032, Texture + | 189→153 | 198 (197.2–198.4) → 168 (166.3–168.1) | 198→168 | 8.8–9.7 → 14.5–15.3 |
+| Portrait 1600, Exposure | 132→101 | 141 (139.8–141.5) → 114 (112.8–114.3) | 141→114 | 7.7–8.7 → 12.8–13.1* |
+| ARW 6000, Exposure + Look | 748→715 | 756 (754–756) → 724 (723–724) | 756→734 | 7.9–8.0 → 18.5 (exact) |
+| JPEG 4032, Grain (control, no lazy path) | 92→91 | 106 (105.8–106.7) → 106 (105.8–106.5) | 106→106 | 14.5–15.1 → 14.5–15.3 |
+
+\* Portrait Exposure pass 1 on the lazy arm rose 23.6 MB in-pass, from a warm start 12 MB lower than the
+other lazy pairs. Memory had been reclaimed between passes. Its end-of-pass value, 112.8 MB, is inside the
+other pairs' range, so this is not a retained increase.
+
+The control row is identical across arms on every measure, so the harness is like-for-like when the path
+does not change. On every lazy row the absolute warm peak is lower with lazy, by 21 to 32 MB. The eager
+arm starts the warm pass about 36 MB higher, roughly three fit-size completed grade textures. That is
+consistent with the cold pass leaving its completed prefixes in the cache. This was not traced directly.
+
+#### Other rows, warm pass (5 pairs, medians)
+
+| Row | submissions E→L | cpu p50 E→L | cpu p95 E→L | Notes |
+| --- | ---: | ---: | ---: | --- |
+| JPEG 4032 zoom100, Exposure | 1→0 | 3.60→2.52 | 4.29→3.06 | in-pass rise 0.6 → 0.0 |
+| JPEG 4032 zoom100, Hue | 1→0 | 3.65→2.74 | 4.16→3.21 | in-pass rise 0.0 → 0.0 |
+| JPEG 4032 zoom100, Texture + | 1→0 | 4.33→2.76 | 5.15→3.43 | in-pass rise 0.0 → 0.0 |
+| Portrait 1600 zoom100, Exposure | 1→0 | 3.39→2.63 | 4.51→2.87 | in-pass rise 8.0 → 13.8 |
+| Portrait 1600 zoom100, Texture − | 1→0 | 3.18→2.33 | 4.04→2.78 | in-pass rise 8.0 → 13.8 |
+| ARW 6000 fit, Hue | 1→0 | 2.52→1.72 | 3.46→2.35 | in-pass rise 7.7 → 7.7 |
+| ARW 6000 fit, Texture + | 1→0 | 3.85→2.86 | 4.64→3.42 | in-pass rise 7.7 → 7.7 |
+| ARW 6000 fit, Texture − | 1→0 | 3.44→2.44 | 4.29→3.00 | in-pass rise 7.7 → 7.7 |
+| ARW 6000 fit, Exposure (decoder, control) | 1→1 | 3.62→3.63 | 4.33→4.47 | RAW Exposure routes to the decoder |
+| ARW 6000 fit, Exposure + Look | 2→1 | 4.42→3.76 | 5.50→4.32 | in-pass rise 8.0 → 18.5 |
+| DNG 4032 fit, Hue | 1→0 | 2.12→1.54 | 2.70→2.11 | in-pass rise 5.0 → 5.1 |
+| DNG 4032 fit, Texture + | 1→0 | 2.93→2.25 | 3.73→2.75 | in-pass rise 5.0 → 5.1 |
+| DNG 4032 fit, Texture − | 1→0 | 2.55→1.92 | 3.25→2.54 | in-pass rise 5.0 → 5.0 |
+| DNG 4032 fit, Exposure (decoder, control) | 1→1 | 2.85→2.77 | 3.44→3.28 | RAW Exposure routes to the decoder |
+| DNG 4032 fit, Exposure + Look | 2→1 | 3.67→3.03 | 4.36→3.48 | in-pass rise 5.2 → 12.0 |
+
+The RAW fixtures are two files from the local fixture folder, linked into a temporary folder. The DNG
+was marked subjectless, so its semantic cases were skipped. The file names are not recorded.
+
+The cold pass on JPEG fit shows submissions falling from 1.00 to 0.08 per value (the one cached first
+value). cpu p50 falls by 0.6 to 1.0 ms and cpu p95 is unchanged, because development dominates it. Cold
+in-pass peak rise is lower with lazy, for example 79→48 MB on JPEG Exposure.
+
+#### Tail
+
+A "spike" is a row's per-pair maximum cpu time of 7 ms or more in the warm pass.
+
+| Rows | Eager | Lazy |
+| --- | ---: | ---: |
+| JPEG 4032 and portrait fit, Exposure, Hue and Texture rows where the lazy path runs (60 pair-maxima) | 3 | 0 |
+| JPEG 4032 and portrait zoom100, same rows (60) | 1 | 0 |
+| ARW and DNG fit, Hue and Texture rows (40) | 0 | 0 |
+
+Rows where the lazy path never runs (deep stack, gradient, mixed, semantic, local-only, grain, decoder) show
+7 to 12 ms single-frame maxima on both arms in comparable numbers. For example, JPEG deep-stack Exposure is
+8.4, 10.4, 8.9, 7.6 and 12.2 ms on eager, and 8.0, 7.7, 9.5, 9.0 and 9.0 ms on lazy. One lazy value of 9.9 ms
+occurred on the ARW Exposure row, which the lazy path does not touch. The eager arm had none there.
+
+So the 7 to 10 ms tail appears on baseline frames across repeats, and not only on lazy frames. It is not a
+lazy-only regression.
+
+#### Correctness and tests
+
+The regressions named in the verification blocker are unchanged: `testMovedInteractiveGradeIsDetectedAcrossAlternatingSources`,
+`testOverlappingSameKeyRequestDoesNotChangeLaterMovementDecisions` and `InteractivePrefixMovementLedgerTests`.
+The `NeutralOriginSliderTests` results are in the record below.
+
+#### Rule check
+
+- **Absolute footprint.** No lazy row rises in absolute terms. The warm end and peak are 21 to 32 MB lower
+  on every row where the path changes, and the control is identical.
+- **In-pass rise.** Repeatable across five pairs. It is about 5.7 MB on JPEG fit, 5 to 6 MB on portrait fit
+  and zoom100, 6.8 to 10.5 MB on RAW Exposure with a Look, and 0 on RAW and zoom100 Hue and Texture. The
+  largest rise, 10.5 MB, is below one RGBA16F intermediate at fit size: 12.0 MB (1.5 MP × 8 bytes). The
+  portrait zoom100 crop's intermediate is 13.6 MB, and its rise is 5.8 MB. This is bounded, not within spread. It was not traced to its allocation.
+- **Tail.** Not lazy-only, per the table above.
+
+**Decision.** Keep grade-only lazy composition, with the movement ledger. The per-photo ledger is needed
+because the moved-key decision depends on it. The RAW developed-source one-use write is out of scope and
+is tracked as KRMA-1285. Post-local composition stays eager.
+
+#### Reproducing
+
+Build the Release test bundle once. Then pick a series, for example:
+
+```
+KROMORA_LIVE_EDIT_REPLAY=1 KROMORA_LIVE_EDIT_REPLAY_FIXTURES=jpeg-4032x3024 \
+  KROMORA_LIVE_EDIT_REPLAY_VIEWS=fit KROMORA_LIVE_EDIT_REPLAY_CASES=exposure/none \
+  KROMORA_LIVE_EDIT_REPLAY_OUTPUT=<path outside the repo>.json \
+  swift test -c release --skip-build --filter LiveEditReleaseReplayTests
+```
+
+The eager arm needs a temporary build that forces `movedInteractiveKey` to `false` in
+`RenderEngine.processingPrefix`. That switch is not committed. Use one binary for both arms, and set it
+for the eager arm only, so the variable must be unset rather than empty for the lazy arm.
