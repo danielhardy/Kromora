@@ -228,7 +228,9 @@ final class RAWExposureRoutingBenchmark: XCTestCase {
                     peakMB = max(peakMB, footprintMB())
                     return (total, stages)
                 }
-                _ = await render(0.1)  // Cold: filter construction and first decode.
+                // Cold: a fresh engine's first render, with filter construction and the first decode.
+                // It is reported on its own; the p50/p95 below are warm ticks only.
+                let coldTotal = await render(0.1).total
                 for i in 1...ticks {
                     let result = await render(0.1 + Double(i) * 0.08)
                     totals.append(result.total)
@@ -246,7 +248,8 @@ final class RAWExposureRoutingBenchmark: XCTestCase {
                     String(format: "native=%.0fx%.0f requestedMP=%.1f decoderMP=%.1f visibleMP=%.2f",
                            native.width, native.height, requestedPixels / 1e6, decoderPixels / 1e6,
                            decoderPixels * roiAreaFraction / 1e6),
-                    String(format: "total p50=%.1fms p95=%.1fms", percentile(totals, 0.5), percentile(totals, 0.95)),
+                    String(format: "cold=%.1fms warm total p50=%.1fms p95=%.1fms", coldTotal,
+                           percentile(totals, 0.5), percentile(totals, 0.95)),
                     String(format: "develop p50=%.1f p95=%.1fms grade p50=%.1fms final p50=%.1f p95=%.1fms",
                            percentile(develop, 0.5), percentile(develop, 0.95), percentile(grade, 0.5),
                            percentile(finalStage, 0.5), percentile(finalStage, 0.95)),
