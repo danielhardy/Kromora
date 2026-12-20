@@ -463,6 +463,10 @@ final class PreviewCoordinator {
         self.interactiveJobID = nil
     }
 
+    /// Supersedes the settled render(s) this coordinator owns. The renderer may be parked in an
+    /// uncancellable wait, and the newest request (or the next photo) must not queue behind it, so
+    /// these go through `supersede` rather than `cancel`; the publication fences below still
+    /// refuse anything they return.
     private func cancelSettledJob(pump: Bool = true) {
         var ids = abandonedSettledJobIDs
         abandonedSettledJobIDs.removeAll()
@@ -471,11 +475,7 @@ final class PreviewCoordinator {
             self.settledJobID = nil
         }
         guard !ids.isEmpty else { return }
-        if pump {
-            scheduler.cancel(ids: ids)
-        } else {
-            for id in ids { scheduler.cancel(id: id, pump: false) }
-        }
+        scheduler.supersede(ids: ids, pump: pump)
     }
 
     private func render(

@@ -142,6 +142,9 @@ final class ImageWorkScheduler {
         let token: UInt64
         let task: Task<Void, Never>
         let onTerminal: TerminalHandler
+        /// Set when a newer request replaced this operation through `supersede`. Only editor-lane
+        /// work reads it; see `editorLaneAdmitsStart`.
+        var isSuperseded = false
     }
 
     private let configuration: Configuration
@@ -151,7 +154,9 @@ final class ImageWorkScheduler {
     /// leaves `running` (its logical ID is immediately reusable and its caller is already told),
     /// but the physical operation may still be inside ImageIO, a GPU wait, or a package
     /// transaction. Draining work keeps counting against its lane's limit and against the
-    /// shutdown barrier until the task actually finishes.
+    /// shutdown barrier until the task actually finishes. The one exception is an editor-lane
+    /// operation cancelled through `supersede`, which stops holding the editor lane (see
+    /// `editorLaneAdmitsStart`) but still counts against the shutdown barrier.
     private var draining: [UInt64: Running] = [:]
     private var nextSequence: UInt64 = 0
     private var nextToken: UInt64 = 0
@@ -215,13 +220,28 @@ final class ImageWorkScheduler {
         running.values.filter { $0.lane == .frameRead }.count
     }
 
-    /// Cancelled operations still executing. They hold their lane slot until they return.
+    /// Cancelled operations still executing. They hold their lane slot until they return, except
+    /// superseded editor work (see `supersede`).
     var drainingCount: Int { draining.count }
 
     /// Operations that are physically executing in `lane`, whether or not they are still wanted.
     private func physicalCount(in lane: Lane) -> Int {
         running.values.filter { $0.lane == lane }.count
             + draining.values.filter { $0.lane == lane }.count
+    }
+
+    /// Superseded editor operations that may still be physically running beside the next editor
+    /// operation. With one of them outstanding a new operation may start; with two it must wait.
+    static let maximumSupersededEditorOverlap = 2
+
+    /// The editor lane runs one live operation. Work cancelled by `cancel` (or a same-ID replacement)
+    /// keeps the lane until it returns. Work cancelled by `supersede` is bounded by
+    /// `maximumSupersededEditorOverlap` instead, so the newest request does not wait for it.
+    private var editorLaneAdmitsStart: Bool {
+        guard !running.values.contains(where: { $0.lane == .editor }) else { return false }
+        let editorDraining = draining.values.filter { $0.lane == .editor }
+        guard !editorDraining.contains(where: { !$0.isSuperseded }) else { return false }
+        return editorDraining.count < Self.maximumSupersededEditorOverlap
     }
 
     /// Jobs a frame read was ready for but held behind editor contention.
@@ -433,6 +453,22 @@ final class ImageWorkScheduler {
         pump()
     }
 
+    /// Cancel editor-lane operations that a newer request has replaced, without making that request
+    /// wait for them to return.
+    ///
+    /// `cancel` keeps a cancelled operation's lane slot until its task returns. For a render parked
+    /// in a non-cancellable GPU or Vision wait, that holds the visible lane for the photo the user
+    /// has already left. A superseded operation's result is fenced by its caller, so it no longer
+    /// counts against the lane: the newest request may start beside it. Only one superseded
+    /// operation may be outstanding when a new one starts, which bounds the editor lane to two
+    /// physical renders however quickly the user moves. The shutdown barrier still waits for them.
+    func supersede(ids: Set<JobID>, pump: Bool = true) {
+        for id in ids {
+            cancel(id: id, countAsCancellation: true, superseded: true)
+        }
+        if pump { self.pump() }
+    }
+
     func cancelAll() {
         let ids = Set(queued.keys).union(running.keys)
         cancel(ids: ids)
@@ -455,19 +491,21 @@ final class ImageWorkScheduler {
         }
     }
 
-    private func cancel(id: JobID, countAsCancellation: Bool) {
+    private func cancel(id: JobID, countAsCancellation: Bool, superseded: Bool = false) {
         if let job = queued.removeValue(forKey: id) {
             if countAsCancellation { cancelledCount += 1 }
             job.onTerminal(.cancelled)
             return
         }
-        if let active = running.removeValue(forKey: id) {
+        if var active = running.removeValue(forKey: id) {
             active.task.cancel()
             if countAsCancellation { cancelledCount += 1 }
             // Task.cancel() is only a request: the operation may still be inside ImageIO, a GPU
             // wait, a copy, fsync, or transaction rollback. Every lane therefore keeps its slot
             // (and its place in the shutdown barrier) in `draining` until the task returns, so a
-            // replacement cannot overlap it and the advertised limits hold.
+            // replacement cannot overlap it and the advertised limits hold. The exception is an
+            // explicitly superseded editor operation; see `supersede`.
+            active.isSuperseded = superseded
             draining[active.token] = active
             // Package writers hold their terminal callback until the task has really exited:
             // a caller that reacts to it (releasing a lock, starting the next writer) must not
@@ -536,7 +574,7 @@ final class ImageWorkScheduler {
             }
         }
 
-        guard configuration.maxQueuedEditorJobs > 0 || physicalCount(in: .editor) == 0 else {
+        guard configuration.maxQueuedEditorJobs > 0 || editorLaneAdmitsStart else {
             droppedEditorCount += 1
             return false
         }
@@ -606,7 +644,7 @@ final class ImageWorkScheduler {
             .filter { job in
                 switch job.lane {
                 case .editor:
-                    return physicalCount(in: .editor) == 0
+                    return editorLaneAdmitsStart
                 case .thumbnail:
                     return physicalCount(in: .thumbnail) < configuration.maxConcurrentThumbnails
                 case .frameRead:

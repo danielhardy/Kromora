@@ -229,7 +229,9 @@ final class PreviewCutoverTests: TempDirectoryTestCase {
         )
 
         let fake = FakeRenderEngine()
-        await fake.gatePreviews()
+        // Uncancellable: the abandoned first-photo render stays parked after its caller moves on,
+        // as a render in a GPU or Vision wait does. Only the release below returns it.
+        await fake.gatePreviews(honoringCancellation: false)
         addTeardownBlock { await fake.releasePreviews() }
         let reader = FakeRenderEventReader(await fake.eventStream())
         let viewModel = makeAppViewModel(engine: fake, editStore: store)
@@ -259,9 +261,22 @@ final class PreviewCutoverTests: TempDirectoryTestCase {
             return "preview requests=\(seen.count), seen=\(seen)"
         }
 
-        // Releasing the gate lets the second photo settle; the cancelled first render must have
-        // left the single editor lane rather than leaking it.
+        // Releasing the gate lets the abandoned first-photo render return. Its task was cancelled
+        // when the selection changed, so the engine must not complete it. A completion for the
+        // first photo that reaches the reader is a publication-fence failure, and the second
+        // photo's completion proves the single editor lane was freed for it.
         await fake.releasePreviews()
+        _ = try await TestSynchronization.nextEvent(from: reader, "second photo's render completes") {
+            if case .previewCompleted(let request) = $0 {
+                if request.source?.backing == .url(first) {
+                    XCTFail("the abandoned first-photo render must not complete after cancellation")
+                }
+                return request.source?.backing == .url(second)
+            }
+            return false
+        } diagnostics: {
+            "preview requests=\(await fake.previewRequests.count)"
+        }
         try await waitUntil("the second photo to settle") { viewModel.previewState == .ready }
         let urls = await fake.previewRequests.compactMap { $0.source?.backing }
         XCTAssertEqual(urls.last, .url(second), "the second photo is the last admitted render")

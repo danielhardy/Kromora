@@ -676,6 +676,98 @@ final class ImageWorkSchedulerTests: XCTestCase {
         try await waitUntil("the scheduler to drain") { scheduler.isIdle }
     }
 
+    // MARK: Superseded editor work yields the lane
+
+    func testSupersededEditorOperationDoesNotHoldTheLaneAgainstItsReplacement() async throws {
+        let scheduler = makeLimitedScheduler()
+        let executions = Executions()
+        var outcomes: [ImageWorkScheduler.TerminalOutcome] = []
+
+        enqueueGated(.editor, id: "old", on: scheduler, executions: executions)
+        try await waitUntilAsync("the old operation to enter") { await executions.current == 1 }
+        scheduler.supersede(ids: [.init("old")])
+        enqueueGated(
+            .editor, id: "new", on: scheduler, executions: executions,
+            onTerminal: { outcomes.append($0) })
+
+        try await waitUntilAsync("the replacement to start beside the superseded one") {
+            await executions.entered == 2
+        }
+        XCTAssertEqual(scheduler.drainingCount, 1)
+        XCTAssertEqual(scheduler.runningEditorCount, 1)
+
+        await executions.open()
+        try await waitUntil("the scheduler to drain") { scheduler.isIdle }
+        let exited = await executions.exited
+        XCTAssertEqual(exited, 2)
+        XCTAssertEqual(outcomes, [.completed])
+    }
+
+    func testSupersededEditorOperationsOverlapAtMostTwoPhysicalRenders() async throws {
+        let scheduler = makeLimitedScheduler()
+        let executions = Executions()
+
+        enqueueGated(.editor, id: "a", on: scheduler, executions: executions)
+        try await waitUntilAsync("a to enter") { await executions.entered == 1 }
+        scheduler.supersede(ids: [.init("a")])
+        enqueueGated(.editor, id: "b", on: scheduler, executions: executions)
+        try await waitUntilAsync("b to start beside a") { await executions.entered == 2 }
+        scheduler.supersede(ids: [.init("b")])
+        enqueueGated(.editor, id: "c", on: scheduler, executions: executions)
+
+        try await Task.sleep(for: .milliseconds(50))
+        let entered = await executions.entered
+        XCTAssertEqual(entered, 2, "a third editor render started beside two superseded ones")
+        XCTAssertEqual(scheduler.drainingCount, 2)
+
+        await executions.open()
+        try await waitUntil("the scheduler to drain") { scheduler.isIdle }
+        let finalEntered = await executions.entered
+        let peak = await executions.peak
+        XCTAssertEqual(finalEntered, 3)
+        XCTAssertLessThanOrEqual(peak, 2)
+    }
+
+    func testSupersededEditorOperationKeepsShutdownBarrierUntilItReturns() async throws {
+        let scheduler = makeLimitedScheduler()
+        let executions = Executions()
+        enqueueGated(.editor, id: "old", on: scheduler, executions: executions)
+        try await waitUntilAsync("the old operation to enter") { await executions.current == 1 }
+        scheduler.supersede(ids: [.init("old")])
+        XCTAssertEqual(scheduler.runningCount, 0)
+
+        var barrierReturned = false
+        let barrier = Task { @MainActor in
+            await scheduler.cancelAllAndWait()
+            barrierReturned = true
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertFalse(barrierReturned, "barrier returned while a superseded render was still running")
+
+        await executions.open()
+        await barrier.value
+        let exited = await executions.exited
+        XCTAssertEqual(exited, 1)
+        XCTAssertTrue(scheduler.isIdle)
+    }
+
+    func testPlainCancelStillHoldsTheEditorLaneAgainstAReplacement() async throws {
+        let scheduler = makeLimitedScheduler()
+        let executions = Executions()
+
+        enqueueGated(.editor, id: "old", on: scheduler, executions: executions)
+        try await waitUntilAsync("the old operation to enter") { await executions.current == 1 }
+        scheduler.cancel(id: .init("old"))
+        enqueueGated(.editor, id: "new", on: scheduler, executions: executions)
+
+        try await Task.sleep(for: .milliseconds(50))
+        let entered = await executions.entered
+        XCTAssertEqual(entered, 1, "an unsuperseded cancel must keep the editor lane")
+
+        await executions.open()
+        try await waitUntil("the scheduler to drain") { scheduler.isIdle }
+    }
+
     private func waitUntil(
         _ description: String,
         timeout: TimeInterval = 2,

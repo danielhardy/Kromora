@@ -100,6 +100,8 @@ actor FakeRenderEngine: RenderEngining {
     private var shouldFailHistogram = false
     private var histogramMarkersByURL: [URL: Int] = [:]
     private var previewIsGated = false
+    /// Whether a parked preview observes cancellation. See `gatePreviews(honoringCancellation:)`.
+    private var previewParksHonorCancellation = true
     private var textureIsGated = false
     private var parkedTextures: [CheckedContinuation<Void, Never>] = []
     private var parkedPreviews: [(id: UUID, continuation: CheckedContinuation<Void, Never>)] = []
@@ -227,10 +229,13 @@ actor FakeRenderEngine: RenderEngining {
                 semanticMaskRequests.append(record)
             }
             emit(.previewRequested(record))
-            if previewIsGated {
-                // Like the real renderer, a parked render observes cancellation: the scheduler
-                // keeps a cancelled job's lane slot until its task returns, so an uncancellable
-                // park would hold the editor lane for as long as the gate stays closed.
+            if previewIsGated, !previewParksHonorCancellation {
+                // A render stuck in a non-cancellable wait (a GPU commit, a Vision call). It returns
+                // only when the test releases it, whatever the caller has since cancelled.
+                await withCheckedContinuation { parkedPreviews.append((UUID(), $0)) }
+            } else if previewIsGated {
+                // By default a parked render observes cancellation, so the scheduler's draining
+                // slot is returned as soon as the caller cancels.
                 let parkID = UUID()
                 await withTaskCancellationHandler {
                     await withCheckedContinuation { continuation in
@@ -418,7 +423,13 @@ actor FakeRenderEngine: RenderEngining {
 
     /// Hold raster preview requests so comparison tests can release an obsolete baseline after a
     /// source switch and prove its generation guard rejects the late result.
-    func gatePreviews() { previewIsGated = true }
+    ///
+    /// `honoringCancellation: false` models a render that cannot be interrupted: cancelling its
+    /// caller does not release it, so only `releasePreviews()` returns it.
+    func gatePreviews(honoringCancellation: Bool = true) {
+        previewIsGated = true
+        previewParksHonorCancellation = honoringCancellation
+    }
 
     /// Hold `makeCIImage` (adjacent prefetch) so a test can prove it does not block a visible
     /// preview or that a late completion is fenced.
