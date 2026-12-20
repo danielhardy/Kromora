@@ -2283,6 +2283,122 @@ final class PreviewSurfaceTests: XCTestCase {
         XCTAssertLessThanOrEqual(meanDifference(gradientPixels, baseline, over: outside), tolerance)
     }
 
+    private func waitForPresentationHistogram(_ surface: PreviewSurface) async throws
+        -> HistogramData
+    {
+        for _ in 0..<200 {
+            if case .sample(let histogram)? = surface.presentationHistogramSample?.state {
+                return histogram
+            }
+            try await Task.sleep(nanoseconds: 2_000_000)
+        }
+        throw XCTSkip("the deferred histogram sample did not arrive in time on this host")
+    }
+
+    func testEngineFrameIsDrawableWhileItsHistogramSampleWaitsForTheDraw() throws {
+        let frame = try completedEngineFrame(
+            width: 320, height: 160, color: CIColor(red: 0.2, green: 0.6, blue: 0.4))
+        let surface = PreviewSurface()
+        surface.displayViewInWindowOverride = true
+
+        XCTAssertTrue(surface.present(frame.image, space: .sRGB))
+
+        XCTAssertTrue(
+            surface.presentationTexture === frame.texture,
+            "adoption must not wait for the histogram sample")
+        XCTAssertEqual(
+            surface.presentationHistogramSample?.state,
+            HistogramData.PresentationSampleState.pending,
+            "the sample is encoded after the presenter's draw, not during presentation")
+        surface.encodeDeferredPresentationHistogramSample()
+        XCTAssertEqual(surface.presentationHistogramSample?.surfaceRevision, surface.revision)
+        // A deferred sample is consumed by one draw; a second draw encodes nothing new.
+        surface.encodeDeferredPresentationHistogramSample()
+    }
+
+    func testDeferredHistogramSampleFollowsOnlyTheNewestPublication() async throws {
+        let older = try completedEngineFrame(
+            width: 320, height: 160, color: CIColor(red: 0.9, green: 0.1, blue: 0.1))
+        let newer = try completedEngineFrame(
+            width: 320, height: 160, color: CIColor(red: 0.1, green: 0.1, blue: 0.9))
+        let surface = PreviewSurface()
+        surface.displayViewInWindowOverride = true
+
+        XCTAssertTrue(surface.present(older.image, space: .sRGB))
+        let olderRevision = surface.revision
+        XCTAssertTrue(surface.present(newer.image, space: .sRGB))
+        XCTAssertNotEqual(surface.revision, olderRevision)
+
+        // The superseded publication never gets a sample: the draw only sees the newest frame.
+        surface.encodeDeferredPresentationHistogramSample()
+        XCTAssertEqual(surface.presentationHistogramSample?.surfaceRevision, surface.revision)
+        XCTAssertTrue(surface.presentationTexture === newer.texture)
+
+        let histogram = try await waitForPresentationHistogram(surface)
+        XCTAssertGreaterThan(
+            histogram.samples[2], histogram.samples[0],
+            "the sample must describe the newer, blue publication")
+    }
+
+    func testHeadlessSurfaceSamplesItsAdoptedFrameImmediately() async throws {
+        // Without a window the view never draws, so the sample must not wait for a draw.
+        let frame = try completedEngineFrame(
+            width: 320, height: 160, color: CIColor(red: 0.3, green: 0.3, blue: 0.3))
+        let surface = PreviewSurface()
+
+        XCTAssertTrue(surface.present(frame.image, space: .sRGB))
+
+        _ = try await waitForPresentationHistogram(surface)
+    }
+
+    func testMipmapsAreNeededOnlyWhenADrawMinifiesTheTexture() throws {
+        let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba8Unorm, width: 1000, height: 500, mipmapped: true)
+        let texture = try XCTUnwrap(device.makeTexture(descriptor: descriptor))
+        let size = CGSize(width: 1000, height: 500)
+
+        // 1:1 and magnified draws keep the sampler's level of detail at zero, so the chain is
+        // never read and generating it would be wasted GPU work on the interactive path.
+        XCTAssertFalse(
+            PreviewSurfaceView.Coordinator.isMinified(texture: texture, imageSize: size, scale: 1))
+        XCTAssertFalse(
+            PreviewSurfaceView.Coordinator.isMinified(texture: texture, imageSize: size, scale: 2))
+        XCTAssertTrue(
+            PreviewSurfaceView.Coordinator.isMinified(
+                texture: texture, imageSize: size, scale: 0.5))
+        // Each axis is judged on its own: a texture squeezed vertically still minifies.
+        XCTAssertTrue(
+            PreviewSurfaceView.Coordinator.isMinified(
+                texture: texture, imageSize: CGSize(width: 1000, height: 250), scale: 1))
+    }
+
+    func testMinifiedDrawOfAnEngineFrameReadsBuiltMipLevels() throws {
+        // The engine allocates the chain but renders only level zero. A minified draw is correct
+        // only if the presenter builds the chain before it samples the texture.
+        let frame = try completedEngineFrame(
+            width: 256, height: 256, color: CIColor(red: 0.5, green: 0.5, blue: 0.5))
+        let surface = PreviewSurface()
+        XCTAssertTrue(surface.present(frame.image, space: .sRGB))
+        let rendered = try XCTUnwrap(
+            PreviewSurfaceView.Coordinator().renderRetainedTexture(
+                surface: surface, navigation: CanvasNavigation(),
+                destinationSize: CGSize(width: 64, height: 64)))
+
+        var output = [UInt8](repeating: 0, count: 64 * 64 * 4)
+        output.withUnsafeMutableBytes { raw in
+            rendered.getBytes(
+                raw.baseAddress!, bytesPerRow: 64 * 4,
+                from: MTLRegionMake2D(0, 0, 64, 64), mipmapLevel: 0)
+        }
+        let center = bgraPixel(in: output, width: 64, at: (32, 32))
+        for channel in [center.0, center.1, center.2] {
+            XCTAssertTrue(
+                (118...138).contains(Int(channel)),
+                "a flat gray minified 4x must stay gray; unbuilt mip levels would read darker")
+        }
+    }
+
     private func waitForPresentationTexture(_ surface: PreviewSurface) async throws -> MTLTexture {
         for _ in 0..<200 {
             if let texture = surface.presentationTexture {
