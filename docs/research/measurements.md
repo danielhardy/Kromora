@@ -2515,82 +2515,133 @@ removed. No change to the production code followed from this measurement.
 - Overlap of draws, readbacks, and navigation beyond revision supersession. The rework covers the sample-failure path and
   the settled-refresh and hidden/live-Info consumers. It does not cover every overlap.
 
-## Zoomed RAW Exposure decode area and ceiling candidate (KRMA-1264, 2026-12-19)
+## Zoomed RAW Exposure decode area and ceiling candidate (KRMA-1264, 2026-12-20)
 
-Windowless `swift test -c release` on an M1 Pro, macOS 27.2.1, Xcode 27.2, Swift 6.4.2, using
-`RAWExposureRoutingBenchmark.testPrintZoomedExposureROIDecodeCost`. The fixtures were
-`DSC01153.ARW` (Sony, 9504 × 6336, 60 MP) and `DSC00324.ARW` (Sony, 6000 × 4000, 24 MP), linked into a
-temporary directory outside the tree. Every case uses a centred 10% area ROI, `makeCIImage`, one cold
-render, then 24 distinct exposure values (+0.08 EV steps) in the same process. The two runs were
-sequential, with no other builds or renders. Single-process samples, not a three-run range. Times are
-CPU-side wall time including awaited work and GPU completion. These are not display-bound, and no
-drawable or visible-latency claim is made.
+Supersedes the 2026-12-19 record. That record sized its interactive boxes in landscape, but the
+engine budgets against the EXIF display extent. For the portrait-tagged ARWs its "36 MP" row decoded
+16 MP and its "16 MP" row decoded about 7 MP. The corrected harness uses display-oriented boxes and
+reads the decoder's actual output extent from a fresh `CIRAWFilter` at the case's scale factor. For
+every row below, that extent matches the requested area.
 
-| Source | Case | Decoded MP | Visible MP (10%) | Total p50 / p95 ms | Develop p50 / p95 ms | Final p50 / p95 ms |
+Windowless `swift test -c release` on an M1 Pro, macOS 27.2.1, Xcode 27.2, Swift 6.4.2, with
+`KROMORA_RAW_FIXTURE_DIR` set to the local `realworldtest` folder. The run used
+`RAWExposureRoutingBenchmark.testPrintZoomedExposureROIDecodeCost` on every local RAW plus the local
+JPEG control. Each case is a centred 10% area ROI, `makeCIImage`, one cold render, then 24 distinct
+steps. There is one process and one run. The p50 and p95 columns come from that run's 24 ticks, so
+they are not a run-to-run spread. Times are CPU-side wall time including awaited GPU completion. None
+of these is a display-bound or visible-latency claim.
+
+Case definitions:
+
+- `ceiling36`: interactive, display-oriented native box, so the 36 MP shipping ceiling binds.
+- `box16`: interactive, box sized to 16 MP in display orientation.
+- `hue36-roi`: interactive ceiling box, with a fixed-development RGB Hue ramp (decoder output expected reused).
+- `preview36-roi` and `preview36-full`: settled `.preview` box of 36 MP, with and without the ROI.
+
+| Input (display MP) | Case | Decoder MP | Total p50 / p95 ms | Develop p50 ms | Final p50 ms | Prefix skips |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| DSC01153 | interactive, shipping 36 MP ceiling | 36.0 | 3.6 | 15.8 / 18.4 (run 1), 14.9 / 29.3 (run 2) | 13.6 / 16.0, 12.7 / 26.6 | 1.7 / 2.0, 1.7 / 2.1 |
-| DSC01153 | interactive, 16 MP source box | 16.0 | 1.6 | 7.0 / 7.9 (run 1), 9.2 / 9.9 (run 2) | 5.8 / 6.4, 7.5 / 8.3 | 0.8 / 1.0, 1.0 / 1.2 |
-| DSC01153 | settled `.preview`, 36 MP, ROI | 36.0 | 3.6 | 371 / 386 | 350 / 377 | 9.0 / 19.2 |
-| DSC01153 | settled `.preview`, 36 MP, full frame | 36.0 | 3.6 | 378 / 427 | 338 / 356 | 49.1 / 69.1 |
-| DSC00324 | interactive, shipping ceiling (not capped, lazy) | 24.0 | 2.4 | 4.2 / 4.6 (run 1), 4.1 / 4.5 (run 2) | 1.0 / 1.1, 0.9 / 1.0 | 2.7 / 2.9 |
-| DSC00324 | interactive, 16 MP source box (materialized) | 16.0 | 1.6 | 17.4 / 24.1 (run 1), 14.8 / 17.9 (run 2) | 15.2 / 21.6, 12.8 / 15.5 | 1.8 / 2.0, 1.6 / 2.0 |
-| DSC00324 | settled `.preview`, 36 MP box, ROI | 24.0 (factor capped at 1) | 2.4 | 123 / 132 | 83.0 / 89.5 | 38.8 / 43.1 |
-| DSC00324 | settled `.preview`, 36 MP box, full frame | 24.0 (factor capped at 1) | 2.4 | 280 / 292 | 83.5 / 89.3 | 194.5 / 203.6 |
+| DSC01153 ARW (60 MP, portrait) | ceiling36 | 36.0 | 4.5 / 6.0 | 0.9 | 3.0 | 25 (lazy) |
+| DSC01153 ARW | box16 | 16.0 | 14.2 / 17.0 | 12.0 | 1.3 | 0 (materialized) |
+| DSC01153 ARW | hue36-roi | 36.0 | 5.5 / 6.2 | 0.5 | 1.3 | n/a |
+| DSC01153 ARW | preview36-roi / full | 36.0 | 137.6 / 147.0 and 466.0 / 469.1 | 72.5 / 87.6 | 62.4 / 374.4 | 25 / 25 |
+| DSC01019 ARW (60 MP, portrait) | ceiling36 | 36.0 | 4.4 / 5.5 | 0.8 | 2.8 | 25 (lazy) |
+| DSC01019 ARW | box16 | 16.0 | 16.2 / 19.5 | 13.3 | 1.7 | 0 |
+| DSC01019 ARW | hue36-roi | 36.0 | 5.3 / 6.7 | 0.5 | 1.4 | n/a |
+| DSC01019 ARW | preview36-roi | 36.0 | 135.1 / 145.5 | 72.8 | 59.2 | 25 |
+| DSC01104 ARW (60 MP, landscape) | ceiling36 | 36.0 | 4.5 / 6.5 | 0.8 | 3.0 | 25 (lazy) |
+| DSC01104 ARW | box16 | 16.0 | 14.6 / 17.8 | 12.0 | 1.3 | 0 |
+| DSC01104 ARW | hue36-roi | 36.0 | 5.5 / 6.0 | 0.5 | 1.3 | n/a |
+| DSC01104 ARW | preview36-roi / full | 36.0 | 136.7 / 145.5 and 466.8 / 477.0 | 72.6 / 88.2 | 61.4 / 377.0 | 25 / 25 |
+| DSC04513 ARW (42 MP native) | ceiling36 | 36.0 | 4.3 / 5.9 | 0.7 | 2.8 | 25 (lazy) |
+| DSC04513 ARW | box16 | 16.0 | 12.6 / 15.1 | 10.6 | 1.3 | 0 |
+| DSC04513 ARW | hue36-roi | 36.0 | 5.6 / 7.5 | 0.5 | 1.4 | n/a |
+| DSC04513 ARW | preview36-roi / full | 36.0 | 154.6 / 161.5 and 401.7 / 417.8 | 98.6 / 108.4 | 53.5 / 286.6 | 25 / 25 |
+| DSC00324 ARW (24 MP, landscape) | ceiling36 | 24.0 | 4.0 / 5.8 | 0.8 | 2.4 | 25 (lazy) |
+| DSC00324 ARW | box16 | 16.0 | 14.7 / 17.0 | 12.4 | 1.5 | 0 |
+| DSC00324 ARW | hue36-roi | 24.0 | 4.6 / 5.3 | 0.5 | 1.0 | n/a |
+| DSC00324 ARW | preview36-roi / full | 24.0 | 124.8 / 134.2 and 286.4 / 300.1 | 83.6 / 83.3 | 40.1 / 198.4 | 25 / 25 |
+| IMG_0206 DNG (12.2 MP) | ceiling36 | 12.2 | 8.3 / 8.8 | 6.4 | 1.1 | 0 |
+| IMG_0206 DNG | hue36-roi | 12.2 | 2.5 / 3.9 | 0.2 | 0.7 | n/a |
+| IMG_0206 DNG | preview36-roi / full | 12.2 | 185.4 / 190.1 and 187.6 / 194.3 | 182.6 / 180.1 | 1.9 / 6.9 | 0 / 0 |
+| IMG_0695 DNG (12.2 MP) | ceiling36 | 12.2 | 8.3 / 9.8 | 6.3 | 1.1 | 0 |
+| IMG_0695 DNG | hue36-roi | 12.2 | 2.6 / 3.8 | 0.2 | 0.7 | n/a |
+| IMG_0695 DNG | preview36-roi / full | 12.2 | 218.5 / 222.3 and 223.7 / 232.5 | 215.7 / 216.1 | 1.9 / 7.0 | 0 / 0 |
+| 20181011 DNG (12.2 MP) | ceiling36 | 12.2 | 11.2 / 13.6 | 8.8 | 1.1 | 0 |
+| 20181011 DNG | hue36-roi | 12.2 | 2.6 / 3.5 | 0.2 | 0.7 | n/a |
+| 20181011 DNG | preview36-roi / full | 12.2 | 93.1 / 98.2 and 102.6 / 111.1 | 87.6 / 91.9 | 4.3 / 9.7 | 0 / 0 |
+| DSC00366 JPEG control (24 MP, RGB) | ceiling36 | 24.0 | 3.7 / 7.2 | 0.1 | 1.2 | 0 (materialized) |
+| DSC00366 JPEG | box16 | 16.0 | 2.8 / 4.0 | 0.1 | 0.9 | 0 |
+| DSC00366 JPEG | hue36-roi | 24.0 | 4.2 / 6.6 | 0.1 | 1.2 | n/a |
 
-Run 2 is the only run with the settled `.preview` rows. Run 1 had only the interactive rows. Each run printed
-a `materializationBudgetSkips` count and developed-source hit/miss counters. The interactive rows report
-zero developed-source cache hits and misses, because every exposure value changes the develop hash.
+The DSC01019 settled full-frame row (`preview36-full`) was printed on a line that interleaved with XCTest
+output, so its figures are not recoverable from the log and are omitted here. The DNG `ceiling36` and
+`box16` rows are identical by construction: those files are 12.2 MP, below both boxes.
+The "Prefix skips" column is `materializationBudgetSkips`. "Materialized" means the developed source was
+admitted to the 256 MiB budget. For the settled `.preview` rows the column counts skips in the
+developed-source path. Hue rows record one decoder output and 25 processing-prefix materializations
+(the ROI-cropped RGB prefix). Each row's `develop` and `final` are medians of the stage split. Footprint and the
+remaining counters are printed by the reproduce command below.
 
-### Observations
+### Accounting
 
-1. **The settled decoder is full-frame.** A 10% ROI does not reduce development. On the 60 MP file it is
-   350 ms with the ROI and 338 ms without. On the 24 MP file it is 83.0 ms with the ROI and 83.5 ms without.
-   The ROI removes final-graph work only: 9 ms against 49 ms on the 60 MP file, and 39 ms against 195 ms on
-   the 24 MP file. Cropping the graph therefore does not decode a region. An expanded-ROI completion that
-   crops the graph cannot cut decoder work on this path. A region decode would need a decoder mechanism that
-   `CIRAWFilter` does not expose here. This was not tested further.
-2. **Interactive development scales with decoded area.** On the 60 MP file, reducing the decoded area from
-   36 MP to 16 MP cut interactive develop p50 from 12.7–13.6 ms to 5.8–7.5 ms. Total p50 fell from 14.9–15.8 ms
-   to 7.0–9.2 ms. The gain is roughly 2× in the interactive path.
-3. **The ceiling is not the only variable.** A 16 MP developed source fits the 256 MiB developed-source working
-   set (16 bytes/px for CPU plus GPU estimate, so the limit is about 16.8 MP). It is materialized. A 24 MP source
-   exceeds that limit, so `materializationBudgetSkips` is 25 and the decoder graph stays lazy. The materialized
-   16 MP case was slower than the lazy 24 MP case (14.8–17.4 ms against 4.1–4.2 ms total). A lower-ceiling
-   experiment would therefore change the materialization decision as well as the decode area. The 36 MP
-   DSC01153 cases reported `materializationBudgetSkips=0`, which I did not reconcile with the lazy-path
-   expectation before the run ended. The path they take is not established.
-4. **Settle cost is untouched by an interactive ceiling.** The settled 36 MP path costs 340–380 ms per
-   uncached render, which is far above any interactive value. The interactive session reuses decoder state across
-   exposure changes (about 13 ms for the same 36 MP). Interactive ceiling changes do not affect this settle cost.
-5. **Visible detail is the cost of a lower ceiling.** At 10% area the visible decoded pixels are 3.6 MP at the
-   36 MP ceiling and 1.6 MP at 16 MP. On the 2880 × 1794 backing used in the KRMA-1262 replay (5.2 MP), the
-   ROI is shown at about 1.2× linear upsampling at 36 MP and about 1.8× at 16 MP. This is derived from the
-   geometry. No matched visual crops were produced.
+- **Decoder area is now real.** For every row, the decoder output extent from a fresh `CIRAWFilter` at
+  the case's scale factor equals the requested area. The engine budget uses the EXIF display extent, so
+  box rows must be built in display orientation. A landscape box on a portrait-tagged RAW cut the decoded
+  area from 36 MP to 16 MP for the three portrait 60 MP ARWs.
+- **Admission is the cost cliff, not the ceiling.** The developed-source budget is 256 MiB at 16 B/px
+  (CPU half-float plus GPU estimate), so sources up to 16.7 MP are materialized and anything larger is
+  lazy. In this run, every 16 MP ARW box (materialized) costs 12.6–16.2 ms total p50. Every 24–36 MP ARW
+  ceiling (lazy) costs 4.0–4.5 ms. Sources above 16.7 MP take the lazy path. Intermediate ceilings in
+  that range were not measured directly. A ceiling below 16.7 MP would therefore make interactive ROI
+  drags slower on this path. It would not make them faster.
+- **Decoder, materialization and final are not separable on the lazy path.** The `develop` stage covers
+  graph construction plus, on materialized paths, decoder output and its GPU materialization. The
+  `final` stage covers composition, the texture render, and GPU completion (`commitAndWaitForCompletion`).
+  On lazy paths the decoder work the final graph demands lands in `final`. The 1–3 ms final cost at 36 MP
+  is far below a full-frame decode, which suggests Core Image evaluates the demanded region only. That is
+  inferred from timing, not measured. Separating decoder from final on lazy paths needs an engine-side
+  probe, which this record does not add.
+- **Settled lazy path reacts to the ROI.** At 36 MP the ROI reduces `final` from 374–377 ms to 53–62 ms
+  on the 60 MP ARWs, and from 199 to 40 ms on the 24 MP ARW. `develop` is 72–99 ms in both ROI and
+  full cases and is not explained by this record. The earlier statement "the settled decoder is
+  full-frame" came from the mis-sized materialized rows and is withdrawn.
+- **Controls.** The fixed-development Hue ramp runs at 2.5–5.6 ms p50 with the decoder output reused.
+  The JPEG RGB control runs at 2.8–4.2 ms p50 on the interactive rows, so the interactive floor is about
+  3–6 ms regardless of decoder routing. The 12.2 MP DNGs fall in the same range.
 
 ### Decision
 
-No production change. The 36 MP interactive ceiling stays. A 16 MP ceiling would save roughly 6–9 ms of
-interactive p50 per tick on a 60 MP body, but it is not adopted:
+No production change. The 36 MP interactive ceiling stays.
 
-- It moves a 10% ROI from about 1.2× to about 1.8× upsampling on a 2880-pixel backing, which is the
-  visible detail loss the acceptance criteria reject. Matched crops are required before any adoption.
-- The 16 MP case also changes the materialization path (observation 3). The result cannot be separated from
-  that cliff with the present harness.
-- Expanded-ROI completion by cropping the graph does not reduce decoder work (observation 1).
-
-The next useful experiment is the materialization admission for developed RAW sources, not a source ceiling
-on its own. It needs the skip path established first (observation 3). Matched crops are still required before
-any ceiling change.
+- Lowering the ceiling to 16 MP would move ARW sources of 24–60 MP from the lazy path (4.0–4.5 ms p50) to
+  the materialized path (12.6–16.2 ms p50). That is a regression, not a gain.
+- A ceiling between 16.7 MP and 36 MP stays lazy. The 24 MP and 36 MP lazy rows are within noise of each
+  other, but intermediate ceilings were not measured.
+- Visual-quality review (matched crops, release jumps, masks) is therefore not needed to reject a
+  lower ceiling on performance grounds, because the lower ceiling fails on time first. Any future candidate
+  must change admission (for example, a materialization budget above 16.7 MP or a decoder-side region
+  path) and must carry its own crop evidence.
 
 ### Missing or not captured
 
-- Matched visual crops at inspection zoom, including a bright Look and a feathered mask edge. The detail
-  judgement above is geometric only.
-- JPEG and fixed-development RAW Hue controls, masks (none, gradient, semantic, mixed), and identical EV ramps on
-  linear DNG. Only exposure on two Sony ARWs was measured.
-- Settled release jump between the interactive and settled frames. Only the settled path's cost was measured.
-- Decoder-only time separated from materialization in the interactive path. The `develop` stage covers both.
-- A three-run spread. The two runs above are the only Release series.
+- Matched visual crops at inspection zoom, including a bright Look and a feathered mask edge. Not produced in
+  this pass. Acceptance criterion 3 remains unmet.
+- Masks (none, gradient, semantic, mixed), the settled-versus-interactive release-jump replay, and EV ramps on
+  linear DNG. Not run. The three DNGs are measured with exposure, but their linearity is not verified here.
+- Decoder-only timing separated from materialization and final on the lazy path. Not available without an
+  engine probe.
+- A three-run spread for the corrected series. Only one run exists; the 2026-12-19 two-run series is superseded.
+- DSC01019 settled full-frame row (see the note above the accounting).
+
+### Verification
+
+- `RAWExposureRoutingBenchmark/testPrintZoomedExposureROIDecodeCost`, release, with the fixture directory set:
+  all 8 local RAWs and the JPEG control ran and passed.
+- `RAWExposureRoutingBenchmark/testPrintDecoderFamilyReadCost` and `testPrintInteractiveCostComparison`, release,
+  with the same fixture directory: passed; 24 `RAW-EXPOSURE-BENCH` lines printed.
+- `RAWExposureRoutingRenderTests`, release: passed.
+- No production source changed. The diagnostic `print` used to attribute admissions was added and removed
+  within this change set; `git diff` on `Sources/` is empty.
 
 ### Reproducing
 
@@ -2867,8 +2918,10 @@ mkdir -p <fixture-dir>
 ln -s "<main checkout>/realworldtest/DSC01153.ARW" <fixture-dir>/DSC01153.ARW
 ln -s "<main checkout>/realworldtest/DSC00324.ARW" <fixture-dir>/DSC00324.ARW
 
+
 KROMORA_RAW_FIXTURE_DIR=<fixture-dir> \
 swift test -c release --filter RAWExposureRoutingBenchmark/testPrintZoomedExposureROIDecodeCost
 ```
 
-The test prints `KRMA-1264-BENCH` lines and asserts no timing. It skips when no local RAW is present.
+`<fixture-dir>` is a folder of local RAWs. A folder holding only the Sony ARW under test isolates one input.
+The tests print `KRMA-1264-BENCH` lines and assert no timing. They skip when no local RAW is present.

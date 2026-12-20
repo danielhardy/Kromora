@@ -10,6 +10,13 @@ final class RAWExposureRoutingBenchmark: XCTestCase {
     private let box = CGSize(width: 1024, height: 1024)
     private let ticks = 24
 
+    /// What a zoomed case is dragging. `hue` is the fixed-development control: it changes only the
+    /// RGB-stage mixer, so the decoder output is expected to be reused across ticks.
+    private enum ZoomDrag {
+        case exposure
+        case hue
+    }
+
     private func footprintMB() -> Double {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
@@ -39,7 +46,7 @@ final class RAWExposureRoutingBenchmark: XCTestCase {
         var tickP50 = 0.0
         var tickP95 = 0.0
         var settled = 0.0
-    var settledRevisit = 0.0
+        var settledRevisit = 0.0
         var peakMB = 0.0
         var constructions = 0
         var outputRequests = 0
@@ -109,61 +116,109 @@ final class RAWExposureRoutingBenchmark: XCTestCase {
         }
     }
 
+    /// Standard-image inputs from the fixture folder: the JPEG control, where Exposure stays RGB and
+    /// no decoder output is involved. Empty unless `KROMORA_RAW_FIXTURE_DIR` names a folder with one.
+    private var controlJPEGURLs: [URL] {
+        guard let folder = ProcessInfo.processInfo.environment["KROMORA_RAW_FIXTURE_DIR"] else { return [] }
+        let entries = (try? FileManager.default.contentsOfDirectory(
+            at: URL(fileURLWithPath: folder, isDirectory: true), includingPropertiesForKeys: nil
+        )) ?? []
+        let jpegs = entries
+            .filter { ["jpg", "jpeg"].contains($0.pathExtension.lowercased()) }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        return Array(jpegs.prefix(1))
+    }
+
     /// KRMA-1264: a decoder-changing Exposure drag at a 10% visible ROI, at the shipping interactive
     /// ceiling (36 MP of developed source) and at a 16 MP source box the ROI budget does not cap.
-    /// The only variable is the decoder's output size. Prints effective decoded pixels, the stage
-    /// split (development includes decoder output and its materialization; composition and texture
-    /// are the final render), materialization skips and developed-source cache counters. It asserts
+    /// The only variable is the decoder's output size. Prints the decoder's actual output extent (a
+    /// fresh `CIRAWFilter` at the case's scale factor, next to the harness's `native × factor²` estimate),
+    /// the stage split (development includes decoder output and its materialization; composition and
+    /// texture are the final render), the materialization counters, and developed-source cache counters.
+    /// A fixed-development Hue control and a standard JPEG control run on the same ROI. It asserts
     /// nothing about wall-clock time, and is not a visible-latency claim.
     func testPrintZoomedExposureROIDecodeCost() async throws {
-        let urls = Fixtures.localRAWURLs
-        guard !urls.isEmpty else { throw XCTSkip("no local RAWs; see Fixtures.localRAWURLs") }
+        let raws = Fixtures.localRAWURLs
+        let jpegs = controlJPEGURLs
+        guard !raws.isEmpty || !jpegs.isEmpty else {
+            throw XCTSkip("no local RAWs or JPEG control; see Fixtures.localRAWURLs")
+        }
         let roiAreaFraction = 0.1
         let contrastBoxPixels = 16_000_000.0
-        for url in urls {
-            let probe = ImageSource(url: url, nativeExtent: CGSize(width: 1, height: 1))
-            guard let native = RenderPipeline.rawFilter(for: probe.backing)?.nativeSize else { continue }
+        for url in raws + jpegs {
+            let isRAW = raws.contains(url)
+            let native: CGSize
+            if isRAW {
+                let probe = ImageSource(url: url, nativeExtent: CGSize(width: 1, height: 1))
+                guard let size = RenderPipeline.rawFilter(for: probe.backing)?.nativeSize else { continue }
+                native = size
+            } else {
+                guard let size = Fixtures.storedSize(of: url) else { continue }
+                native = size
+            }
             let source = ImageSource(url: url, nativeExtent: native)
-            let nativePixels = Double(native.width * native.height)
+            // The engine sizes its budget against the EXIF-oriented display extent, so the boxes must be
+            // in display orientation too. A landscape box on a portrait-tagged RAW decodes about half the
+            // area (the short axis binds), which made the first KRMA-1264 "36 MP" row decode 16 MP.
+            let display = isRAW
+                ? ImageDecoder.orientedDimensions(native, for: RenderPipeline.rawOrientation(for: source.backing))
+                : native
+            let displayPixels = Double(display.width * display.height)
             let roiSide = CGFloat(roiAreaFraction.squareRoot())
             let roi = CGRect(
                 x: native.width * (1 - roiSide) / 2, y: native.height * (1 - roiSide) / 2,
                 width: native.width * roiSide, height: native.height * roiSide)
-            // The shipping box is the whole native frame, so the ROI budget (36 MP) binds. The
+            // The shipping box is the whole display frame, so the ROI budget (36 MP) binds. The
             // contrast box is scaled so its own 16 MP fit is the only limit. The preview rows decode
             // the same 36 MP with and without the ROI, to ask whether a region limits decoder work.
             func sizedBox(_ megapixels: Double) -> CGSize {
-                let scale = (megapixels / nativePixels).squareRoot()
-                return CGSize(width: native.width * scale, height: native.height * scale)
+                let scale = (megapixels / displayPixels).squareRoot()
+                return CGSize(width: display.width * scale, height: display.height * scale)
             }
-            let cases: [(label: String, box: CGSize, quality: RenderQuality, roi: CGRect?)] = [
-                ("ceiling36", native, .interactive, roi),
-                ("box16", sizedBox(contrastBoxPixels), .interactive, roi),
-                ("preview36-roi", sizedBox(36_000_000), .preview, roi),
-                ("preview36-full", sizedBox(36_000_000), .preview, nil),
+            let cases: [(label: String, box: CGSize, quality: RenderQuality, roi: CGRect?, drag: ZoomDrag)] = [
+                ("ceiling36", display, .interactive, roi, .exposure),
+                ("box16", sizedBox(contrastBoxPixels), .interactive, roi, .exposure),
+                ("preview36-roi", sizedBox(36_000_000), .preview, roi, .exposure),
+                ("preview36-full", sizedBox(36_000_000), .preview, nil, .exposure),
+                ("hue36-roi", display, .interactive, roi, .hue),
             ]
-            for (label, box, quality, caseROI) in cases {
+            for (label, box, quality, caseROI, drag) in cases {
                 let engine = RenderEngine()
                 var develop: [Double] = []
                 var grade: [Double] = []
                 var finalStage: [Double] = []
                 var totals: [Double] = []
-                var decodedPixels = 0.0
                 var peakMB = 0.0
-                func request(_ ev: Double) -> RenderRequest {
+                func request(_ step: Double) -> RenderRequest {
+                    let document: EditDocument
+                    switch drag {
+                    case .exposure:
+                        document = EditDocument(light: LightAdjustments(exposure: step))
+                    case .hue:
+                        // Hue steps stay inside the mixer's range and move in the same 0.08-per-tick cadence.
+                        document = EditDocument(color: ColorAdjustments(
+                            mixer: ColorMixerAdjustments(red: ColorMixerChannel(hue: step * 10))))
+                    }
                     var request = RenderRequest(
-                        source: source,
-                        document: EditDocument(light: LightAdjustments(exposure: ev)),
+                        source: source, document: document,
                         targetSize: box, sourceROI: caseROI, quality: quality)
                     request.stageTraceID = UUID()
                     return request
                 }
-                func render(_ ev: Double) async -> (total: Double, stages: RenderStageTimings?) {
-                    let r = request(ev)
-                    if decodedPixels == 0 {
-                        decodedPixels = nativePixels * Double(r.renderScale.factor(for: native)) *
-                            Double(r.renderScale.factor(for: native))
+                // Decoder output the engine will ask for: the case's scale factor applied to a fresh
+                // filter, read from its extent without rendering. Standard images have no decoder, so
+                // their column is the requested estimate.
+                let scale = request(0.1).renderScale.factor(for: display)
+                let requestedPixels = displayPixels * Double(scale * scale)
+                var decoderPixels = requestedPixels
+                if isRAW, let filter = RenderPipeline.rawFilter(for: source.backing) {
+                    filter.scaleFactor = Float(scale)
+                    if let extent = filter.outputImage?.extent {
+                        decoderPixels = Double(extent.width * extent.height)
                     }
+                }
+                func render(_ step: Double) async -> (total: Double, stages: RenderStageTimings?) {
+                    let r = request(step)
                     let clock = ContinuousClock()
                     let start = clock.now
                     _ = await engine.makeCIImage(r)
@@ -188,8 +243,9 @@ final class RAWExposureRoutingBenchmark: XCTestCase {
                 let caches = await engine.cacheStatistics()
                 print(
                     "KRMA-1264-BENCH", url.lastPathComponent, label,
-                    String(format: "native=%.0fx%.0f decodedMP=%.1f visibleMP=%.2f",
-                           native.width, native.height, decodedPixels / 1e6, decodedPixels * roiAreaFraction / 1e6),
+                    String(format: "native=%.0fx%.0f requestedMP=%.1f decoderMP=%.1f visibleMP=%.2f",
+                           native.width, native.height, requestedPixels / 1e6, decoderPixels / 1e6,
+                           decoderPixels * roiAreaFraction / 1e6),
                     String(format: "total p50=%.1fms p95=%.1fms", percentile(totals, 0.5), percentile(totals, 0.95)),
                     String(format: "develop p50=%.1f p95=%.1fms grade p50=%.1fms final p50=%.1f p95=%.1fms",
                            percentile(develop, 0.5), percentile(develop, 0.95), percentile(grade, 0.5),
