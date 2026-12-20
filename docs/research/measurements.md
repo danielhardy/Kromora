@@ -2423,3 +2423,123 @@ tick, the cost moves from O(library items) to O(1). The time saved has not been 
 - `scripts/ci-tests.sh fast`: 2,546 tests, exit 0, about six minutes.
 - `scripts/ci-tests.sh serial` was not run. The change touches no render, Core Image, Metal, or AppKit code. The only
   AppKit-side edit is test code.
+
+## Draw-first histogram sampling and minified-only mip generation (KRMA-1267, 2026-12-20)
+
+Paired, windowless Release measurement of the work the presenter queues ahead of a drawable. Each frame is an
+engine-completed texture from `RenderEngine.makeCIImage`. `PreviewSurface.present` adopts it, the draw path
+(`commitRetainedTextureRender`) draws it, and the histogram sample is encoded after that draw. Opt-in with
+`KROMORA_HISTOGRAM_BENCHMARK=1`, in `PreviewHistogramPresentationBenchmark`. There is no window and no display capture,
+so the figures are CPU encode time and GPU time. They are not drawable latency.
+
+### Conditions
+
+- **Host:** MacBook Pro (`MacBookPro18,3`), Apple M1 Pro, 16 GB, macOS 27.2.1 (26B131).
+- **Toolchain:** Swift 6.4.2 (`swiftlang-6.4.2.1.9`), `swift test -c release`.
+- **Base:** `0298d967`, the commit before KRMA-1267. It includes KRMA-1210 and KRMA-1265. It queues the mip blit and the
+  histogram sample inside `present`.
+- **Candidate:** the KRMA-1267 branch. Draw-first sampling and minified-only mip generation are in `96c6cc39`. The
+  rework adds one guard in the sample encode for the test-only failure counter, plus tests and this benchmark. It changes
+  no draw code.
+- **Baseline hooks:** the same benchmark file was compiled into the base tree, with two inert hooks so it builds there:
+  `displayViewInWindowOverride` and an empty `encodeDeferredPresentationHistogramSample()`. Base production code never reads
+  them, so the base still samples inside `present`.
+- **Series:** five independent processes per build, interleaved base, candidate, base, candidate, and so on. Each process
+  runs two sources and two destinations, with 30 cold presents and 400 warm presents per destination. Inputs are identical
+  across builds: an 8-value exposure ramp, rendered once before timing. The sources are a generated 4032 × 3024 JPEG
+  gradient and the first RAW by name in `realworldtest/` (a DNG), with a gradient-masked local exposure. The run used
+  `KROMORA_RAW_FIXTURE_DIR` to point at `realworldtest/`.
+- **Destinations:** 1200 × 900, 1:1 with the engine frame, so the mip chain is not read. 600 × 450, minified 2×, so the
+  mip chain is read.
+- **Load:** not isolated. Other desktop processes ran throughout, including `mediaanalysisd`, `duetexpertd`,
+  `corespotlightd`, `WindowServer`, and Arvo's thumbnail extension. The one-minute load average was 4.3 at the start of
+  run 1, rose to 15–20 during runs 2–3, and reached 33–37 during runs 4–5. The pre-draw separation holds in every run,
+  including the loaded ones. The cycle figures are the noisier of the two.
+
+### Results
+
+Warm phase, median of five runs, with the min–max range in parentheses. Times are milliseconds per frame.
+
+| Source, destination | Pre-draw p50: base | Pre-draw p50: candidate | Cycle p50: base | Cycle p50: candidate | Draw GPU p50: base | Draw GPU p50: candidate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| JPEG, 1200 × 900 | 4.611 (4.562–5.025) | **0.041** (0.025–0.070) | 5.248 (5.234–5.828) | **4.833** (4.604–5.527) | 0.103 (0.100–0.111) | 0.102 (0.098–0.115) |
+| JPEG, 600 × 450 (minified) | 4.871 (4.581–4.929) | **0.051** (0.026–0.060) | 5.448 (5.184–5.566) | **5.162** (4.773–5.218) | 0.057 (0.054–0.065) | 0.194 (0.189–0.212) |
+| RAW masked, 1200 × 900 | 4.648 (4.388–5.151) | **0.032** (0.027–0.056) | 5.341 (5.032–6.022) | **4.607** (4.573–4.947) | 0.095 (0.092–0.103) | 0.103 (0.103–0.104) |
+| RAW masked, 600 × 450 (minified) | 4.440 (4.411–11.270) | **0.036** (0.027–0.054) | 5.012 (4.975–13.056) | **4.766** (4.655–5.080) | 0.054 (0.052–0.063) | 0.149 (0.144–0.155) |
+
+Cold phase (first 30 presents) has the same shape. Pre-draw p50 is 4.4–4.9 ms in the base and 0.03–0.05 ms in the
+candidate. Cycle p50 is 5.1–5.6 ms in the base and 4.7–4.9 ms in the candidate, with outliers under load as high as
+10.8 ms.
+
+Candidate-only components, warm phase medians: post-draw sample CPU encode 0.10–0.27 ms (the base encodes the same sample
+inside `present`, where it is counted in present CPU of 0.12–0.27 ms). Draw CPU 0.06–0.13 ms, against 0.05–0.10 ms in the
+base.
+
+### Observations
+
+- **The targeted pre-draw cost is removed.** Base pre-draw work is 4.4–5.2 ms per adopted frame in every run and cell. The
+  candidate's is 0.03–0.07 ms. A single diagnostic run in Release, not part of the series, put the candidate's post-draw
+  drain at about 4.4 ms and its draw wait at about 0.001 ms. So the work that moved out of the pre-draw path is almost all
+  the histogram sample's GPU time, about 4.4 ms per adopted 1200 × 900 frame on this host. The mip blit was not timed on its
+  own.
+- **The cycle does not regress.** Cycle p50 (present through completion of the draw and its sample) is lower in the
+  candidate in all eight warm and cold cells. The warm medians are 0.2–0.7 ms lower. The run ranges overlap in the 600 × 450
+  cells, so the cycle gain is modest. The pre-draw gain is the decisive figure.
+- **Minified draws pay for lazy mip generation in the draw.** Draw GPU rises by about 0.09–0.15 ms at 600 × 450, because the
+  candidate generates the chain for each newly minified texture before the render encoder opens. The base generated it at
+  adoption for every frame. This is the cost the ticket accepted for skipping 1:1 and magnified mip work. It is far smaller
+  than the pre-draw cost removed, and 1:1 draw GPU is unchanged (0.10 ms in both builds).
+- **The sample still runs when Info is hidden.** The sample is encoded for every adopted frame, whether or not the inspector
+  is open. On this host that is about 4.4 ms of GPU per 1200 × 900 frame. Gating the sample on inspector visibility, or
+  lowering its cost, would remove it, but that changes when the chart is computed. It is not changed here.
+- **Sampling cadence is bounded by draws.** A deferred sample is kept only for the newest publication and is encoded once,
+  after that revision's draw. A superseded publication never gets a sample. No timer or throttle is involved.
+
+### Decision
+
+Keep draw-first sampling and minified-only mip generation, as committed in `96c6cc39`. The pre-draw queue work the presenter
+places ahead of the drawable falls by about 99 percent in every run and cell on this host, from 4.4–5.2 ms to 0.03–0.07 ms.
+Cycle medians are lower in all eight cells. Minified draws take about 0.1 ms more draw GPU, which is well below the cost
+removed. No change to the production code followed from this measurement.
+
+### Missing or not captured
+
+- Drawable and presentation latency. This series has no window. Visible latency claims wait for supervised release
+  qualification.
+- Pixel-level equality of the two builds' minified output. Mip-level reads are covered by
+  `PreviewSurfaceTests.testMinifiedDrawOfAnEngineFrameReadsBuiltMipLevels` and the 4× minified check. This benchmark does not
+  compare pixels across builds.
+- Multi-quad frames (underlay plus detail or transition), the copy path for non-engine frames, and Info-open latency.
+- Settle and memory deltas across a long live-edit session. The candidate keeps strong references to mip-generated textures
+  for the current stack only.
+- Overlap of draws, readbacks, and navigation beyond revision supersession. The rework covers the sample-failure path and
+  the settled-refresh and hidden/live-Info consumers. It does not cover every overlap.
+
+### Reproducing
+
+```sh
+# Compile the Release test bundle once (a filter that matches nothing), then run each build's bundle.
+swift test -c release --filter NoSuchTestForCompileOnly
+
+KROMORA_HISTOGRAM_BENCHMARK=1 KROMORA_HISTOGRAM_BENCHMARK_FRAMES=400 \
+KROMORA_RAW_FIXTURE_DIR=<folder with one RAW> \
+swift test -c release --skip-build --filter PreviewHistogramPresentationBenchmark
+```
+
+The base tree needs the two inert hooks listed under Conditions, which are not committed. Run with nothing else building,
+and alternate the two builds to get the spread. Keep the output outside the repository.
+
+### Test coverage added with this entry
+
+These tests check behavior, not timing.
+
+- `PreviewSurfaceTests.testSettledPublicationRefreshesTheChartAtItsOwnDraw`: an interactive frame is sampled at its own
+  draw. A settled frame published before the next draw has its sample encoded at its own draw, and its chart shows the
+  settled frame.
+- `PreviewSurfaceTests.testDrawnFrameSampleReachesLiveInfoAndIsRetainedWhileInfoIsHidden`: the sample is delivered to a live
+  consumer after the draw, and it is retained on the surface with no consumer attached.
+- `PreviewSurfaceTests.testHistogramSampleAllocationFailureKeepsTheAdoptedFrameAndRetrySucceeds`: an injected sample failure
+  reports `.failed` without dropping the adopted texture, which still draws. The retry then succeeds.
+- `PreviewAdmissionCoordinatorTests.testSampleArrivingWhileInspectorIsHiddenPublishesOnOpenWithoutResampling`: a sample that
+  arrives while the inspector is hidden publishes nothing. Opening the inspector publishes it from the retained sample, with no
+  new sample requested.

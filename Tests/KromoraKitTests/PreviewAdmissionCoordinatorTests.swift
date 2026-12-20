@@ -216,6 +216,43 @@ final class PreviewAdmissionCoordinatorTests: TempDirectoryTestCase {
         await destination.scheduler.cancelAllAndWait()
     }
 
+    func testSampleArrivingWhileInspectorIsHiddenPublishesOnOpenWithoutResampling() async throws {
+        let engine = FakeRenderEngine()
+        let destination = makeDestination(engine: engine)
+        let request = makeRequest(source: destination.source)
+        let sample = try makeHistogram(red: 60, green: 150, blue: 90)
+        let coordinator = makeCoordinator(destination: destination, engine: engine)
+        destination.admissionInspectorPresented = false
+        destination.admissionLastPresentedRequest = request
+        destination.admissionLastPresentedImage = CIImage(color: .black)
+        destination.admissionPresentationHistogramSample = .init(
+            surfaceRevision: 21, state: .pending
+        )
+
+        // Hidden: nothing waits on the drawn frame's sample, and its arrival publishes nothing.
+        coordinator.updateHistogram(
+            for: request, presentedImage: destination.admissionLastPresentedImage)
+        XCTAssertFalse(destination.admissionHistogramLoading)
+        destination.admissionPresentationHistogramSample = .init(
+            surfaceRevision: 21, state: .sample(sample)
+        )
+        coordinator.presentationHistogramSampleDidChange(
+            .init(surfaceRevision: 21, state: .sample(sample))
+        )
+        XCTAssertEqual(destination.histogramPublicationCount, 0)
+
+        // Opening the inspector reads the retained sample for that revision, with no new sample.
+        destination.admissionInspectorPresented = true
+        coordinator.updateHistogram()
+
+        XCTAssertEqual(destination.admissionHistogram, sample)
+        XCTAssertEqual(destination.histogramPublicationCount, 1)
+        let histogramRequests = await engine.histogramRequests
+        XCTAssertEqual(histogramRequests.count, 0)
+        coordinator.shutdown()
+        await destination.scheduler.cancelAllAndWait()
+    }
+
     func testFailedTextureSampleRetriesWithoutUsingTheSourceHistogramFallback() async throws {
         let engine = FakeRenderEngine()
         let destination = makeDestination(engine: engine)

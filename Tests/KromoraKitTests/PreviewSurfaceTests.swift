@@ -2399,6 +2399,106 @@ final class PreviewSurfaceTests: XCTestCase {
         }
     }
 
+    func testSettledPublicationRefreshesTheChartAtItsOwnDraw() async throws {
+        let interactive = try completedEngineFrame(
+            width: 320, height: 160, color: CIColor(red: 0.9, green: 0.1, blue: 0.1))
+        let settled = try completedEngineFrame(
+            width: 320, height: 160, color: CIColor(red: 0.1, green: 0.1, blue: 0.9))
+        let surface = PreviewSurface()
+        surface.displayViewInWindowOverride = true
+
+        XCTAssertTrue(surface.present(interactive.image, space: .sRGB, quality: .interactive))
+        surface.encodeDeferredPresentationHistogramSample()
+        let interactiveHistogram = try await waitForPresentationHistogram(surface)
+        XCTAssertGreaterThan(interactiveHistogram.samples[0], interactiveHistogram.samples[2])
+
+        // The settled frame is published with no draw in between. Its chart must not show the
+        // interactive frame's sample, and the sample waits only for the settled frame's own draw.
+        XCTAssertTrue(surface.present(settled.image, space: .sRGB, quality: .preview))
+        let settledRevision = surface.revision
+        XCTAssertEqual(surface.presentationHistogramSample?.surfaceRevision, settledRevision)
+        XCTAssertEqual(surface.presentationHistogramSample?.state, .pending)
+        surface.encodeDeferredPresentationHistogramSample()
+        XCTAssertEqual(surface.presentationHistogramSample?.surfaceRevision, settledRevision)
+
+        let settledHistogram = try await waitForPresentationHistogram(surface)
+        XCTAssertGreaterThan(
+            settledHistogram.samples[2], settledHistogram.samples[0],
+            "the refreshed chart must describe the settled, blue frame")
+        XCTAssertEqual(surface.presentationHistogramSample?.surfaceRevision, settledRevision)
+    }
+
+    func testDrawnFrameSampleReachesLiveInfoAndIsRetainedWhileInfoIsHidden() async throws {
+        let frame = try completedEngineFrame(
+            width: 320, height: 160, color: CIColor(red: 0.2, green: 0.8, blue: 0.2))
+
+        // Live Info: the consumer is told when the drawn frame's sample lands, and only then.
+        final class DeliveryLog {
+            var states: [HistogramData.PresentationSampleState] = []
+        }
+        let live = PreviewSurface()
+        live.displayViewInWindowOverride = true
+        let log = DeliveryLog()
+        live.onPresentationHistogramSampleChange = { log.states.append($0.state) }
+        XCTAssertTrue(live.present(frame.image, space: .sRGB))
+        XCTAssertTrue(log.states.isEmpty, "nothing is delivered before the draw encodes the sample")
+        live.encodeDeferredPresentationHistogramSample()
+        let liveHistogram = try await waitForPresentationHistogram(live)
+        XCTAssertFalse(liveHistogram.samples.isEmpty)
+        XCTAssertTrue(
+            log.states.contains { state in
+                if case .sample = state { return true }
+                return false
+            }, "the live consumer must receive the drawn frame's sample")
+
+        // Hidden Info: with no consumer attached the sample is still retained against its revision,
+        // so opening the inspector later reads it without a new GPU sample.
+        let hidden = PreviewSurface()
+        hidden.displayViewInWindowOverride = true
+        XCTAssertTrue(hidden.present(frame.image, space: .sRGB))
+        hidden.encodeDeferredPresentationHistogramSample()
+        _ = try await waitForPresentationHistogram(hidden)
+        XCTAssertEqual(hidden.presentationHistogramSample?.surfaceRevision, hidden.revision)
+        XCTAssertTrue(hidden.presentationTexture === frame.texture)
+    }
+
+    func testHistogramSampleAllocationFailureKeepsTheAdoptedFrameAndRetrySucceeds() async throws {
+        let frame = try completedEngineFrame(
+            width: 320, height: 160, color: CIColor(red: 0.1, green: 0.7, blue: 0.2))
+        let surface = PreviewSurface()
+        surface.histogramSampleEncodeFailuresForTesting = 1
+
+        // Headless, so the sample is encoded inside `present`, where the injected failure lands.
+        XCTAssertTrue(surface.present(frame.image, space: .sRGB))
+        let revision = surface.revision
+        XCTAssertEqual(surface.presentationHistogramSample?.state, .failed)
+        XCTAssertEqual(surface.presentationHistogramSample?.surfaceRevision, revision)
+
+        // The failed sample must not cost the display frame: the engine texture stays adopted,
+        // the publication stays current, and the presenter can still draw it.
+        XCTAssertTrue(surface.presentationTexture === frame.texture)
+        XCTAssertEqual(surface.revision, revision)
+        let rendered = try XCTUnwrap(
+            PreviewSurfaceView.Coordinator().renderRetainedTexture(
+                surface: surface, navigation: CanvasNavigation(),
+                destinationSize: CGSize(width: 320, height: 160)))
+        var output = [UInt8](repeating: 0, count: 320 * 160 * 4)
+        output.withUnsafeMutableBytes { raw in
+            rendered.getBytes(
+                raw.baseAddress!, bytesPerRow: 320 * 4,
+                from: MTLRegionMake2D(0, 0, 320, 160), mipmapLevel: 0)
+        }
+        let center = bgraPixel(in: output, width: 320, at: (160, 80))
+        XCTAssertGreaterThan(center.1, center.0, "the adopted frame must still show its green fill")
+        XCTAssertGreaterThan(center.1, center.2)
+
+        // The retry re-samples the retained texture, and the injected failure is already spent.
+        XCTAssertTrue(surface.retryPresentationHistogramSample(surfaceRevision: revision))
+        let histogram = try await waitForPresentationHistogram(surface)
+        XCTAssertGreaterThan(histogram.samples[1], histogram.samples[0])
+        XCTAssertEqual(surface.presentationHistogramSample?.surfaceRevision, revision)
+    }
+
     private func waitForPresentationTexture(_ surface: PreviewSurface) async throws -> MTLTexture {
         for _ in 0..<200 {
             if let texture = surface.presentationTexture {
