@@ -105,13 +105,11 @@ final class PackageEditProjectionTests: TempDirectoryTestCase {
         XCTAssertEqual(sidecar.native.document, document)
         XCTAssertEqual(sidecar.xmp.document, document)
 
-        // Evicting the bounded cache does not affect the canonical package.
+        // Clearing the store's status does not affect the canonical package.
         try await store.delete(for: reference)
         let fromPackage = await store.load(for: reference)
         XCTAssertEqual(fromPackage.document, document)
         XCTAssertTrue(fromPackage.found)
-        let cacheCount = await store.cacheCount
-        XCTAssertEqual(cacheCount, 1)
     }
 
     func testNamedSnapshotAndDurableHistorySurviveStoreReload() async throws {

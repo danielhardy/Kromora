@@ -19,7 +19,7 @@ otherwise make the composition root a resource owner:
 | Library queries and imports | `PortableLibrarySession`, `LibraryQueryController`, `ImageCollection`, and `PhotosImportCoordinator` | The package owns membership and records; its local index drives paged queries. `ImageCollection` adapts visible windows and thumbnails. Folder, Photos, and removable-volume inputs import into the open package. |
 | Editor document and history | `AppViewModel` and `EditorDocumentCoordinator` | AppViewModel publishes the active document; the coordinator owns per-photo sessions, history, revisions, and clipboard values. |
 | Preview scheduling and presentation | `PreviewCoordinator`, `PreviewSurface`, and `ComparisonFramePolicy` | Only a completion matching the current source and document revision may become visible; pure comparison-baseline rules stay outside the renderer. |
-| Persistence | `EditPersistenceCoordinator`, `EditDocumentStore`, and `PortableLibraryPackage` | Dirty snapshots are coalesced per asset and appended as package edit revisions. The package sidecar is canonical; `EditDocumentStore` is a bounded in-memory cache. Writes flush on termination. |
+| Persistence | `EditPersistenceCoordinator`, `EditDocumentStore`, and `PortableLibraryPackage` | Dirty snapshots are coalesced per asset and appended as package edit revisions. The package sidecar is canonical; `EditDocumentStore` retains no edit values and validates the sidecar on every load. Writes flush on termination. |
 | Export and Look derivation | `ExportCoordinator` and `DeriveCoordinator` | Export and derivation use value snapshots and never mutate the active document. |
 | Look previews and saves | `LookPreviewCoordinator` and `LookSaveCoordinator` | Sheet-specific task and result state stays out of the editor. |
 | Photo analysis, Auto, and masks | `PhotoAnalysisCoordinator`, `ContentAwareAutoEngine`, and `MaskStore` | Analysis and Auto are cancellable and source-keyed; Auto returns a value-only result and durable mask pixels remain disposable sidecar data. Removal cleans these caches only after the package tombstone commits, best effort, and a removed asset's pending writes are refused for the session. |
@@ -276,9 +276,10 @@ for the behavior and dated diagnostic baseline.
 
 ## Persistence and masks
 
-The package-backed library is the only production mode. Package edit sidecars are canonical and
-`EditDocumentStore` is a bounded in-memory cache keyed by `PortablePhotoAssetID`, not a SwiftData
-projection. Each package revision stores one versioned JSON-encoded `EditDocument` and
+The package-backed library is the only production mode. Package edit sidecars are canonical.
+`EditDocumentStore` is not a SwiftData projection and retains no decoded edit values: each load
+validates the revision's native/XMP pair and decodes it afresh, because a cached copy could only
+skip work that the validating read has already done. Each package revision stores one versioned JSON-encoded `EditDocument` and
 uses an opaque `PortablePhotoAssetID` UUID as its persistence key; resolved Look bytes are embedded
 with the revision. `EditPersistenceCoordinator` serializes and coalesces writes and flushes them on
 termination. Per-photo undo and redo remain in-memory and bounded to 100 snapshots; the editor's

@@ -1218,7 +1218,8 @@ final class PreviewAdmissionCoordinator {
         destination: any PreviewAdmissionDestination, editStore: EditDocumentStore,
         selectedAssetID: PhotoAssetID?, sourceRevision: UInt64, generation: UInt64
     ) async {
-        // EditDocumentStore's 128-entry LRU is the explicit memory bound for warmed documents.
+        // Each warm load validates the neighbour's package revision and publishes its stored Look.
+        // The store keeps no decoded documents, so the admitted count is the only bound here.
         // Only the two nearest filtered neighbours are admitted in this idle session.
         for candidate in candidates {
             guard

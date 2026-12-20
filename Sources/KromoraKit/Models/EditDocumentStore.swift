@@ -81,16 +81,14 @@ struct EditDocumentLoadResult: Sendable, Equatable {
     }
 }
 
-/// A bounded, actor-local cache in front of package edit revisions.
+/// The actor that reads and writes package edit revisions.
 ///
-/// The cache contains decoded values only. Every write appends an immutable package revision
-/// before this cache is updated, so eviction can discard memory but can never discard an edit.
-/// Package revision numbers are retained with entries and checked against the asset record before
-/// a cached value is returned; an edit written by another package operation therefore invalidates
-/// the entry naturally.
+/// The store keeps no decoded edit values between calls. Every `load` reads the asset record and the
+/// native/XMP revision pair and validates them, then returns the document that read decoded. A
+/// retained copy could only skip decoding that the validating read has already done, so it would
+/// add memory without saving work. Every write appends an immutable package revision before it
+/// returns.
 actor EditDocumentStore {
-    static let defaultCacheCapacity = 128
-
     enum Status: Sendable, Equatable {
         case ready
         /// The store has not been bound to a package yet. Operations fail closed, but this is a
@@ -146,23 +144,15 @@ actor EditDocumentStore {
         }
     }
 
-    private struct CacheEntry: Sendable {
-        let document: EditDocument
-        let revision: UInt64
-    }
-
     /// Test evidence retained because it also verifies that package I/O never runs on the main
     /// actor. These counters do not participate in persistence decisions.
     private(set) var lastIOWasMainThread = false
     private(set) var writeCount = 0
     private(set) var saveAttemptCount = 0
+    /// Completed `load` calls, each of which validated the package. Tests use it to observe warming.
+    private(set) var loadCount = 0
     private(set) var status: Status = .ready
     private(set) var worstActionableStatus: Status?
-
-    let cacheCapacity: Int
-    private(set) var cacheCount = 0
-    private var cache: [PortablePhotoAssetID: CacheEntry] = [:]
-    private var lru: [PortablePhotoAssetID] = []
 
     private var packageRoot: URL?
     private var packageLease: PortablePackageLease?
@@ -196,7 +186,6 @@ actor EditDocumentStore {
         self.awaitsBinding = awaitsBinding
         packageRoot = nil
         packageLease = nil
-        cacheCapacity = Self.defaultCacheCapacity
         artificialWriteDelay = .zero
         failuresRemaining = 0
         beforeEditCommitGate = nil
@@ -208,7 +197,6 @@ actor EditDocumentStore {
     init(
         package: PortableLibraryPackage,
         lease: PortablePackageLease,
-        cacheCapacity: Int = EditDocumentStore.defaultCacheCapacity,
         artificialWriteDelay: Duration = .zero,
         failuresBeforeSuccess: Int = 0,
         beforeEditCommitGate: (@Sendable () async -> Void)? = nil,
@@ -217,7 +205,6 @@ actor EditDocumentStore {
     ) {
         packageRoot = package.rootURL
         packageLease = lease
-        self.cacheCapacity = max(1, cacheCapacity)
         self.artificialWriteDelay = artificialWriteDelay
         self.failuresRemaining = max(0, failuresBeforeSuccess)
         self.beforeEditCommitGate = beforeEditCommitGate
@@ -230,7 +217,6 @@ actor EditDocumentStore {
     init(
         packageRoot: URL,
         lease: PortablePackageLease,
-        cacheCapacity: Int = EditDocumentStore.defaultCacheCapacity,
         artificialWriteDelay: Duration = .zero,
         failuresBeforeSuccess: Int = 0,
         beforeEditCommitGate: (@Sendable () async -> Void)? = nil,
@@ -239,7 +225,7 @@ actor EditDocumentStore {
     ) throws {
         try self.init(
             package: PortableLibraryPackage.openForQuery(at: packageRoot), lease: lease,
-            cacheCapacity: cacheCapacity, artificialWriteDelay: artificialWriteDelay,
+            artificialWriteDelay: artificialWriteDelay,
             failuresBeforeSuccess: failuresBeforeSuccess,
             beforeEditCommitGate: beforeEditCommitGate, writeStartSignal: writeStartSignal,
             writeAcknowledgementGate: writeAcknowledgementGate
@@ -336,6 +322,7 @@ actor EditDocumentStore {
 
     func load(for source: EditSourceReference) async -> EditDocumentLoadResult {
         markIO()
+        loadCount += 1
         guard let packageRoot else {
             return finishLoad(document: EditDocument(), found: false, status: unavailableStatus)
         }
@@ -347,25 +334,10 @@ actor EditDocumentStore {
                 return finishLoad(document: EditDocument(), found: false, status: .ready)
             }
 
+            // Every load validates the immutable native/XMP pair, so a damaged or replaced sidecar
+            // is reported on the read that finds it, not hidden behind an earlier success.
             let sidecar = try package.readEditSidecar(for: source.portableAssetID, record: record)
-            if let entry = cache[source.portableAssetID],
-               entry.revision == record.currentRevision,
-               sidecar.native.revision == entry.revision
-            {
-                // Validate the immutable native/XMP pair even on a cache hit. The package remains
-                // authoritative if a sidecar is damaged or replaced outside this actor.
-                touch(source.portableAssetID)
-                publishStoredLook(of: sidecar.native, in: package)
-                return finishLoad(
-                    document: entry.document, found: true, status: .ready,
-                    lookSignature: LookSignature(
-                        settings: entry.document.lut,
-                        reference: sidecar.native.lookReferences.first
-                    )
-                )
-            }
             let document = sidecar.native.document
-            insert(document, revision: sidecar.native.revision, for: source.portableAssetID)
             publishStoredLook(of: sidecar.native, in: package)
             return finishLoad(
                 document: document, found: true, status: .ready,
@@ -471,7 +443,7 @@ actor EditDocumentStore {
     ) async throws {
         markIO()
         await awaitEmbeddedLooks()
-        // Encode before incrementing attempt counters or changing the cache. An invalid value must
+        // Encode before incrementing attempt counters or publishing a Look. An invalid value must
         // not make a failed save look like a dirty durable revision.
         _ = try JSONEncoder().encode(document)
         guard let packageRoot, let packageLease else {
@@ -499,9 +471,8 @@ actor EditDocumentStore {
             )
             let sidecar = commit.sidecar
             if let membership = commit.membership { membershipObserver?(membership) }
-            // A snapshot leaves the current revision alone, so the cached current edit stays valid.
+            // A snapshot leaves the current revision, and the Look it publishes, untouched.
             if !preservingCurrent {
-                insert(document, revision: sidecar.native.revision, for: source.portableAssetID)
                 adoptedLooks.removeValue(forKey: source.portableAssetID)
                 publishStoredLook(of: sidecar.native, in: package)
             }
@@ -520,12 +491,10 @@ actor EditDocumentStore {
         try await save(document, for: EditSourceReference(assetID: assetID, url: url))
     }
 
-    /// Removes only the memory entry. Package edit revisions are immutable and remain recoverable.
+    /// Called when a library membership is removed. The store holds no per-asset memory to drop, and
+    /// package edit revisions are immutable and remain recoverable, so this only clears the status.
     func delete(for source: EditSourceReference) async throws {
         markIO()
-        cache.removeValue(forKey: source.portableAssetID)
-        lru.removeAll { $0 == source.portableAssetID }
-        cacheCount = cache.count
         status = .ready
     }
 
@@ -698,23 +667,6 @@ actor EditDocumentStore {
         await Task.detached {
             try? await Task.sleep(for: delay)
         }.value
-    }
-
-    private func insert(
-        _ document: EditDocument, revision: UInt64, for assetID: PortablePhotoAssetID
-    ) {
-        cache[assetID] = CacheEntry(document: document, revision: revision)
-        touch(assetID)
-        while cache.count > cacheCapacity, let evicted = lru.first {
-            lru.removeFirst()
-            cache.removeValue(forKey: evicted)
-        }
-        cacheCount = cache.count
-    }
-
-    private func touch(_ assetID: PortablePhotoAssetID) {
-        lru.removeAll { $0 == assetID }
-        lru.append(assetID)
     }
 
     private func markIO() {

@@ -202,18 +202,18 @@ final class StoredEditAdoptionTests: TempDirectoryTestCase {
         for neighbourID in neighbourIDs {
             XCTAssertNil(viewModel.admissionDocument(for: neighbourID))
         }
-        let cacheDeadline = ContinuousClock.now + .seconds(5)
-        while await viewModel.editStore.cacheCount < 3 {
-            if ContinuousClock.now >= cacheDeadline {
+        // The warm loads must finish before the neighbour is opened. Each one validates the package,
+        // so the active document and both neighbours account for at least three completed loads.
+        let loadDeadline = ContinuousClock.now + .seconds(5)
+        while await viewModel.editStore.loadCount < 3 {
+            if ContinuousClock.now >= loadDeadline {
                 throw TestSynchronizationError.timedOut(
-                    "the neighbour edit documents to enter the cache",
-                    "cache count stayed below three"
+                    "the neighbour edit documents to finish loading",
+                    "load count stayed below three"
                 )
             }
             try await Task.sleep(for: .milliseconds(10))
         }
-        let cacheCount = await viewModel.editStore.cacheCount
-        XCTAssertEqual(cacheCount, 3, "the active document and two neighbours should be cached")
 
         let twoID = try XCTUnwrap(
             viewModel.collection.items.first { $0.displayName == "two.png" }?.id)

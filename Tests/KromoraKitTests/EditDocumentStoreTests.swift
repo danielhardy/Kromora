@@ -43,10 +43,10 @@ final class EditDocumentStoreTests: TempDirectoryTestCase {
         XCTAssertEqual(try package.readEditRevision(for: assets[0]).document, document)
     }
 
-    func testCacheIsBoundedAndEvictionReadsThePackageAgain() async throws {
+    func testEveryLoadReturnsThePackageRevisionForEachAsset() async throws {
         let (package, lease, assets) = try makePackage(names: ["one.jpg", "two.jpg", "three.jpg"])
         defer { try? lease.release() }
-        let store = EditDocumentStore(package: package, lease: lease, cacheCapacity: 2)
+        let store = EditDocumentStore(package: package, lease: lease)
 
         for (index, assetID) in assets.enumerated() {
             try await store.save(
@@ -55,12 +55,33 @@ final class EditDocumentStoreTests: TempDirectoryTestCase {
             )
         }
 
-        let cacheCount = await store.cacheCount
-        XCTAssertEqual(cacheCount, 2)
+        for (index, assetID) in assets.enumerated().reversed() {
+            let loaded = await store.load(for: reference(for: assetID))
+            XCTAssertTrue(loaded.found)
+            XCTAssertEqual(loaded.document.adjustments, [.exposure(ev: Double(index))])
+        }
+    }
+
+    func testLoadAfterASuccessfulLoadStillReportsDamagedRevision() async throws {
+        let (package, lease, assets) = try makePackage()
+        defer { try? lease.release() }
+        let store = EditDocumentStore(package: package, lease: lease)
+        let document = EditDocument(adjustments: [.exposure(ev: 0.8)])
+        try await store.save(document, for: reference(for: assets[0]))
         let first = await store.load(for: reference(for: assets[0]))
-        XCTAssertEqual(first.document.adjustments, [.exposure(ev: 0)])
-        let finalCacheCount = await store.cacheCount
-        XCTAssertLessThanOrEqual(finalCacheCount, 2)
+        XCTAssertEqual(first.document, document)
+
+        let record = try package.readAssetRecord(for: assets[0])
+        let pointer = try XCTUnwrap(record.editHistory.edits.first)
+        try Data("corrupt revision".utf8).write(
+            to: package.rootURL.appendingPathComponent(pointer.relativePath)
+        )
+        let second = await store.load(for: reference(for: assets[0]))
+
+        XCTAssertTrue(second.document.isIdentity)
+        guard case .corrupt = second.status else {
+            return XCTFail("a load must validate the revision again, not return the earlier value")
+        }
     }
 
     func testCorruptRevisionReportsCorruptWithoutInventingEdits() async throws {
@@ -86,7 +107,7 @@ final class EditDocumentStoreTests: TempDirectoryTestCase {
         XCTAssertFalse(result.isUsableForPrefetch)
     }
 
-    func testPackageFailureLeavesTheLastKnownDocumentInTheCacheOnlyUntilReload() async throws {
+    func testPackageFailureAfterASuccessfulLoadIsReportedNotMasked() async throws {
         let (package, lease, assets) = try makePackage()
         defer { try? lease.release() }
         let store = EditDocumentStore(package: package, lease: lease)
