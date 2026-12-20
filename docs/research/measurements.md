@@ -2963,3 +2963,52 @@ swift test -c release --filter RAWExposureRoutingBenchmark/testPrintZoomedExposu
 Redirected output can split a row at a buffer boundary. If a row is missing, read the `KRMA-1264-BENCH` lines
 from a terminal run, or split the fixture folder per input. The tests print `KRMA-1264-BENCH` lines and
 assert no timing. They skip when no local RAW or JPEG is present.
+
+## Look checkpoint reused across Texture drags (KRMA-1268, 2026-12-20)
+
+### Conditions
+
+- Revision: `dd54215e`. The candidate was a temporary change and is not in the tree. Its design: an interactive request on a document with an active Look first looked up a checkpoint of core corrections and the Look, keyed without Texture, Clarity, Dehaze, or Detail, and including the development, geometry, reference extent, scale, working space, and Look identity. The checkpoint was completed only when its key repeated across consecutive interactive decisions. Texture, Clarity, Dehaze, and Detail then ran lazily on top. Settled, canonical, thumbnail, and export requests were unchanged.
+- Both arms came from one Release test binary (`swift test -c release`) with a temporary environment switch (`KROMORA_LOOK_CHECKPOINT=0` for the baseline). Five pairs, arm order alternated, each run a separate process, windowless, Apple Silicon. Every run includes a cold and a warm pass.
+- Replay: `LiveEditReleaseReplayTests`, generated JPEG 4032×3024, and the committed portrait JPEG 1600×1066. Fit and zoom100. Target case: Texture up with a Look. Controls: Exposure with a Look, and Exposure without one. The harness Look is an identity 33³ cube at intensity 1, so its lookup cost is that of a 33³ table, but its pixels are unchanged.
+- Not run: RAW, semantic and mixed masks, deep stacks, negative-Texture blur reuse, positive sharpening, absolute footprint sampling, and display capture.
+
+### Results (warm pass, median of five pairs, ms, baseline → candidate)
+
+| Fixture, view, case | cpu p50 | cpu p95 |
+| --- | ---: | ---: |
+| JPEG 4032, fit, Texture up + Look | 2.44 → 3.49 | 5.37 → 6.20 |
+| JPEG 4032, zoom100, Texture up + Look | 2.59 → 4.16 | 3.28 → 6.75 |
+| Portrait 1600, fit, Texture up + Look | 2.31 → 3.37 | 5.00 → 5.06 |
+| Portrait 1600, zoom100, Texture up + Look | 2.40 → 3.52 | 3.71 → 4.77 |
+| JPEG 4032, fit, Exposure + Look (control) | 2.41 → 2.43 | 3.83 → 4.74 |
+| JPEG 4032, zoom100, Exposure + Look (control) | 2.68 → 2.69 | 4.17 → 4.28 |
+| Portrait 1600, fit, Exposure + Look (control) | 2.35 → 2.40 | 2.87 → 3.44 |
+| Portrait 1600, zoom100, Exposure + Look (control) | 2.32 → 2.49 | 4.98 → 4.71 |
+| JPEG 4032, fit, Exposure, no Look (control) | 2.40 → 2.23 | 6.81 → 5.99 |
+| JPEG 4032, zoom100, Exposure, no Look (control) | 2.41 → 2.57 | 4.87 → 5.70 |
+
+- Cold pass, Texture up + Look, cpu p50: JPEG fit 2.66 → 3.76, JPEG zoom100 2.74 → 4.31, portrait fit 2.54 → 3.51, portrait zoom100 2.68 → 3.83 ms.
+- Prefix texture submissions per value, Texture up + Look: cold 0.08 → 0.17, warm 0 → 0. Exposure rows did not change.
+- The final-texture GPU interval (command buffer time) was 0.07–0.14 ms in both arms on every row. It did not fall on the Texture rows.
+- On each warm Texture-with-Look row, the per-pair ranges of the two arms do not overlap. For JPEG fit, baseline ran 2.35–2.49 and the candidate 3.37–4.06 ms.
+- p95 over 12 values is effectively the maximum. Treat the p95 column as noisy, and the p50 column as the basis for the decision.
+
+### Decision
+
+Negative. The candidate is not kept. The tree carries no change from this entry, and no regression test was added, since there is no production behaviour to pin. The existing `RenderEngineProcessingPrefixAcceptanceTests` and `InteractivePrefixMovementLedgerTests` cover the moved-grade path that this work would have extended.
+
+On the target rows, the reuse path raised warm `makeCIImage` p50 by about 0.8–1.5 ms. The goal was to lower it. The final-texture GPU interval did not fall either, which suggests the work the checkpoint could skip was small on this workload and hardware. The cause of the CPU cost was not isolated. Exposure with a Look shows no change, and that path does the same bookkeeping on each interactive miss, so the added bookkeeping alone does not explain it. The difference appears on ticks that hit the checkpoint, which then run the finishing stages on a texture-backed image. Isolating it would need per-stage timing from `LiveEditTelemetry` on the hit path.
+
+Limits of this result: the only Look tested is a single cube pass. It does not test an expensive stacked Look, which is what the audit's premise rests on. Negative-Texture blur reuse depends on the checkpoint and was not tested separately. Retained bytes were not sampled. The decision applies to this workload and this build only.
+
+### Reproducing
+
+```
+KROMORA_LIVE_EDIT_REPLAY=1 KROMORA_LIVE_EDIT_REPLAY_FIXTURES=jpeg-4032x3024 \
+  KROMORA_LIVE_EDIT_REPLAY_VIEWS=zoom100 KROMORA_LIVE_EDIT_REPLAY_CASES='textureUp/none+look' \
+  KROMORA_LIVE_EDIT_REPLAY_OUTPUT=<path outside the repo>.json \
+  swift test -c release --filter LiveEditReleaseReplayTests
+```
+
+Compare arms by building one candidate binary with a temporary switch in `RenderEngine.processingPrefix`, and set the switch for the baseline arm only.
