@@ -2863,7 +2863,11 @@ mkdir -p /tmp/krma1264-raw
 ln -s "<main checkout>/realworldtest/DSC01153.ARW" /tmp/krma1264-raw/DSC01153.ARW
 ln -s "<main checkout>/realworldtest/DSC00324.ARW" /tmp/krma1264-raw/DSC00324.ARW
 
-KROMORA_RAW_FIXTURE_DIR=/tmp/krma1264-raw \
+mkdir -p <fixture-dir>
+ln -s "<main checkout>/realworldtest/DSC01153.ARW" <fixture-dir>/DSC01153.ARW
+ln -s "<main checkout>/realworldtest/DSC00324.ARW" <fixture-dir>/DSC00324.ARW
+
+KROMORA_RAW_FIXTURE_DIR=<fixture-dir> \
 swift test -c release --filter RAWExposureRoutingBenchmark/testPrintZoomedExposureROIDecodeCost
 ```
 
