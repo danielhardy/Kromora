@@ -418,13 +418,44 @@ final class ExportCoordinator {
         options: ExportOptions
     ) async throws -> Data {
         try options.validate()
-        return try await exportEngine.render(RenderRequest(
+        return try await exportEngine.render(encodedRequest(
+            source: source, assetID: assetID, document: document, lut: lut, options: options
+        )).data
+    }
+
+    /// Encode one full-size rendering straight into `stagingURL`, so the bytes never sit in memory.
+    /// Original + settings bundles use this for their companion. The caller owns `stagingURL` and
+    /// removes it on failure; the engine's own encode also removes what it wrote when it throws.
+    func encodeRendering(
+        source: ImageSource,
+        assetID: PhotoAssetID?,
+        document: EditDocument,
+        lut: CubeLUT?,
+        options: ExportOptions,
+        to stagingURL: URL
+    ) async throws {
+        try options.validate()
+        try await exportEngine.encode(encodedRequest(
+            source: source, assetID: assetID, document: document, lut: lut, options: options
+        ), to: stagingURL)
+    }
+
+    /// The full-size export request both the in-memory and streamed encodes render, so the same
+    /// options always produce the same pixels and metadata.
+    private func encodedRequest(
+        source: ImageSource,
+        assetID: PhotoAssetID?,
+        document: EditDocument,
+        lut: CubeLUT?,
+        options: ExportOptions
+    ) -> RenderRequest {
+        RenderRequest(
             source: source, assetID: assetID, document: document, lut: lut,
             quality: .export,
             output: .encoded(format: options.format, quality: CGFloat(options.quality)),
             space: options.colorSpace,
             exportOptions: options
-        )).data
+        )
     }
 
     /// Renders one batch item to encoded data without writing it, for lazy Share. The item's own

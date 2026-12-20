@@ -141,6 +141,40 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         XCTAssertEqual(requests.last?.assetID, requestedAssetID)
         XCTAssertTrue(destination.errors.isEmpty)
         XCTAssertTrue(destination.statuses.last?.contains("bundle exported") == true)
+        // The streamed companion is recorded in the manifest and verifies against its own bytes.
+        let bundle = try OriginalSettingsBundle.verify(
+            at: root.appendingPathComponent("Photo.\(OriginalSettingsBundle.fileExtension)", isDirectory: true)
+        )
+        XCTAssertEqual(bundle.renderedFilename, "Photo_rendered.tif")
+    }
+
+    /// A companion that fails after partially writing publishes no bundle through the real command,
+    /// reports the failure, and leaves the chosen folder exactly as it was.
+    func testFailedBundleCompanionLeavesNoBundleOrPartialFiles() async throws {
+        let sheets = FakeSheets()
+        let engine = FakeRenderEngine()
+        await engine.setFailAfterWritingPartialStagingFile(true)
+        let destination = Destination()
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KromoraBundleFailure-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        sheets.openURLs = [root]
+        destination.exportSourceName = "Photo.png"
+        openPhoto(on: destination)
+        let workflow = ExportWorkflowCoordinator(
+            export: ExportCoordinator(engine: engine, photosDelivery: nil),
+            sheets: sheets,
+            destination: destination
+        )
+
+        await workflow.exportOriginalWithSettings().value
+
+        let wrotePartial = await engine.didWritePartialStagingFile
+        XCTAssertTrue(wrotePartial, "the companion should have started writing before it failed")
+        XCTAssertEqual(destination.errors.count, 1)
+        XCTAssertTrue(destination.errors.first?.hasPrefix("Bundle export failed") == true)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), [])
     }
 
     // MARK: - Photo changes while a sheet is up

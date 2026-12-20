@@ -19,10 +19,12 @@ enum OriginalSettingsBundle {
         let renderedSHA256: String?
     }
 
-    /// An encoded rendering of the edit, tagged with its ICC profile by the encoder.
+    /// An encoded rendering of the edit, tagged with its ICC profile by the encoder. The companion
+    /// is never held in memory: `writeEncoded` streams its bytes into the staging file it is given,
+    /// and the bundle hashes that file in chunks. On throw, the bundle removes the staging file.
     struct RenderedCompanion: Sendable {
         let filename: String
-        let data: Data
+        let writeEncoded: @Sendable (URL) async throws -> Void
     }
 
     enum BundleError: Error, LocalizedError {
@@ -55,8 +57,8 @@ enum OriginalSettingsBundle {
         )
     }
 
-    /// Runs the synchronous bundle write on the global executor. `@concurrent` keeps the caller's
-    /// cancellation, so shutdown stops bundle creation at its next cooperative checkpoint.
+    /// Runs the bundle write on the global executor. `@concurrent` keeps the caller's cancellation,
+    /// so shutdown stops bundle creation at its next cooperative checkpoint.
     @concurrent private static func createOffActor(
         source: ImageSource,
         sourceName: String,
@@ -65,24 +67,6 @@ enum OriginalSettingsBundle {
         locationMetadataIncluded: Bool,
         rendered: RenderedCompanion?
     ) async throws {
-        try createSynchronously(
-            source: source,
-            sourceName: sourceName,
-            document: document,
-            destination: destination,
-            locationMetadataIncluded: locationMetadataIncluded,
-            rendered: rendered
-        )
-    }
-
-    private static func createSynchronously(
-        source: ImageSource,
-        sourceName: String,
-        document: EditDocument,
-        destination: URL,
-        locationMetadataIncluded: Bool,
-        rendered: RenderedCompanion?
-    ) throws {
         try Task.checkCancellation()
         let original: Data
         switch source.backing {
@@ -97,17 +81,6 @@ enum OriginalSettingsBundle {
             || renderedFilename == settingsFilename || renderedFilename == manifestFilename {
             throw BundleError.checksumMismatch(renderedFilename)
         }
-        let manifest = Manifest(
-            schemaVersion: 1,
-            originalFilename: originalFilename,
-            originalSHA256: checksum(original),
-            settingsSHA256: checksum(settings),
-            originalsAreReadOnly: true,
-            locationMetadataIncluded: locationMetadataIncluded,
-            renderedFilename: renderedFilename,
-            renderedSHA256: rendered.map { checksum($0.data) }
-        )
-        let manifestData = try JSONEncoder.prettySorted.encode(manifest)
 
         let parent = destination.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
@@ -116,20 +89,42 @@ enum OriginalSettingsBundle {
         try Task.checkCancellation()
         try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: false)
         try original.write(to: temporary.appendingPathComponent(originalFilename), options: .atomic)
-        if let rendered, let renderedFilename {
-            try Task.checkCancellation()
-            try rendered.data.write(to: temporary.appendingPathComponent(renderedFilename), options: .atomic)
-        }
         try Task.checkCancellation()
         try settings.write(to: temporary.appendingPathComponent(settingsFilename), options: .atomic)
+
+        // The companion encodes straight into the staging directory, so its bytes are never resident.
+        // The staging directory is published atomically below, so a partial file never reaches the
+        // destination.
+        var renderedSHA256: String?
+        if let rendered, let renderedFilename {
+            try Task.checkCancellation()
+            let companionURL = temporary.appendingPathComponent(renderedFilename)
+            try await rendered.writeEncoded(companionURL)
+            try Task.checkCancellation()
+            renderedSHA256 = try checksum(ofFileAt: companionURL)
+        }
+
+        let manifest = Manifest(
+            schemaVersion: 1,
+            originalFilename: originalFilename,
+            originalSHA256: checksum(original),
+            settingsSHA256: checksum(settings),
+            originalsAreReadOnly: true,
+            locationMetadataIncluded: locationMetadataIncluded,
+            renderedFilename: renderedFilename,
+            renderedSHA256: renderedSHA256
+        )
         try Task.checkCancellation()
-        try manifestData.write(to: temporary.appendingPathComponent(manifestFilename), options: .atomic)
+        try JSONEncoder.prettySorted.encode(manifest).write(
+            to: temporary.appendingPathComponent(manifestFilename), options: .atomic
+        )
         _ = try verify(at: temporary)
         try Task.checkCancellation()
         try FileManager.default.moveItem(at: temporary, to: destination)
     }
 
-    /// Validate both payloads before a bundle is imported or archived elsewhere.
+    /// Validate both payloads before a bundle is imported or archived elsewhere. Each payload is
+    /// hashed in bounded chunks, so verifying a bundle never holds a full companion in memory.
     static func verify(at directory: URL) throws -> Manifest {
         let decoder = JSONDecoder()
         let manifest = try decoder.decode(
@@ -145,12 +140,10 @@ enum OriginalSettingsBundle {
             throw BundleError.checksumMismatch(manifestFilename)
         }
         let originalURL = directory.appendingPathComponent(manifest.originalFilename)
-        let original = try Data(contentsOf: originalURL, options: .mappedIfSafe)
-        let settings = try Data(contentsOf: directory.appendingPathComponent(settingsFilename))
-        guard checksum(original) == manifest.originalSHA256 else {
+        guard try checksum(ofFileAt: originalURL) == manifest.originalSHA256 else {
             throw BundleError.checksumMismatch(manifest.originalFilename)
         }
-        guard checksum(settings) == manifest.settingsSHA256 else {
+        guard try checksum(ofFileAt: directory.appendingPathComponent(settingsFilename)) == manifest.settingsSHA256 else {
             throw BundleError.checksumMismatch(settingsFilename)
         }
         if let renderedFilename = manifest.renderedFilename {
@@ -159,16 +152,29 @@ enum OriginalSettingsBundle {
                   renderedFilename != ".", renderedFilename != ".." else {
                 throw BundleError.checksumMismatch(manifestFilename)
             }
-            let rendered = try Data(contentsOf: directory.appendingPathComponent(renderedFilename))
-            guard checksum(rendered) == expected else {
+            guard try checksum(ofFileAt: directory.appendingPathComponent(renderedFilename)) == expected else {
                 throw BundleError.checksumMismatch(renderedFilename)
             }
         }
         return manifest
     }
 
+    /// Bytes hashed per read. Bounds the resident memory of a checksum over any payload size.
+    private static let checksumChunkSize = 1 << 20
+
     private static func checksum(_ data: Data) -> String {
         SHA256.hash(data: data).hexString
+    }
+
+    /// SHA-256 of a file, read in `checksumChunkSize` chunks.
+    private static func checksum(ofFileAt url: URL) throws -> String {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        var hasher = SHA256()
+        while let chunk = try file.read(upToCount: checksumChunkSize), !chunk.isEmpty {
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().hexString
     }
 
     private static func safeFilename(_ name: String, fallbackExtension: String) -> String {

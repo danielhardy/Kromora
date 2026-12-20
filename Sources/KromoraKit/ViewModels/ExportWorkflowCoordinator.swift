@@ -246,16 +246,20 @@ final class ExportWorkflowCoordinator {
         do {
             try await export.runJob(.originalBundle) { [export] in
                 defer { access.release() }
-                let rendered = try await export.renderEncodedData(
-                    source: source, assetID: assetID, document: document, lut: lut, options: options
-                )
+                // The companion streams into the bundle's staging folder; it is never held in memory.
+                let rendered = OriginalSettingsBundle.RenderedCompanion(filename: companionName) { url in
+                    try await export.encodeRendering(
+                        source: source, assetID: assetID, document: document, lut: lut,
+                        options: options, to: url
+                    )
+                }
                 try await OriginalSettingsBundle.create(
                     source: source,
                     sourceName: sourceName,
                     document: document,
                     destination: bundleURL,
                     locationMetadataIncluded: true,
-                    rendered: .init(filename: companionName, data: rendered)
+                    rendered: rendered
                 )
             }
             self.destination?.setExportStatus(

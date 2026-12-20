@@ -163,18 +163,21 @@ final class ExportColorTaggingTests: XCTestCase {
         guard case .url(let sourceURL) = source.backing else { return XCTFail("expected file source") }
         let originalBytes = try Data(contentsOf: sourceURL)
         let originalProfile = try profileName(of: sourceURL)
+        let engine = RenderEngine()
         for space in WorkingSpace.allCases {
             let options = OriginalBundleCompanionPolicy.options(space: space)
-            let data = try await RenderEngine().render(RenderRequest(
+            let request = RenderRequest(
                 source: source, document: EditDocument(), quality: .export,
                 output: .encoded(format: options.format, quality: CGFloat(options.quality)),
                 space: options.colorSpace, exportOptions: options
-            )).data
+            )
             let bundle = directory.appendingPathComponent("B-\(space.rawValue).\(OriginalSettingsBundle.fileExtension)")
             try await OriginalSettingsBundle.create(
                 source: source, sourceName: "p3-green.png", document: EditDocument(),
                 destination: bundle, locationMetadataIncluded: true,
-                rendered: .init(filename: "p3-green_rendered.tiff", data: data)
+                rendered: .init(filename: "p3-green_rendered.tiff") { url in
+                    try await engine.encode(request, to: url)
+                }
             )
             let manifest = try OriginalSettingsBundle.verify(at: bundle)
             XCTAssertEqual(manifest.renderedFilename, "p3-green_rendered.tiff")
