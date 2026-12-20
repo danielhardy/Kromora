@@ -1419,7 +1419,7 @@ struct PreviewSurfaceView: NSViewRepresentable {
         surface.attachPresentationLifecycle()
         surface.attachDisplayView(view)
         surface.setReduceMotion(reduceMotion)
-        context.coordinator.surface = surface
+        context.coordinator.attach(surface)
         context.coordinator.navigation = navigation
         context.coordinator.viewSpaceRotationAngle = viewSpaceRotationAngle
         context.coordinator.onDrawableSizeChange = onDrawableSizeChange
@@ -1453,7 +1453,7 @@ struct PreviewSurfaceView: NSViewRepresentable {
             context.coordinator.surface?.detachDisplayView(view)
             surface.attachDisplayView(view)
         }
-        context.coordinator.surface = surface
+        context.coordinator.attach(surface)
         surface.setReduceMotion(reduceMotion)
         // Reading the revision makes SwiftUI call this update for every published frame.
         _ = surface.revision
@@ -1517,6 +1517,13 @@ struct PreviewSurfaceView: NSViewRepresentable {
         /// Set by `stopDisplayObservation`. A draw completing after teardown must not schedule a
         /// retry for a view the representable has already dismantled.
         private var isStopped = false
+        /// Identifies the surface attachment this coordinator draws now. It advances when a different
+        /// surface is attached and when teardown stops the view, so a draw or presented callback
+        /// captured under an earlier attachment can be recognized and kept away from current state.
+        private(set) var attachmentGeneration: UInt64 = 0
+        /// Presented callbacks from a replaced or stopped attachment. The submitting surface still settles
+        /// its own confirmation; this coordinator's retry and redraw state ignores the callback.
+        private(set) var fencedPresentationCallbacks = 0
         /// Supplies the drawable for one draw attempt. Production asks the view, which returns nil
         /// when the drawable pool is exhausted; a gated test substitutes nil to model that outage.
         var drawableSource: (MTKView) -> (any CAMetalDrawable)? = { $0.currentDrawable }
@@ -1610,6 +1617,17 @@ struct PreviewSurfaceView: NSViewRepresentable {
             super.init()
         }
 
+        /// Binds the surface this coordinator draws. A different surface starts a new attachment. The
+        /// previous surface's retry budget and last-drawn marker describe its frames, and surface
+        /// revisions are not unique across surfaces, so neither may carry over to this one.
+        func attach(_ surface: PreviewSurface) {
+            guard self.surface !== surface else { return }
+            self.surface = surface
+            attachmentGeneration &+= 1
+            resetSkippedDrawBackoff()
+            forgetLastDrawnFrame()
+        }
+
         /// A screen move can change the drawable's backing/color space without changing the
         /// published image. Repaint the retained texture into the new drawable, while keeping the
         /// settled-frame confirmation attached to the publication rather than to each repaint.
@@ -1633,6 +1651,7 @@ struct PreviewSurfaceView: NSViewRepresentable {
 
         func stopDisplayObservation() {
             isStopped = true
+            attachmentGeneration &+= 1
             retryTask?.cancel()
             retryTask = nil
             retryScheduled = false
@@ -1923,7 +1942,8 @@ struct PreviewSurfaceView: NSViewRepresentable {
                 viewSpaceRotationAngle: drawViewSpaceRotationAngle,
                 drawableSize: drawableSize, viewportSize: viewportBackingSize,
                 textureGeneration: drawTextureGeneration,
-                presentationRevision: presentationRevision, displayRevision: displayRevision
+                presentationRevision: presentationRevision, displayRevision: displayRevision,
+                attachmentGeneration: attachmentGeneration
             )
             commandBuffer.addCompletedHandler { [weak self, weak surface] commandBuffer in
                 let succeeded = commandBuffer.status == .completed
@@ -1936,18 +1956,13 @@ struct PreviewSurfaceView: NSViewRepresentable {
                 }
             }
             if let revision = presentationRevision {
+                let generation = attachmentGeneration
                 drawable.addPresentedHandler { [weak self, weak surface] drawable in
                     let presentationTime = drawable.presentedTime
                     Task { @MainActor in
-                        let skipped =
-                            surface?.markDrawablePresented(
-                                revision: revision, time: presentationTime
-                            ) == true
-                        if skipped {
-                            self?.handleSkippedDrawable(revision: revision)
-                        } else {
-                            self?.drawableDidPresent(surface: surface)
-                        }
+                        self?.drawableReportedPresentation(
+                            revision: revision, time: presentationTime,
+                            on: surface, generation: generation)
                     }
                 }
             }
@@ -2153,6 +2168,8 @@ struct PreviewSurfaceView: NSViewRepresentable {
             /// The publication this draw tried to present, if any, and its display confirmation.
             let presentationRevision: UInt64?
             let displayRevision: UInt64?
+            /// The attachment this draw was submitted under. See `attachmentGeneration`.
+            let attachmentGeneration: UInt64
         }
 
         /// Completion of one submitted draw, delivered on the main actor. Internal so tests can
@@ -2178,7 +2195,25 @@ struct PreviewSurfaceView: NSViewRepresentable {
                     surface.markGPUCompletion(revision: revision, time: gpuCompletion)
                 }
             }
+            guard isCurrentAttachment(surface, generation: draw.attachmentGeneration) else {
+                finishReplacedDraw()
+                return
+            }
             drawingFinished(draw, succeeded: succeeded)
+        }
+
+        /// A draw submitted under an attachment this coordinator no longer shows. Its completion
+        /// describes that surface, not the current one, so it only frees the in-flight slot. A draw
+        /// that was deferred behind it is still owed to the current surface.
+        private func finishReplacedDraw() {
+            isDrawing = false
+            skippedDrawNeedsRetry = false
+            forgetLastDrawnFrame()
+            let displayChanged = needsDisplayAfterInFlightDraw
+            needsDisplayAfterInFlightDraw = false
+            if displayChanged, !isStopped {
+                view?.setNeedsDisplay(view?.bounds ?? .zero)
+            }
         }
 
         private func drawingFinished(_ draw: SubmittedDraw, succeeded: Bool) {
@@ -2238,15 +2273,52 @@ struct PreviewSurfaceView: NSViewRepresentable {
                 revision: surface.pendingPresentationRevision() ?? surface.revision)
         }
 
+        /// A presented callback for a drawable that was submitted for `revision` under `generation`.
+        /// The submitting surface always hears it, because its confirmation records are its own and
+        /// match by revision. The retry budget and redraw request belong to the attachment shown now,
+        /// so a callback from a replaced, detached, or stopped attachment settles its surface and
+        /// nothing else. Internal so tests can deliver a late callback without a live drawable.
+        func drawableReportedPresentation(
+            revision: UInt64, time: TimeInterval, on submitting: PreviewSurface?, generation: UInt64
+        ) {
+            let skipped = submitting?.markDrawablePresented(revision: revision, time: time) == true
+            guard isCurrentAttachment(submitting, generation: generation) else {
+                fencedPresentationCallbacks &+= 1
+                return
+            }
+            if skipped {
+                handleSkippedDrawable(revision: revision)
+            } else {
+                drawableDidPresent(surface: submitting)
+            }
+        }
+
+        /// True while `surface` is the surface this coordinator shows and `generation` is the
+        /// attachment that is still live. A stopped view has no current attachment.
+        private func isCurrentAttachment(_ surface: PreviewSurface?, generation: UInt64) -> Bool {
+            !isStopped && generation == attachmentGeneration && surface != nil
+                && surface === self.surface
+        }
+
         /// A drawable reached the screen, so the pool is delivering again. A publication that has not
         /// yet reached a drawable gets a fresh retry budget and is drawn now. This is the resume path
         /// once a starved frame has spent its bounded retries.
         func drawableDidPresent(surface: PreviewSurface?) {
-            guard surface?.pendingPresentationRevision() != nil else { return }
+            guard let surface, surface === self.surface,
+                surface.pendingPresentationRevision() != nil
+            else { return }
             consecutiveSkippedDraws = 0
             skippedDrawRetriesSuppressed = false
             skippedPresentationRevision = nil
             view?.setNeedsDisplay(view?.bounds ?? .zero)
+        }
+
+        private func forgetLastDrawnFrame() {
+            lastDrawnRevision = nil
+            lastDrawnNavigation = nil
+            lastDrawnViewSpaceRotationAngle = nil
+            lastDrawnTextureGeneration = nil
+            lastDrawableSize = nil
         }
 
         // Internal (not private) so PreviewSurfaceTests can drive the bounded-retry

@@ -1154,7 +1154,7 @@ final class PreviewSurfaceTests: XCTestCase {
         view.isPaused = true
         view.colorPixelFormat = PreviewSurface.presentationPixelFormat
         surface.attachDisplayView(view)
-        coordinator.surface = surface
+        coordinator.attach(surface)
         coordinator.view = view
         let source = ImageSource(
             url: URL(fileURLWithPath: "/tmp/starved-drawable-test.png"),
@@ -1292,7 +1292,8 @@ final class PreviewSurfaceTests: XCTestCase {
             viewSpaceRotationAngle: 0, drawableSize: (64, 48),
             viewportSize: CGSize(width: 64, height: 48), textureGeneration: 0,
             presentationRevision: 2,
-            displayRevision: harness.surface.pendingDisplayRevision())
+            displayRevision: harness.surface.pendingDisplayRevision(),
+            attachmentGeneration: harness.coordinator.attachmentGeneration)
         let baseline = harness.view.redrawRequestCount
 
         harness.coordinator.finishSubmittedDraw(
@@ -1317,7 +1318,8 @@ final class PreviewSurfaceTests: XCTestCase {
             drawRevision: harness.surface.revision, navigation: CanvasNavigation(),
             viewSpaceRotationAngle: 0, drawableSize: (64, 48),
             viewportSize: CGSize(width: 64, height: 48), textureGeneration: 0,
-            presentationRevision: nil, displayRevision: nil)
+            presentationRevision: nil, displayRevision: nil,
+            attachmentGeneration: harness.coordinator.attachmentGeneration)
         let beforeNoCandidate = harness.view.redrawRequestCount
         harness.coordinator.finishSubmittedDraw(
             failing, on: harness.surface, succeeded: false, gpuCompletion: 1)
@@ -1411,6 +1413,118 @@ final class PreviewSurfaceTests: XCTestCase {
         try await assertRedrawCountSettles(harness.view, at: baseline)
     }
 
+    /// The replaced surface's drawable reports late, after the view moved to a replacement that has
+    /// spent its own bounded retries. Neither the skipped callback nor the presented one may spend,
+    /// refill, or redraw on behalf of the replacement, while the replacement's own callback still does.
+    func testLateCallbacksFromAReplacedSurfaceCannotResetTheReplacementRetryBudget() async throws {
+        let harness = makePresenterHarness()
+        let telemetry = LiveEditTelemetry()
+        recordInput(telemetry, source: harness.source, revision: 1)
+        harness.coordinator.drawableSource = { _ in nil }
+        XCTAssertTrue(
+            harness.surface.present(
+                patch(.red), revision: 1, telemetry: telemetry, source: harness.source,
+                materializesPresentationTexture: false))
+        let replacedGeneration = harness.coordinator.attachmentGeneration
+        try await exhaustStarvedRetries(harness.coordinator, view: harness.view)
+
+        // SwiftUI moves the shared view to a new surface, which starts a new attachment.
+        let replacement = PreviewSurface()
+        replacement.attachPresentationLifecycle()
+        harness.surface.detachDisplayView(harness.view)
+        replacement.attachDisplayView(harness.view)
+        harness.coordinator.attach(replacement)
+        XCTAssertTrue(
+            replacement.present(patch(.green), revision: 2, materializesPresentationTexture: false))
+        try await exhaustStarvedRetries(harness.coordinator, view: harness.view)
+        let settled = harness.view.redrawRequestCount
+
+        // A skipped drawable from the replaced surface: its publication is still on record.
+        harness.surface.zeroPresentedTimeFallback = nil
+        harness.coordinator.drawableReportedPresentation(
+            revision: 1, time: 0, on: harness.surface, generation: replacedGeneration)
+        // The replaced surface then takes a newer publication, and its drawable presents for the
+        // older revision. That callback matches no record, but it must not refill the replacement.
+        XCTAssertTrue(
+            harness.surface.present(
+                patch(.blue), revision: 3, materializesPresentationTexture: false))
+        harness.coordinator.drawableReportedPresentation(
+            revision: 1, time: 2, on: harness.surface, generation: replacedGeneration)
+
+        XCTAssertEqual(harness.coordinator.fencedPresentationCallbacks, 2)
+        try await assertRedrawCountSettles(harness.view, at: settled)
+        // The budget-reset entry point refuses a surface that is no longer attached on its own.
+        harness.coordinator.drawableDidPresent(surface: harness.surface)
+        try await assertRedrawCountSettles(harness.view, at: settled)
+        XCTAssertEqual(
+            replacement.pendingPresentationRevision(), 2,
+            "the replacement keeps its own pending publication")
+
+        // The replacement's own drawable still resets its budget and redraws, so the fence does not
+        // block current-attachment callbacks.
+        harness.coordinator.drawableReportedPresentation(
+            revision: 2, time: 2, on: replacement,
+            generation: harness.coordinator.attachmentGeneration)
+        try await waitForRedrawCount(harness.view, toBecome: settled + 1)
+        XCTAssertEqual(harness.coordinator.fencedPresentationCallbacks, 2)
+    }
+
+    /// Teardown ends the attachment. A presented callback that arrives afterwards must not redraw the
+    /// dismantled view, even though a presentation would otherwise refill the retry budget.
+    func testPresentedCallbackAfterTeardownCannotRedrawTheDismantledView() async throws {
+        let harness = makePresenterHarness()
+        let generation = harness.coordinator.attachmentGeneration
+        XCTAssertTrue(
+            harness.surface.present(
+                patch(.red), revision: 1, materializesPresentationTexture: false))
+        harness.coordinator.stopDisplayObservation()
+        let baseline = harness.view.redrawRequestCount
+
+        harness.coordinator.drawableReportedPresentation(
+            revision: 1, time: 2, on: harness.surface, generation: generation)
+
+        XCTAssertEqual(harness.coordinator.fencedPresentationCallbacks, 1)
+        try await assertRedrawCountSettles(harness.view, at: baseline)
+    }
+
+    /// A draw already in flight for the replaced surface completes after the view moved on. Its
+    /// completion frees the in-flight slot, and the draw deferred behind it presents the replacement.
+    func testReplacedSurfaceInFlightDrawReleasesTheReplacementDraw() async throws {
+        let harness = makePresenterHarness()
+        let telemetry = LiveEditTelemetry()
+        recordInput(telemetry, source: harness.source, revision: 1)
+        recordInput(telemetry, source: harness.source, revision: 2)
+        XCTAssertTrue(
+            harness.surface.present(
+                patch(.red), revision: 1, telemetry: telemetry, source: harness.source,
+                materializesPresentationTexture: false))
+        harness.coordinator.draw(in: harness.view)
+        XCTAssertNil(
+            harness.surface.pendingPresentationRevision(),
+            "the first frame was submitted and its command buffer is in flight")
+
+        let replacement = PreviewSurface()
+        replacement.attachPresentationLifecycle()
+        XCTAssertTrue(
+            replacement.present(
+                patch(.green), revision: 2, telemetry: telemetry, source: harness.source,
+                materializesPresentationTexture: false))
+        harness.surface.detachDisplayView(harness.view)
+        replacement.attachDisplayView(harness.view)
+        harness.coordinator.attach(replacement)
+        let baseline = harness.view.redrawRequestCount
+        harness.coordinator.draw(in: harness.view)
+        XCTAssertEqual(
+            harness.view.redrawRequestCount, baseline,
+            "the replacement waits behind the replaced draw instead of requesting one")
+
+        try await waitForRedrawCount(harness.view, toBecome: baseline + 1, attempts: 2_000)
+        harness.coordinator.draw(in: harness.view)
+        XCTAssertNil(
+            replacement.pendingPresentationRevision(),
+            "the replacement frame is submitted once the replaced draw completes")
+    }
+
     /// The retry scheduler paces invalidations through a yielded main-actor task, so poll
     /// briefly rather than assuming a fixed number of yields drains it.
     private func waitForRedrawCount(
@@ -1436,6 +1550,21 @@ final class PreviewSurfaceTests: XCTestCase {
             view.redrawRequestCount, expected,
             "suppressed skipped draws must not schedule further redraws",
             file: file, line: line)
+    }
+
+    /// Draws a starved surface until its bounded retries are spent. Each of the first two attempts
+    /// schedules one paced retry; the third is suppressed and the view goes quiet.
+    private func exhaustStarvedRetries(
+        _ coordinator: PreviewSurfaceView.Coordinator, view: TrackingMTKView
+    ) async throws {
+        var redraws = view.redrawRequestCount
+        for _ in 0..<2 {
+            coordinator.draw(in: view)
+            try await waitForRedrawCount(view, toBecome: redraws + 1)
+            redraws += 1
+        }
+        coordinator.draw(in: view)
+        try await assertRedrawCountSettles(view, at: redraws)
     }
 
     func testLatestPublicationRemainsAvailableAcrossSkippedReplacement() {

@@ -543,6 +543,11 @@ Rules that keep this safe:
   candidate and is redrawn on the paced retry; each such attempt is counted in
   `unavailableDrawAttempts`. The retry shares the skipped-drawable bound, and a drawable presenting or a
   visibility restore refills it, so a starved frame is never stranded without a wake-up.
+- A presented callback reaches the retry budget only through the attachment that submitted its drawable.
+  A callback from a surface the view has since replaced, or from before teardown, still settles its own
+  surface's confirmation, but it cannot refill the current budget or request a draw. Those callbacks are
+  counted in `PreviewSurfaceView.Coordinator.fencedPresentationCallbacks`. A draw that completes for a replaced
+  attachment only frees the in-flight slot.
 - A failed command buffer rolls back its candidate to the last valid frame and is counted as discarded.
   With no candidate to roll back, it takes the same bounded retry instead of an immediate redraw.
 - A candidate replaced before any drawable took it is marked stale, not presented.
