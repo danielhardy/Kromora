@@ -1469,6 +1469,37 @@ final class PreviewSurfaceTests: XCTestCase {
         XCTAssertEqual(harness.coordinator.fencedPresentationCallbacks, 2)
     }
 
+    func testOlderSkippedCallbackCannotReplaceNewerPendingRevision() {
+        let harness = makePresenterHarness()
+        let telemetry = LiveEditTelemetry()
+        recordInput(telemetry, source: harness.source, revision: 1)
+        recordInput(telemetry, source: harness.source, revision: 2)
+        XCTAssertTrue(
+            harness.surface.present(
+                patch(.red), revision: 1, telemetry: telemetry, source: harness.source,
+                materializesPresentationTexture: false, onPresented: {}))
+        let generation = harness.coordinator.attachmentGeneration
+
+        // Revision 1 was submitted, so its confirmation record can outlive publication 2.
+        harness.coordinator.draw(in: harness.view)
+        XCTAssertNil(harness.surface.pendingPresentationRevision())
+        XCTAssertTrue(
+            harness.surface.present(
+                patch(.blue), revision: 2, telemetry: telemetry, source: harness.source,
+                materializesPresentationTexture: false))
+        XCTAssertEqual(harness.surface.pendingPresentationRevision(), 2)
+        let baseline = harness.view.redrawRequestCount
+
+        harness.coordinator.drawableReportedPresentation(
+            revision: 1, time: 0, on: harness.surface, generation: generation)
+
+        XCTAssertEqual(
+            harness.surface.pendingPresentationRevision(), 2,
+            "an older skipped callback must not replace the newest pending candidate")
+        XCTAssertEqual(harness.surface.ignoredPresentationConfirmations, 1)
+        XCTAssertEqual(harness.view.redrawRequestCount, baseline)
+    }
+
     /// Teardown ends the attachment. A presented callback that arrives afterwards must not redraw the
     /// dismantled view, even though a presentation would otherwise refill the retry budget.
     func testPresentedCallbackAfterTeardownCannotRedrawTheDismantledView() async throws {

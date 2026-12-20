@@ -998,6 +998,10 @@ final class PreviewSurface {
     /// publication, a source switch, or `clear()` already retired.
     @ObservationIgnored private(set) var ignoredPresentationConfirmations = 0
 
+    func ignorePresentationConfirmation() {
+        ignoredPresentationConfirmations &+= 1
+    }
+
     /// Returns `true` when Metal skipped this drawable and the caller should request another draw.
     /// A skipped drawable remains pending: it is a valid render candidate, but it has not reached
     /// visible pixels, so the producer's visible-frame confirmation must wait for a real retry.
@@ -2281,6 +2285,15 @@ struct PreviewSurfaceView: NSViewRepresentable {
         func drawableReportedPresentation(
             revision: UInt64, time: TimeInterval, on submitting: PreviewSurface?, generation: UInt64
         ) {
+            // A skipped drawable from an older submitted revision says nothing about whether the
+            // current publication reached a drawable. Do not let it replace that newer candidate
+            // or spend its bounded retry budget.
+            if time <= 0, let newestPending = submitting?.pendingPresentationRevision(),
+                newestPending > revision
+            {
+                submitting?.ignorePresentationConfirmation()
+                return
+            }
             let skipped = submitting?.markDrawablePresented(revision: revision, time: time) == true
             guard isCurrentAttachment(submitting, generation: generation) else {
                 fencedPresentationCallbacks &+= 1
