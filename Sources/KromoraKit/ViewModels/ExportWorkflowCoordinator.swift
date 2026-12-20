@@ -109,17 +109,36 @@ final class ExportWorkflowCoordinator {
 
     // MARK: - Entry points
 
-    /// Refuses a new export, Share, or bundle command while one is running. The running job is
-    /// left alone and the user sees why nothing happened.
-    private func refusedWhileBusy() -> Bool {
+    /// Refuses a new export, Share, or bundle command while one is running, and every such command
+    /// once quit has begun. A busy refusal leaves the running job alone and tells the user why. A quit
+    /// refusal is silent: the status surface is being torn down with the rest of the app.
+    private func refusesNewExport() -> Bool {
+        if export.isShuttingDown { return true }
         guard export.isExporting else { return false }
         destination?.setExportStatus("Another export is already running. Wait for it to finish.")
         return true
     }
 
+    /// Quit: releases what this workflow still holds. Run it after `ExportCoordinator.shutdown()` has
+    /// drained the renders, so nothing is writing into a Share directory that is removed here. New
+    /// work is refused by the coordinator's latch, and a lazy representation requested after this
+    /// point receives its refusal as its one terminal result.
+    func shutdown() {
+        externalEditorHandoffURL = nil
+        for directory in activeShareDirectories {
+            try? FileManager.default.removeItem(at: directory)
+        }
+        activeShareDirectories.removeAll()
+        // The root is shared with any other session's exports, so it goes only once it is empty.
+        let remaining = (try? FileManager.default.contentsOfDirectory(atPath: shareRoot.path)) ?? []
+        if remaining.isEmpty {
+            try? FileManager.default.removeItem(at: shareRoot)
+        }
+    }
+
     /// Share the active photo, or every selected photo when the selection has more than one item.
     func shareDialog() {
-        guard let destination, !refusedWhileBusy() else { return }
+        guard let destination, !refusesNewExport() else { return }
         switch Self.shareDialogMode(for: destination.exportSelectionCount) {
         case .singlePhoto: shareCurrentExport()
         case .selectedPhotos: shareSelectedExports()
@@ -130,7 +149,7 @@ final class ExportWorkflowCoordinator {
     /// nothing is selected. Each photo renders from its own edit and Look into a chosen folder, so
     /// one photo and many share the same options. Holding Space to compare never changes it.
     func exportDialog() {
-        guard !refusedWhileBusy() else { return }
+        guard !refusesNewExport() else { return }
         guard let destination else { return }
         let request = destination.exportBatchRequest(selectedOnly: true)
         guard !request.items.isEmpty else {
@@ -145,7 +164,7 @@ final class ExportWorkflowCoordinator {
     @discardableResult
     func editInExternalEditor() -> Task<Void, Never> {
         Task { [weak self] in
-            guard let self, !self.refusedWhileBusy() else { return }
+            guard let self, !self.refusesNewExport() else { return }
             guard let destination = self.destination,
                   let request = destination.exportSingleRequest else {
                 self.destination?.setExportStatus("Open an image first")
@@ -184,7 +203,7 @@ final class ExportWorkflowCoordinator {
     }
 
     private func runExportOriginalWithSettings() async {
-        guard !refusedWhileBusy() else { return }
+        guard !refusesNewExport() else { return }
         guard let destination, let request = destination.exportSingleRequest else {
             self.destination?.setExportStatus("Open an image first")
             return
@@ -210,7 +229,7 @@ final class ExportWorkflowCoordinator {
         // The sheet suspended this method, so the open photo may have changed. The snapshot taken
         // before the prompts is what the user confirmed and is what gets bundled.
         // Another export may have started while the prompts were up.
-        guard !refusedWhileBusy() else { return }
+        guard !refusesNewExport() else { return }
         let access = SecurityScopedResourceAccess.systemGranted(for: parent)
         let stem = URL(fileURLWithPath: sourceName).deletingPathExtension().lastPathComponent
         let name = stem.isEmpty ? "Photo" : stem
@@ -253,7 +272,7 @@ final class ExportWorkflowCoordinator {
 
     /// Apply the current look to every imported image and export them all to a chosen folder.
     func batchExportDialog() {
-        guard let destination, !refusedWhileBusy() else { return }
+        guard let destination, !refusesNewExport() else { return }
         let request = destination.exportBatchRequest(selectedOnly: false)
         export.batchExportDialog(items: request.items, document: request.document, lut: request.lut)
     }
@@ -336,14 +355,14 @@ final class ExportWorkflowCoordinator {
 
     /// Share exactly the selection (one photo included), never the open photo.
     func shareSelectedPhotos() {
-        guard !refusedWhileBusy() else { return }
+        guard !refusesNewExport() else { return }
         shareSelectedExports()
     }
 
     /// Copy the developed output of the selection (or the open photo with no selection) to the
     /// system pasteboard.
     func copySelectedImages() {
-        guard let destination, !refusedWhileBusy() else { return }
+        guard let destination, !refusesNewExport() else { return }
         let request = destination.exportBatchRequest(selectedOnly: true)
         guard !request.items.isEmpty else {
             destination.setExportStatus("Select at least one photo to copy")

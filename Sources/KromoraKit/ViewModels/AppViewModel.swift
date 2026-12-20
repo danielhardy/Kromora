@@ -4361,6 +4361,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     public func shutdown() async {
         guard !isShuttingDown else { return }
         isShuttingDown = true
+        export.beginShutdown()
         cancelPendingReviewPrompt()
         // Before anything else: an open still in flight must finish unwinding (binding is refused
         // once `isShuttingDown` is set, so it releases its lease) before the lease owner is torn down.
@@ -4459,6 +4460,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
 
         await library.shutdown()
         await export.shutdown()
+        exportWorkflow.shutdown()
         canvasWorkflow.shutdown()
         await photosImportCoordinator.shutdown()
         photosImportBatchCoordinator.shutdown()

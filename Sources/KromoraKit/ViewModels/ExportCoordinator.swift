@@ -134,7 +134,7 @@ final class ExportCoordinator {
     /// each other, but not a running export.
     func admitJob(_ kind: ExportJobKind, itemCount: Int = 1, announce: Bool = true) -> ExportJobID? {
         guard !isShuttingDown else {
-            if announce { onStatus?("Export is unavailable while Kromora is quitting.") }
+            if announce { onStatus?(ExportJobBusyError(isQuitting: true).localizedDescription) }
             return nil
         }
         let conflicts = jobs.values.contains { !(kind == .share && $0.kind == .share) }
@@ -179,7 +179,9 @@ final class ExportCoordinator {
         itemCount: Int = 1,
         operation: @escaping @MainActor @Sendable () async throws -> Result
     ) async throws -> Result {
-        guard let id = admitJob(kind, itemCount: itemCount) else { throw ExportJobBusyError() }
+        guard let id = admitJob(kind, itemCount: itemCount) else {
+            throw ExportJobBusyError(isQuitting: isShuttingDown)
+        }
         let work = Task { @MainActor [weak self] in
             do {
                 let value = try await operation()
@@ -484,6 +486,10 @@ final class ExportCoordinator {
         }
 
         guard !isPresentingSheet else { return }
+        guard !isShuttingDown else {
+            onStatus?(ExportJobBusyError(isQuitting: true).localizedDescription)
+            return
+        }
         guard !isExporting else {
             onStatus?(ExportJobBusyError().localizedDescription + " Wait for it to finish.")
             return
@@ -598,11 +604,18 @@ final class ExportCoordinator {
         onStatus?("Cancelling export…")
     }
 
+    /// Closes job admission without suspending. The app's teardown suspends many times before it
+    /// reaches `shutdown()`, so it calls this first: a command or sheet that returns in the meantime
+    /// is refused instead of admitted into a drain that has not started.
+    func beginShutdown() {
+        isShuttingDown = true
+    }
+
     /// Cancel single and batch export work and wait for any renderer or disk operation to finish.
     /// This is intentionally separate from the user-facing batch cancellation status flow.
     func shutdown() async {
-        // Latch first: a sheet that returns from here on must not start work this call never awaits.
-        isShuttingDown = true
+        beginShutdown()
+        // Admission is closed, so this snapshot is every job that will ever need draining.
         let active = Array(jobs.keys)
         for id in active { requestCancellation(of: id) }
         for id in active { await jobs[id]?.settled?() }

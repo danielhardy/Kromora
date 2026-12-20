@@ -186,6 +186,7 @@ actor FakeRenderEngine: RenderEngining {
     /// Optional gates used by export lifecycle tests. The real engine owns one serial export lane;
     /// these counters make that bound observable without allocating full-resolution images.
     private var encodeGateAfterFirst = false
+    private var encodeGateNext = false
     private var parkedEncodes: [CheckedContinuation<Void, Never>] = []
     private(set) var activeEncodes = 0
     private(set) var maxConcurrentEncodes = 0
@@ -263,6 +264,10 @@ actor FakeRenderEngine: RenderEngining {
             activeEncodes += 1
             maxConcurrentEncodes = max(maxConcurrentEncodes, activeEncodes)
             defer { activeEncodes -= 1 }
+            if encodeGateNext {
+                encodeGateNext = false
+                await withCheckedContinuation { parkedEncodes.append($0) }
+            }
             if encodeGateAfterFirst, encodeRequests.count >= 2 {
                 await withCheckedContinuation { parkedEncodes.append($0) }
             }
@@ -622,8 +627,13 @@ actor FakeRenderEngine: RenderEngining {
     /// Let the first encode finish but hold the second until the test chooses to release it.
     func gateEncodeAfterFirst() { encodeGateAfterFirst = true }
 
+    /// Hold the next encode, and only that one, until `releaseEncode()`. Later encodes run normally,
+    /// so a request that wrongly starts fails its assertions instead of parking the test forever.
+    func gateNextEncode() { encodeGateNext = true }
+
     func releaseEncode() {
         encodeGateAfterFirst = false
+        encodeGateNext = false
         let parked = parkedEncodes
         parkedEncodes.removeAll()
         parked.forEach { $0.resume() }

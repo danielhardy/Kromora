@@ -415,11 +415,11 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
     }
 
     private func makeMultiShare(
-        engine: FakeRenderEngine, root: URL
+        engine: FakeRenderEngine, root: URL, export: ExportCoordinator? = nil
     ) -> (ExportWorkflowCoordinator, Destination, NSWindow) {
         let destination = Destination()
         let workflow = ExportWorkflowCoordinator(
-            export: ExportCoordinator(engine: engine, photosDelivery: nil),
+            export: export ?? ExportCoordinator(engine: engine, photosDelivery: nil),
             sheets: FakeSheets(), destination: destination, shareRoot: root
         )
         let window = NSWindow(
@@ -717,6 +717,64 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         let formats = await engine.encodeRequests.map(\.format)
         XCTAssertEqual(formats, [.heif, .jpeg, .heif, .jpeg])
         withExtendedLifetime((window, destination)) {}
+    }
+
+    /// Quit while one lazy representation is parked in the encoder. Representations requested while
+    /// that job drains, and after shutdown returns, start no render, write no file, and each fail once.
+    /// Quit then removes the Share directory the workflow owned.
+    func testShareRepresentationsRequestedDuringAndAfterQuitStartNoRender() async throws {
+        let root = try makeShareRoot()
+        let engine = FakeRenderEngine()
+        let export = ExportCoordinator(engine: engine, photosDelivery: nil)
+        // The workflow holds its destination weakly, so the test keeps it and the window alive.
+        let (workflow, destination, window) = makeMultiShare(engine: engine, root: root, export: export)
+        var items: [Any] = []
+        workflow.showPicker = { pickerItems, _, _ in items = pickerItems }
+        workflow.shareDialog()
+        let providers = try XCTUnwrap(items as? [NSItemProvider])
+        XCTAssertEqual(providers.count, 2)
+        guard providers.count == 2 else { return }
+
+        await engine.gateNextEncode()
+        let parked = Task { try await loadFile(providers[0]) }
+        try await waitUntilEncodeIsHeld(engine)
+
+        let drain = Task { await export.shutdown() }
+        try await waitUntil { export.isShuttingDown }
+        await assertRepresentationFails(providers[1])
+
+        await engine.releaseEncode()
+        await drain.value
+        if case .success = await parked.result {
+            XCTFail("the parked representation should settle as cancelled")
+        }
+        await assertRepresentationFails(providers[1])
+
+        let renders = await engine.encodeRequests.count
+        XCTAssertEqual(renders, 1, "only the parked representation rendered")
+        XCTAssertEqual(try shareFileExtensions(in: root), [], "no representation wrote a file")
+
+        workflow.shutdown()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
+        withExtendedLifetime((window, destination)) {}
+    }
+
+    /// Loads one lazy representation and asserts it failed, which is its one terminal result.
+    private func assertRepresentationFails(_ provider: NSItemProvider) async {
+        do {
+            _ = try await loadFile(provider)
+            XCTFail("a representation requested after quit must not render")
+        } catch {
+        }
+    }
+
+    /// Waits until the engine has begun an encode and is holding it.
+    private func waitUntilEncodeIsHeld(_ engine: FakeRenderEngine) async throws {
+        let deadline = Date().addingTimeInterval(5)
+        while await engine.activeEncodes == 0 {
+            if Date() > deadline { return XCTFail("the encode never started") }
+            try await Task.sleep(for: .milliseconds(10))
+        }
     }
 
     func testMultiPhotoShareCancellationRemovesTheShareDirectory() throws {

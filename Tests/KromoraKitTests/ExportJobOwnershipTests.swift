@@ -130,6 +130,69 @@ final class ExportJobOwnershipTests: TempDirectoryTestCase {
         XCTAssertFalse(coordinator.isExporting)
     }
 
+    func testShutdownLatchClosesAdmissionWithoutSuspending() {
+        let coordinator = ExportCoordinator(engine: FakeRenderEngine(), photosDelivery: nil)
+
+        // No await: the latch is in place before the teardown's first suspension.
+        coordinator.beginShutdown()
+
+        XCTAssertTrue(coordinator.isShuttingDown)
+        XCTAssertNil(coordinator.admitJob(.share, announce: false))
+        XCTAssertNil(coordinator.admitJob(.single, announce: false))
+    }
+
+    /// A job is parked, shutdown starts, and two more requests arrive: one while the parked job drains
+    /// and one after shutdown returns. Neither starts its operation, and each gets one refusal.
+    func testRequestsDuringAndAfterShutdownStartNoOperation() async throws {
+        let coordinator = ExportCoordinator(engine: FakeRenderEngine(), photosDelivery: nil)
+        let parkedStarted = AsyncGate()
+        let releaseParked = AsyncGate()
+        let starts = StartCounter()
+        let parked = Task { @MainActor in
+            try await coordinator.runJob(.share) {
+                starts.count += 1
+                parkedStarted.open()
+                // Like a real render, this ignores cancellation until it returns.
+                await releaseParked.wait()
+                return 1
+            }
+        }
+        await parkedStarted.wait()
+
+        let drain = Task { await coordinator.shutdown() }
+        try await waitUntil { coordinator.isShuttingDown }
+        await assertRequestRefused(coordinator, starts: starts)
+        XCTAssertEqual(starts.count, 1)
+        XCTAssertTrue(coordinator.isExporting, "the parked job still drains until it returns")
+
+        releaseParked.open()
+        await drain.value
+        do {
+            _ = try await parked.value
+            XCTFail("the parked job should settle cancelled")
+        } catch is CancellationError {
+        }
+        XCTAssertEqual(coordinator.lastFinishedJob?.outcome, .cancelled)
+
+        await assertRequestRefused(coordinator, starts: starts)
+        XCTAssertEqual(starts.count, 1)
+        XCTAssertFalse(coordinator.isExporting)
+    }
+
+    private func assertRequestRefused(_ coordinator: ExportCoordinator, starts: StartCounter) async {
+        do {
+            _ = try await coordinator.runJob(.share) {
+                starts.count += 1
+                return 2
+            }
+            XCTFail("a request after quit must be refused")
+        } catch let error as ExportJobBusyError {
+            XCTAssertTrue(error.isQuitting)
+        } catch {
+            XCTFail("unexpected error \(error)")
+        }
+    }
+
     func testCancellingTheCallerOfARunJobCancelsTheWork() async throws {
         let coordinator = ExportCoordinator(engine: FakeRenderEngine(), photosDelivery: nil)
         let started = AsyncGate()
@@ -211,6 +274,12 @@ final class ExportJobOwnershipTests: TempDirectoryTestCase {
         }
         XCTAssertTrue(availability.isEnabled(.resetPhoto))
     }
+}
+
+/// Counts how many times a job's operation actually started.
+@MainActor
+private final class StartCounter {
+    var count = 0
 }
 
 /// A one-shot async latch.

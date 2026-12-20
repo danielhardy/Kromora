@@ -40,6 +40,14 @@ struct ExportJobRecord: Equatable, Sendable {
     let outcome: ExportJobOutcome
 }
 
+/// A job the coordinator refused: another job is running, or Kromora is quitting. A lazy Share or
+/// drag requester receives this as its one terminal result, so the quit case names itself.
 struct ExportJobBusyError: LocalizedError {
-    var errorDescription: String? { "Another export is already running." }
+    var isQuitting = false
+
+    var errorDescription: String? {
+        isQuitting
+            ? "Export is unavailable while Kromora is quitting."
+            : "Another export is already running."
+    }
 }
