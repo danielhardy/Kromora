@@ -3510,3 +3510,97 @@ KROMORA_LIVE_EDIT_REPLAY=1 KROMORA_RAW_FIXTURE_DIR=<folder with the RAW fixtures
 The baseline arm needs a build of `dd54215e`, or a local copy of the candidate with `localInputSplit` returning `nil` on
 purpose. Both arms must come from one binary per pair. The paired summaries were computed from the JSON output with a
 short script that is not committed.
+
+## Interactive RAW developed-source completion (KRMA-1285, 2026-12-20)
+
+The ticket asked whether the one-use completion of the interactive RAW decoder output (`developedSource` → `materializedPrefixImage`) can be removed on Exposure ticks. **It stays.** The completed texture is reused by RGB-only ticks, so it is not one-use, and the decoder output behind a lazy alternative is a mutable `CIRAWFilter`. No production code changed. The measured boundary cost is below, with the RGB reuse that the completion buys.
+
+### Conditions
+
+- **Host:** MacBook Pro (`MacBookPro18,3`), Apple M1 Pro, 16 GB, macOS 27.2.1 (26B131), Swift 6.4.2. The same host class as KRMA-1262.
+- **Revision:** `agent/krma-1285` on `0ef3ac9c`. The change set is one regression test (`RAWExposureRoutingRenderTests.testRGBTicksReuseTheCompletedDecoderOutputOfTheLastExposureTick`) and this entry. No `Sources/` change.
+- **Series:** `swift test -c release`, windowless, `LiveEditReleaseReplayTests`, three independent processes. Each process ran one full replay of the RAW rows: views `fit` and `zoom100`, cases `exposure/none`, `exposure/none+look`, `hue/none` and `textureUp/none`, 12 values per pass, cold and warm.
+- **Fixtures:** three camera DNG files at 4032×3024 and one ARW at 6000×4000, from the gitignored local folder through `KROMORA_RAW_FIXTURE_DIR`. Paths are not recorded. The replay labels files by size, so the tables are medians over the three processes and the files of each kind.
+- **Load:** the machine was not idle. The 1-, 5- and 15-minute load averages read 7.3, 14.4 and 20.7 after the series. Treat differences of about 1 ms as noise.
+
+### Counting
+
+- **Submissions per value** is the replay's `processingPrefixTextureSubmissions`. With a moved warm grade and no local layer, the grade stays lazy (`prefix hit/miss` 1/11 with a Look, 0/0 without). So the warm 1.00 is the developed-source completion, one `materializedPrefixImage` per value.
+- **Bytes:** the completion writes RGBA16F (8 bytes per pixel), and the final render reads that texture back. For the fit rows the completed extent equals the effective extent, so the figures are exact: DNG 844,556 px → 6.8 MB, ARW 1,334,345 px → 10.7 MB. The zoom rows are an upper-bound estimate only, because the developed extent is larger than the crop and the harness does not sample it.
+- **Not separated:** the harness does not split the completion from the decode, so the cost of the completion alone is not measured.
+
+### Results
+
+Medians over the three processes and the files of each kind. Times are in ms. `develop` covers the decoder output and, when it runs, its completion. `footprint Δ` is the peak `phys_footprint` above the pass start.
+
+| Source | View | Case | Pass | Submissions/value | develop p50 / p95 | cpu p50 / p95 | final p50 / p95 | GPU p50 | footprint Δ peak MB |
+|---|---|---|---|---:|---|---|---|---:|---:|
+| DNG (844,556 px, 3 files) | fit | exposure/none | cold | 1.00 | 2.45 / 206.6 | 4.41 / 265.2 | 0.33 / 8.4 | 0.06 | 180.7 |
+| DNG (844,556 px, 3 files) | fit | exposure/none | warm | 1.00 | 2.20 / 7.6 | 4.05 / 10.5 | 0.35 / 5.1 | 0.09 | 5.0 |
+| DNG (844,556 px, 3 files) | fit | exposure/none+look | cold | 1.08 | 2.52 / 168.6 | 5.31 / 225.1 | 0.36 / 11.6 | 0.07 | 93.5 |
+| DNG (844,556 px, 3 files) | fit | exposure/none+look | warm | 1.00 | 2.28 / 7.4 | 4.47 / 11.1 | 0.36 / 5.8 | 0.09 | 12.0 |
+| DNG (1,080,000 px, 3 files) | zoom100 | exposure/none | cold | 1.00 | 4.75 / 216.1 | 7.46 / 270.9 | 0.35 / 13.4 | 0.05 | 480.5 |
+| DNG (1,080,000 px, 3 files) | zoom100 | exposure/none | warm | 1.00 | 5.15 / 11.6 | 8.06 / 14.2 | 0.38 / 5.3 | 0.10 | 0.0 |
+| DNG (1,080,000 px, 3 files) | zoom100 | exposure/none+look | cold | 1.08 | 5.03 / 185.5 | 7.94 / 245.9 | 0.34 / 11.6 | 0.05 | 160.9 |
+| DNG (1,080,000 px, 3 files) | zoom100 | exposure/none+look | warm | 1.00 | 4.97 / 11.7 | 7.89 / 17.4 | 0.38 / 5.4 | 0.10 | 53.6 |
+| ARW (1,334,345 px, 1 file) | fit | exposure/none | cold | 1.00 | 3.19 / 262.6 | 5.28 / 359.2 | 0.34 / 10.4 | 0.06 | 407.2 |
+| ARW (1,334,345 px, 1 file) | fit | exposure/none | warm | 1.00 | 3.05 / 9.7 | 5.11 / 11.9 | 0.41 / 5.3 | 0.10 | 7.7 |
+| ARW (1,334,345 px, 1 file) | fit | exposure/none+look | cold | 1.08 | 3.10 / 182.0 | 5.52 / 278.8 | 0.35 / 13.3 | 0.06 | 63.1 |
+| ARW (1,334,345 px, 1 file) | fit | exposure/none+look | warm | 1.00 | 3.02 / 9.0 | 5.58 / 12.4 | 0.41 / 4.8 | 0.12 | 18.5 |
+| ARW (1,920,000 px, 1 file) | zoom100 | exposure/none | cold | 0.00 | 1.08 / 88.4 | 5.33 / 226.4 | 0.45 / 11.4 | 0.12 | 263.5 |
+| ARW (1,920,000 px, 1 file) | zoom100 | exposure/none | warm | 0.00 | 1.07 / 1.2 | 4.78 / 10.0 | 0.48 / 5.7 | 0.12 | 0.0 |
+| ARW (1,920,000 px, 1 file) | zoom100 | exposure/none+look | cold | 0.08 | 1.13 / 89.1 | 6.07 / 222.8 | 0.47 / 17.4 | 0.12 | 22.5 |
+| ARW (1,920,000 px, 1 file) | zoom100 | exposure/none+look | warm | 0.00 | 1.09 / 1.7 | 6.70 / 13.2 | 0.51 / 9.2 | 0.17 | 0.2 |
+
+RGB-only ticks, which leave the develop state unchanged:
+
+| Source | View | Case | Pass | Submissions/value | develop p50 / p95 | cpu p50 / p95 |
+|---|---|---|---|---:|---|---|
+| DNG (3 files) | fit | hue/none | cold | 0.17 | 0.25 / 162.1 | 2.60 / 166.6 |
+| DNG (3 files) | fit | hue/none | warm | 0.00 | 0.25 / 0.3 | 2.65 / 8.2 |
+| DNG (3 files) | fit | textureUp/none | cold | 0.17 | 0.26 / 161.9 | 3.70 / 174.0 |
+| DNG (3 files) | fit | textureUp/none | warm | 0.00 | 0.25 / 0.3 | 3.33 / 9.2 |
+| ARW (1 file) | fit | hue/none | cold | 0.17 | 0.26 / 215.2 | 2.61 / 223.1 |
+| ARW (1 file) | fit | hue/none | warm | 0.00 | 0.25 / 0.3 | 2.67 / 7.9 |
+| ARW (1 file) | fit | textureUp/none | cold | 0.17 | 0.27 / 191.3 | 4.21 / 202.3 |
+| ARW (1 file) | fit | textureUp/none | warm | 0.00 | 0.26 / 0.3 | 4.19 / 10.4 |
+
+### Observations
+
+1. **Exposure ticks complete once per value.** On warm fit rows the develop p50 is 2.2–3.1 ms, and the completion sits inside that column with the decode. The cold p95 of 170–270 ms is the first decode of each file. It is the same with or without a completion.
+2. **RGB-only ticks reuse the completed texture.** Warm Hue and Texture ticks issue no submissions, and their develop p50 is 0.25 ms against 2.2–3.1 ms on Exposure. Their CPU column is 2.6–2.7 ms on fit against 4.0–5.1 ms for Exposure. This reuse is what the completion buys.
+3. **ARW zoom100 is already uncompleted.** All 12 values of each pass are budget-skipped (`materializationBudgetSkips` = 12), so the decoder output reaches the final render uncompleted and submissions are 0. The likely reason is a full-frame 1:1 developed output of about 24 MP. At 2 × 8 bytes per pixel it exceeds the 256 MB developed-source budget. That size is an inference, not a sampled value. Its warm RGB ticks cost more CPU than the completed fit rows (4.5–4.7 ms against 2.7 ms). The sizes differ, so this is indicative rather than a like-for-like comparison. It is the only lazy RAW path that ships today, and it caches nothing.
+4. **Cold +Look rows show 1.08.** The 0.08 is a grade completion on the cold pass (`prefix miss` 12 per pass), not decoder output. Warm rows show 1.00 with a Look.
+5. **Tail.** Warm fit Exposure develop p95 is 7–10 ms against a p50 of 2.2–3.1 ms. The completion does not explain it, and it was not isolated.
+6. **Footprint.** Warm peak Δ is 0–54 MB, with 5–12 MB typical on fit rows. Cold peak Δ is 22–480 MB and dominated by decode. Neither is usable as retained-byte evidence.
+
+### Decision
+
+**Kept. The interactive RAW developed-source completion stays, and no production change lands.**
+
+- **It is not one-use.** The completed texture serves every later request that leaves the develop state unchanged, and observation 2 shows the saving: an RGB tick costs a 0.25 ms cache hit instead of a decode. Without the completion each such tick would re-decode.
+- **A lazy output is backed by mutable state.** The decoder output comes from a single `CIRAWFilter` that the next Exposure tick mutates. `buildImage` also suspends (`Task.yield()` before final composition, and the grade's completion task) between building the graph and encoding it. A lazy output held across those points depends on a filter state the engine could have moved on from. Making it safe would need a proof that nothing mutates the filter before the encode, and the current code has no such proof.
+- **The saving is small.** It is one submission and one 6.8–10.7 MB write and read per Exposure tick. The harness cannot separate that from the decode, so it does not justify the invariants above.
+
+The regression test `RAWExposureRoutingRenderTests.testRGBTicksReuseTheCompletedDecoderOutputOfTheLastExposureTick` pins the reuse. It fails if a Hue tick after an Exposure tick requests the decoder output again, or if one Exposure move requests other than one new output.
+
+### Not run and limits
+
+- No removal candidate was built, so no paired A/B exists for it. The saving is an estimate from the submission and byte counts, not a measured gain.
+- Zoom developed extents were not sampled, so zoom bytes are an upper-bound estimate.
+- The warm tail was not isolated.
+- Semantic and masked RAW rows were not run. Display capture and the serial lane were not run, because no production render code changed.
+
+### Reproducing
+
+Aggregate the JSON rows by fixture, view, case and pass across processes. The aggregation script is local and not committed.
+
+```
+swift test -c release --filter NoSuchTestForCompileOnly
+KROMORA_LIVE_EDIT_REPLAY=1 KROMORA_RAW_FIXTURE_DIR=<dir with the fixtures> \
+  KROMORA_LIVE_EDIT_REPLAY_FIXTURES=raw-arw-6000x4000,raw-dng-4032x3024 \
+  KROMORA_LIVE_EDIT_REPLAY_VIEWS=fit,zoom100 \
+  KROMORA_LIVE_EDIT_REPLAY_CASES=exposure/none,exposure/none+look,hue/none,textureUp/none \
+  KROMORA_LIVE_EDIT_REPLAY_OUTPUT=<path outside the repo>.json \
+  swift test -c release --skip-build --filter LiveEditReleaseReplayTests
+```

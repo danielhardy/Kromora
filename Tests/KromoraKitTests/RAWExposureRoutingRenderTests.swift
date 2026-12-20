@@ -248,6 +248,32 @@ final class RAWExposureRoutingRenderTests: TempDirectoryTestCase {
         }
     }
 
+    /// The completed decoder output is what an RGB-only tick reuses. A Hue tick keeps the develop
+    /// state, so it must not request the RAW output again, and the next Exposure move must request
+    /// exactly one. This is why the interactive developed source stays completed (KRMA-1285): a lazy
+    /// decoder output would be re-decoded by every tick that leaves the develop state alone.
+    func testRGBTicksReuseTheCompletedDecoderOutputOfTheLastExposureTick() async throws {
+        for source in try await rawSources() {
+            let engine = RenderEngine()
+            let exposure = EditDocument(light: LightAdjustments(exposure: 0.4))
+            var hue = exposure
+            hue.color.mixer.red.hue = 30
+            _ = try await bytes(engine, source, exposure, quality: .interactive)
+            let afterExposure = await engine.workStatistics()
+            _ = try await bytes(engine, source, hue, quality: .interactive)
+            let afterHue = await engine.workStatistics()
+            XCTAssertEqual(
+                afterHue.rawOutputRequests, afterExposure.rawOutputRequests,
+                "an RGB tick must reuse the completed decoder output (\(label(source)))")
+            let moved = EditDocument(light: LightAdjustments(exposure: 0.8))
+            _ = try await bytes(engine, source, moved, quality: .interactive)
+            let afterMove = await engine.workStatistics()
+            XCTAssertEqual(
+                afterMove.rawOutputRequests, afterHue.rawOutputRequests + 1,
+                "a moved exposure is exactly one new decoder output (\(label(source)))")
+        }
+    }
+
     /// A settled render of another photo must neither evict the interactive session nor change the
     /// calibration the first photo routes with.
     func testCalibrationIsPerFileAndDoesNotChurnTheSession() async throws {

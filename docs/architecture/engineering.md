@@ -85,6 +85,12 @@ this path. The movement ledger records a key only when a request starts new work
 prefix and cache hits cannot change later decisions. Settled, canonical, thumbnail and export output always
 complete the prefix. Post-local results are always completed, because lazy composition measured slower on
 semantic and mixed local stacks.
+The interactive RAW decoder output is completed too, and that is deliberate (KRMA-1285). Its texture serves every
+later request that leaves the develop state unchanged, so Hue and Texture ticks after an Exposure tick reuse it
+without a decode. The output is backed by one mutable `CIRAWFilter` that the next develop change rewrites, and the
+engine suspends between building a graph and encoding it, so a lazy output is not safe to hold. An output above the developed-source
+working-set budget stays lazy by design and caches nothing. Do not make the interactive RAW output lazy without a
+reuse design and an RGB-tick comparison in `docs/research/measurements.md`.
 Local layers, crop, vignette and grain sit outside the prefix and reuse it. The exact order and
 cache invalidation version live with `RenderPipeline.buildGradedImage`/`buildCorrectedImage` and
 `pixelEpoch`; do not copy that volatile list into another document. `../product/looks.md` records the
