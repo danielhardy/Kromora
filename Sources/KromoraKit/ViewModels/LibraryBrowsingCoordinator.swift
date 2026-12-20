@@ -27,7 +27,10 @@ protocol LibraryBrowsingProviding: AnyObject {
     func browsingAssets(forIDs ids: [PortablePhotoAssetID]) throws -> [PhotoAsset]
     func select(_ assetID: PortablePhotoAssetID, additive: Bool)
     func setPortableSelection(_ assetIDs: [PortablePhotoAssetID], activeID: PortablePhotoAssetID?)
-    /// Select every id matching `query`, loaded or not.
+    /// Whether `selectAllPortable(query:)` for `query` now reads prepared matches. Page zero can be
+    /// ready from a launch snapshot while the full match set is not, so Select All asks separately.
+    func hasPreparedMatches(for query: LibraryQuery) -> Bool
+    /// Select every id matching `query`, loaded or not. Callers check `hasPreparedMatches` first.
     func selectAllPortable(query: LibraryQuery)
     /// Narrow the selection to the ids `query` still matches.
     func restrictPortableSelection(to query: LibraryQuery)
@@ -145,6 +148,8 @@ final class LibraryBrowsingCoordinator {
     private var indexUpdateTask: Task<Void, Never>?
     /// An open-by-id retry waiting on off-main ordering preparation.
     private var assetOpenTask: Task<Void, Never>?
+    /// A Select All waiting for its query's matches to be prepared off the main actor.
+    private var selectAllTask: Task<Void, Never>?
     /// The page the loaded window needs next, while its ordering is prepared off the main actor.
     /// Every appearance callback and keyboard step for the same demand joins `nextPageTask`.
     private var nextPageDemand: NextPageDemand?
@@ -537,6 +542,8 @@ final class LibraryBrowsingCoordinator {
         indexUpdateTask = nil
         assetOpenTask?.cancel()
         assetOpenTask = nil
+        selectAllTask?.cancel()
+        selectAllTask = nil
         pendingIndexUpdate = nil
         cancelNextPageDemand()
         launchHintsWriteTask?.cancel()
@@ -713,7 +720,8 @@ final class LibraryBrowsingCoordinator {
     }
 
     /// The Select All command. A package-backed library selects every id the current query
-    /// matches, whether or not its row is loaded, then mirrors that into the visible rows.
+    /// matches, whether or not its row is loaded, then mirrors that into the visible rows. The
+    /// matches come from the query's prepared ordering, so no filter or sort runs on the main actor.
     func selectAllInGrid() {
         // No package authority (a collection without a bound library) keeps the loaded-item
         // Select All.
@@ -722,16 +730,33 @@ final class LibraryBrowsingCoordinator {
             return
         }
         let query = destination.portableQuery
-        guard library.hasPreparedOrdering(for: query, pageIndex: 0) else {
-            Task { [weak self] in
-                await library.prepareOrdering(query: query)
-                guard let self, !Task.isCancelled, self.destination?.portableQuery == query
-                else { return }
-                self.library?.selectAllPortable(query: query)
-                self.syncPortableSelection()
-            }
+        guard library.hasPreparedMatches(for: query) else {
+            selectAllTask?.cancel()
+            selectAllTask = Task { [weak self] in await self?.selectAllWhenPrepared(query: query) }
             return
         }
+        library.selectAllPortable(query: query)
+        syncPortableSelection()
+    }
+
+    /// Waits for a Select All that is still preparing its matches, or has been dropped.
+    func waitForSelectAll() async {
+        await selectAllTask?.value
+    }
+
+    /// Prepares the matches of `query` off the main actor, then selects them unless the query
+    /// changed or the task was superseded. The index can be replaced during preparation, so the
+    /// matches are prepared again until the current generation has them installed. The final check
+    /// and the selection run in one main-actor turn, so they read the same generation.
+    private func selectAllWhenPrepared(query: LibraryQuery) async {
+        while !Task.isCancelled, destination?.portableQuery == query,
+            let library, !library.hasPreparedMatches(for: query)
+        {
+            await library.prepareOrdering(query: query)
+        }
+        guard !Task.isCancelled, destination?.portableQuery == query,
+            let library, library.hasPreparedMatches(for: query)
+        else { return }
         library.selectAllPortable(query: query)
         syncPortableSelection()
     }

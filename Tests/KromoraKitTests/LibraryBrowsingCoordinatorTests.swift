@@ -228,7 +228,12 @@ final class LibraryBrowsingCoordinatorTests: XCTestCase {
             self.activeID = activeID
         }
 
+        func hasPreparedMatches(for query: LibraryQuery) -> Bool {
+            hasPreparedOrdering(for: query, pageIndex: 0)
+        }
+
         func selectAllPortable(query: LibraryQuery) {
+            noteRead(query)
             portableSelectionRevision += 1
             selectedIDs = Set(assets.prefix(committedCount).map { $0.source.portableIdentity.assetID })
             activeID = selectedIDs.first
@@ -1127,6 +1132,53 @@ final class LibraryBrowsingCoordinatorTests: XCTestCase {
 
         XCTAssertTrue(destination.opened.isEmpty)
         XCTAssertEqual(library.portableActiveID, library.assets[0].source.portableIdentity.assetID)
+    }
+
+    /// KRMA-1255: Select All reads the query's prepared matches. The previous selection stays until
+    /// preparation finishes, and then every match is selected, including the pages not loaded.
+    func testSelectAllPreparesTheMatchesBeforeSelectingThem() async throws {
+        let (coordinator, collection, library, destination) = makeCoordinator(count: 6, pageSize: 4)
+        defer { withExtendedLifetime(destination) {} }
+        try coordinator.reloadPortableWindow()
+        coordinator.selectPortableItem(at: 1)
+        let selectedBefore = library.portableSelectedIDs
+
+        let gate = PreparationGate()
+        library.orderingGate = { _ in await gate.wait() }
+        library.replaceIndex()
+        coordinator.selectAllInGrid()
+        while await gate.waiterCount == 0 { await Task.yield() }
+        XCTAssertEqual(library.portableSelectedIDs, selectedBefore)
+
+        await gate.open()
+        await coordinator.waitForSelectAll()
+
+        XCTAssertEqual(library.portableSelectedIDs.count, 6)
+        XCTAssertEqual(collection.selectedAssetIDs.count, 6)
+        XCTAssertEqual(collection.items.count, 4, "selecting every match loads no extra rows")
+        XCTAssertEqual(library.unpreparedReads, 0, "the selection was read from prepared matches")
+    }
+
+    /// KRMA-1255: a Select All whose query is no longer shown when its matches are ready selects
+    /// nothing, because the matches it would select belong to a query the user has left.
+    func testSelectAllIsDroppedWhenTheQueryChangesWhileItPrepares() async throws {
+        let (coordinator, _, library, destination) = makeCoordinator(count: 6, pageSize: 4)
+        defer { withExtendedLifetime(destination) {} }
+        try coordinator.reloadPortableWindow()
+        let selectedBefore = library.portableSelectedIDs
+
+        let gate = PreparationGate()
+        library.orderingGate = { _ in await gate.wait() }
+        library.replaceIndex()
+        coordinator.selectAllInGrid()
+        while await gate.waiterCount == 0 { await Task.yield() }
+
+        destination.portableQuery = LibraryQuery(sort: .init(key: .rating, direction: .descending))
+        await gate.open()
+        await coordinator.waitForSelectAll()
+
+        XCTAssertEqual(library.portableSelectedIDs, selectedBefore)
+        XCTAssertEqual(library.unpreparedReads, 0)
     }
 
     func testVisibleViewportWritesHintsWithoutRestoringSelection() async throws {

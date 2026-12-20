@@ -926,6 +926,13 @@ final class PortableLibrarySession {
         return queryController.hasCachedOrdering(for: query)
     }
 
+    /// Whether every match of `query`, not only its first page, is in the installed ordering, so
+    /// `selectAllPortable(query:)` reads them without a filter or sort. The launch snapshot serves
+    /// page zero alone, so it does not count here.
+    func hasPreparedMatches(for query: LibraryQuery) -> Bool {
+        queryController.hasCachedOrdering(for: query)
+    }
+
     /// The page holding `assetID` under `query`, or nil when the query excludes it.
     func pageIndex(of assetID: PortablePhotoAssetID, query: LibraryQuery = .all) -> Int? {
         queryController.pageIndex(of: assetID, query: query)

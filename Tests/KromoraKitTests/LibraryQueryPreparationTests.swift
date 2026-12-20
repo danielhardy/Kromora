@@ -140,6 +140,72 @@ final class LibraryQueryPreparationTests: TempDirectoryTestCase {
         XCTAssertTrue(expected.contains(try XCTUnwrap(controller.activeID)))
     }
 
+    /// KRMA-1255: Select All collects the ids of a prepared search without evaluating the predicate
+    /// again. Preparation evaluates each of the 100,000 entries once, off the main actor; Select All
+    /// then adds no evaluations, and it selects the matches on pages that are not loaded.
+    func testSelectAllOnAPreparedLargeSearchSelectsEveryMatchOnce() async throws {
+        var controller = try controller(count: 100_000)
+        let query = LibraryQuery(
+            filter: .init(flag: .all, rating: .minimum(4)),
+            searchText: "7",
+            sort: .init(key: .displayName, direction: .descending)
+        )
+        let expected = Set(
+            controller.index.entries
+                .filter { ($0.summary.rating ?? 0) >= 4 && $0.summary.displayName.contains("7") }
+                .map(\.assetID))
+        XCTAssertGreaterThan(
+            expected.count, 10 * controller.pageSize, "the matches span many pages")
+
+        let installed = await controller.prepareOrdering(query: query)
+        XCTAssertTrue(installed)
+        XCTAssertEqual(controller.orderedEntriesBuildCount, 1)
+        let evaluationsAfterPreparation = controller.matchEvaluationCount
+        XCTAssertEqual(evaluationsAfterPreparation, 100_000, "one matching pass over the index")
+
+        controller.selectAll(query: query)
+
+        XCTAssertEqual(
+            controller.matchEvaluationCount, evaluationsAfterPreparation,
+            "Select All evaluated no match: it read the prepared matches")
+        XCTAssertEqual(controller.orderedEntriesBuildCount, 1)
+        XCTAssertEqual(controller.selectedIDs, expected)
+        let firstPageIDs = Set(controller.page(at: 0, query: query).items.map(\.assetID))
+        XCTAssertFalse(
+            expected.subtracting(firstPageIDs).isEmpty, "off-page matches are selected too")
+        XCTAssertEqual(controller.matchEvaluationCount, evaluationsAfterPreparation)
+    }
+
+    /// KRMA-1255: the active photo stays active while it matches the query. Otherwise the first
+    /// match in display order takes over, as `LibrarySelection.selectAll(in:)` does.
+    func testSelectAllKeepsAMatchingActivePhotoOtherwiseTakesTheFirstMatch() async throws {
+        var controller = try controller(count: 400)
+        let query = LibraryQuery(
+            filter: .init(flag: .all, rating: .minimum(4)),
+            sort: .init(key: .displayName, direction: .descending)
+        )
+        _ = await controller.prepareOrdering(query: query)
+        let matches = controller.orderedAssetIDs(query: query)
+        let matching = Set(matches)
+        let excluded = try XCTUnwrap(
+            controller.index.entries.first { !matching.contains($0.assetID) })
+
+        controller.selectAll(query: query)
+        XCTAssertEqual(controller.selectedIDs, matching)
+        XCTAssertEqual(
+            controller.activeID, matches.first, "no active photo: the first match in display order")
+
+        controller.select(matches[matches.count - 1])
+        controller.selectAll(query: query)
+        XCTAssertEqual(controller.activeID, matches.last, "a matching active photo stays active")
+
+        controller.select(excluded.assetID)
+        controller.selectAll(query: query)
+        XCTAssertEqual(controller.selectedIDs, matching)
+        XCTAssertEqual(
+            controller.activeID, matches.first, "an active photo outside the query gives way")
+    }
+
     func testMainActorKeepsRunningWhileABackgroundSortIsInFlight() async throws {
         let controller = try controller(count: 30_000)
         let sortSeconds = inlineSortSeconds(controller, byName)

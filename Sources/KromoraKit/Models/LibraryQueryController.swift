@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import os
 
 /// The fields that can be ordered by the library index.  These fields intentionally mirror the
@@ -694,8 +695,16 @@ private final class OrderedEntriesCache: Sendable {
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
+    /// Every predicate evaluation against this index generation. Atomic rather than locked because
+    /// it is bumped once per entry inside a filter pass, and a build may run off the main actor.
+    private let evaluationCount = Atomic<Int>(0)
 
     var buildCount: Int { state.withLock { $0.buildCount } }
+
+    /// Predicate evaluations run against this index generation, across every filter pass.
+    var matchEvaluationCount: Int { evaluationCount.load(ordering: .relaxed) }
+
+    func recordMatchEvaluation() { evaluationCount.add(1, ordering: .relaxed) }
 
     /// Whether `query`'s ordering is installed, so a synchronous read of it is a cache hit.
     func isCached(_ query: LibraryQuery) -> Bool {
@@ -866,6 +875,10 @@ struct LibraryQueryController: Sendable {
     /// How many times this index generation has installed a filtered and sorted ordering.
     var orderedEntriesBuildCount: Int { orderCache.buildCount }
 
+    /// How many index entries this generation has run the query predicate over, across every
+    /// filter pass. A prepared query costs one evaluation per entry; reading its matches adds none.
+    var matchEvaluationCount: Int { orderCache.matchEvaluationCount }
+
     /// The page that holds an asset for a query, or nil when the query excludes it. The position
     /// comes from the ordering already cached for the query, so no page is built or scanned.
     func pageIndex(of assetID: PortablePhotoAssetID, query: LibraryQuery = .all) -> Int? {
@@ -924,12 +937,16 @@ struct LibraryQueryController: Sendable {
             ?? selectedAssetIDs.first
     }
 
+    /// Selects every id `query` matches, loaded or not. The matches are the query's ordering, so a
+    /// prepared query costs one pass to collect the ids and no filter, fold, or sort. An unprepared
+    /// query builds its ordering inline, as every other read does.
+    ///
+    /// The active photo follows `LibrarySelection.selectAll(in:)`: it stays active while it matches,
+    /// and otherwise the first match in display order becomes active.
     mutating func selectAll(query: LibraryQuery = .all) {
-        let foldedSearchText = query.searchText?.foldedForLibrarySearch
-        let matching = index.entries.filter {
-            matches($0, query: query, foldedSearchText: foldedSearchText)
-        }
-        selectedAssetIDs = Set(matching.map(\.assetID))
+        let matching = ordering(for: query).entries
+        selectedAssetIDs = Set(matching.lazy.map(\.assetID))
+        if let activeAssetID, selectedAssetIDs.contains(activeAssetID) { return }
         activeAssetID = matching.first?.assetID
     }
 
@@ -1006,6 +1023,7 @@ struct LibraryQueryController: Sendable {
         ignoring ignoredFacet: LibraryFacet? = nil,
         ignoringRange ignoredRange: LibraryRangeFacet? = nil
     ) -> Bool {
+        orderCache.recordMatchEvaluation()
         let summary = entry.summary
         guard query.facets.matches(summary, ignoring: ignoredFacet, ignoringRange: ignoredRange)
         else { return false }
