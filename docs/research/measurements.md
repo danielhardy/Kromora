@@ -2543,3 +2543,53 @@ These tests check behavior, not timing.
 - `PreviewAdmissionCoordinatorTests.testSampleArrivingWhileInspectorIsHiddenPublishesOnOpenWithoutResampling`: a sample that
   arrives while the inspector is hidden publishes nothing. Opening the inspector publishes it from the retained sample, with no
   new sample requested.
+
+## Moving interactive grade and post-local prefixes composed lazily (KRMA-1263, 2026-12-20)
+
+### Conditions
+
+- Revision: `742e398f` plus the KRMA-1263 working-tree change. Baseline and candidate were one Release binary (`swift test -c release`) with an env toggle that made the moved-key rule return "eager" (the pre-change path). The toggle was removed before commit. Both arms were paired and alternated, three pairs, same process per run, Apple Silicon, windowless, Release.
+- Replay: `LiveEditReleaseReplayTests`, JPEG 4032×3024, HEIC 4032×3024, and generated portrait JPEG 1600×1066. Fit and zoom100. Controls: Exposure, Mixer Hue, Texture ±, local Exposure. Masks: none, gradient, mixed, semantic (generated portrait source only). Camera RAW and linear DNG were not run because no local fixtures exist; the replay reported them missing.
+- `cpuMS` is the engine's `makeCIImage` time per value, `gpuMS` is the final-texture command buffer. Numbers are medians across the three pairs of each run's p50 or p95.
+- Not run: display capture, the supervised release qualification, and the `fast` lane.
+
+### Results (warm pass)
+
+| Case | Prefix submissions per value, eager→lazy | cpu p50 ms, eager→lazy | cpu p95 ms, eager→lazy |
+| --- | ---: | ---: | ---: |
+| JPEG 4032 Exposure, fit | 1→0 | 3.15→2.31 | 3.50→2.58 |
+| JPEG 4032 Exposure, zoom100 | 1→0 | 3.28→2.34 | 3.76→2.56 |
+| JPEG 4032 Hue, zoom100 | 1→0 | 3.52→2.52 | 3.98→2.71 |
+| HEIC 4032 Texture up, fit | 1→0 | 3.48→2.37 | 3.90→2.85 |
+| HEIC 4032 Exposure, zoom100 | 1→0 | 2.75→1.85 | 3.51→2.07 |
+| JPEG 1600 portrait, global Exposure with semantic or mixed local layers | 2→1 | 108.1→107.2 | 112.8→110.1 |
+| JPEG 4032 Exposure over a gradient layer (branched grade) | 1→1 | 3.74→3.76 | 4.16→4.31 |
+| Local-only Exposure, gradient mask | 0→0 | 2.6→2.6 | 2.9→3.0 |
+
+- Warm global-grade p50 is lower in each of the three pairs. For JPEG 4032 Exposure, eager runs were 3.01/3.15/3.18 ms and lazy runs 2.31/2.32/2.31 ms.
+- Cold pass: no change in p50 beyond run spread, since development dominates. The cold p95 for JPEG 4032 Exposure was 43–45 ms in both arms.
+- Local-only HEIC Exposure varied in lazy runs (2.2–3.6 ms p50) against eager (2.3–2.7 ms). The code path is identical there, since the grade is a cache hit and no post-local prefix is built, so treat this as noise.
+- Peak footprint deltas are sampled per value and are noisy. One consistent pattern: on the warm 1600-px portrait JPEG cases with a textured or semantic layer, the lazy peak was about 5 MB higher in each pair (for example 12.8 vs 7.7 MB). The cold-pass footprint was generally lower. I did not run a control to resolve the warm increase.
+
+### Completion and byte accounting
+
+Per changed interactive value on a non-branched grade, a 4032×3024 frame has one completed grade texture of RGBA16Float, about 1.5 MP × 8 bytes ≈ 12 MB, before reads. That write, its command-buffer commit and its wait are gone. The final RGBA8 preview texture is unchanged. Post-local writes on moved keys are gone as well. A visible local layer still completes the grade, because its blend reads that grade twice. The `exposure/gradient` row confirms that path is unchanged.
+
+### Correctness
+
+- Equal-scale interactive pixels, lazy against completed, on a 96×64 gradient with Exposure and contrast: maximum difference 1 (of 255) per channel. Test tolerance is 1. Settled `.preview` output after a run of moved interactive ticks matches a fresh settled render within tolerance 1.
+- The branched `exposure/gradient` row moved 4.16→4.31 ms at p95 with no change in its code path, so treat it as noise. It is reported rather than hidden.
+- Stable repeated keys still hit the processing-prefix cache. Settled, canonical, thumbnail and export renders never take the lazy path, since only `.interactive` requests are eligible.
+
+### Decision
+
+Kept. Global Exposure, Hue and Texture on the non-branched path lose one prefix submission and about 0.6–1.0 ms warm p50 across three repeated pairs. Masked and local controls are unchanged. Open items: the warm peak-footprint increase on the 1600-px textured or semantic case, and no RAW or semantic-mask replay. The semantic post-local path needs a supervised replay with subject fixtures before release qualification.
+
+### Reproducing
+
+```
+KROMORA_LIVE_EDIT_REPLAY=1 KROMORA_LIVE_EDIT_REPLAY_OUTPUT=<path outside the repo>.json \
+  swift test -c release --filter LiveEditReleaseReplayTests
+```
+
+Compare the lazy path against the eager path by building a binary that makes `interactiveKeyMoved(_:)` return `false`.

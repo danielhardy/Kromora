@@ -291,6 +291,125 @@ final class RenderEngineProcessingPrefixAcceptanceTests: TempDirectoryTestCase {
         XCTAssertEqual(cache.processingPrefix.misses, 3, "each change re-runs the graph from the Look onward")
     }
 
+    /// KRMA-1263: the value a slider is moving through is read once, by the final texture. Its
+    /// prefix is therefore composed lazily instead of completed, and the next tick never reads it.
+    func testMovedInteractiveGradeIsComposedLazilyAndMatchesCompleted() async throws {
+        try XCTSkipUnless(
+            MTLCreateSystemDefaultDevice() != nil,
+            "Metal is unavailable on this host"
+        )
+
+        let source = try makeSource()
+        let engine = RenderEngine()
+        func document(_ exposure: Double) -> EditDocument {
+            EditDocument(light: LightAdjustments(exposure: exposure, contrast: 10))
+        }
+
+        // The first interactive value has no predecessor, so it is completed and cached as before.
+        _ = await engine.makeCGImage(request(source: source, document: document(0.2), quality: .interactive))
+        let beforeMove = await engine.workStatistics()
+        let movedResult = await engine.makeCGImage(request(source: source, document: document(0.6), quality: .interactive))
+        let moved = try XCTUnwrap(movedResult)
+        let afterMove = await engine.workStatistics()
+
+        XCTAssertEqual(
+            afterMove.processingPrefixTextureSubmissions - beforeMove.processingPrefixTextureSubmissions, 0,
+            "a moved interactive grade must not complete a one-use prefix texture"
+        )
+        XCTAssertEqual(afterMove.processingPrefixMaterializations, beforeMove.processingPrefixMaterializations)
+        let cache = await engine.cacheStatistics()
+        XCTAssertEqual(cache.processingPrefix.count, 1, "the moved value must not be retained for reuse")
+
+        // A fresh engine's first interactive request completes the same value, so it is the reference.
+        let referenceEngine = RenderEngine()
+        let referenceResult = await referenceEngine.makeCGImage(request(source: source, document: document(0.6), quality: .interactive))
+        let reference = try XCTUnwrap(referenceResult)
+        let referenceWork = await referenceEngine.workStatistics()
+        XCTAssertEqual(referenceWork.processingPrefixTextureSubmissions, 1)
+        assertPixelsEqual(
+            try Pixels.bytes(of: moved), try Pixels.bytes(of: reference), tolerance: 1,
+            "lazy and completed grades must agree to one 8-bit step at interactive precision"
+        )
+    }
+
+    func testMovedInteractiveGradeWithVisibleLocalLayerIsStillCompleted() async throws {
+        try XCTSkipUnless(
+            MTLCreateSystemDefaultDevice() != nil,
+            "Metal is unavailable on this host"
+        )
+
+        // A visible local layer reads the grade on both branches of its blend, so the grade stays a
+        // completed boundary to avoid evaluating that graph twice.
+        let source = try makeSource()
+        let engine = RenderEngine()
+        var localAdjustments = LocalAdjustments.neutral
+        localAdjustments.exposure = 0.5
+        func document(_ exposure: Double) -> EditDocument {
+            EditDocument(
+                light: LightAdjustments(exposure: exposure),
+                localAdjustments: [LocalAdjustmentLayer(
+                    name: "branch",
+                    components: [MaskComponent(source: .radial(RadialGradientDefinition()))],
+                    adjustments: localAdjustments
+                )]
+            )
+        }
+
+        _ = await engine.makeCGImage(request(source: source, document: document(0.2), quality: .interactive))
+        let before = await engine.workStatistics()
+        _ = await engine.makeCGImage(request(source: source, document: document(0.6), quality: .interactive))
+        let after = await engine.workStatistics()
+
+        XCTAssertEqual(after.processingPrefixTextureSubmissions - before.processingPrefixTextureSubmissions, 1)
+    }
+
+    func testStableInteractiveGradeStillHitsTheCache() async throws {
+        let source = try makeSource()
+        let engine = RenderEngine()
+        let document = EditDocument(light: LightAdjustments(exposure: 0.4))
+
+        _ = await engine.makeCGImage(request(source: source, document: document, quality: .interactive))
+        let before = await engine.workStatistics()
+        _ = await engine.makeCGImage(request(source: source, document: document, quality: .interactive))
+        let after = await engine.workStatistics()
+
+        let cache = await engine.cacheStatistics()
+        XCTAssertEqual(cache.processingPrefix.hits, 1, "a repeated interactive key must reuse the completed prefix")
+        XCTAssertEqual(after.processingPrefixTextureSubmissions - before.processingPrefixTextureSubmissions, 0)
+    }
+
+    func testSettledRenderAfterMovedInteractiveTicksMatchesAFreshPreview() async throws {
+        try XCTSkipUnless(
+            MTLCreateSystemDefaultDevice() != nil,
+            "Metal is unavailable on this host"
+        )
+
+        let source = try makeSource()
+        let engine = RenderEngine()
+        func document(_ exposure: Double) -> EditDocument {
+            EditDocument(light: LightAdjustments(exposure: exposure, contrast: 10))
+        }
+        for exposure in [0.2, 0.4, 0.6, 0.8] {
+            _ = await engine.makeCGImage(request(source: source, document: document(exposure), quality: .interactive))
+        }
+
+        // Settled renders are never lazy: the final value is completed, cached and must match a fresh
+        // settled render exactly.
+        let before = await engine.workStatistics()
+        let settledResult = await engine.makeCGImage(request(source: source, document: document(0.8)))
+        let settled = try XCTUnwrap(settledResult)
+        let after = await engine.workStatistics()
+        let freshResult = await RenderEngine().makeCGImage(request(source: source, document: document(0.8)))
+        let fresh = try XCTUnwrap(freshResult)
+
+        XCTAssertEqual(after.processingPrefixTextureSubmissions - before.processingPrefixTextureSubmissions, 1,
+                       "a settled render must complete its prefix as before")
+        assertPixelsEqual(
+            try Pixels.bytes(of: settled), try Pixels.bytes(of: fresh), tolerance: 1,
+            "settled output must not depend on the interactive ticks that preceded it"
+        )
+    }
+
     private func makeSource() throws -> ImageSource {
         let url = try Fixtures.writeGradientPNG(
             width: 96, height: 64, named: "prefix-acceptance.png", in: tempDirectory
@@ -301,11 +420,12 @@ final class RenderEngineProcessingPrefixAcceptanceTests: TempDirectoryTestCase {
     private func request(
         source: ImageSource,
         document: EditDocument,
-        lut: CubeLUT? = nil
+        lut: CubeLUT? = nil,
+        quality: RenderQuality = .preview
     ) -> RenderRequest {
         RenderRequest(
             source: source, document: document, lut: lut,
-            targetSize: CGSize(width: 64, height: 64), quality: .preview,
+            targetSize: CGSize(width: 64, height: 64), quality: quality,
             output: .raster, space: .sRGB
         )
     }
