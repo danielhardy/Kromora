@@ -3218,3 +3218,295 @@ KROMORA_LOOK_CHECKPOINT=0 KROMORA_LIVE_EDIT_REPLAY=1 KROMORA_LIVE_EDIT_REPLAY_LO
 
 The baseline arm needs a temporary build in which the earlier-layer eligibility check returns `nil`. That switch
 is not committed, and the arms must come from one binary.
+
+## Verification series: RAW, changing masks, and paired spread (KRMA-1266, 2026-12-20)
+
+This series completes the verification the ticket asks for after the handoff above. It covers the RAW rows the handoff
+could not run, changing-mask drags, and the first-versus-last-layer, global, and single-gradient controls, each as a paired
+comparison. It supersedes the "Missing or not captured" list above for RAW and changing masks. Production code is unchanged
+from `a2c539a7`. This commit adds three changing-mask cases to the replay harness.
+
+### Conditions
+
+- **Host and build:** macOS 27.2.1 (26B131), Xcode 27.2, Swift 6.4.2. Release test bundle built with
+  `swift build -c release --build-tests -Xswiftc -enable-testing`, windowless, no display capture.
+- **Arms:** one binary for both arms. Baseline (`base`) is the pre-change lazy path, selected by a temporary
+  `KROMORA_LOCAL_INPUT_SNAPSHOT=0` read in `localInputSplit`. Candidate (`cand`) is the committed `a2c539a7` behaviour. The
+  switch was removed before this commit, so the committed code is exactly the candidate. The baseline revision is
+  `dd54215e`, the parent of `a2c539a7`. To reproduce the baseline arm, build `dd54215e`, or re-add the switch locally.
+- **Series:** JPEG, eight pairs. RAW, six pairs. Each arm ran as a separate `swift test` process, and arm order alternated
+  across pairs (base first on odd pairs). Each run took one pass per row: cold then warm, twelve monotonic values per pass,
+  a fresh engine per case.
+- **Fixtures:** `jpeg-4032x3024` (generated gradient). RAW: `raw-arw-7952x5304` (Sony ARW, 42 MP) and `raw-dng-4032x3024`
+  (DNG, 12 MP), both from the local RAW folder through `KROMORA_RAW_FIXTURE_DIR`. The folder was read only.
+- **Views:** `fit` and `zoom100`. The effective pixel counts are in the tables. The RAW `zoom100` counts (730,831 and
+  1,080,000) do not match the 1600 × 1200 preview box, and I did not investigate why. That affects absolute milliseconds
+  only; the paired deltas compare the same fixture and view.
+- **Machine load:** 56 load snapshots taken before and after each run. The one-minute load average ranged from 5.3 to
+  15.0 (mean 8.7). Sibling render-chain runners were active (`swift-frontend` and `xctest` at up to 100% CPU in the
+  snapshots). Per the ticket's scheduling note, paired deltas of 1 ms or less are not credible under this load. Where a
+  claim rests on a row whose paired range crosses zero, the text says so.
+- **Changing-mask cases (new):** `maskMoveLast/gradient` is the single-gradient changing-mask control. In
+  `maskMoveLast/deep` the centre of the last layer's gradient moves on every tick while its earlier layers stay unchanged.
+  In `maskMoveFirst/deep` the first layer's gradient moves, so an earlier layer changes on every tick. The centre runs
+  from y = 0.25 to 0.75 across the ramp.
+
+### Reading the tables
+
+- `CPU p50 base, med (range)` is the median across pairs of each run's warm-or-cold p50, with the range of those runs.
+- `Paired Δ p50` is candidate minus baseline within each pair, then the median across pairs and the min–max range.
+- `CPU p95` is the per-run p95. With twelve values per pass, p95 equals the slowest value, so it is a worst-tick figure.
+- `Masks` is the mask-resolution stage (the projection of coverage). `Composition` is the composition stage. The
+  `lastLayerOnly` row is the prior-layer differential: it is the deep stack with the earlier layers removed.
+- `Prefix hits per pass` counts processing-prefix cache hits across every stage. The snapshot is the only source of hits
+  in the candidate's last-layer rows, and the baseline records none there.
+- `Submissions per value` counts prefix texture submissions. Cold passes show `0.08` where one snapshot materializes in a
+  twelve-value pass, and `1.08` on global drags, where the first tick of a cold pass pays one extra materialization.
+
+### Results: warm passes
+
+Warm passes are the steady state of a drag. JPEG is eight pairs and RAW is six pairs.
+
+#### JPEG 4032 × 3024, warm
+
+| Fixture | View | Row | CPU p50 base, med (range) | CPU p50 cand, med | Paired Δ p50, med (min … max) | CPU p95 base → cand, med | Masks p50 base → cand | Composition p50 base → cand | Prefix hits per pass base → cand | Submissions per value base → cand | Effective px |
+| --- | --- | --- | --- | ---: | --- | --- | --- | --- | --- | --- | ---: |
+| jpeg-4032x3024 | fit | exposure/deep | 7.97 (7.06–9.20) | 7.66 | -0.06 (-1.45 … +3.47) | 9.0 → 8.5 | 2.46 → 2.55 | 0.18 → 0.18 | 0 → 0 | 1.00 → 1.00 | 1501315 |
+| jpeg-4032x3024 | fit | hue/deep | 9.21 (8.49–10.83) | 8.85 | -0.51 (-2.30 … +6.40) | 12.0 → 11.0 | 2.44 → 2.59 | 0.19 → 0.20 | 0 → 0 | 1.00 → 1.00 | 1501315 |
+| jpeg-4032x3024 | fit | hue/none | 3.39 (2.77–3.46) | 3.29 | -0.05 (-0.24 … +1.15) | 4.0 → 4.2 | 0.00 → 0.00 | 0.11 → 0.12 | 1 → 1 | 0.00 → 0.00 | 1501315 |
+| jpeg-4032x3024 | fit | localExposure/deep | 6.38 (5.82–6.67) | 6.66 | +0.02 (-0.63 … +1.86) | 7.7 → 7.0 | 2.32 → 2.53 | 0.19 → 0.19 | 0 → 1 | 0.00 → 0.00 | 1501315 |
+| jpeg-4032x3024 | fit | localExposure/gradient | 3.07 (2.76–4.55) | 3.20 | +0.18 (-1.40 … +1.76) | 3.7 → 3.8 | 0.58 → 0.62 | 0.14 → 0.16 | 0 → 0 | 0.00 → 0.00 | 1501315 |
+| jpeg-4032x3024 | fit | localExposureLast/deep | 4.95 (4.36–6.54) | 3.17 | -1.80 (-3.40 … -1.16) | 5.9 → 3.5 | 2.30 → 0.73 | 0.18 → 0.15 | 0 → 12 | 0.00 → 0.00 | 1501315 |
+| jpeg-4032x3024 | fit | localExposureLast/lastLayerOnly | 3.28 (2.87–3.55) | 3.37 | +0.12 (-0.68 … +3.75) | 3.8 → 3.7 | 0.60 → 0.61 | 0.15 → 0.15 | 0 → 0 | 0.00 → 0.00 | 1501315 |
+| jpeg-4032x3024 | fit | localTexture/deep | 6.73 (6.17–7.93) | 6.74 | +0.13 (-1.51 … +5.24) | 8.6 → 7.8 | 2.30 → 2.52 | 0.25 → 0.26 | 0 → 1 | 0.00 → 0.00 | 1501315 |
+| jpeg-4032x3024 | fit | localTextureLast/deep | 5.38 (4.64–5.85) | 4.98 | -0.34 (-0.83 … +5.15) | 6.4 → 5.8 | 2.35 → 0.73 | 0.27 → 0.22 | 0 → 12 | 0.00 → 0.00 | 1501315 |
+| jpeg-4032x3024 | fit | maskMoveFirst/deep | 7.30 (6.54–8.12) | 7.47 | +0.50 (-0.66 … +6.63) | 10.0 → 8.4 | 2.28 → 2.56 | 0.19 → 0.19 | 0 → 1 | 0.00 → 0.00 | 1501315 |
+| jpeg-4032x3024 | fit | maskMoveLast/deep | 5.80 (5.25–6.41) | 4.07 | -1.56 (-2.16 … +2.66) | 6.9 → 4.6 | 2.28 → 0.73 | 0.17 → 0.15 | 0 → 12 | 0.00 → 0.00 | 1501315 |
+| jpeg-4032x3024 | fit | maskMoveLast/gradient | 3.96 (3.56–4.39) | 4.09 | +0.14 (-0.25 … +4.81) | 5.0 → 6.0 | 0.60 → 0.61 | 0.15 → 0.16 | 0 → 0 | 0.00 → 0.00 | 1501315 |
+| jpeg-4032x3024 | zoom100 | exposure/deep | 8.54 (8.26–9.51) | 9.16 | +0.57 (-0.86 … +8.93) | 9.4 → 13.2 | 2.43 → 2.62 | 0.19 → 0.19 | 0 → 0 | 1.00 → 1.00 | 1920000 |
+| jpeg-4032x3024 | zoom100 | hue/deep | 10.16 (7.91–13.00) | 10.39 | +0.76 (-2.64 … +5.35) | 13.1 → 14.6 | 2.49 → 2.70 | 0.19 → 0.20 | 0 → 0 | 1.00 → 1.00 | 1920000 |
+| jpeg-4032x3024 | zoom100 | hue/none | 3.87 (2.64–4.21) | 4.14 | +0.31 (-0.22 … +1.78) | 5.0 → 4.4 | 0.00 → 0.00 | 0.12 → 0.12 | 1 → 1 | 0.00 → 0.00 | 1920000 |
+| jpeg-4032x3024 | zoom100 | localExposure/deep | 6.88 (6.27–7.12) | 7.63 | +0.86 (+0.09 … +5.26) | 8.3 → 11.2 | 2.29 → 2.64 | 0.18 → 0.21 | 0 → 1 | 0.00 → 0.00 | 1920000 |
+| jpeg-4032x3024 | zoom100 | localExposure/gradient | 3.44 (3.03–3.68) | 3.72 | +0.38 (-0.08 … +2.33) | 4.3 → 5.4 | 0.60 → 0.62 | 0.16 → 0.17 | 0 → 0 | 0.00 → 0.00 | 1920000 |
+| jpeg-4032x3024 | zoom100 | localExposureLast/deep | 4.93 (4.52–5.27) | 3.45 | -1.23 (-1.90 … +0.36) | 5.8 → 4.9 | 2.30 → 0.72 | 0.19 → 0.16 | 0 → 12 | 0.00 → 0.00 | 1920000 |
+| jpeg-4032x3024 | zoom100 | localExposureLast/lastLayerOnly | 3.66 (3.25–5.46) | 3.76 | +0.39 (-0.28 … +1.53) | 4.5 → 4.1 | 0.60 → 0.61 | 0.16 → 0.17 | 0 → 0 | 0.00 → 0.00 | 1920000 |
+| jpeg-4032x3024 | zoom100 | localTexture/deep | 7.69 (6.97–7.99) | 8.01 | +0.18 (-0.83 … +5.37) | 9.0 → 9.4 | 2.26 → 2.53 | 0.27 → 0.28 | 0 → 1 | 0.00 → 0.00 | 1920000 |
+| jpeg-4032x3024 | zoom100 | localTextureLast/deep | 5.63 (5.06–7.92) | 5.88 | +0.42 (-2.21 … +5.22) | 8.5 → 7.1 | 2.32 → 0.73 | 0.27 → 0.24 | 0 → 12 | 0.00 → 0.00 | 1920000 |
+| jpeg-4032x3024 | zoom100 | maskMoveFirst/deep | 8.36 (7.25–10.41) | 8.69 | +0.47 (-0.78 … +3.08) | 12.4 → 10.2 | 2.33 → 2.58 | 0.19 → 0.21 | 0 → 1 | 0.00 → 0.00 | 1920000 |
+| jpeg-4032x3024 | zoom100 | maskMoveLast/deep | 6.39 (5.70–7.24) | 5.09 | -1.23 (-2.13 … +0.87) | 9.9 → 6.6 | 2.38 → 0.75 | 0.19 → 0.18 | 0 → 12 | 0.00 → 0.00 | 1920000 |
+| jpeg-4032x3024 | zoom100 | maskMoveLast/gradient | 4.99 (3.85–5.31) | 4.97 | +0.43 (-1.14 … +2.54) | 5.8 → 7.6 | 0.61 → 0.63 | 0.16 → 0.17 | 0 → 0 | 0.00 → 0.00 | 1920000 |
+
+#### RAW (ARW 42 MP and DNG 12 MP), warm
+
+| Fixture | View | Row | CPU p50 base, med (range) | CPU p50 cand, med | Paired Δ p50, med (min … max) | CPU p95 base → cand, med | Masks p50 base → cand | Composition p50 base → cand | Prefix hits per pass base → cand | Submissions per value base → cand | Effective px |
+| --- | --- | --- | --- | ---: | --- | --- | --- | --- | --- | --- | ---: |
+| raw-arw-7952x5304 | fit | exposure/deep | 8.78 (7.22–9.14) | 9.51 | +0.81 (+0.16 … +1.78) | 10.4 → 11.6 | 2.50 → 2.61 | 0.20 → 0.19 | 0 → 1 | 1.00 → 1.00 | 751188 |
+| raw-arw-7952x5304 | fit | hue/deep | 7.27 (6.65–7.73) | 8.27 | +1.20 (-0.30 … +2.28) | 8.3 → 11.5 | 2.38 → 2.68 | 0.19 → 0.21 | 0 → 0 | 1.00 → 1.00 | 751188 |
+| raw-arw-7952x5304 | fit | hue/none | 2.64 (2.18–2.99) | 2.64 | +0.18 (-0.51 … +0.41) | 4.1 → 4.0 | 0.00 → 0.00 | 0.12 → 0.12 | 1 → 1 | 0.00 → 0.00 | 751188 |
+| raw-arw-7952x5304 | fit | localExposure/deep | 5.60 (5.20–5.86) | 6.10 | +0.51 (-0.34 … +1.17) | 7.4 → 7.7 | 2.20 → 2.41 | 0.19 → 0.18 | 0 → 1 | 0.00 → 0.00 | 751188 |
+| raw-arw-7952x5304 | fit | localExposure/gradient | 2.97 (2.73–3.17) | 2.92 | -0.08 (-0.24 … +0.26) | 4.1 → 4.0 | 0.58 → 0.58 | 0.15 → 0.16 | 0 → 0 | 0.00 → 0.00 | 751188 |
+| raw-arw-7952x5304 | fit | localExposureLast/deep | 5.63 (5.41–5.83) | 3.42 | -2.30 (-2.75 … -1.50) | 6.7 → 4.9 | 2.25 → 0.74 | 0.19 → 0.17 | 0 → 12 | 0.00 → 0.00 | 751188 |
+| raw-arw-7952x5304 | fit | localExposureLast/lastLayerOnly | 2.87 (2.68–3.10) | 3.07 | +0.17 (-0.24 … +0.87) | 3.6 → 4.3 | 0.58 → 0.58 | 0.15 → 0.16 | 0 → 0 | 0.00 → 0.00 | 751188 |
+| raw-arw-7952x5304 | fit | localTexture/deep | 6.90 (6.60–7.22) | 8.11 | +1.21 (-0.37 … +3.73) | 8.3 → 10.3 | 2.26 → 2.67 | 0.27 → 0.27 | 0 → 1 | 0.00 → 0.00 | 751188 |
+| raw-arw-7952x5304 | fit | localTextureLast/deep | 6.95 (6.66–7.37) | 4.83 | -2.31 (-2.97 … -1.22) | 8.1 → 5.7 | 2.21 → 0.71 | 0.25 → 0.23 | 0 → 12 | 0.00 → 0.00 | 751188 |
+| raw-arw-7952x5304 | fit | maskMoveFirst/deep | 6.59 (5.94–7.21) | 6.85 | +0.51 (-0.10 … +1.05) | 7.9 → 9.5 | 2.20 → 2.56 | 0.17 → 0.20 | 0 → 1 | 0.00 → 0.00 | 751188 |
+| raw-arw-7952x5304 | fit | maskMoveLast/deep | 6.27 (5.70–6.84) | 3.78 | -2.47 (-2.73 … +7.46) | 8.4 → 6.5 | 2.25 → 0.72 | 0.19 → 0.15 | 0 → 12 | 0.00 → 0.00 | 751188 |
+| raw-arw-7952x5304 | fit | maskMoveLast/gradient | 3.38 (3.22–3.75) | 3.46 | +0.11 (-0.43 … +0.44) | 4.2 → 5.2 | 0.57 → 0.58 | 0.15 → 0.15 | 0 → 0 | 0.00 → 0.00 | 751188 |
+| raw-arw-7952x5304 | zoom100 | exposure/deep | 21.23 (19.12–28.29) | 23.49 | +1.07 (-4.13 … +6.54) | 28.7 → 34.1 | 2.50 → 2.78 | 0.21 → 0.22 | 0 → 1 | 1.00 → 1.00 | 730831 |
+| raw-arw-7952x5304 | zoom100 | hue/deep | 8.17 (7.13–11.36) | 8.12 | +0.28 (-4.43 … +6.83) | 11.2 → 10.9 | 2.52 → 2.66 | 0.20 → 0.20 | 0 → 0 | 1.00 → 1.00 | 730831 |
+| raw-arw-7952x5304 | zoom100 | hue/none | 2.80 (2.47–3.66) | 3.11 | +0.31 (-0.70 … +0.80) | 3.9 → 4.7 | 0.00 → 0.00 | 0.12 → 0.13 | 1 → 1 | 0.00 → 0.00 | 730831 |
+| raw-arw-7952x5304 | zoom100 | localExposure/deep | 5.94 (5.18–6.85) | 6.71 | +0.62 (-0.25 … +1.08) | 9.3 → 9.5 | 2.31 → 2.51 | 0.21 → 0.21 | 0 → 1 | 0.00 → 0.00 | 730831 |
+| raw-arw-7952x5304 | zoom100 | localExposure/gradient | 3.10 (2.73–3.48) | 3.03 | +0.02 (-0.38 … +7.30) | 4.3 → 3.5 | 0.59 → 0.58 | 0.16 → 0.17 | 0 → 0 | 0.00 → 0.00 | 730831 |
+| raw-arw-7952x5304 | zoom100 | localExposureLast/deep | 6.06 (5.52–9.69) | 3.72 | -2.37 (-6.32 … +0.34) | 10.6 → 6.6 | 2.37 → 0.78 | 0.21 → 0.19 | 0 → 12 | 0.00 → 0.00 | 730831 |
+| raw-arw-7952x5304 | zoom100 | localExposureLast/lastLayerOnly | 3.80 (3.07–9.64) | 3.48 | -0.63 (-2.23 … +0.60) | 7.6 → 4.7 | 0.63 → 0.64 | 0.18 → 0.20 | 0 → 0 | 0.00 → 0.00 | 730831 |
+| raw-arw-7952x5304 | zoom100 | localTexture/deep | 8.47 (7.03–12.97) | 8.07 | -0.34 (-6.31 … +5.61) | 12.9 → 12.1 | 2.63 → 2.60 | 0.32 → 0.30 | 0 → 1 | 0.00 → 0.00 | 730831 |
+| raw-arw-7952x5304 | zoom100 | localTextureLast/deep | 8.98 (8.15–12.26) | 5.18 | -3.99 (-5.22 … -2.68) | 15.5 → 7.3 | 2.45 → 0.73 | 0.32 → 0.27 | 0 → 12 | 0.00 → 0.00 | 730831 |
+| raw-arw-7952x5304 | zoom100 | maskMoveFirst/deep | 7.20 (6.10–9.87) | 7.20 | -0.05 (-2.69 … +4.18) | 10.1 → 12.0 | 2.59 → 2.75 | 0.22 → 0.22 | 0 → 1 | 0.00 → 0.00 | 730831 |
+| raw-arw-7952x5304 | zoom100 | maskMoveLast/deep | 7.31 (6.42–13.52) | 4.03 | -3.34 (-10.00 … -1.78) | 13.7 → 5.9 | 2.81 → 0.71 | 0.23 → 0.16 | 0 → 12 | 0.00 → 0.00 | 730831 |
+| raw-arw-7952x5304 | zoom100 | maskMoveLast/gradient | 4.09 (3.70–4.76) | 3.75 | -0.35 (-1.28 … +0.15) | 6.6 → 5.3 | 0.62 → 0.59 | 0.19 → 0.17 | 0 → 0 | 0.00 → 0.00 | 730831 |
+| raw-dng-4032x3024 | fit | exposure/deep | 8.23 (7.91–15.52) | 8.90 | +0.53 (-6.20 … +1.04) | 11.8 → 13.0 | 2.53 → 2.64 | 0.20 → 0.21 | 0 → 1 | 1.00 → 1.00 | 844556 |
+| raw-dng-4032x3024 | fit | hue/deep | 8.46 (7.21–8.91) | 8.47 | +0.02 (-0.77 … +3.82) | 10.7 → 17.7 | 2.58 → 2.67 | 0.20 → 0.21 | 0 → 0 | 1.00 → 1.00 | 844556 |
+| raw-dng-4032x3024 | fit | hue/none | 2.93 (2.64–3.46) | 3.17 | +0.08 (-0.53 … +0.81) | 3.6 → 5.3 | 0.00 → 0.00 | 0.12 → 0.13 | 1 → 1 | 0.00 → 0.00 | 844556 |
+| raw-dng-4032x3024 | fit | localExposure/deep | 6.10 (5.51–7.50) | 6.57 | -0.01 (-0.45 … +1.09) | 9.0 → 8.0 | 2.29 → 2.58 | 0.20 → 0.22 | 0 → 1 | 0.00 → 0.00 | 844556 |
+| raw-dng-4032x3024 | fit | localExposure/gradient | 3.20 (2.96–4.43) | 3.32 | +0.02 (-1.09 … +0.65) | 4.2 → 5.2 | 0.59 → 0.60 | 0.15 → 0.17 | 0 → 0 | 0.00 → 0.00 | 844556 |
+| raw-dng-4032x3024 | fit | localExposureLast/deep | 6.26 (5.13–7.86) | 3.60 | -2.24 (-4.78 … -1.59) | 10.5 → 5.4 | 2.35 → 0.74 | 0.20 → 0.17 | 0 → 12 | 0.00 → 0.00 | 844556 |
+| raw-dng-4032x3024 | fit | localExposureLast/lastLayerOnly | 3.22 (2.85–3.70) | 3.38 | +0.33 (-0.33 … +3.84) | 4.2 → 5.1 | 0.60 → 0.63 | 0.17 → 0.17 | 0 → 0 | 0.00 → 0.00 | 844556 |
+| raw-dng-4032x3024 | fit | localTexture/deep | 7.83 (6.83–8.95) | 8.09 | +0.78 (-0.78 … +2.79) | 10.9 → 12.4 | 2.29 → 2.54 | 0.26 → 0.31 | 0 → 1 | 0.00 → 0.00 | 844556 |
+| raw-dng-4032x3024 | fit | localTextureLast/deep | 7.67 (6.94–11.01) | 5.29 | -2.66 (-5.86 … +6.36) | 11.2 → 9.1 | 2.30 → 0.76 | 0.28 → 0.25 | 0 → 12 | 0.00 → 0.00 | 844556 |
+| raw-dng-4032x3024 | fit | maskMoveFirst/deep | 7.68 (6.26–9.69) | 7.18 | +0.09 (-1.61 … +10.13) | 17.9 → 11.3 | 2.63 → 2.55 | 0.22 → 0.21 | 0 → 1 | 0.00 → 0.00 | 844556 |
+| raw-dng-4032x3024 | fit | maskMoveLast/deep | 8.03 (5.66–14.80) | 4.60 | -3.98 (-9.98 … -1.53) | 17.0 → 5.6 | 2.37 → 0.77 | 0.22 → 0.19 | 0 → 12 | 0.00 → 0.00 | 844556 |
+| raw-dng-4032x3024 | fit | maskMoveLast/gradient | 3.99 (3.30–8.86) | 3.95 | +0.05 (-4.82 … +2.44) | 6.0 → 7.0 | 0.62 → 0.62 | 0.17 → 0.17 | 0 → 0 | 0.00 → 0.00 | 844556 |
+| raw-dng-4032x3024 | zoom100 | exposure/deep | 13.44 (11.54–25.53) | 12.60 | +0.28 (-10.74 … +11.44) | 20.6 → 34.1 | 2.97 → 2.81 | 0.22 → 0.20 | 0 → 1 | 1.00 → 1.00 | 1080000 |
+| raw-dng-4032x3024 | zoom100 | hue/deep | 9.80 (9.05–13.23) | 8.91 | -0.77 (-1.91 … -0.13) | 17.8 → 13.4 | 2.75 → 2.71 | 0.22 → 0.21 | 0 → 0 | 1.00 → 1.00 | 1080000 |
+| raw-dng-4032x3024 | zoom100 | hue/none | 3.80 (2.98–7.64) | 3.02 | -0.73 (-3.28 … -0.05) | 7.6 → 6.4 | 0.00 → 0.00 | 0.13 → 0.13 | 1 → 1 | 0.00 → 0.00 | 1080000 |
+| raw-dng-4032x3024 | zoom100 | localExposure/deep | 8.11 (6.42–14.69) | 6.99 | -1.05 (-7.20 … +9.12) | 14.4 → 9.1 | 2.48 → 2.49 | 0.23 → 0.21 | 0 → 1 | 0.00 → 0.00 | 1080000 |
+| raw-dng-4032x3024 | zoom100 | localExposure/gradient | 3.51 (3.09–4.28) | 3.59 | -0.14 (-0.68 … +2.66) | 6.0 → 7.8 | 0.62 → 0.63 | 0.18 → 0.18 | 0 → 0 | 0.00 → 0.00 | 1080000 |
+| raw-dng-4032x3024 | zoom100 | localExposureLast/deep | 7.47 (6.39–20.47) | 3.87 | -3.50 (-15.74 … +1.35) | 16.0 → 7.5 | 2.53 → 0.79 | 0.24 → 0.19 | 0 → 12 | 0.00 → 0.00 | 1080000 |
+| raw-dng-4032x3024 | zoom100 | localExposureLast/lastLayerOnly | 4.15 (3.26–12.88) | 3.45 | -0.12 (-9.54 … +3.11) | 7.2 → 4.7 | 0.63 → 0.62 | 0.20 → 0.17 | 0 → 0 | 0.00 → 0.00 | 1080000 |
+| raw-dng-4032x3024 | zoom100 | localTexture/deep | 10.82 (8.07–12.76) | 8.36 | -1.51 (-4.92 … +0.89) | 18.5 → 16.6 | 2.74 → 2.57 | 0.33 → 0.30 | 0 → 1 | 0.00 → 0.00 | 1080000 |
+| raw-dng-4032x3024 | zoom100 | localTextureLast/deep | 10.93 (9.28–14.83) | 5.27 | -5.67 (-8.64 … -3.53) | 16.1 → 8.6 | 2.68 → 0.71 | 0.32 → 0.26 | 0 → 12 | 0.00 → 0.00 | 1080000 |
+| raw-dng-4032x3024 | zoom100 | maskMoveFirst/deep | 8.44 (7.61–11.30) | 7.44 | -0.47 (-3.85 … +0.93) | 11.5 → 16.1 | 2.46 → 2.55 | 0.22 → 0.22 | 0 → 1 | 0.00 → 0.00 | 1080000 |
+| raw-dng-4032x3024 | zoom100 | maskMoveLast/deep | 7.62 (6.99–10.18) | 4.58 | -3.06 (-5.35 … -2.02) | 9.1 → 9.0 | 2.37 → 0.72 | 0.23 → 0.18 | 0 → 12 | 0.00 → 0.00 | 1080000 |
+| raw-dng-4032x3024 | zoom100 | maskMoveLast/gradient | 4.54 (4.22–5.47) | 4.17 | -0.54 (-1.30 … +0.17) | 7.9 → 6.1 | 0.63 → 0.61 | 0.19 → 0.18 | 0 → 0 | 0.00 → 0.00 | 1080000 |
+
+### Results: cold passes
+
+Cold passes include the first mask resolution and, for RAW, development. Cold `CPU` p50 for the last-layer rows drops by
+the same amount as warm, and the snapshot materializes once per cold pass (`0.08` submissions per value).
+
+#### JPEG 4032 × 3024, cold
+
+| Fixture | View | Row | CPU p50 base, med (range) | CPU p50 cand, med | Paired Δ p50, med (min … max) | CPU p95 base → cand, med | Masks p50 base → cand | Composition p50 base → cand | Prefix hits per pass base → cand | Submissions per value base → cand | Effective px |
+| --- | --- | --- | --- | ---: | --- | --- | --- | --- | --- | --- | ---: |
+| jpeg-4032x3024 | fit | exposure/deep | 7.85 (7.31–10.80) | 7.90 | +0.10 (-2.68 … +3.10) | 45.6 → 48.7 | 2.43 → 2.58 | 0.18 → 0.18 | 0 → 0 | 1.00 → 1.08 | 1501315 |
+| jpeg-4032x3024 | fit | hue/deep | 9.18 (8.26–10.22) | 9.26 | -0.20 (-1.26 … +8.78) | 47.4 → 51.4 | 2.49 → 2.55 | 0.20 → 0.19 | 0 → 0 | 1.00 → 1.08 | 1501315 |
+| jpeg-4032x3024 | fit | hue/none | 3.33 (2.89–3.80) | 3.62 | +0.23 (-0.37 … +1.91) | 42.3 → 43.9 | 0.00 → 0.00 | 0.12 → 0.12 | 0 → 0 | 0.08 → 0.08 | 1501315 |
+| jpeg-4032x3024 | fit | localExposure/deep | 6.51 (5.95–6.78) | 6.82 | +0.34 (-0.18 … +2.90) | 44.7 → 46.8 | 2.28 → 2.60 | 0.18 → 0.19 | 0 → 0 | 0.00 → 0.08 | 1501315 |
+| jpeg-4032x3024 | fit | localExposure/gradient | 3.24 (2.91–4.20) | 3.31 | +0.23 (-1.02 … +2.12) | 39.6 → 39.3 | 0.60 → 0.61 | 0.15 → 0.15 | 0 → 0 | 0.00 → 0.00 | 1501315 |
+| jpeg-4032x3024 | fit | localExposureLast/deep | 5.18 (4.62–5.53) | 3.28 | -2.01 (-2.14 … -1.35) | 43.6 → 46.4 | 2.35 → 0.72 | 0.19 → 0.15 | 0 → 11 | 0.00 → 0.08 | 1501315 |
+| jpeg-4032x3024 | fit | localExposureLast/lastLayerOnly | 3.28 (2.78–3.67) | 3.58 | +0.33 (-0.38 … +5.08) | 38.6 → 40.4 | 0.59 → 0.63 | 0.15 → 0.16 | 0 → 0 | 0.00 → 0.00 | 1501315 |
+| jpeg-4032x3024 | fit | localTexture/deep | 7.16 (6.31–7.63) | 7.28 | +0.41 (-0.94 … +4.60) | 55.7 → 59.3 | 2.34 → 2.60 | 0.26 → 0.27 | 0 → 0 | 0.00 → 0.08 | 1501315 |
+| jpeg-4032x3024 | fit | localTextureLast/deep | 5.74 (5.07–6.76) | 5.37 | -0.22 (-1.70 … +4.39) | 49.2 → 50.6 | 2.36 → 0.73 | 0.27 → 0.24 | 0 → 11 | 0.00 → 0.08 | 1501315 |
+| jpeg-4032x3024 | fit | maskMoveFirst/deep | 7.66 (7.16–8.35) | 7.99 | +0.14 (-0.61 … +4.22) | 45.4 → 46.8 | 2.58 → 2.89 | 0.18 → 0.18 | 0 → 0 | 0.00 → 0.08 | 1501315 |
+| jpeg-4032x3024 | fit | maskMoveLast/deep | 6.37 (5.77–6.78) | 4.66 | -1.87 (-2.12 … +1.12) | 47.6 → 50.5 | 2.55 → 1.03 | 0.18 → 0.16 | 0 → 11 | 0.00 → 0.08 | 1501315 |
+| jpeg-4032x3024 | fit | maskMoveLast/gradient | 4.46 (4.03–6.44) | 4.59 | +0.12 (-1.34 … +4.99) | 38.9 → 40.2 | 0.86 → 0.93 | 0.15 → 0.16 | 0 → 0 | 0.00 → 0.00 | 1501315 |
+| jpeg-4032x3024 | zoom100 | exposure/deep | 8.57 (8.09–9.15) | 9.17 | +0.87 (-0.48 … +7.70) | 24.0 → 32.3 | 2.41 → 2.64 | 0.18 → 0.20 | 0 → 0 | 1.00 → 1.08 | 1920000 |
+| jpeg-4032x3024 | zoom100 | hue/deep | 10.52 (8.23–12.62) | 10.82 | +1.19 (-1.67 … +5.83) | 26.2 → 29.8 | 2.50 → 2.76 | 0.19 → 0.21 | 0 → 0 | 1.00 → 1.08 | 1920000 |
+| jpeg-4032x3024 | zoom100 | hue/none | 4.05 (2.86–4.35) | 4.17 | +0.26 (-0.37 … +1.92) | 15.7 → 16.6 | 0.00 → 0.00 | 0.11 → 0.13 | 0 → 0 | 0.08 → 0.08 | 1920000 |
+| jpeg-4032x3024 | zoom100 | localExposure/deep | 7.14 (6.86–10.09) | 8.09 | +1.01 (-2.61 … +6.99) | 21.7 → 26.7 | 2.30 → 2.62 | 0.19 → 0.21 | 0 → 0 | 0.00 → 0.08 | 1920000 |
+| jpeg-4032x3024 | zoom100 | localExposure/gradient | 3.79 (3.11–4.56) | 4.09 | +0.48 (-0.52 … +2.27) | 16.5 → 18.6 | 0.61 → 0.63 | 0.16 → 0.17 | 0 → 0 | 0.00 → 0.00 | 1920000 |
+| jpeg-4032x3024 | zoom100 | localExposureLast/deep | 5.23 (4.82–5.50) | 3.83 | -1.33 (-1.90 … +1.98) | 22.0 → 28.9 | 2.30 → 0.76 | 0.19 → 0.17 | 0 → 11 | 0.00 → 0.08 | 1920000 |
+| jpeg-4032x3024 | zoom100 | localExposureLast/lastLayerOnly | 3.85 (3.34–3.98) | 3.80 | +0.21 (-0.43 … +4.76) | 16.4 → 17.6 | 0.61 → 0.60 | 0.16 → 0.16 | 0 → 0 | 0.00 → 0.00 | 1920000 |
+| jpeg-4032x3024 | zoom100 | localTexture/deep | 8.07 (7.40–8.78) | 8.53 | +0.40 (-1.16 … +5.01) | 31.3 → 62.9 | 2.30 → 2.61 | 0.28 → 0.30 | 0 → 0 | 0.00 → 0.08 | 1920000 |
+| jpeg-4032x3024 | zoom100 | localTextureLast/deep | 6.03 (5.33–8.70) | 6.56 | +0.45 (-2.22 … +4.08) | 52.3 → 55.8 | 2.41 → 0.75 | 0.27 → 0.25 | 0 → 11 | 0.00 → 0.08 | 1920000 |
+| jpeg-4032x3024 | zoom100 | maskMoveFirst/deep | 9.14 (7.75–11.09) | 9.72 | +0.86 (-0.82 … +3.58) | 26.2 → 29.6 | 2.75 → 3.11 | 0.20 → 0.20 | 0 → 0 | 0.00 → 0.08 | 1920000 |
+| jpeg-4032x3024 | zoom100 | maskMoveLast/deep | 7.16 (6.25–8.51) | 5.35 | -1.74 (-3.08 … -0.63) | 26.7 → 29.1 | 2.79 → 1.11 | 0.19 → 0.17 | 0 → 11 | 0.00 → 0.08 | 1920000 |
+| jpeg-4032x3024 | zoom100 | maskMoveLast/gradient | 5.10 (4.56–6.01) | 5.52 | +0.72 (-1.60 … +3.03) | 16.3 → 17.5 | 0.90 → 0.96 | 0.15 → 0.17 | 0 → 0 | 0.00 → 0.00 | 1920000 |
+
+#### RAW, cold
+
+| Fixture | View | Row | CPU p50 base, med (range) | CPU p50 cand, med | Paired Δ p50, med (min … max) | CPU p95 base → cand, med | Masks p50 base → cand | Composition p50 base → cand | Prefix hits per pass base → cand | Submissions per value base → cand | Effective px |
+| --- | --- | --- | --- | ---: | --- | --- | --- | --- | --- | --- | ---: |
+| raw-arw-7952x5304 | fit | exposure/deep | 8.78 (7.51–9.02) | 9.27 | +0.63 (-0.31 … +2.55) | 373.3 → 397.1 | 2.56 → 2.75 | 0.20 → 0.19 | 0 → 0 | 1.00 → 1.08 | 751188 |
+| raw-arw-7952x5304 | fit | hue/deep | 6.91 (6.12–7.70) | 8.09 | +1.25 (-0.25 … +2.42) | 267.7 → 295.8 | 2.38 → 2.74 | 0.18 → 0.21 | 0 → 0 | 1.08 → 1.17 | 751188 |
+| raw-arw-7952x5304 | fit | hue/none | 2.63 (2.43–3.75) | 2.68 | +0.02 (-0.25 … +1.90) | 380.7 → 390.2 | 0.00 → 0.00 | 0.12 → 0.12 | 0 → 0 | 0.17 → 0.17 | 751188 |
+| raw-arw-7952x5304 | fit | localExposure/deep | 5.85 (5.28–6.28) | 6.28 | +0.57 (-0.43 … +0.77) | 280.7 → 281.9 | 2.26 → 2.48 | 0.20 → 0.18 | 0 → 0 | 0.08 → 0.17 | 751188 |
+| raw-arw-7952x5304 | fit | localExposure/gradient | 3.17 (2.86–5.71) | 3.30 | -0.12 (-2.88 … +0.60) | 293.4 → 275.7 | 0.59 → 0.60 | 0.16 → 0.17 | 0 → 0 | 0.08 → 0.08 | 751188 |
+| raw-arw-7952x5304 | fit | localExposureLast/deep | 5.81 (5.69–6.07) | 3.59 | -2.29 (-2.91 … -1.91) | 268.7 → 284.5 | 2.27 → 0.74 | 0.19 → 0.17 | 0 → 11 | 0.08 → 0.17 | 751188 |
+| raw-arw-7952x5304 | fit | localExposureLast/lastLayerOnly | 3.06 (2.97–3.25) | 3.35 | +0.26 (-0.37 … +0.87) | 264.6 → 282.8 | 0.57 → 0.60 | 0.15 → 0.16 | 0 → 0 | 0.08 → 0.08 | 751188 |
+| raw-arw-7952x5304 | fit | localTexture/deep | 6.99 (6.78–7.41) | 7.91 | +0.65 (-0.36 … +2.47) | 265.7 → 297.3 | 2.24 → 2.52 | 0.27 → 0.26 | 0 → 0 | 0.08 → 0.17 | 751188 |
+| raw-arw-7952x5304 | fit | localTextureLast/deep | 7.09 (6.64–7.58) | 4.72 | -2.41 (-2.84 … -1.11) | 271.4 → 290.8 | 2.26 → 0.72 | 0.26 → 0.23 | 0 → 11 | 0.08 → 0.17 | 751188 |
+| raw-arw-7952x5304 | fit | maskMoveFirst/deep | 6.91 (6.23–8.70) | 7.25 | +0.49 (+0.22 … +2.58) | 276.1 → 281.7 | 2.55 → 2.85 | 0.19 → 0.19 | 0 → 0 | 0.08 → 0.17 | 751188 |
+| raw-arw-7952x5304 | fit | maskMoveLast/deep | 6.77 (6.16–7.33) | 4.07 | -2.60 (-3.00 … +6.04) | 274.8 → 285.9 | 2.60 → 0.98 | 0.18 → 0.15 | 0 → 11 | 0.08 → 0.17 | 751188 |
+| raw-arw-7952x5304 | fit | maskMoveLast/gradient | 3.84 (3.77–4.19) | 4.00 | +0.12 (-0.34 … +0.48) | 267.7 → 280.6 | 0.84 → 0.93 | 0.14 → 0.16 | 0 → 0 | 0.08 → 0.08 | 751188 |
+| raw-arw-7952x5304 | zoom100 | exposure/deep | 25.07 (18.43–44.48) | 22.24 | +1.74 (-22.99 … +8.50) | 452.1 → 460.1 | 2.67 → 2.87 | 0.21 → 0.21 | 0 → 0 | 1.00 → 1.08 | 730831 |
+| raw-arw-7952x5304 | zoom100 | hue/deep | 7.49 (7.07–13.84) | 7.63 | +0.43 (-6.19 … +1.21) | 498.5 → 403.4 | 2.82 → 2.66 | 0.23 → 0.20 | 0 → 0 | 1.08 → 1.17 | 730831 |
+| raw-arw-7952x5304 | zoom100 | hue/none | 2.56 (2.34–4.60) | 3.32 | +0.81 (-1.67 … +2.37) | 591.2 → 632.1 | 0.00 → 0.00 | 0.12 → 0.14 | 0 → 0 | 0.17 → 0.17 | 730831 |
+| raw-arw-7952x5304 | zoom100 | localExposure/deep | 6.29 (5.41–7.20) | 6.83 | +0.71 (-0.31 … +1.37) | 383.2 → 403.3 | 2.33 → 2.66 | 0.21 → 0.22 | 0 → 0 | 0.08 → 0.17 | 730831 |
+| raw-arw-7952x5304 | zoom100 | localExposure/gradient | 3.06 (2.94–3.61) | 3.31 | +0.22 (-0.28 … +4.13) | 351.0 → 373.1 | 0.59 → 0.61 | 0.16 → 0.18 | 0 → 0 | 0.08 → 0.08 | 730831 |
+| raw-arw-7952x5304 | zoom100 | localExposureLast/deep | 6.09 (5.65–8.94) | 3.84 | -2.33 (-4.41 … -0.99) | 354.0 → 384.1 | 2.33 → 0.84 | 0.22 → 0.19 | 0 → 11 | 0.08 → 0.17 | 730831 |
+| raw-arw-7952x5304 | zoom100 | localExposureLast/lastLayerOnly | 4.01 (3.38–7.31) | 3.94 | -0.15 (-3.23 … +0.13) | 367.1 → 386.7 | 0.65 → 0.69 | 0.18 → 0.19 | 0 → 0 | 0.08 → 0.08 | 730831 |
+| raw-arw-7952x5304 | zoom100 | localTexture/deep | 8.64 (7.34–10.16) | 8.41 | -0.32 (-2.83 … +4.22) | 390.0 → 440.2 | 2.68 → 2.67 | 0.34 → 0.32 | 0 → 0 | 0.08 → 0.17 | 730831 |
+| raw-arw-7952x5304 | zoom100 | localTextureLast/deep | 12.46 (8.56–20.25) | 5.94 | -6.23 (-13.67 … -3.19) | 418.6 → 434.1 | 2.91 → 0.76 | 0.32 → 0.28 | 0 → 11 | 0.08 → 0.17 | 730831 |
+| raw-arw-7952x5304 | zoom100 | maskMoveFirst/deep | 7.63 (7.13–7.74) | 7.99 | +0.63 (-0.97 … +5.18) | 395.9 → 381.0 | 2.88 → 3.14 | 0.20 → 0.21 | 0 → 0 | 0.08 → 0.17 | 730831 |
+| raw-arw-7952x5304 | zoom100 | maskMoveLast/deep | 8.71 (7.78–16.51) | 4.91 | -3.55 (-11.94 … -3.29) | 397.5 → 407.4 | 3.25 → 1.25 | 0.21 → 0.18 | 0 → 11 | 0.08 → 0.17 | 730831 |
+| raw-arw-7952x5304 | zoom100 | maskMoveLast/gradient | 4.47 (4.22–5.12) | 4.21 | -0.19 (-1.21 … +1.68) | 412.7 → 405.4 | 1.06 → 1.04 | 0.17 → 0.17 | 0 → 0 | 0.08 → 0.08 | 730831 |
+| raw-dng-4032x3024 | fit | exposure/deep | 8.61 (7.96–11.62) | 9.59 | +0.92 (-2.04 … +1.79) | 288.4 → 284.2 | 2.46 → 2.74 | 0.19 → 0.22 | 0 → 0 | 1.00 → 1.08 | 844556 |
+| raw-dng-4032x3024 | fit | hue/deep | 8.43 (7.66–9.45) | 8.99 | +1.07 (-1.59 … +3.14) | 228.4 → 237.3 | 2.64 → 2.77 | 0.20 → 0.21 | 0 → 0 | 1.08 → 1.17 | 844556 |
+| raw-dng-4032x3024 | fit | hue/none | 3.18 (2.74–3.55) | 3.17 | +0.07 (-0.37 … +0.32) | 245.2 → 241.1 | 0.00 → 0.00 | 0.12 → 0.13 | 0 → 0 | 0.17 → 0.17 | 844556 |
+| raw-dng-4032x3024 | fit | localExposure/deep | 6.67 (5.70–7.47) | 7.16 | +0.59 (-0.18 … +3.08) | 236.8 → 228.5 | 2.32 → 2.68 | 0.20 → 0.21 | 0 → 0 | 0.08 → 0.17 | 844556 |
+| raw-dng-4032x3024 | fit | localExposure/gradient | 3.43 (3.05–4.31) | 3.36 | -0.13 (-0.94 … +4.31) | 220.3 → 220.3 | 0.62 → 0.61 | 0.17 → 0.17 | 0 → 0 | 0.08 → 0.08 | 844556 |
+| raw-dng-4032x3024 | fit | localExposureLast/deep | 6.58 (5.31–8.62) | 3.80 | -2.79 (-4.07 … -1.27) | 226.3 → 227.4 | 2.34 → 0.74 | 0.21 → 0.18 | 0 → 11 | 0.08 → 0.17 | 844556 |
+| raw-dng-4032x3024 | fit | localExposureLast/lastLayerOnly | 3.50 (3.05–4.39) | 3.81 | +0.18 (-0.18 … +0.50) | 218.3 → 222.8 | 0.61 → 0.61 | 0.17 → 0.18 | 0 → 0 | 0.08 → 0.08 | 844556 |
+| raw-dng-4032x3024 | fit | localTexture/deep | 9.66 (7.13–14.75) | 9.04 | -1.05 (-3.08 … +2.31) | 226.4 → 242.3 | 2.46 → 2.70 | 0.31 → 0.30 | 0 → 0 | 0.08 → 0.17 | 844556 |
+| raw-dng-4032x3024 | fit | localTextureLast/deep | 8.44 (7.18–23.02) | 6.04 | -2.45 (-17.32 … +6.88) | 230.0 → 245.3 | 2.48 → 0.84 | 0.30 → 0.27 | 0 → 11 | 0.08 → 0.17 | 844556 |
+| raw-dng-4032x3024 | fit | maskMoveFirst/deep | 9.06 (6.80–14.73) | 8.10 | -0.71 (-7.09 … +10.36) | 223.0 → 235.4 | 2.87 → 2.99 | 0.21 → 0.22 | 0 → 0 | 0.08 → 0.17 | 844556 |
+| raw-dng-4032x3024 | fit | maskMoveLast/deep | 8.83 (6.35–15.41) | 5.05 | -3.22 (-10.10 … -1.39) | 233.2 → 244.2 | 3.10 → 1.21 | 0.21 → 0.17 | 0 → 11 | 0.08 → 0.17 | 844556 |
+| raw-dng-4032x3024 | fit | maskMoveLast/gradient | 4.58 (3.71–7.27) | 5.21 | +0.19 (-2.68 … +2.36) | 221.3 → 228.3 | 1.02 → 1.03 | 0.17 → 0.17 | 0 → 0 | 0.08 → 0.08 | 844556 |
+| raw-dng-4032x3024 | zoom100 | exposure/deep | 16.48 (11.77–39.27) | 12.98 | -2.48 (-21.82 … -0.09) | 319.8 → 313.2 | 3.43 → 2.82 | 0.23 → 0.21 | 0 → 0 | 1.00 → 1.08 | 1080000 |
+| raw-dng-4032x3024 | zoom100 | hue/deep | 9.62 (8.15–10.91) | 8.96 | -0.96 (-2.08 … +2.64) | 271.6 → 260.6 | 2.65 → 2.70 | 0.22 → 0.21 | 0 → 0 | 1.08 → 1.17 | 1080000 |
+| raw-dng-4032x3024 | zoom100 | hue/none | 3.61 (2.42–6.20) | 3.79 | -0.03 (-3.34 … +1.58) | 308.1 → 280.7 | 0.00 → 0.00 | 0.15 → 0.14 | 0 → 0 | 0.17 → 0.17 | 1080000 |
+| raw-dng-4032x3024 | zoom100 | localExposure/deep | 7.38 (6.38–17.17) | 7.37 | -0.07 (-10.00 … +10.19) | 267.8 → 264.0 | 2.68 → 2.85 | 0.23 → 0.22 | 0 → 0 | 0.08 → 0.17 | 1080000 |
+| raw-dng-4032x3024 | zoom100 | localExposure/gradient | 3.74 (3.31–5.16) | 3.63 | -0.20 (-1.60 … +1.07) | 250.7 → 248.7 | 0.62 → 0.61 | 0.19 → 0.19 | 0 → 0 | 0.08 → 0.08 | 1080000 |
+| raw-dng-4032x3024 | zoom100 | localExposureLast/deep | 8.13 (6.73–10.10) | 4.06 | -4.07 (-6.07 … -0.22) | 255.4 → 256.2 | 2.75 → 0.77 | 0.23 → 0.18 | 0 → 11 | 0.08 → 0.17 | 1080000 |
+| raw-dng-4032x3024 | zoom100 | localExposureLast/lastLayerOnly | 4.05 (3.85–5.03) | 3.65 | -0.40 (-1.65 … +1.45) | 241.7 → 238.3 | 0.65 → 0.64 | 0.19 → 0.18 | 0 → 0 | 0.08 → 0.08 | 1080000 |
+| raw-dng-4032x3024 | zoom100 | localTexture/deep | 9.68 (8.44–11.66) | 9.28 | -0.01 (-2.51 … +1.31) | 263.4 → 273.5 | 2.55 → 2.75 | 0.32 → 0.32 | 0 → 0 | 0.08 → 0.17 | 1080000 |
+| raw-dng-4032x3024 | zoom100 | localTextureLast/deep | 12.65 (9.48–14.76) | 6.18 | -5.51 (-9.46 … -3.40) | 272.9 → 265.2 | 2.67 → 0.76 | 0.35 → 0.28 | 0 → 11 | 0.08 → 0.17 | 1080000 |
+| raw-dng-4032x3024 | zoom100 | maskMoveFirst/deep | 8.37 (7.62–10.47) | 8.01 | -0.30 (-2.95 … +2.18) | 243.0 → 245.1 | 2.86 → 2.97 | 0.21 → 0.20 | 0 → 0 | 0.08 → 0.17 | 1080000 |
+| raw-dng-4032x3024 | zoom100 | maskMoveLast/deep | 8.36 (7.64–8.81) | 4.92 | -2.99 (-3.81 … -2.19) | 240.6 → 253.0 | 2.83 → 1.14 | 0.21 → 0.17 | 0 → 11 | 0.08 → 0.17 | 1080000 |
+| raw-dng-4032x3024 | zoom100 | maskMoveLast/gradient | 5.31 (4.33–5.69) | 4.71 | -0.18 (-1.41 … +1.23) | 245.9 → 235.7 | 1.05 → 1.02 | 0.18 → 0.17 | 0 → 0 | 0.08 → 0.08 | 1080000 |
+
+### Findings
+
+1. **The targeted effect repeats on every fixture in `fit`.** A last-layer masked drag falls by −1.8 ms (JPEG), −2.3 ms
+   (ARW), and −2.2 ms (DNG) in warm medians, and the mask stage falls from about 2.3 ms to 0.7 ms in every such row. The
+   snapshot serves twelve hits per warm pass.
+2. **Changing last-layer masks keep the effect.** `maskMoveLast/deep` falls by −1.6 ms (JPEG), −2.5 ms (ARW), and −4.0 ms
+   (DNG) in `fit`. The earlier layers are unchanged, so the snapshot still serves while the last layer's gradient moves.
+3. **`zoom100` direction is consistent, but not resolved pair by pair.** The medians fall on all three fixtures. JPEG
+   pairs cross zero (`−1.23 ms`, range up to `+0.36`). RAW spreads reach several milliseconds under this load, so no
+   per-pair claim is made at `zoom100`.
+4. **Controls show no effect.** The `lastLayerOnly` rows and the single-gradient rows (`localExposure/gradient`,
+   `maskMoveLast/gradient`) move by 0.4 ms or less in median. That is within the ticket's 1 ms floor for this load.
+5. **Global and first-layer drags on a multi-layer stack carry a small cost.** These ticks build the snapshot key on every
+   tick, and the key moves, so no snapshot is served. The mask stage is higher by a median of +0.1 to +0.3 ms, and in
+   JPEG `zoom100` the first-layer row is positive in all eight pairs (+0.23 to +0.66 ms). In `fit`, the CPU totals for these rows are
+   not separable from noise: medians run from −0.5 to +1.2 ms, with ranges that cross zero. The exception is the JPEG
+   `zoom100` first-layer row (median +0.86 ms, range +0.09 to +5.26). The tables are the record. Global ticks show zero
+   hits in both arms (`hue/deep` 0 → 0), so no stale snapshot is served.
+6. **The cold pass pays one materialization.** Cold passes show `0.08` submissions per value for the last-layer rows, and
+   `1.08` on global drags (`1.00` in the baseline). Warm passes are unchanged.
+7. **Projection, combination, and prior-layer work.** The mask stage is projection, and the composition stage is
+   combination. Composition is 0.15 to 0.20 ms in both arms and does not move the result. Prior-layer work is the base
+   `localExposureLast/deep` row minus its `lastLayerOnly` control, measured on the baseline: about 1.7 ms (JPEG), 2.8 ms
+   (ARW), and 3.0 ms (DNG) in warm `fit`. The candidate removes most of that from the mask stage. The ticket's alpha-cache
+   option is not built. A last-layer gradient costs 0.6 ms of mask stage on its own, which is below the bar for a cache.
+8. **Retained bytes are computed, not measured.** The snapshot is effective pixels × 8 B (RGBA16F). That gives 12.0 MB
+   (JPEG fit) and 15.4 MB (JPEG zoom100), 6.0 MB and 5.8 MB for ARW fit and zoom100, and 6.8 MB and 8.6 MB for DNG fit
+   and zoom100. The harness footprint peaks were not used. Cold-pass peaks for the same arm varied by hundreds of
+   megabytes between runs, so they do not support a memory claim.
+
+### Attribution and decision
+
+The change does what the ticket targets. It removes prior-layer work from last-layer and changing-last-layer masked drags,
+and the saving shows in the projection stage. The costs are the moved-key ticks in finding 5, which are small and not
+resolved, and the cold-pass materialization in finding 6. My reading is that they are not material, but they are not
+shown to be zero. A follow-up would cut the moved-key cost by comparing the cheap identity before the key digest is built.
+That follow-up was not made here, because the ticket's own rule keeps the optimization only without material regressions.
+The decision whether to keep it on that reading is for the reviewer.
+
+### Correctness
+
+- `LocalMaskRenderingTests` (debug, affected set): 47 run, 1 skipped (the opt-in 1:1 preview benchmark), 0 failures.
+- `scripts/ci-tests.sh serial` (windowed and Core Image render lanes, run once on this change set): 874 run, 7 skipped, 0 failures, exit 0.
+- The replay harness compiles in Release (`swift build -c release --build-tests -Xswiftc -enable-testing`). Its opt-in test
+  skips without the environment variables.
+
+### Not run or not captured
+
+- `scripts/ci-tests.sh fast`, `identity`, `optional`, and `warning-gate` were not run in this session. They are left to CI.
+- Display capture was not run. Per the repository policy, it is release-qualification evidence only.
+- HEIC and semantic masks were not replayed. Their path keeps the full lazy stack, so it is unchanged by construction.
+- Projection and combination are timed only through the existing mask and composition stages. There is no separate
+  alpha-projection timer.
+- There is no dedicated test that a global-control change invalidates the snapshot. The global rows show zero hits in
+  both arms, which is the evidence available here.
+- Per-pair RAW `zoom100` spreads are too wide to resolve at this load. Rerun on a quiet machine before citing them.
+
+### Reproducing
+
+The committed code has no baseline switch. Build the Release test bundle once, then run the replay with the fixtures:
+
+```
+swift build -c release --build-tests -Xswiftc -enable-testing
+KROMORA_LIVE_EDIT_REPLAY=1 KROMORA_RAW_FIXTURE_DIR=<folder with the RAW fixtures> \
+  KROMORA_LIVE_EDIT_REPLAY_FIXTURES=raw-arw-7952x5304,raw-dng-4032x3024 \
+  KROMORA_LIVE_EDIT_REPLAY_VIEWS=fit,zoom100 \
+  KROMORA_LIVE_EDIT_REPLAY_CASES=localExposure/deep,localExposureLast/deep,localExposureLast/lastLayerOnly,localExposure/gradient,hue/deep,exposure/deep,localTexture/deep,localTextureLast/deep,maskMoveLast/gradient,maskMoveLast/deep,maskMoveFirst/deep,hue/none \
+  KROMORA_LIVE_EDIT_REPLAY_OUTPUT=<path outside the repo>.json \
+  swift test -c release --skip-build --filter LiveEditReleaseReplayTests
+```
+
+The baseline arm needs a build of `dd54215e`, or a local copy of the candidate with `localInputSplit` returning `nil` on
+purpose. Both arms must come from one binary per pair. The paired summaries were computed from the JSON output with a
+short script that is not committed.

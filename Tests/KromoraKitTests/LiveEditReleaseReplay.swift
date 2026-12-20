@@ -55,6 +55,10 @@ final class LiveEditReleaseReplayTests: XCTestCase {
         case localExposureLast
         /// Local Texture on the first and last gradient layers of a deep stack (KRMA-1266).
         case localTexture, localTextureLast
+        /// A changing mask: the gradient of the last (or first) layer moves on every tick, and its
+        /// exposure stays fixed. Moving the last layer leaves the earlier layers unchanged; moving the
+        /// first changes an earlier layer on every tick (KRMA-1266).
+        case maskMoveLast, maskMoveFirst
 
         /// A monotonic ramp of distinct values, so no two frames in a pass are identical.
         var ramp: [Double] {
@@ -69,6 +73,7 @@ final class LiveEditReleaseReplayTests: XCTestCase {
                 case .grain: return 100 * fraction
                 case .decoderExposure: return 1.2 * fraction
                 case .localTexture, .localTextureLast: return 60 * fraction
+                case .maskMoveLast, .maskMoveFirst: return fraction
                 }
             }
         }
@@ -126,6 +131,11 @@ final class LiveEditReleaseReplayTests: XCTestCase {
         Case(control: .localTexture, mask: .deep, look: false),
         Case(control: .localTextureLast, mask: .deep, look: false),
         Case(control: .hue, mask: .deep, look: false),
+        // Changing masks (KRMA-1266): the single gradient, the last layer of the deep stack (earlier
+        // layers unchanged, so the snapshot can serve), and the first layer (an earlier layer moves).
+        Case(control: .maskMoveLast, mask: .gradient, look: false),
+        Case(control: .maskMoveLast, mask: .deep, look: false),
+        Case(control: .maskMoveFirst, mask: .deep, look: false),
         Case(control: .grain, mask: .none, look: false),
         Case(control: .decoderExposure, mask: .none, look: false),
     ]
@@ -429,10 +439,22 @@ final class LiveEditReleaseReplayTests: XCTestCase {
             if !layers.isEmpty { layers[0].adjustments.texture = value }
         case .localTextureLast:
             if !layers.isEmpty { layers[layers.count - 1].adjustments.texture = value }
+        case .maskMoveLast:
+            if !layers.isEmpty { layers[layers.count - 1].components[0].source = movedGradient(value) }
+        case .maskMoveFirst:
+            if !layers.isEmpty { layers[0].components[0].source = movedGradient(value) }
         }
         if look { document.lut = LUTSettings(lutID: lut.lutID, intensity: 1) }
         document.localAdjustments = layers
         return document
+    }
+
+    /// A gradient whose centre travels down the frame as `value` (0...1) rises, so the mask geometry
+    /// changes on every tick of a changing-mask drag.
+    private static func movedGradient(_ value: Double) -> MaskSource {
+        .linear(LinearGradientDefinition(
+            center: CGPoint(x: 0.5, y: 0.25 + 0.5 * value), angle: .pi / 2, falloff: 0.5
+        ))
     }
 
     /// The crop a 100% view shows: the preview box centred on the source, clipped to the source.
