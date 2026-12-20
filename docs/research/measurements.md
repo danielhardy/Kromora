@@ -3012,3 +3012,107 @@ KROMORA_LIVE_EDIT_REPLAY=1 KROMORA_LIVE_EDIT_REPLAY_FIXTURES=jpeg-4032x3024 \
 ```
 
 Compare arms by building one candidate binary with a temporary switch in `RenderEngine.processingPrefix`, and set the switch for the baseline arm only.
+
+### Rework: expensive Look, negative-Texture blur, and RAW (2026-12-20)
+
+The first run used the cheapest Look, so it could not test the premise. This rework tests an expensive Look, the negative-Texture blur on its own, retained bytes, and RAW rows.
+
+#### Workload
+
+- **Expensive Look: a 65³ identity cube** (`KROMORA_LIVE_EDIT_REPLAY_LOOK_SIZE=65`). It is the largest cube the app accepts (`CubeLUT.maximumSupportedSize`). The shipped starter Looks top out at 33³, and the document model applies one Look, not a chain, so no stacked Look exists to measure. The 65³ table has 8× the lookup entries of the 33³ identity used above, and its pixels are unchanged.
+- **Isolated cost** (baseline arm, JPEG 4032, same process, cpu p50 medians of five processes, ms, Exposure control with and without the Look):
+
+  | View, pass | no Look | 65³ Look | Look cost |
+  | --- | ---: | ---: | ---: |
+  | fit, cold | 2.57 | 3.51 | +0.94 |
+  | fit, warm | 2.41 | 3.38 | +0.97 |
+  | zoom100, cold | 2.64 | 3.71 | +1.07 |
+  | zoom100, warm | 2.75 | 3.63 | +0.88 |
+
+  The GPU interval (command buffer) of the final texture was 0.10–0.18 ms in every JPEG arm and row, so the Look's GPU cost is too small to see in that interval. The CPU cost is graph and filter construction.
+- **Arms.** Arm 0 is the baseline. Arm 1 is a corrections+Look checkpoint: it keys on the document with Texture, Clarity, Dehaze, and Detail neutral, materializes once the key repeats across consecutive interactive decisions, and applies the finishing stages lazily. Arm 2 is arm 1 plus the negative-Texture fixed-radius blur, materialized once per stable checkpoint and blended with the Texture amount. Both candidates were temporary and are not in the tree. The diff was kept outside the repository, so re-creating arms 1 and 2 means following this description.
+- **Rows.** Cases: `textureUp/none+look`, `textureDown/none+look`, `hue/none+look` (changing Hue), and `exposure/none+look` as the control. Views: fit and zoom100. Fixtures: generated JPEG 4032×3024 and committed portrait 1600×1066 (five counterbalanced pairs), and RAW from `KROMORA_RAW_FIXTURE_DIR` (ten pairs). RAW used read-only symlinks in a scratch directory to `DSC04513.ARW` (`raw-arw-7952x5304`) and `IMG_0206.DNG` (`raw-dng-4032x3024`) from the main checkout's `realworldtest/`, because three DNGs share a size and would merge rows under one name.
+- **Conditions.** Release (`swift test -c release`), windowless, Apple Silicon. Arm order is counterbalanced across pairs, and each arm is a separate process. Machine load (1-minute average) stayed between 6 and 12 across every run, from concurrent sibling runners. Control rows, which take the same code path on arms 0 and 1, moved by about ±0.3 ms on JPEG and up to ±2.6 ms on RAW. Differences of 1 ms or less are treated as not credible.
+
+#### Results: JPEG and portrait, 65³ Look, five pairs (cpu p50, ms)
+
+Each cell is the median of five pairs. Parentheses give the change against arm 0 and the number of pairs (of five) where the arm was faster.
+
+| Fixture, view, case | Pass | Arm 0 | Arm 1 checkpoint | Arm 2 checkpoint + blur |
+| --- | --- | ---: | ---: | ---: |
+| JPEG fit, Texture up | cold | 3.51 | 4.17 (+0.66, 0/5) | 4.67 (+0.97, 0/5) |
+| JPEG zoom100, Texture up | cold | 4.05 | 5.14 (+1.55, 1/5) | 5.45 (+1.66, 1/5) |
+| Portrait fit, Texture up | cold | 3.61 | 4.34 (+0.40, 1/5) | 5.04 (+1.33, 1/5) |
+| Portrait zoom100, Texture up | cold | 3.25 | 4.54 (+1.24, 0/5) | 4.88 (+1.60, 0/5) |
+| JPEG fit, Texture up | warm | 3.24 | 4.04 (+0.80, 0/5) | 4.55 (+1.26, 0/5) |
+| JPEG zoom100, Texture up | warm | 3.49 | 5.15 (+1.81, 1/5) | 5.42 (+1.55, 0/5) |
+| JPEG fit, Texture down | cold | 3.20 | 4.14 (+0.99, 2/5) | 2.94 (−0.41, 3/5) |
+| JPEG zoom100, Texture down | cold | 3.54 | 4.27 (+0.74, 1/5) | 3.14 (−0.28, 5/5) |
+| Portrait fit, Texture down | cold | 3.03 | 3.87 (+0.73, 0/5) | 2.87 (−0.17, 4/5) |
+| JPEG fit, Exposure (control) | cold | 3.15 | 2.80 (−0.31, 3/5) | 3.06 (+0.07, 2/5) |
+| JPEG zoom100, Exposure (control) | cold | 3.70 | 3.44 (−0.26, 3/5) | 3.65 (+0.33, 2/5) |
+
+- Every Texture-up row regressed on the checkpoint arm (0–1 of five pairs faster), on both fixtures, views, and passes. The regression is +0.4 to +1.8 ms, above the control spread. The final texture GPU interval and final wall time did not change.
+- Cold submissions per value were unchanged for the checkpoint (0.083, one materialization per 12-value ramp). The blur arm doubled them (0.167).
+- Hue with a Look (a changing control whose grade key moves every tick) moved between −0.5 and +1.3 ms with no consistent direction.
+
+#### Results: RAW, 65³ Look, ten pairs (cpu p50 median change against arm 0, ms, with pairs faster)
+
+| Fixture, view, case | Cold: arm 1 | Cold: arm 2 | Warm: arm 1 | Warm: arm 2 |
+| --- | ---: | ---: | ---: | ---: |
+| ARW 7952×5304, fit, Texture up | −0.36 (7/10) | −0.27 (6/10) | −0.14 (6/10) | −0.74 (6/10) |
+| ARW 7952×5304, zoom100, Texture up | +0.19 (4/10) | −0.68 (7/10) | +0.24 (5/10) | −0.16 (7/10) |
+| DNG 4032×3024, fit, Texture up | −0.75 (6/10) | −0.66 (6/10) | −0.77 (7/10) | −0.50 (8/10) |
+| DNG 4032×3024, zoom100, Texture up | +0.50 (4/10) | +0.13 (4/10) | +0.15 (4/10) | −0.10 (6/10) |
+| ARW 7952×5304, fit, Texture down | −0.56 (6/10) | **−1.31 (9/10)** | −0.34 (6/10) | −0.53 (6/10) |
+| ARW 7952×5304, zoom100, Texture down | +0.69 (4/10) | **−1.02 (8/10)** | +0.08 (5/10) | **−0.99 (8/10)** |
+| DNG 4032×3024, fit, Texture down | −0.87 (7/10) | **−2.28 (10/10)** | −0.39 (9/10) | **−1.61 (10/10)** |
+| DNG 4032×3024, zoom100, Texture down | −0.25 (6/10) | **−1.38 (9/10)** | −0.71 (6/10) | **−1.68 (10/10)** |
+| ARW zoom100, Exposure (control, same path on arm 1) | −2.58 (6/10) | +0.06 (5/10) | −1.20 (7/10) | +0.46 (5/10) |
+
+- The checkpoint arm on RAW Texture up has no repeating direction (4–7 of 10 pairs faster). The control rows, which take the same path on arm 1, move by up to 2.6 ms, so RAW deltas below about 2 ms do not separate from noise.
+- The blur arm on RAW negative Texture is the one repeating gain in this rework: 8–10 of 10 pairs faster, about 1–2 ms at the median. The arm-2 control rows (Exposure, same path) range from −1.4 to +0.5 ms, so the textureDown gains lie outside most of that range but not all of it. The gain does not reproduce on JPEG, where it is 0.2–0.5 ms, below the credibility threshold.
+
+#### Retained bytes and writes
+
+- A materialized image retains effective pixels × 8 bytes (RGBA16F). That is 11.5 MB for JPEG fit (1.50 MP), 14.6 MB for JPEG zoom100 (1.92 MP), 5.7 MB for ARW fit and zoom (0.75 MP and 0.73 MP), 6.4 MB for DNG fit, and 8.2 MB for DNG zoom (1.08 MP).
+- The checkpoint arm retains one materialization per stable grade. It issues the same writes as the baseline (0.083 per value on JPEG, 0.167 on RAW, cold; 0 warm).
+- The blur arm retains one more image per negative-Texture gesture and issues one more write on the second tick of any gesture: 0.167 (JPEG) and 0.25 (RAW) per value, cold, against 0.083 and 0.167. A two-value gesture therefore pays two writes against the baseline's one.
+- Cold peak `phys_footprint` delta, median (MB), baseline → arm 2: JPEG fit 58 → 72, JPEG zoom100 135 → 162, ARW fit 37 → 42, ARW zoom100 180 → 212, DNG fit 42 → 48, DNG zoom100 110 → 147. Warm peaks did not move. Arm 1 peaks were lower on JPEG and the RAW zoom rows. The DNG fit arm 1 peak reads 0 MB, which is below the start of the pass and is not interpretable.
+- The `phys_footprint` end values vary by over 100 MB between arms in the same row, so they are not used as retained-byte evidence.
+
+#### Decision
+
+**Not kept. No production change lands from this ticket, and this documents a negative result for both branches.**
+
+- **Checkpoint before Texture (arm 1): negative.** On the expensive 65³ Look, the checkpoint's hit path cost more CPU than the Look construction it skipped (about 0.9–1.1 ms isolated). Texture-up regressed by +0.4 to +1.8 ms on JPEG, with no GPU or final-texture gain. The RAW rows show no repeating direction. The likely cause is the candidate's per-tick identity computation for the checkpoint document, which encodes and hashes the whole document. This was not isolated; per-stage timing on the hit path would settle it.
+- **Negative-Texture blur reuse (arm 2): not kept, with a lead.** RAW shows a gain of 1–2 ms that repeats in 8–10 of 10 pairs, though the same-path controls reach −1.4 ms, so it is a lead rather than a settled result. It does not meet the keep rule, for three reasons: it adds a write on the second tick of every negative-Texture gesture, which the ticket's short-gesture criterion forbids; it adds 5–37 MB of cold peak footprint; and it has no image-quality or settle measurement. The natural follow-up is to materialize the blur only from the third stable tick, or to fold it into the checkpoint. That follow-up needs equal-scale image-quality crops, settle timings, and the write count on a two-value gesture.
+
+#### Per acceptance criterion
+
+1. *Lazy against a bounded checkpoint on expensive Looks; negative-Texture blur reuse alone; positive sharpening preserved.* Tested on the 65³ Look, JPEG, portrait, and RAW, with fit and zoom100 and five or ten pairs. The checkpoint did not improve Texture on the expensive Look. The blur arm is the only repeating gain, on RAW. Positive sharpening was not changed on either arm, but its pixels were not compared at equal scale.
+2. *Invalidation on upstream change; Texture, Clarity, and Dehaze order and ROI detail.* Not kept, so no candidate invalidation, order, or ROI behaviour ships. No regression coverage is added, since nothing is kept.
+3. *Retained bytes; no extra writes on cheap or short gestures.* Retained bytes are computed from effective pixels (above). The checkpoint adds no writes over the baseline. The blur arm adds one write per negative-Texture gesture, so it fails this criterion.
+
+#### Not run and limits
+
+- Zero-crossing ramps (the ramps are monotonic, 0 → ±60).
+- Semantic and mixed masks with a Look.
+- Image-quality comparison at equal scale, and settle timing.
+- Short gestures as a separate run. Write counts come from the 12-value ramp.
+- Display capture, and the serial CI lane (no Sources change is kept).
+- RAW rows were measured on one ARW and one DNG, read through symlinks in a scratch directory, not on the whole `realworldtest/` set.
+
+#### Reproducing
+
+Build once, then run one arm per process. Arm 1 and arm 2 need the candidate described above, which is not in the tree.
+
+```
+KROMORA_RAW_FIXTURE_DIR=<dir with the fixtures>   # only for RAW rows
+KROMORA_LOOK_CHECKPOINT=0 KROMORA_LIVE_EDIT_REPLAY=1 KROMORA_LIVE_EDIT_REPLAY_LOOK_SIZE=65 \
+  KROMORA_LIVE_EDIT_REPLAY_FIXTURES=jpeg-4032x3024,jpeg-portrait-1600x1066 \
+  KROMORA_LIVE_EDIT_REPLAY_VIEWS=fit,zoom100 \
+  KROMORA_LIVE_EDIT_REPLAY_CASES='textureUp/none+look,textureDown/none+look,hue/none+look,exposure/none+look' \
+  KROMORA_LIVE_EDIT_REPLAY_OUTPUT=<path outside the repo>.json \
+  swift test -c release --filter LiveEditReleaseReplayTests
+```

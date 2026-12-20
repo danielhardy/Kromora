@@ -23,6 +23,9 @@ import XCTest
 /// `KROMORA_LIVE_EDIT_REPLAY_CASES` (case labels such as `exposure/none`) to measure one case per
 /// process. Unset means every row.
 ///
+/// Set `KROMORA_LIVE_EDIT_REPLAY_LOOK_SIZE` (default 33) to size the identity Look used by `+look`
+/// cases; 65 is the largest cube the app accepts (KRMA-1268 used it for the expensive-Look rows).
+///
 /// Set `KROMORA_LIVE_EDIT_REPLAY_OUTPUT=<path>` to also write the rows as JSON. Camera RAW and
 /// linear DNG come from `Fixtures.localRAWURLs` (`realworldtest/` or `KROMORA_RAW_FIXTURE_DIR`) and
 /// are reported as missing when no local files exist. Set `KROMORA_LIVE_EDIT_SUBJECTLESS_RAW` to
@@ -93,6 +96,8 @@ final class LiveEditReleaseReplayTests: XCTestCase {
         Case(control: .textureDown, mask: .none, look: false),
         Case(control: .exposure, mask: .none, look: true),
         Case(control: .textureUp, mask: .none, look: true),
+        Case(control: .textureDown, mask: .none, look: true),
+        Case(control: .hue, mask: .none, look: true),
         Case(control: .exposure, mask: .gradient, look: false),
         Case(control: .exposure, mask: .semantic, look: false),
         Case(control: .exposure, mask: .mixed, look: false),
@@ -456,9 +461,13 @@ final class LiveEditReleaseReplayTests: XCTestCase {
         return ImageSource(url: url, nativeExtent: size)
     }
 
+    /// An identity Look at `KROMORA_LIVE_EDIT_REPLAY_LOOK_SIZE` samples per axis (default 33, the
+    /// shipped starter size). 65 is the largest cube the app accepts (`CubeLUT.maximumSupportedSize`),
+    /// so it is the heaviest single Look a user can apply. The pixels are unchanged at any size.
     private static func makeLook(in directory: URL) throws -> CubeLUT {
+        let size = Int(ProcessInfo.processInfo.environment["KROMORA_LIVE_EDIT_REPLAY_LOOK_SIZE"] ?? "") ?? 33
         let url = try Fixtures.writeCube(
-            Fixtures.identityCubeText(size: 33), named: "replay-look.cube", in: directory
+            Fixtures.identityCubeText(size: size), named: "replay-look-\(size).cube", in: directory
         )
         return try CubeLUT(url: url)
     }
