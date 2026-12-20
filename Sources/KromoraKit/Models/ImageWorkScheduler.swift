@@ -116,6 +116,23 @@ final class ImageWorkScheduler {
         /// A support job the user is visibly waiting on (an empty side-by-side Original pane).
         /// It is not evicted by a newer active-editor job and starts ahead of queued ones.
         var isPinned = false
+        /// When the job was admitted to the queue. Its wait until start is the lane stall it saw.
+        var enqueuedAt = ContinuousClock.now
+    }
+
+    /// Queue wait of admitted package-I/O jobs, from admission to the start of their operation. A
+    /// writer that waits behind a running package pass shows up here. Every package-I/O job counts,
+    /// including a maintenance pass's own resumption after it yields the lane.
+    struct QueueWaitStatistics: Sendable, Equatable {
+        private(set) var admissions = 0
+        private(set) var total: Duration = .zero
+        private(set) var maximum: Duration = .zero
+
+        mutating func record(_ wait: Duration) {
+            admissions += 1
+            total += wait
+            maximum = max(maximum, wait)
+        }
     }
 
     private struct Running {
@@ -144,6 +161,7 @@ final class ImageWorkScheduler {
     private(set) var cancelledCount = 0
     private(set) var peakQueuedThumbnailCount = 0
     private(set) var peakQueuedPackageIOCount = 0
+    private(set) var packageIOQueueWait = QueueWaitStatistics()
     /// Number of package jobs that were ready but deliberately held behind editor contention.
     /// This is useful telemetry as well as a fairness-test seam.
     private(set) var yieldedPackageIOCount = 0
@@ -558,6 +576,9 @@ final class ImageWorkScheduler {
                     )
                 }
             case .packageIO(let operation):
+                if next.lane == .packageIO {
+                    packageIOQueueWait.record(next.enqueuedAt.duration(to: .now))
+                }
                 task = Task.detached { [weak self, operation] in
                     guard !Task.isCancelled else {
                         await MainActor.run {

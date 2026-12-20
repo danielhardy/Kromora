@@ -80,6 +80,10 @@ final class PortablePackageMaintenanceTests: TempDirectoryTestCase {
         XCTAssertEqual(result.staleEntriesRemoved, 1)
         XCTAssertTrue(result.rewritten)
         XCTAssertLessThan(result.bytesAfter, before)
+        // Measured, not estimated: the two live payloads read from the old packs, and every staged
+        // byte is exactly what remains on disk (live packs plus the index).
+        XCTAssertEqual(result.bytesRead, 31 + 23)
+        XCTAssertEqual(result.bytesWritten, result.bytesAfter)
         XCTAssertEqual(
             try compactionStore.lookup("10-live"),
             .found(Data(repeating: 0x44, count: 31))
@@ -855,6 +859,130 @@ final class PortablePackageMaintenanceTests: TempDirectoryTestCase {
         try await waitUntil("rejected maintenance retry", timeout: 10) {
             scheduler.isIdle && outcomes.events == ["failure", "success"]
         }
+    }
+
+    func testMaintenancePassResumesFromItsCursorWithTheSameResult() throws {
+        let stepped = try makeRevisionedAsset(named: "SteppedMaintenance", revisions: 25)
+        let reference = try makeRevisionedAsset(named: "ReferenceMaintenance", revisions: 25)
+        let expected = try PortablePackageMaintenance.run(at: reference.url, lease: reference.lease)
+        XCTAssertGreaterThan(expected.revisions.revisionsRemoved, 0)
+
+        // Stop after the sweep and two membership shards, then resume from the cursor in a fresh run.
+        let first = try PortablePackageMaintenanceRun(at: stepped.url, lease: stepped.lease)
+        for _ in 0..<3 {
+            XCTAssertEqual(try first.advance(isCancelled: { false }), .unit)
+        }
+        let cursor = first.cursor
+        first.finish()
+
+        let resumed = try PortablePackageMaintenanceRun(
+            at: stepped.url, lease: stepped.lease, cursor: cursor
+        )
+        defer { resumed.finish() }
+        var result: PortablePackageMaintenanceResult?
+        while result == nil {
+            if case .finished(let finished) = try resumed.advance(isCancelled: { false }) {
+                result = finished
+            }
+        }
+        XCTAssertEqual(result?.revisions, expected.revisions)
+        try assertEveryPointerReadable(stepped.package, stepped.assetID)
+    }
+
+    func testCancellationStopsAPassBeforeItsNextUnit() throws {
+        let asset = try makeRevisionedAsset(named: "CancelledBetweenUnits", revisions: 0)
+        let pass = try PortablePackageMaintenanceRun(at: asset.url, lease: asset.lease)
+        defer { pass.finish() }
+        XCTAssertEqual(try pass.advance(isCancelled: { false }), .unit)
+        let cursor = pass.cursor
+
+        XCTAssertThrowsError(try pass.advance(isCancelled: { true })) {
+            XCTAssertTrue($0 is CancellationError)
+        }
+        XCTAssertEqual(pass.cursor, cursor)
+    }
+
+    @MainActor
+    func testPendingPackageJobRunsBetweenUnitsOfALongMaintenancePass() async throws {
+        let reference = try makeRevisionedAsset(named: "UninterruptedMaintenance", revisions: 25)
+        let expectedRemoved = try PortablePackageMaintenance.run(
+            at: reference.url, lease: reference.lease
+        ).revisions.revisionsRemoved
+        let asset = try makeRevisionedAsset(named: "YieldingMaintenance", revisions: 25)
+
+        let scheduler = ImageWorkScheduler(configuration: .init(
+            maxConcurrentPackageIO: 1, maxQueuedPackageIO: 4
+        ))
+        let maintenance = PortablePackageMaintenance(scheduler: scheduler)
+        let events = OutcomeProbe()
+        maintenance.enqueue(packageURL: asset.url, lease: asset.lease) { result in
+            switch result {
+            case .success(let pass):
+                events.record("maintenance removed \(pass.revisions.revisionsRemoved)")
+            case .failure:
+                events.record("failure")
+            }
+        }
+        // Queued while the pass holds the lane. It can run only if the pass gives the lane up between units.
+        _ = scheduler.enqueuePackageIO(id: .init("pending-import"), lane: .importCopyHash) {
+            await MainActor.run { events.record("import") }
+        }
+
+        try await waitUntil("interrupted maintenance finishes", timeout: 30) {
+            scheduler.isIdle && events.events.count == 2
+        }
+        XCTAssertGreaterThan(expectedRemoved, 0)
+        XCTAssertEqual(events.events, ["import", "maintenance removed \(expectedRemoved)"])
+        XCTAssertEqual(maintenance.yieldCount, 1)
+        XCTAssertEqual(
+            scheduler.admissionLog.map(\.id.rawValue),
+            ["portable-package-maintenance", "pending-import", "portable-package-maintenance"]
+        )
+        // Three package-I/O starts: the pass, the import, and the pass resumed after the import.
+        XCTAssertEqual(scheduler.packageIOQueueWait.admissions, 3)
+        try assertEveryPointerReadable(asset.package, asset.assetID)
+    }
+
+    @MainActor
+    func testPassWithoutWaitingPackageWorkNeverYieldsTheLane() async throws {
+        let asset = try makeRevisionedAsset(named: "UnyieldedMaintenance", revisions: 0)
+        let scheduler = ImageWorkScheduler()
+        let maintenance = PortablePackageMaintenance(scheduler: scheduler)
+        let events = OutcomeProbe()
+        maintenance.enqueue(packageURL: asset.url, lease: asset.lease) { result in
+            if case .success = result { events.record("success") }
+        }
+
+        try await waitUntil("maintenance finishes", timeout: 30) {
+            scheduler.isIdle && events.events == ["success"]
+        }
+        XCTAssertEqual(maintenance.yieldCount, 0)
+        XCTAssertEqual(scheduler.admissionLog.count, 1)
+    }
+
+    @MainActor
+    func testShutdownReportsAYieldedPassAsCancelledInsteadOfResuming() async throws {
+        let asset = try makeRevisionedAsset(named: "ShutdownYield", revisions: 0)
+        let scheduler = ImageWorkScheduler()
+        let maintenance = PortablePackageMaintenance(scheduler: scheduler)
+        let events = OutcomeProbe()
+        maintenance.enqueue(packageURL: asset.url, lease: asset.lease) { result in
+            switch result {
+            case .success: events.record("success")
+            case .failure(let error): events.record("failure \(type(of: error))")
+            }
+        }
+        _ = scheduler.enqueuePackageIO(id: .init("pending-import"), lane: .importCopyHash) {
+            await MainActor.run { events.record("import") }
+        }
+        // The pass still yields to the queued import, but its continuation is refused.
+        maintenance.shutdown()
+
+        try await waitUntil("refused continuation is reported", timeout: 30) {
+            scheduler.isIdle && events.events.count == 2
+        }
+        XCTAssertEqual(events.events, ["failure CancellationError", "import"])
+        XCTAssertEqual(scheduler.admissionLog.map(\.id.rawValue), ["portable-package-maintenance", "pending-import"])
     }
 
     private final class OutcomeProbe: @unchecked Sendable {

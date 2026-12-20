@@ -2236,3 +2236,40 @@ Decision: keep the full-image decode. The embedded tier is a faster and smaller 
 appearance and geometry change, so adopting it is a product decision and needs a pixel-epoch bump plus a
 fallback for missing, too-small, or wrong-orientation previews. The comment in `Thumbnails.swift` now states
 the decode path that ships.
+
+## Maintenance lane yield, writer-lane stall, and I/O counters (KRMA-1279, 2026-12-19)
+
+One windowless `swift test` run (debug test target, no `NSWindow`) against a package with 404 assets: 400
+plain assets with no revision history and 4 assets with 25 edit revisions each, spread over all 256
+membership shards. The harness was temporary and is not committed. It drove `PortablePackageMaintenanceRun`
+unit by unit for the unit timings, and `PortablePackageMaintenance.enqueue` through `ImageWorkScheduler` for
+the stall and cancellation numbers. Single run, dated evidence; not a release promise.
+
+| Measurement | Result |
+|---|---|
+| Units per pass | 258: one quarantine sweep, 256 membership shards, one thumbnail unit |
+| Unit duration, first pass | median 1.7 ms, max 1,194 ms. The max is the shard that publishes four revision compactions (20 revisions removed) |
+| Uninterrupted pass, nothing to reclaim (3 runs) | 341–350 ms, median 346 ms. This is how long a waiting writer waited before the yield |
+| Writer stall, import queued while the pass runs | 26.4 ms (scheduler queue wait), with one yield. The pass took 382 ms in total, and the import ran before the pass resumed |
+| Cancel requested 20 ms into a pass | 7.6 ms until `CancellationError` is delivered, with no retries |
+| Thumbnail rewrite, 4,000 × 8 KiB, every value replaced once (forced) | bytes read 32,768,000 (index estimate 32,768,000); bytes written 33,015,215, equal to bytes after; one unit, 1,229 ms |
+
+- **Lane yield.** A pass yields only at a unit boundary where no package transaction is open, and only when
+  another package-I/O job is queued. The pass then resumes from its cursor behind that job. A pass with no
+  waiting work never yields (`testPassWithoutWaitingPackageWorkNeverYieldsTheLane`).
+- **Stall bound.** The stall a waiting writer sees is now about one unit plus the job's start, not the whole
+  pass. The 26 ms here includes the pass's setup and its first unit. The earlier draft of this change opened the
+  package with the eager shard scan (`PortableLibraryPackage.open`), which added about 100 ms before the first
+  boundary and set the stall at 118 ms and the cancel latency at 91 ms. The query-level open removes that step,
+  because each revision unit already reads its own shard.
+- **Not yieldable: the thumbnail rewrite.** Its replacement packs stay staged in one transaction until every
+  shard is written, so it is one unit. A writer that arrives during a rewrite waits for all of it. This run
+  measured 1.2 s at 4,000 records. The 2026-12-18 run recorded 12.0 s for the same 4,000-record churn, and this
+  run did not isolate the difference. Treat the gap as unexplained until it is repeated on the same disk state.
+- **Counters.** `bytesRead` is the live payload read from the old packs, counted per lookup. `bytesWritten` is the
+  size of every staged file, packs and index, as the transaction reports it. They replace the index-derived
+  estimate. The integrity re-reads inside the transaction (the staging checksum and commit verification) and the
+  membership and asset-record JSON reads of the revision scan are not counted. Revision publications do not
+  report bytes.
+- **Not measured.** Dirty-shard or revision-cursor tracking (KRMA-1280). Peak RSS of the yielding pass. Writer
+  stall under editor contention, which the scheduler already gates separately.

@@ -59,11 +59,14 @@ struct PortablePackageMaintenanceOptions: Sendable, Equatable {
 
 enum PortablePackageMaintenanceError: Error, Equatable, Sendable, CustomStringConvertible {
     case schedulerRejected
+    case passAlreadyFinished
 
     var description: String {
         switch self {
         case .schedulerRejected:
             return "Portable package maintenance was rejected because the package-I/O scheduler is full"
+        case .passAlreadyFinished:
+            return "Portable package maintenance was advanced after it had already finished"
         }
     }
 }
@@ -83,6 +86,10 @@ struct PortablePackageThumbnailCompactionResult: Equatable, Sendable {
     let staleEntriesRemoved: Int
     /// False when the store was below the reclaim threshold and no pack was read or written.
     let rewritten: Bool
+    /// Live payload bytes read from the packs while planning the rewrite. Zero when declined.
+    let bytesRead: UInt64
+    /// Bytes staged for the replacement packs and index. Zero when declined.
+    let bytesWritten: UInt64
 }
 
 struct PortablePackageMaintenanceResult: Equatable, Sendable {
@@ -122,6 +129,10 @@ final class PortablePackagePackedThumbnailStore {
         let staleEntriesRemoved: Int
         /// False when the threshold declined the rewrite; `bytesAfter` then equals `bytesBefore`.
         let rewritten: Bool
+        /// Live payload bytes read from the old packs, counted as the lookups return them.
+        let bytesRead: UInt64
+        /// Bytes of the staged replacement packs and index, counted as each staged file is written.
+        let bytesWritten: UInt64
     }
 
     /// Bytes in the pack files compared with the bytes the index still addresses.
@@ -166,6 +177,8 @@ final class PortablePackagePackedThumbnailStore {
         let indexedEntriesBefore: Int
         let staleEntriesRemoved: Int
         let bytesBefore: UInt64
+        let bytesRead: UInt64
+        let bytesWritten: UInt64
         /// The on-disk index this pass was planned from. Publication is valid only while it still matches.
         let basis: IndexStamp?
         var transaction: PortablePackageTransaction
@@ -444,7 +457,8 @@ final class PortablePackagePackedThumbnailStore {
         let bytes = physicalByteCount
         return CompactionResult(
             bytesBefore: bytes, bytesAfter: bytes, indexedEntriesBefore: indexed,
-            indexedEntriesAfter: indexed, staleEntriesRemoved: 0, rewritten: false
+            indexedEntriesAfter: indexed, staleEntriesRemoved: 0, rewritten: false,
+            bytesRead: 0, bytesWritten: 0
         )
     }
 
@@ -464,13 +478,15 @@ final class PortablePackagePackedThumbnailStore {
         let membersByShard = Dictionary(grouping: entries.values, by: \.shard)
         var rebuilt: [String: Entry] = [:]
         var staleEntries = 0
+        var bytesRead: UInt64 = 0
+        var bytesWritten: UInt64 = 0
         var transaction = try package.beginTransaction(
             lease: lease, now: now, faultInjector: faultInjector
         )
         do {
             for shard in membersByShard.keys.sorted() {
                 let members = membersByShard[shard, default: []].sorted { $0.key < $1.key }
-                try transaction.stage(
+                let staged = try transaction.stage(
                     writing: packRelativePath(for: shard), isCancelled: isCancelled
                 ) { output in
                     var offset: UInt64 = 0
@@ -480,6 +496,7 @@ final class PortablePackagePackedThumbnailStore {
                             staleEntries += 1
                             continue
                         }
+                        bytesRead += UInt64(data.count)
                         try output.write(contentsOf: data)
                         rebuilt[entry.key] = Entry(
                             key: entry.key, shard: shard, offset: offset, length: UInt64(data.count)
@@ -487,16 +504,20 @@ final class PortablePackagePackedThumbnailStore {
                         offset += UInt64(data.count)
                     }
                 }
+                bytesWritten += staged.byteCount
             }
             try checkCancellation(isCancelled)
-            try transaction.stage(data: try encodedIndex(rebuilt), at: indexRelativePath)
+            bytesWritten += try transaction.stage(
+                data: try encodedIndex(rebuilt), at: indexRelativePath
+            ).byteCount
         } catch {
             try? transaction.abort()
             throw error
         }
         return CompactionPass(
             entries: rebuilt, indexedEntriesBefore: indexedBefore, staleEntriesRemoved: staleEntries,
-            bytesBefore: bytesBefore, basis: basis, transaction: transaction
+            bytesBefore: bytesBefore, bytesRead: bytesRead, bytesWritten: bytesWritten,
+            basis: basis, transaction: transaction
         )
     }
 
@@ -528,7 +549,9 @@ final class PortablePackagePackedThumbnailStore {
             indexedEntriesBefore: pass.indexedEntriesBefore,
             indexedEntriesAfter: pass.entries.count,
             staleEntriesRemoved: pass.staleEntriesRemoved,
-            rewritten: true
+            rewritten: true,
+            bytesRead: pass.bytesRead,
+            bytesWritten: pass.bytesWritten
         )
     }
 
@@ -589,215 +612,150 @@ final class PortablePackagePackedThumbnailStore {
     }
 }
 
-/// Coordinates rebuildable package maintenance. The coordinator itself is main-actor isolated,
-/// while every filesystem pass is admitted to ImageWorkScheduler's detached package-I/O lane.
-@MainActor
-final class PortablePackageMaintenance {
-    typealias Completion = @MainActor @Sendable (Result<PortablePackageMaintenanceResult, Error>) -> Void
-
-    private let scheduler: ImageWorkScheduler
-    private var retryCounts: [ImageWorkScheduler.JobID: Int] = [:]
-    private var retryTasks: [ImageWorkScheduler.JobID: Task<Void, Never>] = [:]
-    private var isShuttingDown = false
-    private(set) var failureLog: [String] = []
-
-    init(scheduler: ImageWorkScheduler) {
-        self.scheduler = scheduler
+/// The position a maintenance pass resumes from. A cursor is produced only at a unit boundary, where the
+/// pass holds no package transaction, so a pass resumed from it does the same work as one that never
+/// stopped.
+struct PortablePackageMaintenanceCursor: Sendable, Equatable {
+    fileprivate enum Position: Sendable, Equatable {
+        case quarantineSweep
+        /// The next membership shard to scan, as an index into `PortableLibraryPackage.allShards`.
+        case revisions(nextShard: Int)
+        case thumbnails
+        case finished
     }
 
-    @discardableResult
-    func enqueue(
-        packageURL: URL,
-        options: PortablePackageMaintenanceOptions = .init(),
-        lease: PortablePackageLease? = nil,
-        id: ImageWorkScheduler.JobID = .init("portable-package-maintenance"),
-        retryLimit: Int = 3,
-        completion: @escaping Completion = { _ in }
-    ) -> Bool {
-        guard !isShuttingDown else { return false }
-        let root = packageURL.standardizedFileURL
-        let limit = max(0, retryLimit)
-        retryTasks[id]?.cancel()
-        retryTasks.removeValue(forKey: id)
-        retryCounts[id] = 0
-        return enqueueAttempt(
-            packageURL: root, options: options, lease: lease, id: id, retryLimit: limit,
-            completion: completion
-        )
+    /// Revision-compaction counts accumulated over the units already completed.
+    fileprivate struct RevisionTotals: Sendable, Equatable {
+        var assetsScanned = 0
+        var before = 0
+        var after = 0
+        var removed = 0
     }
 
-    /// Stops delayed scheduler-rejection retries before the owning application tears down its
-    /// shared scheduler. A cancelled admitted job is also prevented from creating a new retry.
-    func shutdown() {
-        isShuttingDown = true
-        for task in retryTasks.values { task.cancel() }
-        retryTasks.removeAll()
-        retryCounts.removeAll()
+    fileprivate var position: Position = .quarantineSweep
+    fileprivate var revisions = RevisionTotals()
+
+    /// A pass that has completed no units.
+    static let start = Self()
+}
+
+/// One maintenance pass, advanced one bounded unit per `advance` call.
+///
+/// A unit is the smallest span after which a competing package writer may run:
+/// - the quarantine sweep, which is one committed transaction;
+/// - one membership shard of revision compaction, where each publication commits before the unit returns;
+/// - the thumbnail rewrite. Its replacement packs stay staged in one transaction until every shard is
+///   written, so the rewrite cannot be split without holding that transaction open across calls. It is
+///   therefore one unit, and the longest one a pass runs.
+///
+/// Stopping after any unit and resuming later from `cursor`, with a new run over the same package, does
+/// the same work as an uninterrupted pass.
+final class PortablePackageMaintenanceRun {
+    enum Step: Sendable, Equatable {
+        case unit
+        case finished(PortablePackageMaintenanceResult)
     }
 
-    @discardableResult
-    private func enqueueAttempt(
-        packageURL root: URL,
-        options: PortablePackageMaintenanceOptions,
-        lease: PortablePackageLease?,
-        id: ImageWorkScheduler.JobID,
-        retryLimit: Int,
-        completion: @escaping Completion
-    ) -> Bool {
-        guard !isShuttingDown else { return false }
-        let admitted = scheduler.enqueuePackageIO(
-            id: id, lane: .maintenance,
-            onTerminal: { [weak self] outcome in
-                guard let self else { return }
-                if outcome == .rejected {
-                    let failure = PortablePackageMaintenanceError.schedulerRejected
-                    self.failureLog.append(String(describing: failure))
-                    self.scheduleRetry(
-                        packageURL: root, options: options, lease: lease, id: id, retryLimit: retryLimit,
-                        completion: completion
-                    )
-                    completion(.failure(failure))
-                    return
-                }
-                guard outcome == .completed || outcome == .cancelled else { return }
-                // The detached operation reports its result before the scheduler terminal event.
-                // A failed pass is operationally non-critical and is retried through this same
-                // lane, with the scheduler remaining free to admit editor work first.
-                let failure: Error?
-                if let reported = Self.pendingFailures.removeValue(forKey: id) {
-                    failure = reported
-                } else if outcome == .cancelled {
-                    failure = CancellationError()
-                } else {
-                    failure = nil
-                }
-                guard let failure else {
-                    self.retryCounts.removeValue(forKey: id)
-                    return
-                }
-                self.failureLog.append(String(describing: failure))
-                self.scheduleRetry(
-                    packageURL: root, options: options, lease: lease, id: id, retryLimit: retryLimit,
-                    completion: completion
-                )
-                completion(.failure(failure))
-            },
-            operation: { [root, options, lease] in
-                do {
-                    // The scheduler cancels the detached task when the job is replaced, shut down, or
-                    // drained, so the pass observes that between records and releases the lane.
-                    let result = try Self.run(
-                        at: root, options: options, lease: lease, isCancelled: { Task.isCancelled }
-                    )
-                    await MainActor.run { completion(.success(result)) }
-                } catch {
-                    await MainActor.run { Self.pendingFailures[id] = error }
-                }
-            }
-        )
-        return admitted
-    }
+    private let root: URL
+    private let package: PortableLibraryPackage
+    private let lease: PortablePackageLease
+    private var ownsLease: Bool
+    private let now: Date
+    private let options: PortablePackageMaintenanceOptions
+    private(set) var cursor: PortablePackageMaintenanceCursor
 
-    private func scheduleRetry(
-        packageURL root: URL,
-        options: PortablePackageMaintenanceOptions,
-        lease: PortablePackageLease?,
-        id: ImageWorkScheduler.JobID,
-        retryLimit: Int,
-        completion: @escaping Completion
-    ) {
-        let attempt = retryCounts[id, default: 0]
-        guard attempt < retryLimit, !isShuttingDown else {
-            retryCounts.removeValue(forKey: id)
-            return
-        }
-        retryCounts[id] = attempt + 1
-
-        // A rejection means another package-I/O job is occupying the admission window. Let the
-        // scheduler drain before trying again; immediate recursion would exhaust retryLimit while
-        // the queue is still full and would turn contention into a permanent no-op.
-        retryTasks[id]?.cancel()
-        retryTasks[id] = Task { @MainActor [weak self] in
-            do {
-                try await Task.sleep(for: .milliseconds(50))
-            } catch {
-                return
-            }
-            guard let self, !self.isShuttingDown else { return }
-            self.retryTasks.removeValue(forKey: id)
-            _ = self.enqueueAttempt(
-                packageURL: root, options: options, lease: lease, id: id, retryLimit: retryLimit,
-                completion: completion
-            )
-        }
-    }
-
-    private static var pendingFailures: [ImageWorkScheduler.JobID: Error] = [:]
-
-    /// Runs one maintenance attempt synchronously. Callers normally use `enqueue`; this seam is
-    /// also useful to command-line maintenance and deterministic fault-injection tests.
-    @discardableResult
-    nonisolated static func run(
+    /// Opens the package for one pass. A nil `lease` makes the pass acquire one for its own life and run
+    /// package-wide recovery first, which is safe only for that exclusive owner. A caller's lease may have
+    /// a transaction in flight, so a pass given one leaves recovery to the session that holds it.
+    init(
         at packageURL: URL,
         options: PortablePackageMaintenanceOptions = .init(),
         now: Date = Date(),
         lease: PortablePackageLease? = nil,
-        isCancelled: @Sendable () -> Bool = { false }
-    ) throws -> PortablePackageMaintenanceResult {
-        try checkCancellation(isCancelled)
+        cursor: PortablePackageMaintenanceCursor = .start
+    ) throws {
         let root = packageURL.standardizedFileURL
-        let activeLease = try lease ?? PortablePackageLease.acquire(at: root)
         let ownsLease = lease == nil
-        defer {
+        let activeLease = try lease ?? PortablePackageLease.acquire(at: root)
+        let package: PortableLibraryPackage
+        do {
+            if ownsLease { _ = try PortablePackageTransaction.recover(at: root) }
+            // The revision units read each membership shard themselves, so the eager shard scan in
+            // `open(at:)` would only repeat that work, as one step before the first unit boundary.
+            package = try PortableLibraryPackage.openForQuery(at: root)
+        } catch {
             if ownsLease { try? activeLease.release() }
+            throw error
         }
-        // Package-wide recovery replays every uncommitted journal and removes all staging, so it is
-        // only safe for an exclusive owner. A pass that just acquired the lease is one. A pass given
-        // a session's lease is not: that session may have a transaction in flight, staged or
-        // mid-publication, which this pass must not roll back. Sessions recover at open instead.
-        if ownsLease { _ = try PortablePackageTransaction.recover(at: root) }
-        try sweepOrphanedMaintenanceQuarantine(
-            at: root, lease: activeLease, now: now, faultInjector: options.faultInjector,
-            isCancelled: isCancelled
-        )
-        let package = try PortableLibraryPackage.open(at: root)
-        let revisions = try compactRevisions(
-            in: package, lease: activeLease, policy: options.policy,
-            now: now, isCancelled: isCancelled, faultInjector: options.faultInjector
-        )
-        try checkCancellation(isCancelled)
-        let thumbnailStore = try PortablePackagePackedThumbnailStore(
-            at: root.appendingPathComponent("Derived/Thumbnails", isDirectory: true)
-        )
-        let thumbnailResult = try thumbnailStore.compact(
-            package: package, lease: activeLease, now: now,
-            threshold: options.policy.thumbnailRewriteThreshold,
-            isCancelled: isCancelled, faultInjector: options.faultInjector
-        )
-        return PortablePackageMaintenanceResult(
-            revisions: revisions,
-            thumbnails: .init(
-                bytesBefore: thumbnailResult.bytesBefore,
-                bytesAfter: thumbnailResult.bytesAfter,
-                indexedEntriesBefore: thumbnailResult.indexedEntriesBefore,
-                indexedEntriesAfter: thumbnailResult.indexedEntriesAfter,
-                staleEntriesRemoved: thumbnailResult.staleEntriesRemoved,
-                rewritten: thumbnailResult.rewritten
+        self.root = root
+        self.package = package
+        self.lease = activeLease
+        self.ownsLease = ownsLease
+        self.now = now
+        self.options = options
+        self.cursor = cursor
+    }
+
+    /// Releases the lease this run acquired, once. A lease the caller passed in stays with the caller.
+    func finish() {
+        guard ownsLease else { return }
+        ownsLease = false
+        try? lease.release()
+    }
+
+    /// Runs exactly one unit. `isCancelled` is checked before the unit starts and between its records.
+    func advance(isCancelled: @Sendable () -> Bool) throws -> Step {
+        try Self.checkCancellation(isCancelled)
+        switch cursor.position {
+        case .quarantineSweep:
+            try sweepOrphanedMaintenanceQuarantine(isCancelled: isCancelled)
+            cursor.position = .revisions(nextShard: 0)
+            return .unit
+        case .revisions(let shardIndex):
+            let shards = PortableLibraryPackage.allShards
+            try compactRevisions(inShard: shards[shardIndex], isCancelled: isCancelled)
+            cursor.position = shardIndex + 1 < shards.count
+                ? .revisions(nextShard: shardIndex + 1)
+                : .thumbnails
+            return .unit
+        case .thumbnails:
+            let store = try PortablePackagePackedThumbnailStore(
+                at: root.appendingPathComponent("Derived/Thumbnails", isDirectory: true)
             )
-        )
+            let thumbnails = try store.compact(
+                package: package, lease: lease, now: now,
+                threshold: options.policy.thumbnailRewriteThreshold,
+                isCancelled: isCancelled, faultInjector: options.faultInjector
+            )
+            cursor.position = .finished
+            return .finished(PortablePackageMaintenanceResult(
+                revisions: .init(
+                    assetsScanned: cursor.revisions.assetsScanned,
+                    revisionsBefore: cursor.revisions.before,
+                    revisionsAfter: cursor.revisions.after,
+                    revisionsRemoved: cursor.revisions.removed
+                ),
+                thumbnails: .init(
+                    bytesBefore: thumbnails.bytesBefore,
+                    bytesAfter: thumbnails.bytesAfter,
+                    indexedEntriesBefore: thumbnails.indexedEntriesBefore,
+                    indexedEntriesAfter: thumbnails.indexedEntriesAfter,
+                    staleEntriesRemoved: thumbnails.staleEntriesRemoved,
+                    rewritten: thumbnails.rewritten,
+                    bytesRead: thumbnails.bytesRead,
+                    bytesWritten: thumbnails.bytesWritten
+                )
+            ))
+        case .finished:
+            throw PortablePackageMaintenanceError.passAlreadyFinished
+        }
     }
 
     /// Removes quarantine directories left by a process that stopped after the revision move
     /// committed but before its journaled cleanup transaction completed. This runs before the
     /// current pass creates a fresh UUID, so an interrupted run cannot accumulate one directory
     /// per launch forever.
-    private nonisolated static func sweepOrphanedMaintenanceQuarantine(
-        at root: URL,
-        lease: PortablePackageLease,
-        now: Date,
-        faultInjector: PortablePackageFaultInjector?,
-        isCancelled: @Sendable () -> Bool
-    ) throws {
+    private func sweepOrphanedMaintenanceQuarantine(isCancelled: @Sendable () -> Bool) throws {
         let maintenanceRoot = root.appendingPathComponent(
             "Recovery/Quarantine/Maintenance", isDirectory: true
         )
@@ -810,11 +768,11 @@ final class PortablePackageMaintenance {
         guard !directories.isEmpty else { return }
 
         var transaction = try PortablePackageTransaction.begin(
-            at: root, lease: lease, now: now, faultInjector: faultInjector
+            at: root, lease: lease, now: now, faultInjector: options.faultInjector
         )
         do {
             for directory in directories {
-                try checkCancellation(isCancelled)
+                try Self.checkCancellation(isCancelled)
                 try transaction.stageRemoval(
                     at: "Recovery/Quarantine/Maintenance/\(directory.lastPathComponent)"
                 )
@@ -826,83 +784,67 @@ final class PortablePackageMaintenance {
         }
     }
 
-    private nonisolated static func compactRevisions(
-        in package: PortableLibraryPackage,
-        lease: PortablePackageLease,
-        policy: PortablePackageMaintenancePolicy,
-        now: Date,
-        isCancelled: @Sendable () -> Bool,
-        faultInjector: PortablePackageFaultInjector?
-    ) throws -> PortablePackageRevisionCompactionResult {
-        var assetsScanned = 0
-        var before = 0
-        var after = 0
-        var removed = 0
-
-        for shard in PortableLibraryPackage.allShards {
-            try checkCancellation(isCancelled)
-            let membership = try package.readMembershipShard(shard)
-            for entry in membership.entries where !entry.isTombstone {
-                try checkCancellation(isCancelled)
-                let record = try package.readAssetRecord(for: entry.assetID)
-                let pointers = record.editHistory.edits
-                assetsScanned += 1
-                before += pointers.count
-                let protected = Set(pointers.map(\.revision).filter {
-                    $0 == record.editHistory.currentRevision
-                        || policy.isProtected($0, for: entry.assetID)
-                })
-                let newest = Set(
-                    pointers.sorted { $0.revision > $1.revision }
-                        .prefix(policy.maximumEditRevisions).map(\.revision)
-                )
-                let retained = protected.union(newest)
-                let stale = pointers.filter { !retained.contains($0.revision) }
-                guard !stale.isEmpty else {
-                    after += pointers.count
-                    continue
-                }
-
-                // Current pointers carry snapshot state in asset.json. For older package records
-                // that predate the field, retain the historical sidecar lookup only when this
-                // asset actually needs compaction.
-                let namedSnapshots = Set(try pointers.compactMap { pointer in
-                    if pointer.isNamedSnapshot == true { return pointer.revision }
-                    guard pointer.isNamedSnapshot == nil else { return nil }
-                    return try package.readEditRevision(for: entry.assetID, revision: pointer.revision)
-                        .snapshotName == nil ? nil : pointer.revision
-                })
-                let retainedWithSnapshots = retained.union(namedSnapshots)
-                let staleWithSnapshots = pointers.filter {
-                    !retainedWithSnapshots.contains($0.revision)
-                }
-                guard !staleWithSnapshots.isEmpty else {
-                    after += pointers.count
-                    continue
-                }
-
-                // Planning above is read-only. Revalidation and publication form one mutation
-                // under the writer lock, so an edit commit cannot land between them.
-                let published = try publishRevisionCompaction(
-                    assetID: entry.assetID, shard: shard, planned: record,
-                    retained: retainedWithSnapshots, stale: staleWithSnapshots,
-                    package: package, lease: lease, now: now,
-                    isCancelled: isCancelled, faultInjector: faultInjector
-                )
-                guard let retainedCount = published else {
-                    // An edit commit published a newer record after this scan. Skipping keeps its
-                    // pointer; the next pass plans again from the current history.
-                    after += pointers.count
-                    continue
-                }
-                after += retainedCount
-                removed += staleWithSnapshots.count
+    /// Scans one membership shard and publishes the revision compaction of each asset that has stale
+    /// pointers. Each publication is its own transaction, so none is open when this returns.
+    private func compactRevisions(inShard shard: String, isCancelled: @Sendable () -> Bool) throws {
+        let policy = options.policy
+        let membership = try package.readMembershipShard(shard)
+        for entry in membership.entries where !entry.isTombstone {
+            try Self.checkCancellation(isCancelled)
+            let record = try package.readAssetRecord(for: entry.assetID)
+            let pointers = record.editHistory.edits
+            cursor.revisions.assetsScanned += 1
+            cursor.revisions.before += pointers.count
+            let protected = Set(pointers.map(\.revision).filter {
+                $0 == record.editHistory.currentRevision
+                    || policy.isProtected($0, for: entry.assetID)
+            })
+            let newest = Set(
+                pointers.sorted { $0.revision > $1.revision }
+                    .prefix(policy.maximumEditRevisions).map(\.revision)
+            )
+            let retained = protected.union(newest)
+            let stale = pointers.filter { !retained.contains($0.revision) }
+            guard !stale.isEmpty else {
+                cursor.revisions.after += pointers.count
+                continue
             }
+
+            // Current pointers carry snapshot state in asset.json. For older package records
+            // that predate the field, retain the historical sidecar lookup only when this
+            // asset actually needs compaction.
+            let namedSnapshots = Set(try pointers.compactMap { pointer in
+                if pointer.isNamedSnapshot == true { return pointer.revision }
+                guard pointer.isNamedSnapshot == nil else { return nil }
+                return try package.readEditRevision(for: entry.assetID, revision: pointer.revision)
+                    .snapshotName == nil ? nil : pointer.revision
+            })
+            let retainedWithSnapshots = retained.union(namedSnapshots)
+            let staleWithSnapshots = pointers.filter {
+                !retainedWithSnapshots.contains($0.revision)
+            }
+            guard !staleWithSnapshots.isEmpty else {
+                cursor.revisions.after += pointers.count
+                continue
+            }
+
+            // Planning above is read-only. Revalidation and publication form one mutation
+            // under the writer lock, so an edit commit cannot land between them.
+            let published = try Self.publishRevisionCompaction(
+                assetID: entry.assetID, shard: shard, planned: record,
+                retained: retainedWithSnapshots, stale: staleWithSnapshots,
+                package: package, lease: lease, now: now,
+                isCancelled: isCancelled, faultInjector: options.faultInjector
+            )
+            guard let retainedCount = published else {
+                // An edit commit published a newer record after this scan. Skipping keeps its
+                // pointer; the next pass plans again from the current history.
+                cursor.revisions.after += pointers.count
+                continue
+            }
+            cursor.revisions.after += retainedCount
+            cursor.revisions.removed += staleWithSnapshots.count
         }
-        return .init(
-            assetsScanned: assetsScanned, revisionsBefore: before,
-            revisionsAfter: after, revisionsRemoved: removed
-        )
     }
 
     /// Revalidates one asset's compaction plan and publishes it, all under the writer mutation lock
@@ -912,7 +854,7 @@ final class PortablePackageMaintenance {
     /// The quarantine move and the asset record that drops the pointers publish in one transaction.
     /// The quarantine removal is a second journaled transaction that touches no asset state, and it
     /// stays under the same hold so each asset's compaction completes before the next edit proceeds.
-    private nonisolated static func publishRevisionCompaction(
+    private static func publishRevisionCompaction(
         assetID: PortablePhotoAssetID,
         shard: String,
         planned: PortablePackageAssetRecord,
@@ -978,9 +920,228 @@ final class PortablePackageMaintenance {
         }
     }
 
-    private nonisolated static func checkCancellation(
-        _ isCancelled: @Sendable () -> Bool
-    ) throws {
+    private static func checkCancellation(_ isCancelled: @Sendable () -> Bool) throws {
         if isCancelled() { throw CancellationError() }
+    }
+}
+
+/// Coordinates rebuildable package maintenance. The coordinator itself is main-actor isolated,
+/// while every filesystem unit is admitted to ImageWorkScheduler's detached package-I/O lane.
+///
+/// A pass gives the lane up between units when package work is waiting. It resumes from its cursor
+/// behind that work, so a waiting writer waits for one unit rather than for the whole pass.
+@MainActor
+final class PortablePackageMaintenance {
+    typealias Completion = @MainActor @Sendable (Result<PortablePackageMaintenanceResult, Error>) -> Void
+
+    /// Carries the cursor out of a detached operation that stopped to yield the lane.
+    @MainActor
+    private final class YieldSlot {
+        var cursor: PortablePackageMaintenanceCursor?
+    }
+
+    private let scheduler: ImageWorkScheduler
+    private var retryCounts: [ImageWorkScheduler.JobID: Int] = [:]
+    private var retryTasks: [ImageWorkScheduler.JobID: Task<Void, Never>] = [:]
+    private var isShuttingDown = false
+    private(set) var failureLog: [String] = []
+    /// Times a pass gave the lane up between units because package work was waiting.
+    private(set) var yieldCount = 0
+
+    init(scheduler: ImageWorkScheduler) {
+        self.scheduler = scheduler
+    }
+
+    @discardableResult
+    func enqueue(
+        packageURL: URL,
+        options: PortablePackageMaintenanceOptions = .init(),
+        lease: PortablePackageLease? = nil,
+        id: ImageWorkScheduler.JobID = .init("portable-package-maintenance"),
+        retryLimit: Int = 3,
+        completion: @escaping Completion = { _ in }
+    ) -> Bool {
+        guard !isShuttingDown else { return false }
+        let root = packageURL.standardizedFileURL
+        let limit = max(0, retryLimit)
+        retryTasks[id]?.cancel()
+        retryTasks.removeValue(forKey: id)
+        retryCounts[id] = 0
+        return enqueueAttempt(
+            packageURL: root, options: options, lease: lease, id: id, retryLimit: limit,
+            cursor: .start, completion: completion
+        )
+    }
+
+    /// Stops delayed scheduler-rejection retries before the owning application tears down its
+    /// shared scheduler. A cancelled admitted job is also prevented from creating a new retry.
+    func shutdown() {
+        isShuttingDown = true
+        for task in retryTasks.values { task.cancel() }
+        retryTasks.removeAll()
+        retryCounts.removeAll()
+    }
+
+    @discardableResult
+    private func enqueueAttempt(
+        packageURL root: URL,
+        options: PortablePackageMaintenanceOptions,
+        lease: PortablePackageLease?,
+        id: ImageWorkScheduler.JobID,
+        retryLimit: Int,
+        cursor: PortablePackageMaintenanceCursor,
+        completion: @escaping Completion
+    ) -> Bool {
+        guard !isShuttingDown else { return false }
+        let yielded = YieldSlot()
+        let scheduler = self.scheduler
+        let admitted = scheduler.enqueuePackageIO(
+            id: id, lane: .maintenance,
+            onTerminal: { [weak self] outcome in
+                guard let self else { return }
+                if outcome == .rejected {
+                    let failure = PortablePackageMaintenanceError.schedulerRejected
+                    self.failureLog.append(String(describing: failure))
+                    // The queue was full, so this attempt never started and keeps its cursor.
+                    self.scheduleRetry(
+                        packageURL: root, options: options, lease: lease, id: id, retryLimit: retryLimit,
+                        cursor: cursor, completion: completion
+                    )
+                    completion(.failure(failure))
+                    return
+                }
+                // A pass that gave the lane up between units resumes behind the package work that
+                // claimed it. The scheduler admits that work first because it outranks maintenance.
+                if outcome == .completed, let next = yielded.cursor {
+                    self.yieldCount += 1
+                    // Shutdown refuses the continuation, so report it as a cancelled pass, as every
+                    // other shutdown path does.
+                    guard !self.isShuttingDown else {
+                        completion(.failure(CancellationError()))
+                        return
+                    }
+                    self.enqueueAttempt(
+                        packageURL: root, options: options, lease: lease, id: id, retryLimit: retryLimit,
+                        cursor: next, completion: completion
+                    )
+                    return
+                }
+                guard outcome == .completed || outcome == .cancelled else { return }
+                // The detached operation reports its result before the scheduler terminal event.
+                // A failed pass is operationally non-critical and is retried through this same
+                // lane, with the scheduler remaining free to admit editor work first.
+                let failure: Error?
+                if let reported = Self.pendingFailures.removeValue(forKey: id) {
+                    failure = reported
+                } else if outcome == .cancelled {
+                    failure = CancellationError()
+                } else {
+                    failure = nil
+                }
+                guard let failure else {
+                    self.retryCounts.removeValue(forKey: id)
+                    return
+                }
+                self.failureLog.append(String(describing: failure))
+                // A failed attempt restarts from the top: a cursor records only units that completed,
+                // and the failed unit may have left partial state behind it.
+                self.scheduleRetry(
+                    packageURL: root, options: options, lease: lease, id: id, retryLimit: retryLimit,
+                    cursor: .start, completion: completion
+                )
+                completion(.failure(failure))
+            },
+            operation: { [root, options, lease, cursor, yielded, scheduler] in
+                do {
+                    // Cancelled before it starts, the pass takes no lease and touches no journal.
+                    if Task.isCancelled { throw CancellationError() }
+                    let pass = try PortablePackageMaintenanceRun(
+                        at: root, options: options, lease: lease, cursor: cursor
+                    )
+                    defer { pass.finish() }
+                    while true {
+                        // The scheduler cancels the detached task when the job is replaced, shut down, or
+                        // drained, so each unit observes that before it starts and releases the lane.
+                        switch try pass.advance(isCancelled: { Task.isCancelled }) {
+                        case .finished(let result):
+                            // Release the lease before the caller hears about the pass, as the
+                            // synchronous `run` does.
+                            pass.finish()
+                            await MainActor.run { completion(.success(result)) }
+                            return
+                        case .unit:
+                            // Yield only when another package-I/O job is queued. The scheduler is
+                            // main-actor isolated, so the check hops there.
+                            guard await MainActor.run(body: { scheduler.pendingPackageIOCount > 0 }) else {
+                                continue
+                            }
+                            let next = pass.cursor
+                            await MainActor.run { yielded.cursor = next }
+                            return
+                        }
+                    }
+                } catch {
+                    await MainActor.run { Self.pendingFailures[id] = error }
+                }
+            }
+        )
+        return admitted
+    }
+
+    private func scheduleRetry(
+        packageURL root: URL,
+        options: PortablePackageMaintenanceOptions,
+        lease: PortablePackageLease?,
+        id: ImageWorkScheduler.JobID,
+        retryLimit: Int,
+        cursor: PortablePackageMaintenanceCursor,
+        completion: @escaping Completion
+    ) {
+        let attempt = retryCounts[id, default: 0]
+        guard attempt < retryLimit, !isShuttingDown else {
+            retryCounts.removeValue(forKey: id)
+            return
+        }
+        retryCounts[id] = attempt + 1
+
+        // A rejection means another package-I/O job is occupying the admission window. Let the
+        // scheduler drain before trying again; immediate recursion would exhaust retryLimit while
+        // the queue is still full and would turn contention into a permanent no-op.
+        retryTasks[id]?.cancel()
+        retryTasks[id] = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(50))
+            } catch {
+                return
+            }
+            guard let self, !self.isShuttingDown else { return }
+            self.retryTasks.removeValue(forKey: id)
+            _ = self.enqueueAttempt(
+                packageURL: root, options: options, lease: lease, id: id, retryLimit: retryLimit,
+                cursor: cursor, completion: completion
+            )
+        }
+    }
+
+    private static var pendingFailures: [ImageWorkScheduler.JobID: Error] = [:]
+
+    /// Runs one maintenance pass to completion synchronously. Callers normally use `enqueue`, which
+    /// yields the lane between units; this seam is for command-line maintenance and deterministic
+    /// fault-injection tests.
+    @discardableResult
+    nonisolated static func run(
+        at packageURL: URL,
+        options: PortablePackageMaintenanceOptions = .init(),
+        now: Date = Date(),
+        lease: PortablePackageLease? = nil,
+        isCancelled: @Sendable () -> Bool = { false }
+    ) throws -> PortablePackageMaintenanceResult {
+        // Checked before the pass takes a lease, so a pre-cancelled pass touches nothing.
+        if isCancelled() { throw CancellationError() }
+        let pass = try PortablePackageMaintenanceRun(at: packageURL, options: options, now: now, lease: lease)
+        defer { pass.finish() }
+        while true {
+            if case .finished(let result) = try pass.advance(isCancelled: isCancelled) { return result }
+        }
     }
 }
