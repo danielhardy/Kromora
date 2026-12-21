@@ -1,0 +1,82 @@
+# KRMA-1305 P0-12, revision 84ebe185 (development; branch agent/krma-1305), macOS 27.2.1 (Darwin 27.2.0), Xcode 27.2 (27B52), Swift 6.4.2, macOS SDK 27.2, iPhoneOS SDK 27.2
+# Run from the project root. Host: Apple silicon Mac. No signing, container, account, device or display capture.
+
+## 1. Dependency suites reproduced on this revision
+Summary lines from the run. The full XCTest log was not kept.
+$ scripts/test-affected.sh FormatCompatibilityContractTests MobileLibraryTransferPrototypeTests PortableLibraryValidationTests
+Test Suite 'FormatCompatibilityContractTests' passed (11 tests, 0 failures)
+Test Suite 'MobileLibraryTransferPrototypeTests' passed (5 tests, 0 failures)
+Test Suite 'PortableLibraryValidationTests' passed (4 tests, 0 failures)
+Test Suite 'Selected tests' passed: Executed 20 tests, with 0 failures (0 unexpected) in 14.967 seconds
+exit=0
+
+These are the P0-06 and P0-10 characterization results that the launch-scope conclusions depend on.
+
+## 2. Same-process writer contention (Mac lease)
+$ scripts/test-affected.sh PortablePackageTransactionTests/testLeaseContentionRenewalExpiryAndExplicitBreaking
+Test Suite 'Selected tests' passed: Executed 1 test, with 0 failures (0 unexpected) in 0.165 seconds
+exit=0
+
+## 3. CloudKit API compile probe (compile only; nothing executed)
+$ xcrun --sdk iphoneos --show-sdk-version
+27.2
+$ xcrun --sdk macosx --show-sdk-version
+27.2
+$ Prototypes/MobileCloudKitProbe/build.sh <output-directory>
+COMPILE iphoneos ok
+COMPILE macosx ok
+NEGATIVE CONTROL rejected as expected: 2 error(s)
+exit=0
+
+The negative control replaces `.allExcluding(` with `.allExcludingMissing(` and must fail. It does, with `type 'CKSyncEngine.FetchChangesOptions.Scope' has no member 'allExcludingMissing'`.
+
+SDK declarations checked in the iPhoneOS 27.2 CloudKit Swift interface:
+- `final public class CKSyncEngine`, `@available(... iOS 17.0 ...)`
+- `CKSyncEngine.Configuration(database:stateSerialization:delegate:)` with `automaticallySync`
+- `CKSyncEngineDelegate` with `handleEvent`, `nextRecordZoneChangeBatch`, `nextFetchChangesOptions`
+- `CKSyncEngine.FetchChangesOptions.Scope` with `all`, `allExcluding([CKRecordZone.ID])`, `zoneIDs([...])`
+
+Gate status after this probe: G1 API present, runtime open. G2 compiles for the probe's API shapes, full engine open. G3 to G6 not run (they need a container and a signed build).
+
+## 4. Source audit
+$ grep -n (see the lines below)
+
+## Source audit (grep -n, repository-relative paths)
+Sources/KromoraKit/Models/PortableLibraryPackage.swift:14:    var libraryID: UUID
+Sources/KromoraKit/Models/PortablePackageEditSidecar.swift:15:struct PortablePackageEditRevision: Codable, Equatable, Sendable {
+Sources/KromoraKit/Models/PortablePackageEditSidecar.swift:20:    let revision: UInt64
+Sources/KromoraKit/Models/PortablePackageEditSidecar.swift:451:        let recordedRevision = max(
+Sources/KromoraKit/Models/PortablePackageEditSidecar.swift:460:        var nextRevision = max(recordedRevision, occupiedRevision) + 1
+Sources/KromoraKit/Models/PortableLibraryPackage.swift:200:struct PortablePackageMembershipEntry: Codable, Equatable, Sendable {
+Sources/KromoraKit/Models/PortableLibraryPackage.swift:204:    var deletedRevision: UInt64?
+Sources/KromoraKit/Models/PortableLibraryPackage.swift:205:    var isTombstone: Bool
+Sources/KromoraKit/Models/PortablePackageTrash.swift:188:    func reclaimSpace(
+Sources/KromoraKit/Models/KromoraStorage.swift:58:    static func indexURL(for libraryID: UUID, in root: URL) -> URL {
+Sources/KromoraKit/Models/PortablePackageTransaction.swift:101:struct PortablePackageLeaseInfo: Codable, Equatable, Sendable {
+Sources/KromoraKit/Models/PortablePackageTransaction.swift:103:    let deviceName: String
+Sources/KromoraKit/Models/PortablePackageTransaction.swift:106:    let hostID: String?
+Sources/KromoraKit/Presentation/AppLaunch.swift:13:    private(set) var viewModel: AppViewModel?
+Sources/KromoraKit/Presentation/KromoraScene.swift:13:        WindowGroup {
+Sources/KromoraKit/Presentation/KromoraScene.swift:14:            KromoraRootView(launch: delegate.launch)
+Sources/KromoraKit/Presentation/KromoraScene.swift:44:        if let viewModel = launch.viewModel {
+Sources/KromoraKit/ViewModels/PreviewCoordinator.swift:92:    private var nextRevision: UInt64 = 0
+Sources/KromoraKit/Models/RenderEngine.swift:767:    static let shared = RenderEngine()
+Tests/KromoraKitTests/PortablePackageTransactionTests.swift:86:    func testLeaseContentionRenewalExpiryAndExplicitBreaking() throws {
+Package.swift:134:    platforms: [.macOS(.v26), .iOS(.v26)],
+
+## CloudKit references in Sources, Tests and the production app target
+(no matches: the shipping code has no CloudKit, CKSyncEngine or ubiquity API)
+
+## 5. Build, format and patch hygiene
+$ swift build
+Build complete! (0.71 sec, incremental; no Sources or Tests file changed in this issue)
+exit=0
+
+$ scripts/check-swift-format.sh
+Swift-format: checked 1 changed Swift file(s)
+exit=0
+
+$ git diff --check -- docs/README.md
+exit=0
+$ grep -n -E '[[:space:]]+$' on the four new files
+(no matches)

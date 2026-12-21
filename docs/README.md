@@ -71,6 +71,7 @@ These record a method and a result. They do not define current behavior.
 | [Native mobile editor design](research/mobile-editor-design.md) | P0-08 runnable adaptive editor, simulator evidence, interaction policy and B5-05 hardware checklist. |
 | [Mobile resource budgets and job execution](research/mobile-resource-budgets.md) | P0-09 admission policy, cache eviction, restartable job journal, background-task audit, provisional tier budgets and B5 validation. |
 | [Mobile CI and qualification strategy](research/mobile-ci-qualification.md) | P0-11 dual-platform verification commands, test partition, artifact policy, device/fixture inventory and B5 run sheets. |
+| [Mobile launch scope and CloudKit handoff](research/mobile-launch-scope.md) | P0-12 public 1.0 capability matrix, CloudKit identity and revision compatibility, and separate sync and additional-window gap tracks. |
 | [KRMA-829 verification sample](research/evidence/library-scale-krma-829-verification.json) | Verification evidence for the library-scale note. |
 | [KRMA-829 sample](research/evidence/library-scale-krma-829.json) | Library-scale measurement evidence. |
 | [KRMA-831 sample](research/evidence/library-scale-krma-831.json) | Library-scale measurement evidence. |
