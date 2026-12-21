@@ -2,22 +2,17 @@ import AppKit
 import Foundation
 import UniformTypeIdentifiers
 
-/// The material a library drop can carry.
+/// The AppKit side of a library drop: reads the drag pasteboard and redeems `NSFilePromiseReceiver`
+/// promises (Apple Photos). The portable staging and result types live in `Models/ImageDrop.swift`.
 ///
 /// File promises stay on the main actor because `NSFilePromiseReceiver` is an AppKit object
 /// without Sendable semantics. Once a promise is redeemed, only its resulting URLs enter the
 /// ordinary library import path.
-@MainActor
-enum ImageDrop {
+extension ImageDrop {
     enum Payload {
         case urls([URL])
         case promises([NSFilePromiseReceiver])
         case image(data: Data, name: String)
-    }
-
-    struct PromiseReceiveResult: Sendable, Equatable {
-        let urls: [URL]
-        let failures: [String]
     }
 
     /// SwiftUI's item providers cannot redeem file promises, so advertise the promise identifiers
@@ -103,30 +98,5 @@ enum ImageDrop {
             if received == expected { break }
         }
         return PromiseReceiveResult(urls: urls, failures: failures)
-    }
-
-    private static var dropsRoot: URL {
-        FileManager.default.temporaryDirectory
-            .appendingPathComponent("Kromora Drops", isDirectory: true)
-    }
-
-    static func makeDropDirectory() throws -> URL {
-        let directory = dropsRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(
-            at: directory, withIntermediateDirectories: true
-        )
-        return directory
-    }
-
-    /// Drop directories are transport only. Once the library has adopted the originals, remove all
-    /// old directories so failed or abandoned drags cannot accumulate under the temporary folder.
-    static func purgeDropDirectories(except keep: URL? = nil) {
-        let fileManager = FileManager.default
-        guard let entries = try? fileManager.contentsOfDirectory(
-            at: dropsRoot, includingPropertiesForKeys: nil
-        ) else { return }
-        for entry in entries where entry.standardizedFileURL != keep?.standardizedFileURL {
-            try? fileManager.removeItem(at: entry)
-        }
     }
 }

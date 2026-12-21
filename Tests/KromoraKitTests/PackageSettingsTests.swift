@@ -158,7 +158,7 @@ final class PackageSettingsTests: XCTestCase {
             "Presentation/AppKitRasterDisplay.swift",
             "Presentation/AppKitSettingsFolderAdapter.swift",
             "Presentation/ExportSetupAccessory.swift",
-            "Presentation/ImageDrop.swift",
+            "Presentation/ImageDropPasteboard.swift",
             "Presentation/KromoraAppDelegate.swift",
             "Presentation/MaskInteractionPresentationBridge.swift",
             "Presentation/SheetPresenting.swift",
@@ -171,10 +171,8 @@ final class PackageSettingsTests: XCTestCase {
             "ViewModels/ExportCoordinator.swift",
             "ViewModels/ExportWorkflowCoordinator.swift",
             "ViewModels/IdleFrameWarmerCoordinator.swift",
-            "ViewModels/LibraryMediaWorkflowCoordinator.swift",
             "ViewModels/LibraryPhotoPromise.swift",
             "ViewModels/MaskingWorkflowCoordinator.swift",
-            "ViewModels/PackageSourceImportCoordinator.swift",
             "ViewModels/PreviewAdmissionCoordinator.swift",
             "ViewModels/RetouchWorkflowCoordinator.swift",
             "ViewModels/ReviewPromptCoordinator.swift",
@@ -301,7 +299,7 @@ final class PackageSettingsTests: XCTestCase {
             "ImageWorkScheduler.swift": 1,          // scheduler-owned stored task
             "RenderEngine.swift": 1,                // shared developed-source flight, stored
             "EditDocumentStore.swift": 1,           // test-only write delay that must ignore cancellation
-            "MediaVolume.swift": 1,                 // scan stream task cancelled on termination
+            "MountedMediaVolumeProvider.swift": 1,  // scan stream task cancelled on termination
             "PortableLibrarySession.swift": 5,      // stored backfill/repair tasks + fire-and-forget retry
         ]
         let root = URL(fileURLWithPath: #filePath)

@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 
 /// The narrow surface the application root exposes to package-source import orchestration. The
@@ -40,22 +39,16 @@ struct ImportOpenFence: Equatable, Sendable {
 /// report an `ImportOutcomeSummary`. Operation-ID fencing stays in `LibraryImportCoordinator`.
 @MainActor
 final class PackageSourceImportCoordinator {
-    typealias PromiseReceiver =
-        @MainActor ([NSFilePromiseReceiver], URL) async -> ImageDrop.PromiseReceiveResult
-
     private let imports: LibraryImportCoordinator
-    private let receivePromises: PromiseReceiver
     private weak var destination: (any PackageSourceImportDestination)?
     private var droppedPromiseTask: Task<Void, Never>?
 
     init(
         imports: LibraryImportCoordinator,
-        destination: any PackageSourceImportDestination,
-        receivePromises: @escaping PromiseReceiver = { await ImageDrop.receive($0, into: $1) }
+        destination: any PackageSourceImportDestination
     ) {
         self.imports = imports
         self.destination = destination
-        self.receivePromises = receivePromises
     }
 
     // MARK: Shared observation
@@ -250,7 +243,9 @@ final class PackageSourceImportCoordinator {
 
     // MARK: Photos drop
 
-    func importDroppedPromises(_ receivers: [NSFilePromiseReceiver]) {
+    /// Imports the items a drop delivered. `receive` is the source's redemption step (the macOS
+    /// adapter redeems AppKit file promises); this coordinator only sees the file-backed results.
+    func importDroppedItems(receivedBy receive: @escaping ImageDrop.ItemReceiver) {
         let operationID = imports.beginOperation()
         let selectionFence = destination?.selectionFence()
         droppedPromiseTask?.cancel()
@@ -268,7 +263,7 @@ final class PackageSourceImportCoordinator {
                 return
             }
 
-            let received = await self.receivePromises(receivers, directory)
+            let received = await receive(directory)
             // Photos redeems an edited RAW as a rendered JPEG under the original RAW name
             // (KRMA-1031); refuse it rather than store it as the original.
             var urls: [URL] = []

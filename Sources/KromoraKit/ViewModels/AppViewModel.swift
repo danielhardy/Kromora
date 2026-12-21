@@ -5,23 +5,6 @@ import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct MediaVolumeImportProgress: Equatable, Sendable {
-    let total: Int
-    var processed: Int
-    var imported: Int
-    var duplicates: Int = 0
-    var skipped: Int
-    var failed: Int = 0
-    var failureReasons: [String] = []
-    var currentName: String?
-    var cancelled: Bool
-
-    var fraction: Double {
-        guard total > 0 else { return 1 }
-        return min(1, Double(processed) / Double(total))
-    }
-}
-
 struct LibraryDeletionConfirmation: Identifiable, Equatable, Sendable {
     let id = UUID()
     let candidates: [ImageCollection.DeletionCandidate]
@@ -63,18 +46,6 @@ struct FrameStoreFlushOperations: Sendable {
         _ operation: @MainActor @Sendable () async throws -> Void
     ) async {
         do { try await operation() } catch { }
-    }
-}
-
-/// The outcome of attempting to make all queued edit snapshots durable.
-public enum PersistenceFlushResult: Equatable, Sendable {
-    case success
-    case failure(String)
-    case cancelled
-
-    public var succeeded: Bool {
-        if case .success = self { return true }
-        return false
     }
 }
 
@@ -2983,7 +2954,9 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         case .image(let data, let name):
             openImage(data: data, name: name)
         case .promises(let receivers):
-            packageSourceImports.importDroppedPromises(receivers)
+            packageSourceImports.importDroppedItems { directory in
+                await ImageDrop.receive(receivers, into: directory)
+            }
         }
     }
 

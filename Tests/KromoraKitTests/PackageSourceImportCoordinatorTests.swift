@@ -92,13 +92,12 @@ final class PackageSourceImportCoordinatorTests: XCTestCase {
         let imports: LibraryImportCoordinator
         let destination: Destination
         let coordinator: PackageSourceImportCoordinator
+        let receive: ImageDrop.ItemReceiver
     }
 
     private func makeHarness(
         withPackage: Bool = true,
-        receivePromises: @escaping @MainActor ([NSFilePromiseReceiver], URL) async -> ImageDrop.PromiseReceiveResult = {
-            _, _ in .init(urls: [], failures: [])
-        }
+        receivePromises: @escaping ImageDrop.ItemReceiver = { _ in .init(urls: [], failures: []) }
     ) throws -> Harness {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("kromora-source-import-\(UUID().uuidString)", isDirectory: true)
@@ -115,12 +114,11 @@ final class PackageSourceImportCoordinatorTests: XCTestCase {
         )
         let destination = Destination()
         let coordinator = PackageSourceImportCoordinator(
-            imports: imports, destination: destination,
-            receivePromises: receivePromises
+            imports: imports, destination: destination
         )
         return Harness(
             directory: directory, imports: imports, destination: destination,
-            coordinator: coordinator)
+            coordinator: coordinator, receive: receivePromises)
     }
 
     private func makeFolder(in directory: URL, name: String, count: Int) throws -> URL {
@@ -358,7 +356,7 @@ final class PackageSourceImportCoordinatorTests: XCTestCase {
     func testEmptyPhotosDropReportsZeroOutcome() async throws {
         let h = try makeHarness()
 
-        await awaitTerminal(h.destination) { h.coordinator.importDroppedPromises([]) }
+        await awaitTerminal(h.destination) { h.coordinator.importDroppedItems(receivedBy: h.receive) }
 
         XCTAssertEqual(
             h.destination.statuses.last,
@@ -373,12 +371,12 @@ final class PackageSourceImportCoordinatorTests: XCTestCase {
         let gate = PromiseReceiveGate()
         let receiving = expectation(description: "promise redemption started")
         gate.onStart = { receiving.fulfill() }
-        let h = try makeHarness(receivePromises: { _, _ in await gate.wait() })
+        let h = try makeHarness(receivePromises: { _ in await gate.wait() })
         let originalFence = h.destination.currentFence
         let finished = expectation(description: "drop completed")
         h.destination.onTerminal = { finished.fulfill() }
 
-        h.coordinator.importDroppedPromises([])
+        h.coordinator.importDroppedItems(receivedBy: h.receive)
         await fulfillment(of: [receiving], timeout: 10)
         h.destination.currentFence = ImportOpenFence(
             loadGeneration: 1, selectedIDs: [], activeID: nil)
@@ -396,9 +394,9 @@ final class PackageSourceImportCoordinatorTests: XCTestCase {
         try Data([0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, 0x4A, 0x46, 0x49, 0x46, 0, 1]).write(to: fake)
         let good = scratch.appendingPathComponent("IMG_1.jpg")
         try Data([0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, 0x4A, 0x46, 0x49, 0x46, 0, 1]).write(to: good)
-        let h = try makeHarness(receivePromises: { _, _ in .init(urls: [fake, good], failures: []) })
+        let h = try makeHarness(receivePromises: { _ in .init(urls: [fake, good], failures: []) })
 
-        await awaitTerminal(h.destination) { h.coordinator.importDroppedPromises([]) }
+        await awaitTerminal(h.destination) { h.coordinator.importDroppedItems(receivedBy: h.receive) }
 
         XCTAssertEqual(h.destination.openedURLs, [good])
         let summary = try XCTUnwrap(h.destination.outcomes.last?.summary)
