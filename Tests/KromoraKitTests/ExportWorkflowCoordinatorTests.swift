@@ -30,7 +30,7 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         let destination = Destination()
         let workflow = ExportWorkflowCoordinator(
             export: ExportCoordinator(engine: FakeRenderEngine(), photosDelivery: nil),
-            sheets: sheets,
+            delivery: AppKitExportDelivery(sheets: sheets),
             destination: destination,
             shareRoot: shareRoot ?? FileManager.default.temporaryDirectory
                 .appendingPathComponent("KromoraShareTests-\(UUID().uuidString)", isDirectory: true)
@@ -132,7 +132,7 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
             destination.exportActiveAssetID = PhotoAssetID(rawValue: "different-active-asset")
         }
         let workflow = ExportWorkflowCoordinator(
-            export: export, sheets: sheets, destination: destination
+            export: export, delivery: AppKitExportDelivery(sheets: sheets), destination: destination
         )
 
         await workflow.exportOriginalWithSettings().value
@@ -164,7 +164,7 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         openPhoto(on: destination)
         let workflow = ExportWorkflowCoordinator(
             export: ExportCoordinator(engine: engine, photosDelivery: nil),
-            sheets: sheets,
+            delivery: AppKitExportDelivery(sheets: sheets),
             destination: destination
         )
 
@@ -233,7 +233,7 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         let export = ExportCoordinator(engine: engine, photosDelivery: nil)
         let destination = Destination()
         let workflow = ExportWorkflowCoordinator(
-            export: export, sheets: sheet, destination: destination
+            export: export, delivery: AppKitExportDelivery(sheets: sheet), destination: destination
         )
         return HeldHarness(
             workflow: workflow,
@@ -454,7 +454,8 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         let destination = Destination()
         let workflow = ExportWorkflowCoordinator(
             export: export ?? ExportCoordinator(engine: engine, photosDelivery: nil),
-            sheets: FakeSheets(), destination: destination, shareRoot: root
+            delivery: AppKitExportDelivery(sheets: FakeSheets()), destination: destination,
+            shareRoot: root
         )
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
@@ -462,7 +463,7 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         )
         let anchor = NSView(frame: NSRect(x: 0, y: 0, width: 40, height: 20))
         window.contentView?.addSubview(anchor)
-        workflow.shareAnchorView = anchor
+        workflow.macDelivery.shareAnchorView = anchor
         destination.exportSelectionCount = 2
         destination.batch = ExportBatchRequest(
             items: [
@@ -506,7 +507,7 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         var placementRect: NSRect?
         var shown: NSSharingServicePicker?
         var rendersAtPresentation = -1
-        workflow.showPicker = { pickerItems, picker, placement in
+        workflow.macDelivery.showPicker = { pickerItems, picker, placement in
             items = pickerItems
             anchor = placement.view
             placementRect = placement.rect
@@ -516,7 +517,7 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         rendersAtPresentation = await engine.encodeRequests.count
 
         XCTAssertEqual(rendersAtPresentation, 0)
-        XCTAssertTrue(anchor === workflow.shareAnchorView)
+        XCTAssertTrue(anchor === workflow.macDelivery.shareAnchorView)
         XCTAssertEqual(placementRect, NSRect(x: 0, y: 0, width: 40, height: 20))
         XCTAssertEqual(items.count, 2)
         let providers = try XCTUnwrap(items as? [NSItemProvider])
@@ -553,9 +554,9 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         let (workflow, destination, window) = makeMultiShare(engine: engine, root: root)
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("kromora-test-\(UUID().uuidString)"))
         defer { pasteboard.releaseGlobally() }
-        workflow.sharePasteboard = pasteboard
+        workflow.macDelivery.sharePasteboard = pasteboard
         var shown: NSSharingServicePicker?
-        workflow.showPicker = { _, picker, _ in shown = picker }
+        workflow.macDelivery.showPicker = { _, picker, _ in shown = picker }
         workflow.shareDialog()
 
         let picker = try XCTUnwrap(shown)
@@ -606,10 +607,10 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         let (workflow, destination, window) = makeMultiShare(engine: engine, root: root)
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("kromora-test-\(UUID().uuidString)"))
         defer { pasteboard.releaseGlobally() }
-        workflow.sharePasteboard = pasteboard
-        workflow.nativeCopyTitles = ["Copier"]
+        workflow.macDelivery.sharePasteboard = pasteboard
+        workflow.macDelivery.nativeCopyTitles = ["Copier"]
         var shown: NSSharingServicePicker?
-        workflow.showPicker = { _, picker, _ in shown = picker }
+        workflow.macDelivery.showPicker = { _, picker, _ in shown = picker }
         workflow.shareDialog()
 
         let picker = try XCTUnwrap(shown)
@@ -662,7 +663,7 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         let (workflow, destination, window) = makeMultiShare(engine: FakeRenderEngine(), root: root)
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("kromora-test-\(UUID().uuidString)"))
         defer { pasteboard.releaseGlobally() }
-        workflow.sharePasteboard = pasteboard
+        workflow.macDelivery.sharePasteboard = pasteboard
         pasteboard.clearContents()
         pasteboard.setString("previous", forType: .string)
 
@@ -718,7 +719,7 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
             document: EditDocument(), lut: nil
         )
         var items: [Any] = []
-        workflow.showPicker = { pickerItems, _, _ in items = pickerItems }
+        workflow.macDelivery.showPicker = { pickerItems, _, _ in items = pickerItems }
 
         workflow.shareDialog()
 
@@ -737,7 +738,7 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         await engine.setFailingEncodeFormats([.heif])
         let (workflow, destination, window) = makeMultiShare(engine: engine, root: root)
         var items: [Any] = []
-        workflow.showPicker = { pickerItems, _, _ in items = pickerItems }
+        workflow.macDelivery.showPicker = { pickerItems, _, _ in items = pickerItems }
         workflow.shareDialog()
 
         let providers = try XCTUnwrap(items as? [NSItemProvider])
@@ -763,7 +764,7 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         // The workflow holds its destination weakly, so the test keeps it and the window alive.
         let (workflow, destination, window) = makeMultiShare(engine: engine, root: root, export: export)
         var items: [Any] = []
-        workflow.showPicker = { pickerItems, _, _ in items = pickerItems }
+        workflow.macDelivery.showPicker = { pickerItems, _, _ in items = pickerItems }
         workflow.shareDialog()
         let providers = try XCTUnwrap(items as? [NSItemProvider])
         XCTAssertEqual(providers.count, 2)
@@ -815,7 +816,7 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         let root = try makeShareRoot()
         let (workflow, destination, window) = makeMultiShare(engine: FakeRenderEngine(), root: root)
         var shown: NSSharingServicePicker?
-        workflow.showPicker = { _, picker, _ in shown = picker }
+        workflow.macDelivery.showPicker = { _, picker, _ in shown = picker }
         workflow.shareDialog()
         XCTAssertTrue(FileManager.default.fileExists(atPath: root.path))
 
@@ -833,7 +834,7 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         let (workflow, destination, window) = makeMultiShare(engine: engine, root: root)
         var items: [Any] = []
         var shown: NSSharingServicePicker?
-        workflow.showPicker = { pickerItems, picker, _ in
+        workflow.macDelivery.showPicker = { pickerItems, picker, _ in
             items = pickerItems
             shown = picker
         }
@@ -858,9 +859,9 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
     func testShareWithoutAnchorFallsBackToTheKeyWindow() throws {
         let root = try makeShareRoot()
         let (workflow, destination, window) = makeMultiShare(engine: FakeRenderEngine(), root: root)
-        workflow.shareAnchorView = nil
+        workflow.macDelivery.shareAnchorView = nil
         var presentedIn: NSView?
-        workflow.showPicker = { _, _, placement in presentedIn = placement.view }
+        workflow.macDelivery.showPicker = { _, _, placement in presentedIn = placement.view }
         window.makeKeyAndOrderFront(nil)
         defer { window.orderOut(nil) }
         try XCTSkipIf(NSApplication.shared.keyWindow !== window, "Window did not become key")
@@ -874,12 +875,12 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
     func testZeroSizeAnchorFallsBackToTheKeyWindowRatherThanAnchoringAtTheEdge() throws {
         let root = try makeShareRoot()
         let (workflow, _, window) = makeMultiShare(engine: FakeRenderEngine(), root: root)
-        let anchor = try XCTUnwrap(workflow.shareAnchorView)
+        let anchor = try XCTUnwrap(workflow.macDelivery.shareAnchorView)
         XCTAssertNotNil(SharePickerPlacement(anchor: anchor))
         anchor.frame = .zero
         XCTAssertNil(SharePickerPlacement(anchor: anchor))
         var placement: SharePickerPlacement?
-        workflow.showPicker = { _, _, value in placement = value }
+        workflow.macDelivery.showPicker = { _, _, value in placement = value }
         window.makeKeyAndOrderFront(nil)
         defer { window.orderOut(nil) }
         try XCTSkipIf(NSApplication.shared.keyWindow !== window, "Window did not become key")
@@ -892,10 +893,10 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
     func testDetachedAnchorFallsBackToTheKeyWindow() throws {
         let root = try makeShareRoot()
         let (workflow, _, window) = makeMultiShare(engine: FakeRenderEngine(), root: root)
-        let anchor = try XCTUnwrap(workflow.shareAnchorView)
+        let anchor = try XCTUnwrap(workflow.macDelivery.shareAnchorView)
         anchor.removeFromSuperview()
         var presentedIn: NSView?
-        workflow.showPicker = { _, _, placement in presentedIn = placement.view }
+        workflow.macDelivery.showPicker = { _, _, placement in presentedIn = placement.view }
         window.makeKeyAndOrderFront(nil)
         defer { window.orderOut(nil) }
         try XCTSkipIf(NSApplication.shared.keyWindow !== window, "Window did not become key")
@@ -910,7 +911,7 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         let (workflow, destination) = makeWorkflow(shareRoot: root)
         destination.exportSelectionCount = 1
         openPhoto(on: destination)
-        let host = NSHostingView(rootView: ShareAnchorView(workflow: workflow))
+        let host = NSHostingView(rootView: ShareAnchorView(delivery: workflow.macDelivery))
         host.frame = NSRect(x: 0, y: 0, width: 40, height: 20)
         host.layoutSubtreeIfNeeded()
 
@@ -928,11 +929,11 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         host.layoutSubtreeIfNeeded()
         drainMainActor()
 
-        let firstAnchor = try XCTUnwrap(workflow.shareAnchorView)
+        let firstAnchor = try XCTUnwrap(workflow.macDelivery.shareAnchorView)
         XCTAssertTrue(firstAnchor.window === firstWindow)
 
         host.removeFromSuperview()
-        XCTAssertNil(workflow.shareAnchorView)
+        XCTAssertNil(workflow.macDelivery.shareAnchorView)
 
         let secondWindow = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
@@ -945,13 +946,13 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         host.layoutSubtreeIfNeeded()
         drainMainActor()
 
-        let secondAnchor = try XCTUnwrap(workflow.shareAnchorView)
+        let secondAnchor = try XCTUnwrap(workflow.macDelivery.shareAnchorView)
         XCTAssertTrue(secondAnchor.window === secondWindow)
         XCTAssertTrue(firstAnchor === secondAnchor)
 
         var presentedItems: [Any] = []
         var presentedIn: NSView?
-        workflow.showPicker = { items, _, placement in
+        workflow.macDelivery.showPicker = { items, _, placement in
             presentedItems = items
             presentedIn = placement.view
         }
@@ -972,7 +973,7 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         XCTAssertEqual(presentedItems.count, 2)
 
         host.removeFromSuperview()
-        XCTAssertNil(workflow.shareAnchorView)
+        XCTAssertNil(workflow.macDelivery.shareAnchorView)
         firstWindow.close()
         secondWindow.close()
     }
@@ -1028,7 +1029,7 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         workflow.onShareSessionStarted = { starts += 1 }
         var items: [Any] = []
         var shown: NSSharingServicePicker?
-        workflow.showPicker = { pickerItems, picker, _ in
+        workflow.macDelivery.showPicker = { pickerItems, picker, _ in
             items = pickerItems
             shown = picker
         }

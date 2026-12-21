@@ -925,10 +925,12 @@ final class ExportCoordinatorTests: TempDirectoryTestCase {
         let sheets = FakeSheets()
         let folder = try destinationFolder()
         sheets.openURLs = [folder]
-        let coordinator = ExportCoordinator(sheets: sheets)
+        let coordinator = ExportCoordinator()
         let items = try makeSources(["one"])
 
-        coordinator.batchExportDialog(items: items, document: EditDocument(), lut: nil)
+        coordinator.batchExportDialog(
+            items: items, document: EditDocument(), lut: nil,
+            using: AppKitExportDelivery(sheets: sheets))
 
         try await waitUntil { sheets.openCalls == 1 }
         try await waitUntil {
@@ -939,9 +941,10 @@ final class ExportCoordinatorTests: TempDirectoryTestCase {
 
     func testCancelledFolderSheetStartsNothing() async throws {
         let sheets = FakeSheets()
-        let coordinator = ExportCoordinator(sheets: sheets)
+        let coordinator = ExportCoordinator()
         coordinator.batchExportDialog(
-            items: try makeSources(["one"]), document: EditDocument(), lut: nil)
+            items: try makeSources(["one"]), document: EditDocument(), lut: nil,
+            using: AppKitExportDelivery(sheets: sheets))
         try await waitUntil { sheets.openCalls == 1 }
         await Task.yield()
         XCTAssertFalse(coordinator.isExporting)
@@ -954,9 +957,10 @@ final class ExportCoordinatorTests: TempDirectoryTestCase {
     func testCancellingSetupStepNeverOpensFolderStepOrExports() async throws {
         let sheets = FakeSheets()
         sheets.setupResults = [false]
-        let coordinator = ExportCoordinator(sheets: sheets)
+        let coordinator = ExportCoordinator()
         coordinator.batchExportDialog(
-            items: try makeSources(["one", "two"]), document: EditDocument(), lut: nil)
+            items: try makeSources(["one", "two"]), document: EditDocument(), lut: nil,
+            using: AppKitExportDelivery(sheets: sheets))
         try await waitUntil { sheets.setupCalls == 1 }
         await Task.yield()
         XCTAssertEqual(sheets.openCalls, 0)
@@ -968,9 +972,10 @@ final class ExportCoordinatorTests: TempDirectoryTestCase {
 
     func testSingleAndMultiPhotoSetupShareTheSameFlow() async throws {
         let one = FakeSheets()
-        let coordinatorOne = ExportCoordinator(sheets: one)
+        let coordinatorOne = ExportCoordinator()
         coordinatorOne.batchExportDialog(
-            items: try makeSources(["solo"]), document: EditDocument(), lut: nil)
+            items: try makeSources(["solo"]), document: EditDocument(), lut: nil,
+            using: AppKitExportDelivery(sheets: one))
         try await waitUntil { one.openCalls == 1 }
         XCTAssertEqual(one.lastSetupTitle, "Export 1 Photo")
         XCTAssertEqual(one.lastSetupAccessory?.countText, "1 photo will be exported")
@@ -994,9 +999,10 @@ final class ExportCoordinatorTests: TempDirectoryTestCase {
             }
             return nil
         }
-        let coordinator = ExportCoordinator(sheets: sheets)
+        let coordinator = ExportCoordinator()
         coordinator.batchExportDialog(
-            items: try makeSources(["one", "two"]), document: EditDocument(), lut: nil)
+            items: try makeSources(["one", "two"]), document: EditDocument(), lut: nil,
+            using: AppKitExportDelivery(sheets: sheets))
         try await waitUntil { visits == 2 }
         await Task.yield()
         XCTAssertEqual(sheets.setupCalls, 2)
@@ -1016,12 +1022,14 @@ final class ExportCoordinatorTests: TempDirectoryTestCase {
         let sheets = FakeSheets()
         sheets.openURLs = [folder]
         sheets.onSetup = { setup in setup.settings.setSingleName("My.Edit.jpg") }
-        let coordinator = ExportCoordinator(sheets: sheets)
+        let coordinator = ExportCoordinator()
         let url = try Fixtures.writeJPEG(
             width: 32, height: 24, orientation: 1, named: "DSC001.ARW.jpg", in: tempDirectory)
         let item = ExportCoordinator.BatchItem(url: url, data: nil, name: "DSC001.ARW")
 
-        coordinator.batchExportDialog(items: [item], document: EditDocument(), lut: nil)
+        coordinator.batchExportDialog(
+            items: [item], document: EditDocument(), lut: nil,
+            using: AppKitExportDelivery(sheets: sheets))
         try await waitUntil { sheets.openCalls == 1 }
         XCTAssertEqual(sheets.lastSetupAccessory?.settings.singleNameDisplay, "My.Edit.jpg")
         try await waitUntil {
@@ -1031,12 +1039,13 @@ final class ExportCoordinatorTests: TempDirectoryTestCase {
         XCTAssertEqual(
             try String(contentsOf: folder.appendingPathComponent("My.Edit.jpg"), encoding: .utf8), "keep")
         // The one-off name did not become the remembered batch rule.
-        XCTAssertEqual(coordinator.lastUsedFilenamePolicy, ExportCoordinator(sheets: FakeSheets()).lastUsedFilenamePolicy)
+        XCTAssertEqual(
+            coordinator.lastUsedFilenamePolicy, ExportCoordinator().lastUsedFilenamePolicy)
     }
 
     func testDefaultOutputNameDropsSourceRawExtensionForSingleAndBatch() async throws {
         let folder = try destinationFolder()
-        let coordinator = ExportCoordinator(sheets: FakeSheets())
+        let coordinator = ExportCoordinator()
         let items = try ["DSC001.ARW", "DSC002.ARW", "DSC001.ARW"].enumerated().map { index, name in
             let url = try Fixtures.writeJPEG(
                 width: 32, height: 24, orientation: 1, named: "src\(index).jpg", in: tempDirectory)
@@ -1052,9 +1061,10 @@ final class ExportCoordinatorTests: TempDirectoryTestCase {
 
     func testCancellingFolderStepStartsNothing() async throws {
         let sheets = FakeSheets()
-        let coordinator = ExportCoordinator(sheets: sheets)
+        let coordinator = ExportCoordinator()
         coordinator.batchExportDialog(
-            items: try makeSources(["one"]), document: EditDocument(), lut: nil)
+            items: try makeSources(["one"]), document: EditDocument(), lut: nil,
+            using: AppKitExportDelivery(sheets: sheets))
         try await waitUntil { sheets.openCalls == 1 }
         await Task.yield()
         XCTAssertEqual(sheets.setupCalls, 1)

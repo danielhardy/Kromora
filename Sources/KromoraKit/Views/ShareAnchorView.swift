@@ -6,22 +6,22 @@ import SwiftUI
 ///
 /// Toolbar content can be instantiated more than once (overflow, customization, workspace
 /// switches), and a copy may never join a window. The anchor therefore registers itself only
-/// once it is in a window and unregisters when it leaves, so the workflow never holds a detached
+/// once it is in a window and unregisters when it leaves, so the delivery never holds a detached
 /// copy.
 struct ShareAnchorView: NSViewRepresentable {
-    let workflow: ExportWorkflowCoordinator
+    let delivery: AppKitExportDelivery
 
     func makeNSView(context: Context) -> NSView {
-        AnchorView(workflow: workflow)
+        AnchorView(delivery: delivery)
     }
 
     func updateNSView(_ view: NSView, context: Context) {}
 
     private final class AnchorView: NSView {
-        private let workflow: ExportWorkflowCoordinator
+        private let delivery: AppKitExportDelivery
 
-        init(workflow: ExportWorkflowCoordinator) {
-            self.workflow = workflow
+        init(delivery: AppKitExportDelivery) {
+            self.delivery = delivery
             super.init(frame: .zero)
         }
 
@@ -32,9 +32,9 @@ struct ShareAnchorView: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             if window != nil {
-                workflow.shareAnchorView = self
-            } else if workflow.shareAnchorView === self {
-                workflow.shareAnchorView = nil
+                delivery.shareAnchorView = self
+            } else if delivery.shareAnchorView === self {
+                delivery.shareAnchorView = nil
             }
         }
     }

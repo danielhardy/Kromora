@@ -109,7 +109,9 @@ extension AppViewModel {
 
     /// The lazily rendered full-size JPEG files for a Library drag that starts on `id`.
     func libraryDragProviders(startingAt id: PhotoAssetID) -> [NSFilePromiseProvider] {
-        exportWorkflow.libraryDragProviders(for: libraryDragRequest(startingAt: id))
+        exportDelivery.libraryDragProviders(
+            for: exportWorkflow.libraryDragFiles(for: libraryDragRequest(startingAt: id))
+        )
     }
 
     /// Duplicates the photo under the pointer. The open photo uses its live document; any other

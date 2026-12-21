@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 import UniformTypeIdentifiers
 
@@ -34,9 +33,10 @@ protocol ExportWorkflowDestination: AnyObject {
     func presentExportError(_ message: String)
 }
 
-/// Owns export entry points: the save/folder panels, Share, Edit in External Editor, and the
-/// original + settings bundle, plus the handoff state that follows a completed render. Rendering and
-/// disk writes remain in `ExportCoordinator`.
+/// Owns export entry points: the Share, Edit in External Editor, Copy, and original + settings bundle
+/// commands, plus the handoff state that follows a completed render. The workflow decides what to
+/// export and from which snapshot; the platform delivery (`ExportDelivering`) presents every panel,
+/// the sharing picker, and the clipboard. Rendering and disk writes remain in `ExportCoordinator`.
 @MainActor
 final class ExportWorkflowCoordinator {
     /// The destination flow used by the Edit toolbar's Share action. A single selected photo keeps
@@ -51,12 +51,13 @@ final class ExportWorkflowCoordinator {
 
     weak var destination: (any ExportWorkflowDestination)?
     private let export: ExportCoordinator
-    private let sheets: any SheetPresenting
+    /// The platform presentation. Internal so tests can reach the Mac delivery's test knobs.
+    let delivery: any ExportDelivering
     private(set) var externalEditorHandoffURL: URL?
-    /// The Share control the picker anchors to, registered by `ShareAnchorView`.
-    weak var shareAnchorView: NSView?
     private var activeShareDirectories: Set<URL> = []
-    private var sharePickerSessions: [URL: SharePickerSession] = [:]
+    /// Share sessions whose picker is presented and has not yet ended. Each value records whether the
+    /// session has already counted its first edited representation.
+    private var sharePresentations: [URL: Bool] = [:]
     /// Called when a new Share session begins, so a pending review request is dropped.
     var onShareSessionStarted: (() -> Void)?
     /// Called at most once per picker session, when the first edited file representation has
@@ -64,27 +65,17 @@ final class ExportWorkflowCoordinator {
     /// external service ultimately delivered the file, so this is the measurable Share success.
     var onShareFinished: (() -> Void)?
     /// Whether a Share picker or the service it launched is still live.
-    var hasActiveShareSession: Bool { !sharePickerSessions.isEmpty }
+    var hasActiveShareSession: Bool { !sharePresentations.isEmpty }
     private let shareRoot: URL
-    /// Presents the picker at the Share control. Tests replace it to observe ordering.
-    var showPicker: ([Any], NSSharingServicePicker, SharePickerPlacement) -> Void = { _, picker, placement in
-        picker.show(relativeTo: placement.rect, of: placement.view, preferredEdge: placement.edge)
-    }
-
-    /// The pasteboard the Share picker's Copy action writes to. Tests substitute a private one.
-    var sharePasteboard: NSPasteboard = .general
-
-    /// Titles that identify the system Copy among proposed services. Tests substitute a localized one.
-    var nativeCopyTitles: Set<String> = ShareCopyPolicy.nativeTitles
 
     init(
         export: ExportCoordinator,
-        sheets: any SheetPresenting = AppKitSheetPresenter(),
+        delivery: any ExportDelivering,
         destination: (any ExportWorkflowDestination)? = nil,
         shareRoot: URL? = nil
     ) {
         self.export = export
-        self.sheets = sheets
+        self.delivery = delivery
         self.destination = destination
         self.shareRoot = shareRoot ?? FileManager.default.temporaryDirectory
             .appendingPathComponent("Kromora Share Exports", isDirectory: true)
@@ -103,7 +94,7 @@ final class ExportWorkflowCoordinator {
     func exportCompleted(at url: URL) {
         if externalEditorHandoffURL == url {
             externalEditorHandoffURL = nil
-            NSWorkspace.shared.open(url)
+            delivery.openInExternalEditor(url)
         }
     }
 
@@ -156,7 +147,9 @@ final class ExportWorkflowCoordinator {
             destination.setExportStatus("Open an image first")
             return
         }
-        export.batchExportDialog(items: request.items, document: request.document, lut: request.lut)
+        export.batchExportDialog(
+            items: request.items, document: request.document, lut: request.lut, using: delivery
+        )
     }
 
     /// Render a full-resolution TIFF for the system's default TIFF editor. The active source remains
@@ -171,12 +164,10 @@ final class ExportWorkflowCoordinator {
                 return
             }
             let directoryURL = self.export.defaultFolderURL?()
-            guard let url = await self.sheets.chooseSaveURL(configure: { panel in
-                panel.title = "Edit in External Editor"
-                panel.nameFieldStringValue = request.baseName + "_external.tiff"
-                panel.allowedContentTypes = [.tiff]
-                panel.directoryURL = directoryURL
-            }) else { return }
+            let suggestedName = request.baseName + "_external.tiff"
+            guard let url = await self.delivery.chooseExternalEditorFile(
+                suggestedName: suggestedName, directory: directoryURL
+            ) else { return }
             // The sheet suspended this method, so the open photo may have changed. Render only the
             // request captured before the sheet, identity included.
             self.externalEditorHandoffURL = url
@@ -210,22 +201,14 @@ final class ExportWorkflowCoordinator {
         }
         let assetID = request.assetID
         let sourceName = destination.exportSourceName
-        guard await sheets.confirm(
+        guard await delivery.confirmOriginalBundleMetadata(
             message: "Keep the original's embedded metadata?",
             informativeText: "The bundle preserves the original file byte-for-byte. It may contain location metadata such as GPS coordinates. The active library original will remain unchanged.",
-            style: .warning,
             buttons: ["Keep Original Metadata", "Cancel"]
         ) else { return }
         let directoryURL = export.defaultFolderURL?()
-        guard let parent = await sheets.chooseOpenURLs(configure: { panel in
-            panel.title = "Choose Bundle Location"
-            panel.prompt = "Export Bundle"
-            panel.canChooseFiles = false
-            panel.canChooseDirectories = true
-            panel.canCreateDirectories = true
-            panel.allowsMultipleSelection = false
-            panel.directoryURL = directoryURL
-        })?.first else { return }
+        guard let parent = await delivery.chooseOriginalBundleLocation(directory: directoryURL)
+        else { return }
         // The sheet suspended this method, so the open photo may have changed. The snapshot taken
         // before the prompts is what the user confirmed and is what gets bundled.
         // Another export may have started while the prompts were up.
@@ -278,16 +261,18 @@ final class ExportWorkflowCoordinator {
     func batchExportDialog() {
         guard let destination, !refusesNewExport() else { return }
         let request = destination.exportBatchRequest(selectedOnly: false)
-        export.batchExportDialog(items: request.items, document: request.document, lut: request.lut)
+        export.batchExportDialog(
+            items: request.items, document: request.document, lut: request.lut, using: delivery
+        )
     }
 
     // MARK: - Library drag
 
-    /// One file promise per dragged photo: a full-size JPEG named from the source stem. Each promise
-    /// renders only when the destination asks for its file, so a drag that is cancelled, or dropped
-    /// nowhere, renders and writes nothing. The promises of one drag share a writer, so their renders
-    /// run one at a time, and each render claims the export job gate alone.
-    func libraryDragProviders(for request: ExportBatchRequest) -> [NSFilePromiseProvider] {
+    /// One file per dragged photo: a full-size JPEG named from the source stem. Each file renders only
+    /// when the destination asks for it, so a drag that is cancelled, or dropped nowhere, renders and
+    /// writes nothing. The delivery runs the files of one drag through a shared writer, so their
+    /// renders run one at a time, and each render claims the export job gate alone.
+    func libraryDragFiles(for request: ExportBatchRequest) -> [LibraryDragFile] {
         let export = export
         let document = request.document
         let lut = request.lut
@@ -295,9 +280,8 @@ final class ExportWorkflowCoordinator {
             ExportFilenamePolicy.sourceStem(name: $0.name, url: $0.url)
         }
         let bases = Self.disambiguatedBaseNames(stems)
-        let writer = LibraryPhotoPromiseWriter()
         return zip(request.items, bases).map { item, base in
-            let render: @MainActor @Sendable (URL) async throws -> Void = { url in
+            LibraryDragFile(fileName: base + "." + LibraryDragExportPolicy.fileExtension) { url in
                 try await export.runJob(.libraryDrag) {
                     let data = try await export.renderEncodedData(
                         for: item, document: document, lut: lut,
@@ -306,18 +290,6 @@ final class ExportWorkflowCoordinator {
                     try await Self.writePromisedFile(data, to: url)
                 }
             }
-            let delegate = LibraryPhotoPromiseDelegate(
-                fileName: base + "." + LibraryDragExportPolicy.fileExtension,
-                writer: writer,
-                render: render
-            )
-            let provider = NSFilePromiseProvider(
-                fileType: LibraryDragExportPolicy.fileType,
-                delegate: delegate
-            )
-            // The provider holds its delegate weakly, so the provider keeps the delegate alive.
-            provider.userInfo = delegate
-            return provider
         }
     }
 
@@ -350,7 +322,7 @@ final class ExportWorkflowCoordinator {
     private func removeShareExport(at directory: URL) {
         let directory = directory.standardizedFileURL
         activeShareDirectories.remove(directory)
-        sharePickerSessions.removeValue(forKey: directory)
+        sharePresentations.removeValue(forKey: directory)
         try? FileManager.default.removeItem(at: directory)
         if activeShareDirectories.isEmpty {
             try? FileManager.default.removeItem(at: shareRoot)
@@ -399,73 +371,49 @@ final class ExportWorkflowCoordinator {
             destination.presentExportError("Could not prepare share exports: \(error.localizedDescription)")
             return
         }
-        // The picker appears before any render. Each item is a lazy file representation that
-        // renders only when the chosen service loads it, from the snapshot taken here.
-        var copyItems: [ShareCopyItem] = []
         let names = Self.disambiguatedBaseNames(request.items.map { item in
             URL(fileURLWithPath: item.name).deletingPathExtension().lastPathComponent
         })
-        let providers = zip(request.items, names).map { item, name -> NSItemProvider in
-            copyItems.append(ShareCopyItem { [weak self] options in
+        // The picker appears before any render. Each item is a lazy file that renders only when the
+        // chosen service loads it, from the snapshot taken here.
+        let copyItems = request.items.map { item in
+            ShareCopyItem { [weak self] options in
                 guard let self else { throw CocoaError(.userCancelled) }
                 return try await self.export.renderEncodedData(
                     for: item, document: request.document, lut: request.lut, options: options
                 )
-            })
-            let provider = NSItemProvider()
-            provider.suggestedName = name
-            provider.registerFileRepresentation(
-                forTypeIdentifier: ShareExportPolicy.providerContentType.identifier,
-                fileOptions: [],
-                visibility: .all
-            ) { [weak self] completion in
-                let task = Task { @MainActor in
-                    guard let self else {
-                        completion(nil, false, CocoaError(.userCancelled))
-                        return
-                    }
-                    do {
-                        let (url, isEdited) = try await self.export.runJob(.share) {
-                            var isEdited = false
-                            let url = try await self.renderShareFile(
-                                name: name, into: directory
-                            ) { options in
-                                let output = try await self.export.renderEncodedOutput(
-                                    for: item, document: request.document, lut: request.lut,
-                                    options: options
-                                )
-                                isEdited = output.isEdited
-                                return output.data
-                            }
-                            return (url, isEdited)
-                        }
-                        completion(url, false, nil)
-                        self.shareRepresentationSupplied(in: directory, isEdited: isEdited)
-                    } catch {
-                        completion(nil, false, error)
-                    }
-                }
-                return Self.cancellationProgress(for: task)
             }
-            return provider
         }
-        presentSharePicker(for: providers, copyItems: copyItems, in: directory)
+        let files = zip(request.items, names).map { item, name in
+            ExportShareFile(name: name) { [weak self] in
+                guard let self else { throw CocoaError(.userCancelled) }
+                let (url, isEdited) = try await self.export.runJob(.share) {
+                    var isEdited = false
+                    let url = try await self.renderShareFile(name: name, into: directory) { options in
+                        let output = try await self.export.renderEncodedOutput(
+                            for: item, document: request.document, lut: request.lut,
+                            options: options
+                        )
+                        isEdited = output.isEdited
+                        return output.data
+                    }
+                    return (url, isEdited)
+                }
+                self.shareRepresentationSupplied(in: directory, isEdited: isEdited)
+                return url
+            }
+        }
+        presentShare(files, copyItems: copyItems, in: directory)
     }
 
     /// Counts the session's first edited representation once; later requests, identity output,
     /// and sessions that already ended are ignored.
     private func shareRepresentationSupplied(in directory: URL, isEdited: Bool) {
-        guard isEdited, let session = sharePickerSessions[directory.standardizedFileURL],
-              !session.countedFinish else { return }
-        session.countedFinish = true
+        let key = directory.standardizedFileURL
+        guard isEdited, let alreadyCounted = sharePresentations[key], !alreadyCounted
+        else { return }
+        sharePresentations[key] = true
         onShareFinished?()
-    }
-
-    /// The handle a sharing service uses to cancel a lazy render it no longer wants.
-    nonisolated private static func cancellationProgress(for task: Task<Void, Never>) -> Progress {
-        let progress = Progress(totalUnitCount: 1)
-        progress.cancellationHandler = { task.cancel() }
-        return progress
     }
 
     private static func shareFilenameCollisionKey(_ name: String) -> String {
@@ -508,32 +456,13 @@ final class ExportWorkflowCoordinator {
             return
         }
         let assetID = destination.exportActiveAssetID
-        let provider = NSItemProvider()
-        provider.suggestedName = request.baseName
-        provider.registerFileRepresentation(
-            forTypeIdentifier: ShareExportPolicy.providerContentType.identifier,
-            fileOptions: [],
-            visibility: .all
-        ) { [weak self] completion in
-            let task = Task { @MainActor in
-                guard let self else {
-                    completion(nil, false, CocoaError(.userCancelled))
-                    return
-                }
-                do {
-                    let url = try await self.export.runJob(.share) {
-                        try await self.renderShareFile(
-                            request, assetID: assetID, into: directory
-                        )
-                    }
-                    completion(url, false, nil)
-                    self.shareRepresentationSupplied(
-                        in: directory, isEdited: !request.document.isIdentity)
-                } catch {
-                    completion(nil, false, error)
-                }
+        let file = ExportShareFile(name: request.baseName) { [weak self] in
+            guard let self else { throw CocoaError(.userCancelled) }
+            let url = try await self.export.runJob(.share) {
+                try await self.renderShareFile(request, assetID: assetID, into: directory)
             }
-            return Self.cancellationProgress(for: task)
+            self.shareRepresentationSupplied(in: directory, isEdited: !request.document.isIdentity)
+            return url
         }
         let copyItem = ShareCopyItem { [weak self] options in
             guard let self else { throw CocoaError(.userCancelled) }
@@ -542,7 +471,35 @@ final class ExportWorkflowCoordinator {
                 lut: request.lut, options: options
             )
         }
-        presentSharePicker(for: [provider], copyItems: [copyItem], in: directory)
+        presentShare([file], copyItems: [copyItem], in: directory)
+    }
+
+    /// Hands the session to the delivery. The session's directory is removed when the delivery
+    /// finishes it, or at once when there is nowhere to show the picker.
+    private func presentShare(
+        _ files: [ExportShareFile], copyItems: [ShareCopyItem], in directory: URL
+    ) {
+        let directory = directory.standardizedFileURL
+        let share = ExportShare(
+            directory: directory,
+            files: files,
+            copy: { [weak self] in
+                guard let self else { return }
+                await self.copyToPasteboard(copyItems)
+            },
+            finish: { [weak self] in
+                guard let self else { return }
+                self.removeShareExport(at: directory)
+            }
+        )
+        // Recorded before the delivery is handed the share, so a session that ends during presentation
+        // cannot leave a stale entry behind.
+        sharePresentations[directory] = false
+        guard delivery.presentShare(share) else {
+            removeShareExport(at: directory)
+            destination?.setExportStatus("Share unavailable: no window to present the sharing menu")
+            return
+        }
     }
 
     /// Renders the share file into `directory`: HEIC, or JPEG when HEIC encoding fails.
@@ -579,25 +536,6 @@ final class ExportWorkflowCoordinator {
         return url
     }
 
-    /// The picker's built-in Copy hands a lazy file provider to the pasteboard, which does not
-    /// yield pasteable image data. This replacement renders the share image and writes the encoded
-    /// bytes themselves, so they survive cleanup of the temporary share directory.
-    private func makeCopyService(
-        title: String, for items: [ShareCopyItem], in directory: URL
-    ) -> NSSharingService {
-        NSSharingService(
-            title: title,
-            image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil) ?? NSImage(),
-            alternateImage: nil
-        ) { [weak self] in
-            guard let self else { return }
-            Task { @MainActor in
-                await self.copyToPasteboard(items)
-                self.removeShareExport(at: directory)
-            }
-        }
-    }
-
     /// Renders every item first and writes only when all succeed, so a failure never leaves a
     /// partial clipboard or silently drops a photo. Rendering stops as soon as the encoded bytes
     /// exceed `byteLimit`, so peak memory is bounded by the limit plus one image.
@@ -614,7 +552,7 @@ final class ExportWorkflowCoordinator {
                 }
                 return images
             }
-            guard SharePasteboardWriter.write(images, to: sharePasteboard) else {
+            guard delivery.writeToPasteboard(images) else {
                 destination?.setExportStatus("Could not copy to the clipboard")
                 return
             }
@@ -637,69 +575,6 @@ final class ExportWorkflowCoordinator {
     /// sandbox grants a promise only for the file itself.
     nonisolated private static func writePromisedFile(_ data: Data, to url: URL) async throws {
         try data.write(to: url)
-    }
-
-    private func presentSharePicker(for items: [Any], copyItems: [ShareCopyItem], in directory: URL) {
-        // Prefer the registered toolbar control, then the control that received the click; fall
-        // back to the key window so a missing anchor never discards a share that is ready.
-        let fallback = NSApp.keyWindow?.contentView ?? NSApp.mainWindow?.contentView
-        let placement = shareAnchorView.flatMap(SharePickerPlacement.init(anchor:))
-            ?? Self.clickedControlPlacement()
-            ?? fallback.map { SharePickerPlacement(view: $0, rect: $0.bounds) }
-        guard let placement else {
-            removeShareExport(at: directory)
-            destination?.setExportStatus("Share unavailable: no window to present the sharing menu")
-            return
-        }
-        let picker = NSSharingServicePicker(items: items)
-        let delegate = SharePickerDelegate(
-            copyService: { [weak self] title in
-                self?.makeCopyService(title: title, for: copyItems, in: directory)
-            },
-            nativeCopyTitles: nativeCopyTitles,
-            onFinish: { [weak self] in
-                self?.removeShareExport(at: directory)
-            }
-        )
-        picker.delegate = delegate
-        sharePickerSessions[directory.standardizedFileURL] = SharePickerSession(
-            picker: picker,
-            delegate: delegate
-        )
-        showPicker(items, picker, placement)
-    }
-
-    /// The view under the mouse-up that triggered Share, which is the toolbar button itself when
-    /// the registered anchor has no usable geometry.
-    private static func clickedControlPlacement() -> SharePickerPlacement? {
-        guard let event = NSApp.currentEvent, event.type == .leftMouseUp || event.type == .leftMouseDown,
-              let root = event.window?.contentView?.superview,
-              let hit = root.hitTest(root.convert(event.locationInWindow, from: nil)),
-              hit !== event.window?.contentView else { return nil }
-        return SharePickerPlacement(anchor: hit)
-    }
-}
-
-/// Where the sharing picker opens: a rect in `view`'s coordinates, and the edge it prefers.
-@MainActor
-struct SharePickerPlacement {
-    let view: NSView
-    let rect: NSRect
-    var edge: NSRectEdge = .minY
-
-    /// Nil unless `anchor` is in a window, visible, and has real bounds, so a zero-size or hidden
-    /// toolbar copy never positions the picker at the window edge.
-    init?(anchor: NSView) {
-        guard anchor.window != nil, !anchor.isHiddenOrHasHiddenAncestor,
-              anchor.bounds.width > 0, anchor.bounds.height > 0 else { return nil }
-        self.view = anchor
-        self.rect = anchor.bounds
-    }
-
-    init(view: NSView, rect: NSRect, edge: NSRectEdge = .minY) {
-        self.view = view
-        self.rect = rect
-        self.edge = edge
     }
 }
 
@@ -770,20 +645,13 @@ enum OriginalBundleCompanionPolicy {
 
 /// One photo's lazy renderer for the Copy service, from the snapshot taken when Share was chosen.
 struct ShareCopyItem {
-    let encode: @MainActor (ExportOptions) async throws -> Data
+    let encode: @MainActor @Sendable (ExportOptions) async throws -> Data
 }
 
 /// Copy puts JPEG bytes on the pasteboard: unlike HEIC, every paste target decodes it, and the
 /// working-space profile is embedded. Size and quality follow `ShareExportPolicy`.
 enum ShareCopyPolicy {
-    /// The Copy label the system uses in the current language, from AppKit's own strings.
-    static var serviceTitle: String {
-        Bundle(for: NSApplication.self).localizedString(forKey: "Copy", value: "Copy", table: "MenuCommands")
-    }
-    /// Titles that identify the system Copy service among the proposed ones.
-    static var nativeTitles: Set<String> { [serviceTitle, "Copy"] }
     static let format: ExportFormat = .jpeg
-    static let pasteboardType = NSPasteboard.PasteboardType(UTType.jpeg.identifier)
     static var options: ExportOptions { ShareExportPolicy.options(format: format) }
     /// Internal target seam for preparation tests; production Copy follows the canvas target.
     static func options(for space: WorkingSpace) -> ExportOptions {
@@ -798,85 +666,4 @@ enum ShareCopyPolicy {
 
 enum ShareCopyError: Error {
     case selectionTooLarge
-}
-
-enum SharePasteboardWriter {
-    /// Replaces the pasteboard contents with one image item per encoded photo. Several photos
-    /// become several pasteboard items; targets that accept only one image take the first.
-    @MainActor
-    static func write(_ images: [Data], to pasteboard: NSPasteboard) -> Bool {
-        guard !images.isEmpty else { return false }
-        let items = images.map { data -> NSPasteboardItem in
-            let item = NSPasteboardItem()
-            item.setData(data, forType: ShareCopyPolicy.pasteboardType)
-            return item
-        }
-        pasteboard.clearContents()
-        return pasteboard.writeObjects(items)
-    }
-}
-
-@MainActor
-private final class SharePickerSession {
-    let picker: NSSharingServicePicker
-    let delegate: SharePickerDelegate
-    /// Whether this session already contributed its one qualifying finish.
-    var countedFinish = false
-
-    init(picker: NSSharingServicePicker, delegate: SharePickerDelegate) {
-        self.picker = picker
-        self.delegate = delegate
-    }
-}
-
-/// Keeps temporary share files alive until the chosen service finishes, fails, or the picker is
-/// dismissed without a choice.
-@MainActor
-final class SharePickerDelegate: NSObject, @MainActor NSSharingServicePickerDelegate, @MainActor NSSharingServiceDelegate {
-    private let onFinish: () -> Void
-    private let copyService: (String) -> NSSharingService?
-    private let nativeCopyTitles: Set<String>
-
-    init(
-        copyService: @escaping (String) -> NSSharingService? = { _ in nil },
-        nativeCopyTitles: Set<String> = ShareCopyPolicy.nativeTitles,
-        onFinish: @escaping () -> Void
-    ) {
-        self.copyService = copyService
-        self.nativeCopyTitles = nativeCopyTitles
-        self.onFinish = onFinish
-    }
-
-    /// Swaps the system Copy, which does not write image data, for the workflow's own.
-    func sharingServicePicker(
-        _ picker: NSSharingServicePicker, sharingServicesForItems items: [Any],
-        proposedSharingServices proposedServices: [NSSharingService]
-    ) -> [NSSharingService] {
-        var services = proposedServices
-        if let index = services.firstIndex(where: { nativeCopyTitles.contains($0.title) }) {
-            guard let replacement = copyService(services[index].title) else { return services }
-            services[index] = replacement
-            return services
-        }
-
-        guard let replacement = copyService(ShareCopyPolicy.serviceTitle) else { return services }
-        services.append(replacement)
-        return services
-    }
-
-    func sharingServicePicker(_ picker: NSSharingServicePicker, didChoose service: NSSharingService?) {
-        guard let service else {
-            onFinish()
-            return
-        }
-        service.delegate = self
-    }
-
-    func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) {
-        onFinish()
-    }
-
-    func sharingService(_ sharingService: NSSharingService, didFailToShareItems items: [Any], error: any Error) {
-        onFinish()
-    }
 }

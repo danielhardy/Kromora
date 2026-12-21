@@ -11,7 +11,8 @@ final class LibraryPhotoPromiseTests: TempDirectoryTestCase {
         ExportWorkflowCoordinator, ExportCoordinator
     ) {
         let export = ExportCoordinator(engine: engine, photosDelivery: nil)
-        return (ExportWorkflowCoordinator(export: export), export)
+        let delivery = AppKitExportDelivery(sheets: FakeSheets())
+        return (ExportWorkflowCoordinator(export: export, delivery: delivery), export)
     }
 
     private func makeRequest(names: [String]) -> ExportBatchRequest {
@@ -81,7 +82,8 @@ final class LibraryPhotoPromiseTests: TempDirectoryTestCase {
         let engine = FakeRenderEngine()
         let (workflow, _) = makeWorkflow(engine: engine)
 
-        let providers = workflow.libraryDragProviders(for: makeRequest(names: ["DSC001.ARW"]))
+        let providers = workflow.macDelivery.libraryDragProviders(
+            for: workflow.libraryDragFiles(for: makeRequest(names: ["DSC001.ARW"])))
 
         XCTAssertEqual(providers.count, 1)
         let renderedBeforeDrop = await engine.renderRequests.count
@@ -104,7 +106,8 @@ final class LibraryPhotoPromiseTests: TempDirectoryTestCase {
     func testRefusedDragWritesNothingAndFailsWhileAnotherJobRuns() async throws {
         let engine = FakeRenderEngine()
         let (workflow, export) = makeWorkflow(engine: engine)
-        let providers = workflow.libraryDragProviders(for: makeRequest(names: ["DSC001.ARW"]))
+        let providers = workflow.macDelivery.libraryDragProviders(
+            for: workflow.libraryDragFiles(for: makeRequest(names: ["DSC001.ARW"])))
         let busy = try XCTUnwrap(export.admitJob(.single))
         defer { export.finishJob(busy) }
         let url = tempDirectory.appendingPathComponent("DSC001.jpg")
@@ -123,7 +126,8 @@ final class LibraryPhotoPromiseTests: TempDirectoryTestCase {
     func testPromisesOfOneDragRenderOneAtATimeWithoutRefusingEachOther() async throws {
         let engine = FakeRenderEngine()
         let (workflow, _) = makeWorkflow(engine: engine)
-        let providers = workflow.libraryDragProviders(for: makeRequest(names: ["A.ARW", "B.ARW"]))
+        let providers = workflow.macDelivery.libraryDragProviders(
+            for: workflow.libraryDragFiles(for: makeRequest(names: ["A.ARW", "B.ARW"])))
         let first = tempDirectory.appendingPathComponent("A.jpg")
         let second = tempDirectory.appendingPathComponent("B.jpg")
 
@@ -145,10 +149,10 @@ final class LibraryPhotoPromiseTests: TempDirectoryTestCase {
     func testFileNamesUseTheSourceStemAndDisambiguateCollisions() throws {
         let (workflow, _) = makeWorkflow(engine: FakeRenderEngine())
 
-        let providers = workflow.libraryDragProviders(
-            for: makeRequest(names: [
+        let providers = workflow.macDelivery.libraryDragProviders(
+            for: workflow.libraryDragFiles(for: makeRequest(names: [
                 "DSC001.ARW", "dsc001.cr3", "DSC001.ARW", "Trip.2024 Day 1.dng",
-            ]))
+            ])))
 
         XCTAssertEqual(
             try providers.map(fileName(of:)),
@@ -168,7 +172,8 @@ final class LibraryPhotoPromiseTests: TempDirectoryTestCase {
             items: makeRequest(names: ["DSC002.ARW"]).items, document: EditDocument(), lut: look
         )
 
-        let providers = workflow.libraryDragProviders(for: request)
+        let providers = workflow.macDelivery.libraryDragProviders(
+            for: workflow.libraryDragFiles(for: request))
 
         XCTAssertEqual(try providers.map(fileName(of:)), ["DSC002.jpg"])
     }

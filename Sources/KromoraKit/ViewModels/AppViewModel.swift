@@ -717,6 +717,8 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     let export: ExportCoordinator
     /// Export entry points, Share, external-editor handoff, and bundle export.
     let exportWorkflow: ExportWorkflowCoordinator
+    /// The Mac presentation behind `exportWorkflow`: panels, the Share picker, and file promises.
+    let exportDelivery: AppKitExportDelivery
     /// The "Derive Look from JPG" flow and its scratch-until-saved result.
     let derive = DeriveCoordinator()
     /// The active-document global Look export flow. It snapshots edits and never mutates them while
@@ -1128,10 +1130,13 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         self.export = ExportCoordinator(
             engine: engine,
             maskResolver: CoordinatorLocalMaskResolver(coordinator: analysisCoordinator),
-            editStore: effectiveEditStore,
-            sheets: sheets
+            editStore: effectiveEditStore
         )
-        self.exportWorkflow = ExportWorkflowCoordinator(export: self.export, shareRoot: shareRoot)
+        let exportDelivery = AppKitExportDelivery(sheets: sheets)
+        self.exportDelivery = exportDelivery
+        self.exportWorkflow = ExportWorkflowCoordinator(
+            export: self.export, delivery: exportDelivery, shareRoot: shareRoot
+        )
         self.previewCoordinator = PreviewCoordinator(engine: engine, scheduler: workScheduler)
         let previewFrameStore = LatestPreviewFrameStore(
             directory: previewFrameStoreDirectory

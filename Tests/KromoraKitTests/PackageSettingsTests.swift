@@ -155,9 +155,15 @@ final class PackageSettingsTests: XCTestCase {
             "Models/KromoraWindowAppearanceController.swift",
             "Platform/PhotoKitRasterBridge.swift",  // P1-09: `#if os(macOS)` AppKit arm; UIKit arm on iOS.
             "Presentation/ActiveLibraryChooser.swift",
+            // P1-10: export panels, Share picker, and file promises.
+            "Presentation/AppKitExportDelivery.swift",
             "Presentation/AppKitFileDialogAdapter.swift",
             "Presentation/AppKitRasterDisplay.swift",
             "Presentation/AppKitSettingsFolderAdapter.swift",
+            // P1-10: Share picker sessions and the Copy service.
+            "Presentation/AppKitSharePicker.swift",
+            // P1-10: moved from ViewModels/ExportCoordinator.swift.
+            "Presentation/ExportFormatAccessoryView.swift",
             "Presentation/ExportSetupAccessory.swift",
             "Presentation/ImageDropPasteboard.swift",
             "Presentation/KromoraAppDelegate.swift",
@@ -169,8 +175,6 @@ final class PackageSettingsTests: XCTestCase {
             "ViewModels/AppViewModel+Masking.swift",
             "ViewModels/AppViewModelContextMenu.swift",
             "ViewModels/CanvasWorkflowCoordinator.swift",
-            "ViewModels/ExportCoordinator.swift",
-            "ViewModels/ExportWorkflowCoordinator.swift",
             "ViewModels/IdleFrameWarmerCoordinator.swift",
             "ViewModels/LibraryPhotoPromise.swift",
             "ViewModels/MaskingWorkflowCoordinator.swift",

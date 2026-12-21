@@ -119,9 +119,11 @@ final class ExportFilenamePolicyTests: TempDirectoryTestCase {
             url: nil, data: Data(), name: "DSC01305", document: EditDocument(), lut: firstLook
         )
         let sheets = FakeSheets()
-        let coordinator = ExportCoordinator(photosDelivery: nil, sheets: sheets)
+        let coordinator = ExportCoordinator(photosDelivery: nil)
 
-        coordinator.batchExportDialog(items: [item], document: EditDocument(), lut: fallbackLook)
+        coordinator.batchExportDialog(
+            items: [item], document: EditDocument(), lut: fallbackLook,
+            using: AppKitExportDelivery(sheets: sheets))
 
         for _ in 0..<100 where sheets.openCalls == 0 {
             try await Task.sleep(for: .milliseconds(10))

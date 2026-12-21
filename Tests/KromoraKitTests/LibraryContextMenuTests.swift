@@ -280,7 +280,7 @@ final class LibraryContextMenuTests: TempDirectoryTestCase {
         XCTAssertTrue(viewModel.navigate(to: .grid))
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("kromora-test-\(UUID().uuidString)"))
         addTeardownBlock { pasteboard.releaseGlobally() }
-        viewModel.exportWorkflow.sharePasteboard = pasteboard
+        viewModel.exportDelivery.sharePasteboard = pasteboard
         return RoutingFixture(
             viewModel: viewModel, engine: engine, sheets: sheets, editStore: editStore,
             pasteboard: pasteboard, ids: viewModel.collection.items.map(\.id))
@@ -439,9 +439,9 @@ final class LibraryContextMenuTests: TempDirectoryTestCase {
         window.isReleasedWhenClosed = false
         let anchor = NSView(frame: NSRect(x: 0, y: 0, width: 40, height: 20))
         window.contentView?.addSubview(anchor)
-        viewModel.exportWorkflow.shareAnchorView = anchor
+        viewModel.exportDelivery.shareAnchorView = anchor
         var offered: [[NSItemProvider]] = []
-        viewModel.exportWorkflow.showPicker = { items, _, _ in
+        viewModel.exportDelivery.showPicker = { items, _, _ in
             offered.append(items.compactMap { $0 as? NSItemProvider })
         }
         viewModel.selectPortableItem(at: 0)

@@ -37,7 +37,7 @@ final class ShareCopyMemoryTests: XCTestCase {
         let destination = Destination()
         let workflow = ExportWorkflowCoordinator(
             export: ExportCoordinator(engine: engine, photosDelivery: nil),
-            sheets: FakeSheets(), destination: destination
+            delivery: AppKitExportDelivery(sheets: FakeSheets()), destination: destination
         )
         return (workflow, destination)
     }
@@ -57,7 +57,7 @@ final class ShareCopyMemoryTests: XCTestCase {
         let (workflow, destination) = makeWorkflow(engine: FakeRenderEngine())
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("kromora-test-\(UUID().uuidString)"))
         defer { pasteboard.releaseGlobally() }
-        workflow.sharePasteboard = pasteboard
+        workflow.macDelivery.sharePasteboard = pasteboard
         pasteboard.clearContents()
         pasteboard.setString("previous", forType: .string)
 
@@ -87,7 +87,7 @@ final class ShareCopyMemoryTests: XCTestCase {
         let (workflow, destination) = makeWorkflow(engine: FakeRenderEngine())
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("kromora-test-\(UUID().uuidString)"))
         defer { pasteboard.releaseGlobally() }
-        workflow.sharePasteboard = pasteboard
+        workflow.macDelivery.sharePasteboard = pasteboard
         let data = try jpeg(width: 64, height: 48)
         let items = (0..<12).map { _ in ShareCopyItem { _ in data } }
 
@@ -118,7 +118,7 @@ final class ShareCopyMemoryTests: XCTestCase {
         let (workflow, destination) = makeWorkflow(engine: RenderEngine())
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("kromora-test-\(UUID().uuidString)"))
         defer { pasteboard.releaseGlobally() }
-        workflow.sharePasteboard = pasteboard
+        workflow.macDelivery.sharePasteboard = pasteboard
         let export = ExportCoordinator(engine: RenderEngine(), photosDelivery: nil)
         var encodedBytes = 0
         let items = (0..<count).map { index -> ShareCopyItem in
