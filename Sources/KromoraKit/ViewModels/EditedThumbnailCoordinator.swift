@@ -1,4 +1,3 @@
-import AppKit
 import CoreGraphics
 import Foundation
 
@@ -26,11 +25,11 @@ protocol EditedThumbnailDestination: AnyObject {
     func editedThumbnailDocumentRevision(for assetID: PhotoAssetID) -> UInt64
     func resolvedEditedThumbnailLUT(_ id: LUTID?, for reference: EditSourceReference) -> CubeLUT?
     func markEditedThumbnailStale(for assetID: PhotoAssetID)
-    func applyEditedThumbnail(_ image: NSImage?, for assetID: PhotoAssetID, revision: String)
+    func applyEditedThumbnail(_ image: CGImage?, for assetID: PhotoAssetID, revision: String)
     /// Show a persisted frame that has not been confirmed against the current edit. It carries no
     /// revision, so demand still classifies and, if stale, refines it once.
     func applyStoredEditedThumbnail(
-        _ image: NSImage, metadata: PresentationFrameMetadata, for assetID: PhotoAssetID
+        _ image: CGImage, metadata: PresentationFrameMetadata, for assetID: PhotoAssetID
     )
     func confirmStoredEditedThumbnail(
         revision: String, metadata: PresentationFrameMetadata, for assetID: PhotoAssetID
@@ -310,10 +309,6 @@ final class EditedThumbnailCoordinator {
                         sourceIdentity: thumbnailSourceIdentity
                     ), let destination = self.destination
                     else { return }
-                    let storedImage = NSImage(
-                        cgImage: hit.image,
-                        size: NSSize(width: hit.image.width, height: hit.image.height)
-                    )
                     let classification = FrameClassifier.classifyWithReason(
                         hit.frame.metadata,
                         against: FrameCurrentInputs(
@@ -339,14 +334,14 @@ final class EditedThumbnailCoordinator {
                             revision: frameRevision, metadata: hit.frame.metadata, for: assetID
                         ) {
                             destination.applyEditedThumbnail(
-                                storedImage, for: assetID, revision: frameRevision
+                                hit.image, for: assetID, revision: frameRevision
                             )
                         }
                         self.materializedThumbnails[assetID] = materialized
                         return
                     case .staleCompatible, .provisionalOnly:
                         destination.applyStoredEditedThumbnail(
-                            storedImage, metadata: hit.frame.metadata, for: assetID
+                            hit.image, metadata: hit.frame.metadata, for: assetID
                         )
                     case .unusable:
                         break
@@ -394,9 +389,7 @@ final class EditedThumbnailCoordinator {
                 self.materializedThumbnails.removeValue(forKey: assetID)
                 return
             }
-            let image = NSImage(
-                cgImage: rendered, size: NSSize(width: rendered.width, height: rendered.height))
-            destination.applyEditedThumbnail(image, for: assetID, revision: revision)
+            destination.applyEditedThumbnail(rendered, for: assetID, revision: revision)
             self.materializedThumbnails[assetID] = MaterializedThumbnail(
                 sourceIdentity: thumbnailSourceIdentity, revision: revision, look: look
             )

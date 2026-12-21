@@ -122,7 +122,7 @@ struct FilmstripThumbnail: View {
         VStack(spacing: FilmstripLayout.captionSpacing) {
             ZStack {
                 if let thumbnail = item.thumbnail {
-                    Image(nsImage: thumbnail)
+                    Image(decorative: thumbnail, scale: 1)
                         .resizable()
                         // The filmstrip is always square, regardless of which raster has arrived.
                         .aspectRatio(contentMode: .fill)

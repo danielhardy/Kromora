@@ -228,12 +228,12 @@ struct RemovableMediaSelectorView: View {
 
 private struct RemovableMediaThumbnail: View {
     let url: URL
-    @State private var image: NSImage?
+    @State private var image: CGImage?
 
     var body: some View {
         Group {
             if let image {
-                Image(nsImage: image)
+                Image(decorative: image, scale: 1)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
             } else {
@@ -249,7 +249,7 @@ private struct RemovableMediaThumbnail: View {
         }
     }
 
-    @concurrent private static func makeThumbnail(_ url: URL) async -> NSImage? {
-        Thumbnails.generate(from: url, maxPixelSize: 256)
+    @concurrent private static func makeThumbnail(_ url: URL) async -> CGImage? {
+        Thumbnails.generateCGImage(from: url, maxPixelSize: 256)
     }
 }

@@ -68,14 +68,14 @@ final class ThumbnailTests: TempDirectoryTestCase {
         let url = try Fixtures.writeJPEG(
             width: 800, height: 600, orientation: 1, named: "big.jpg", in: tempDirectory
         )
-        let thumb = try XCTUnwrap(Thumbnails.generate(from: url, maxPixelSize: 64))
+        let thumb = try XCTUnwrap(Thumbnails.generateCGImage(from: url, maxPixelSize: 64))
 
-        XCTAssertLessThanOrEqual(max(thumb.size.width, thumb.size.height), 64)
-        XCTAssertEqual(thumb.size.width / thumb.size.height, 800.0 / 600.0, accuracy: 0.05,
+        XCTAssertLessThanOrEqual(max(thumb.rasterSize.width, thumb.rasterSize.height), 64)
+        XCTAssertEqual(thumb.rasterSize.width / thumb.rasterSize.height, 800.0 / 600.0, accuracy: 0.05,
                        "the aspect ratio should survive")
         // A size other than the default on purpose: `defaultMaxPixelSize` would pass against a
         // helper that ignored its argument.
-        XCTAssertNotEqual(max(thumb.size.width, thumb.size.height),
+        XCTAssertNotEqual(max(thumb.rasterSize.width, thumb.rasterSize.height),
                           CGFloat(Thumbnails.defaultMaxPixelSize))
     }
 
@@ -184,8 +184,8 @@ final class ThumbnailTests: TempDirectoryTestCase {
         let url = try Fixtures.writeJPEG(
             width: 80, height: 60, orientation: 6, named: "portrait.jpg", in: tempDirectory
         )
-        let thumb = try XCTUnwrap(Thumbnails.generate(from: url))
-        XCTAssertGreaterThan(thumb.size.height, thumb.size.width,
+        let thumb = try XCTUnwrap(Thumbnails.generateCGImage(from: url))
+        XCTAssertGreaterThan(thumb.rasterSize.height, thumb.rasterSize.width,
                              "orientation 6 is portrait; the thumbnail must agree with the canvas")
     }
 
@@ -193,8 +193,8 @@ final class ThumbnailTests: TempDirectoryTestCase {
         let url = try Fixtures.writeJPEG(
             width: 800, height: 600, orientation: 6, named: "portrait-reference.jpg", in: tempDirectory
         )
-        let cached = try XCTUnwrap(Thumbnails.generate(from: url, maxPixelSize: 240))
-        let cachedAgain = try XCTUnwrap(Thumbnails.generate(from: url, maxPixelSize: 240))
+        let cached = try XCTUnwrap(Thumbnails.generateCGImage(from: url, maxPixelSize: 240))
+        let cachedAgain = try XCTUnwrap(Thumbnails.generateCGImage(from: url, maxPixelSize: 240))
 
         let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
         let options: [CFString: Any] = [
@@ -225,8 +225,8 @@ final class ThumbnailTests: TempDirectoryTestCase {
         )
         Thumbnails.invalidateCache()
         let before = Thumbnails.cacheStatistics()
-        XCTAssertNotNil(Thumbnails.generate(from: url))
-        XCTAssertNotNil(Thumbnails.generate(from: url))
+        XCTAssertNotNil(Thumbnails.generateCGImage(from: url))
+        XCTAssertNotNil(Thumbnails.generateCGImage(from: url))
         let after = Thumbnails.cacheStatistics()
 
         XCTAssertEqual(after.hits - before.hits, 1)
@@ -245,7 +245,7 @@ final class ThumbnailTests: TempDirectoryTestCase {
             ))
         }
         for url in urls {
-            XCTAssertNotNil(Thumbnails.generate(from: url, maxPixelSize: 240))
+            XCTAssertNotNil(Thumbnails.generateCGImage(from: url, maxPixelSize: 240))
         }
 
         let filled = Thumbnails.cacheStatistics()
@@ -254,7 +254,7 @@ final class ThumbnailTests: TempDirectoryTestCase {
         XCTAssertLessThanOrEqual(filled.costBytes, 32 * 1024 * 1024)
 
         let missesBeforeOldestProbe = filled.misses
-        XCTAssertNotNil(Thumbnails.generate(from: urls[0], maxPixelSize: 240))
+        XCTAssertNotNil(Thumbnails.generateCGImage(from: urls[0], maxPixelSize: 240))
         XCTAssertEqual(
             Thumbnails.cacheStatistics().misses,
             missesBeforeOldestProbe + 1,
@@ -273,15 +273,15 @@ final class ThumbnailTests: TempDirectoryTestCase {
         let url = try Fixtures.writeJPEG(
             width: 800, height: 600, orientation: 6, named: "both.jpg", in: tempDirectory
         )
-        let fromURL = try XCTUnwrap(Thumbnails.generate(from: url))
-        let fromData = try XCTUnwrap(Thumbnails.generate(from: try Data(contentsOf: url)))
+        let fromURL = try XCTUnwrap(Thumbnails.generateCGImage(from: url))
+        let fromData = try XCTUnwrap(Thumbnails.generateCGImage(from: try Data(contentsOf: url)))
 
-        XCTAssertEqual(fromURL.size, fromData.size,
+        XCTAssertEqual(fromURL.rasterSize, fromData.rasterSize,
                        "a Photos import and a file import must produce the same thumbnail")
-        XCTAssertEqual(max(fromURL.size.width, fromURL.size.height),
+        XCTAssertEqual(max(fromURL.rasterSize.width, fromURL.rasterSize.height),
                        CGFloat(Thumbnails.defaultMaxPixelSize),
                        "the source is bigger than the cap, so both paths must actually downscale")
-        XCTAssertGreaterThan(fromData.size.height, fromData.size.width,
+        XCTAssertGreaterThan(fromData.rasterSize.height, fromData.rasterSize.width,
                              "the data path must bake orientation too, not just the URL path")
     }
 
@@ -330,9 +330,9 @@ final class ThumbnailTests: TempDirectoryTestCase {
         let junk = tempDirectory.appendingPathComponent("junk.jpg")
         try Data("not an image".utf8).write(to: junk)
 
-        XCTAssertNil(Thumbnails.generate(from: junk))
-        XCTAssertNil(Thumbnails.generate(from: Data("not an image".utf8)))
-        XCTAssertNil(Thumbnails.generate(from: tempDirectory.appendingPathComponent("missing.jpg")))
+        XCTAssertNil(Thumbnails.generateCGImage(from: junk))
+        XCTAssertNil(Thumbnails.generateCGImage(from: Data("not an image".utf8)))
+        XCTAssertNil(Thumbnails.generateCGImage(from: tempDirectory.appendingPathComponent("missing.jpg")))
     }
 
     // MARK: - Both collection sites
@@ -352,7 +352,7 @@ final class ThumbnailTests: TempDirectoryTestCase {
         }
         for item in collection.items {
             let thumb = try XCTUnwrap(item.thumbnail)
-            XCTAssertLessThanOrEqual(max(thumb.size.width, thumb.size.height),
+            XCTAssertLessThanOrEqual(max(thumb.rasterSize.width, thumb.rasterSize.height),
                                      CGFloat(Thumbnails.defaultMaxPixelSize))
         }
     }
@@ -380,7 +380,7 @@ final class ThumbnailTests: TempDirectoryTestCase {
         }
         let thumb = try XCTUnwrap(collection.items.first?.thumbnail,
                                   "the data import must produce a thumbnail too")
-        XCTAssertGreaterThan(thumb.size.height, thumb.size.width,
+        XCTAssertGreaterThan(thumb.rasterSize.height, thumb.rasterSize.width,
                              "and it must be upright, like the folder path's")
         XCTAssertTrue(collection.isActive)
     }
@@ -408,18 +408,13 @@ final class ThumbnailTests: TempDirectoryTestCase {
         return url
     }
 
-    private func pixels(of image: NSImage) throws -> [UInt8] {
-        var rect = CGRect(origin: .zero, size: image.size)
-        return try Pixels.bytes(of: XCTUnwrap(
-            image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
-        ))
+    private func pixels(of image: CGImage) throws -> [UInt8] {
+        try Pixels.bytes(of: image)
     }
 
     /// The mean RGB of a thumbnail, so a mislabelled one is visible.
-    private func dominantChannel(of image: NSImage) throws -> (Int, Int, Int) {
-        var rect = CGRect(origin: .zero, size: image.size)
-        let cg = try XCTUnwrap(image.cgImage(forProposedRect: &rect, context: nil, hints: nil))
-        let bytes = try Pixels.bytes(of: cg)
+    private func dominantChannel(of image: CGImage) throws -> (Int, Int, Int) {
+        let bytes = try Pixels.bytes(of: image)
         var r = 0, g = 0, b = 0
         for i in stride(from: 0, to: bytes.count, by: 4) {
             r += Int(bytes[i]); g += Int(bytes[i + 1]); b += Int(bytes[i + 2])

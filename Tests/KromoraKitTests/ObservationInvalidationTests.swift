@@ -337,7 +337,7 @@ final class ObservationInvalidationTests: TempDirectoryTestCase {
         viewModel.collection.items = [item]
         let probe = RootChangeProbe(viewModel)
 
-        item.setOriginalThumbnail(NSImage(size: NSSize(width: 4, height: 4)))
+        item.setOriginalThumbnail(Fixtures.placeholderCGImage(width: 4, height: 4))
         XCTAssertEqual(probe.count, 0, "thumbnail arrival must not invalidate the root")
         XCTAssertNotNil(item.thumbnail)
     }
@@ -364,7 +364,7 @@ final class ObservationInvalidationTests: TempDirectoryTestCase {
 
         // Simulate thumbnail streaming: each arrival mutates only its item.
         for item in items {
-            item.setOriginalThumbnail(NSImage(size: NSSize(width: 4, height: 4)))
+            item.setOriginalThumbnail(Fixtures.placeholderCGImage(width: 4, height: 4))
         }
         _ = collection.thumbnailEntries
 

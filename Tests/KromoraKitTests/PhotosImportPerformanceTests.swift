@@ -36,7 +36,7 @@ final class PhotosImportPerformanceTests: TempDirectoryTestCase {
                                        traceQuality: "photosImport")
         }
         let thumbnail = elapsed {
-            _ = Thumbnails.generate(from: sourceData)
+            _ = Thumbnails.generateCGImage(from: sourceData)
         }
 
         let oldCollection = makeTestCollection()

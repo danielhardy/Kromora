@@ -156,6 +156,15 @@ enum Fixtures {
         return image
     }
 
+    /// A small solid raster for tests that need a published image's identity and extent but not its
+    /// pixel values. Use `makeCGImage` when the values matter.
+    static func placeholderCGImage(width: Int = 4, height: Int = 4) -> CGImage {
+        guard let image = try? makeCGImage(width: width, height: height) else {
+            preconditionFailure("A \(width)×\(height) RGB context must be creatable")
+        }
+        return image
+    }
+
     /// Write a JPEG whose **pixel buffer** is `width`×`height` but which carries
     /// `orientation` as its EXIF tag — i.e. exactly what a camera writes when
     /// the body was rotated. Orientation 6 means "rotate 90° CW to display", so
@@ -805,8 +814,8 @@ class TempDirectoryTestCase: XCTestCase {
                 identity: identity, store: store, ledger: ledger, surface: surface
             )
         },
-        embeddedFirstFrameProvider: @escaping @Sendable (URL) async -> NSImage? = { url in
-            Thumbnails.generate(from: url, maxPixelSize: Thumbnails.firstFrameMaxPixelSize)
+        embeddedFirstFrameProvider: @escaping @Sendable (URL) async -> CGImage? = { url in
+            Thumbnails.generateCGImage(from: url, maxPixelSize: Thumbnails.firstFrameMaxPixelSize)
         },
         fileDialog: any FileDialogProviding = AppKitFileDialog(),
         sheets: any SheetPresenting = FakeSheets(),
@@ -895,4 +904,10 @@ final class FakeReviewPresenter: ReviewPromptPresenting {
         requestCount += 1
         return true
     }
+}
+
+/// The pixel extent of a published raster. A `CGImage` has no point size, so thumbnail tests assert
+/// pixels, which is what the publication path actually carries.
+extension CGImage {
+    var rasterSize: CGSize { CGSize(width: width, height: height) }
 }

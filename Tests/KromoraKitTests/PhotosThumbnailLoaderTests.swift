@@ -5,12 +5,12 @@ import XCTest
 
 final class PhotosThumbnailLoaderTests: XCTestCase {
     private struct Provider: PhotosThumbnailProviding {
-        let result: @Sendable (String) throws -> NSImage
-        func thumbnail(for localIdentifier: String) async throws -> NSImage { try result(localIdentifier) }
+        let result: @Sendable (String) throws -> CGImage
+        func thumbnail(for localIdentifier: String) async throws -> CGImage { try result(localIdentifier) }
     }
 
     func testLoadedWhenProviderReturnsImage() async {
-        let loader = PhotosThumbnailLoader(provider: Provider { _ in NSImage(size: NSSize(width: 4, height: 4)) })
+        let loader = PhotosThumbnailLoader(provider: Provider { _ in Fixtures.placeholderCGImage(width: 4, height: 4) })
         guard case .loaded = await loader.load("a") else { return XCTFail("expected loaded") }
     }
 
@@ -45,14 +45,14 @@ final class PhotosThumbnailLoaderTests: XCTestCase {
 
     @MainActor
     func testModelExposesLoadingLoadedAndFailedStates() async {
-        let image = NSImage(size: NSSize(width: 4, height: 4))
+        let image = Fixtures.placeholderCGImage(width: 4, height: 4)
         let loaded = PhotosThumbnailModel(
             loader: PhotosThumbnailLoader(provider: Provider { _ in image })
         )
         guard case .loading = loaded.state else { return XCTFail("expected loading") }
         await loaded.load("a")
         guard case .loaded(let loadedImage) = loaded.state else { return XCTFail("expected loaded") }
-        XCTAssertEqual(loadedImage.size, image.size)
+        XCTAssertTrue(loadedImage === image, "the published raster is the provider's bitmap")
 
         let failed = PhotosThumbnailModel(
             loader: PhotosThumbnailLoader(provider: Provider { _ in throw PhotosThumbnailFailure.assetUnavailable })

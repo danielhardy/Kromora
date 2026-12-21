@@ -87,7 +87,7 @@ final class LibraryHandoffStateTests: XCTestCase {
 
     func testFinishClearsFlightAndEntranceGate() {
         let state = LibraryHandoffState()
-        state.flight = .init(image: NSImage(), frame: .zero, cornerRadius: 0, opacity: 1)
+        state.flight = .init(image: Fixtures.placeholderCGImage(), frame: .zero, cornerRadius: 0, opacity: 1)
         state.isEntering = true
         state.beginReturnTarget(PhotoAssetID(rawValue: UUID().uuidString))
         state.finish()
@@ -99,7 +99,7 @@ final class LibraryHandoffStateTests: XCTestCase {
     func testEntranceHoldsTheCanvasUntilFinished() {
         let state = LibraryHandoffState()
         state.runEntrance(
-            image: NSImage(size: CGSize(width: 40, height: 30)),
+            image: Fixtures.placeholderCGImage(width: 40, height: 30),
             from: CGRect(x: 0, y: 0, width: 20, height: 20), inspectorWidth: 280)
         XCTAssertTrue(state.isEntering)
         XCTAssertTrue(state.isChromeHeld, "the filmstrip waits, with its space reserved, until the photo lands")
@@ -115,7 +115,7 @@ final class LibraryHandoffStateTests: XCTestCase {
     func testEntranceSettlesChromeAfterTheCanvasIsMeasured() async {
         let state = LibraryHandoffState()
         state.runEntrance(
-            image: NSImage(size: CGSize(width: 40, height: 30)),
+            image: Fixtures.placeholderCGImage(width: 40, height: 30),
             from: CGRect(x: 0, y: 0, width: 20, height: 20), inspectorWidth: 280)
         state.updateCanvasFrame(CGRect(x: 0, y: 40, width: 1000, height: 600))
         let deadline = ContinuousClock.now.advanced(by: .seconds(2))
@@ -135,7 +135,7 @@ final class LibraryHandoffStateTests: XCTestCase {
     func testReturnWithoutACanvasFinishesWithoutAFlight() {
         let state = LibraryHandoffState()
         state.runReturn(
-            image: NSImage(size: CGSize(width: 40, height: 30)),
+            image: Fixtures.placeholderCGImage(width: 40, height: 30),
             assetID: PhotoAssetID(rawValue: UUID().uuidString))
         XCTAssertNil(state.flight, "no measured canvas means there is nothing to contract from")
         XCTAssertNil(state.returnTargetID)

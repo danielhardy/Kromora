@@ -49,7 +49,7 @@ final class CollectionProjectionPerformanceTests: TempDirectoryTestCase {
         // KRMA-521 Observation isolation: mutating one item's thumbnail must not rebuild the
         // collection projection or mutate collection-level state. The item itself must reflect
         // the new thumbnail while siblings stay empty.
-        items[1].thumbnail = NSImage(size: NSSize(width: 8, height: 8))
+        items[1].thumbnail = Fixtures.placeholderCGImage(width: 8, height: 8)
         _ = collection.thumbnailEntries
 
         XCTAssertNotNil(items[1].thumbnail)

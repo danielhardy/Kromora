@@ -329,7 +329,7 @@ private struct LibraryGridRow: View {
                             makeDrag: {
                                 LibraryPhotoDrag(
                                     providers: viewModel.libraryDragProviders(startingAt: item.id),
-                                    preview: item.thumbnail
+                                    preview: item.thumbnail.map(AppKitRasterDisplay.nsImage)
                                 )
                             }
                         )
@@ -457,7 +457,7 @@ private struct LibraryGridCell: View {
     @ViewBuilder
     private var thumbnail: some View {
         if let thumbnail = item.thumbnail {
-            Image(nsImage: thumbnail)
+            Image(decorative: thumbnail, scale: 1)
                 .resizable()
                 // Cells are uniform squares like the filmstrip's: every raster fills and clips,
                 // so the arrival of original or edited pixels never changes the layout.

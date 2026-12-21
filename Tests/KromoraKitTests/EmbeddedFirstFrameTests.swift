@@ -9,19 +9,19 @@ import XCTest
 /// this gate only after the next source has installed its own provisional frame, so it models a
 /// late extraction completion without depending on wall-clock ordering.
 private actor EmbeddedFirstFrameGate {
-    private let firstImage: NSImage
-    private let images: [String: NSImage]
+    private let firstImage: CGImage
+    private let images: [String: CGImage]
     private var hasGatedFirstExtraction = false
-    private var parkedExtraction: CheckedContinuation<NSImage?, Never>?
+    private var parkedExtraction: CheckedContinuation<CGImage?, Never>?
     private(set) var requestedURLs: [URL] = []
     private(set) var completedURLs: [URL] = []
 
-    init(firstImage: NSImage, images: [String: NSImage]) {
+    init(firstImage: CGImage, images: [String: CGImage]) {
         self.firstImage = firstImage
         self.images = images
     }
 
-    func extract(_ url: URL) async -> NSImage? {
+    func extract(_ url: URL) async -> CGImage? {
         requestedURLs.append(url)
         if !hasGatedFirstExtraction {
             hasGatedFirstExtraction = true
@@ -82,11 +82,11 @@ final class EmbeddedFirstFrameTests: TempDirectoryTestCase {
 
     private func embeddedImage(
         width: Int, height: Int, red: CGFloat, green: CGFloat, blue: CGFloat
-    ) throws -> NSImage {
+    ) throws -> CGImage {
         let cgImage = try Fixtures.makeCGImage(
             width: width, height: height, red: red, green: green, blue: blue
         )
-        return NSImage(cgImage: cgImage, size: NSSize(width: width, height: height))
+        return cgImage
     }
 
     func testEmbeddedFirstFrameProvisionalThenSettled() async throws {
@@ -171,7 +171,7 @@ final class EmbeddedFirstFrameTests: TempDirectoryTestCase {
             in: tempDirectory
         )
         let pixels = try Fixtures.makeCGImage(width: 3, height: 2, red: 0.8, green: 0.2, blue: 0.1)
-        let image = NSImage(cgImage: pixels, size: NSSize(width: 3, height: 2))
+        let image = pixels
         let fake = FakeRenderEngine()
         await fake.failPreviews()
         let viewModel = makeAppViewModel(

@@ -976,7 +976,7 @@ final class RenderCacheTests: TempDirectoryTestCase {
         let source = try makeSource()
         let engine = RenderEngine()
         _ = try await engine.render(request(source: source))
-        _ = Thumbnails.generate(from: sourceURL(for: source))
+        _ = Thumbnails.generateCGImage(from: sourceURL(for: source))
 
         await engine.evictForMemoryPressure()
         let renderStats = await engine.cacheStatistics()
@@ -990,8 +990,8 @@ final class RenderCacheTests: TempDirectoryTestCase {
         let url = try Fixtures.writeGradientPNG(width: 96, height: 64, named: "thumb-cache.png", in: tempDirectory)
         let before = Thumbnails.cacheStatistics()
 
-        XCTAssertNotNil(Thumbnails.generate(from: url, maxPixelSize: 40))
-        XCTAssertNotNil(Thumbnails.generate(from: url, maxPixelSize: 40))
+        XCTAssertNotNil(Thumbnails.generateCGImage(from: url, maxPixelSize: 40))
+        XCTAssertNotNil(Thumbnails.generateCGImage(from: url, maxPixelSize: 40))
         let afterHit = Thumbnails.cacheStatistics()
         XCTAssertEqual(afterHit.hits - before.hits, 1)
 
@@ -1003,7 +1003,7 @@ final class RenderCacheTests: TempDirectoryTestCase {
         ))
         CGImageDestinationAddImage(destination, replacement, nil)
         XCTAssertTrue(CGImageDestinationFinalize(destination))
-        XCTAssertNotNil(Thumbnails.generate(from: url, maxPixelSize: 40))
+        XCTAssertNotNil(Thumbnails.generateCGImage(from: url, maxPixelSize: 40))
         let afterChange = Thumbnails.cacheStatistics()
         XCTAssertEqual(afterChange.misses - afterHit.misses, 1)
     }

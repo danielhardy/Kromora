@@ -795,7 +795,7 @@ private struct LibraryHandoffOverlay: View {
         GeometryReader { proxy in
             if let flight = handoff.flight {
                 let origin = proxy.frame(in: .global).origin
-                Image(nsImage: flight.image)
+                Image(decorative: flight.image, scale: 1)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
                     .frame(width: flight.frame.width, height: flight.frame.height)

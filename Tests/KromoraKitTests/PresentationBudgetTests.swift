@@ -112,8 +112,8 @@ final class PresentationBudgetTests: TempDirectoryTestCase {
         _ fixture: Fixture, engine: any RenderEngining,
         ledger: PresentationChangeLedger? = nil,
         previewFrameReader: @escaping PreviewPresentationCoordinator.StoredFrameReader = PreviewPresentationCoordinator.readStoredFrame,
-        embeddedFirstFrameProvider: @escaping @Sendable (URL) async -> NSImage? = { url in
-            Thumbnails.generate(from: url, maxPixelSize: Thumbnails.firstFrameMaxPixelSize)
+        embeddedFirstFrameProvider: @escaping @Sendable (URL) async -> CGImage? = { url in
+            Thumbnails.generateCGImage(from: url, maxPixelSize: Thumbnails.firstFrameMaxPixelSize)
         },
         sourceAssets: (PortableLibrarySession) throws -> [PhotoAsset] = { try $0.browsingAssets() }
     ) async throws -> (AppViewModel, PortableLibrarySession) {
@@ -261,7 +261,7 @@ final class PresentationBudgetTests: TempDirectoryTestCase {
         addTeardownBlock { await fake.releaseSourcePreparation() }
         let (viewModel, _) = try await makeViewModel(fixture, engine: fake)
         let item = try XCTUnwrap(viewModel.collection.items.first)
-        item.applyEditedThumbnail(NSImage(cgImage: pixels, size: size), revision: "saved-crop")
+        item.applyEditedThumbnail(pixels, revision: "saved-crop")
         viewModel.collection.setSelection(at: 0)
         viewModel.openActiveCollectionImage()
         do {
@@ -297,7 +297,7 @@ final class PresentationBudgetTests: TempDirectoryTestCase {
         addTeardownBlock { await fake.releaseSourcePreparation() }
         let (viewModel, _) = try await makeViewModel(fixture, engine: fake)
         let item = try XCTUnwrap(viewModel.collection.items.first)
-        item.setOriginalThumbnail(NSImage(cgImage: try Fixtures.makeCGImage(width: 64, height: 48), size: NSSize(width: 64, height: 48)))
+        item.setOriginalThumbnail(try Fixtures.makeCGImage(width: 64, height: 48))
         _ = item.adoptPublishedPresentedAspectRatio(16.0 / 9.0)
         let publishedRatio = item.libraryAspectRatio
         viewModel.collection.setSelection(at: 0)
@@ -326,8 +326,7 @@ final class PresentationBudgetTests: TempDirectoryTestCase {
              PhotoSeed(name: "peer.png", exposure: 0)], name: "embedded-crop"
         )
         let fake = FakeRenderEngine(previewResult: try Fixtures.makeCGImage(width: 32, height: 18))
-        let embedded = NSImage(cgImage: try Fixtures.makeCGImage(width: 64, height: 48),
-                               size: NSSize(width: 64, height: 48))
+        let embedded = try Fixtures.makeCGImage(width: 64, height: 48)
         let probe = CroppedEmbeddedFrameProbe(image: embedded)
         let (viewModel, _) = try await makeViewModel(
             fixture, engine: fake,
@@ -418,8 +417,7 @@ final class PresentationBudgetTests: TempDirectoryTestCase {
         }
         let item = try XCTUnwrap(viewModel.collection.items.first { $0.id == asset.id })
         item.applyEditedThumbnail(nil, revision: "no-edited-cache")
-        item.setOriginalThumbnail(NSImage(cgImage: try Fixtures.makeCGImage(width: 64, height: 48),
-                                         size: NSSize(width: 64, height: 48)))
+        item.setOriginalThumbnail(try Fixtures.makeCGImage(width: 64, height: 48))
         _ = item.adoptPublishedPresentedAspectRatio(size.width / size.height)
         item.markLibraryLayoutPresented()
         ledger.reset()
@@ -954,12 +952,12 @@ private actor CroppedPreviewReadGate {
 }
 
 private actor CroppedEmbeddedFrameProbe {
-    let image: NSImage
+    let image: CGImage
     private(set) var extractions = 0
 
-    init(image: NSImage) { self.image = image }
+    init(image: CGImage) { self.image = image }
 
-    func extract() -> NSImage {
+    func extract() -> CGImage {
         extractions += 1
         return image
     }

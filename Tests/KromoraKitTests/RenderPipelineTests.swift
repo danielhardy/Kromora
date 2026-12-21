@@ -192,13 +192,8 @@ final class RenderPipelineTests: TempDirectoryTestCase {
         return energy / Double(count)
     }
 
-    private func ciImage(from thumbnail: NSImage) throws -> CIImage {
-        var proposedRect = NSRect(origin: .zero, size: thumbnail.size)
-        let cgImage = try XCTUnwrap(
-            thumbnail.cgImage(
-                forProposedRect: &proposedRect, context: nil, hints: nil
-            ))
-        return CIImage(cgImage: cgImage)
+    private func ciImage(from thumbnail: CGImage) -> CIImage {
+        CIImage(cgImage: thumbnail)
     }
 
     // MARK: - Identity
@@ -1544,8 +1539,8 @@ final class RenderPipelineTests: TempDirectoryTestCase {
                     source, rawDevelop: RAWDevelopSettings(),
                     scale: .preview(maxSize: CGSize(width: 40, height: 40))
                 ))
-            let thumbnail = try XCTUnwrap(Thumbnails.generate(from: url, maxPixelSize: 40))
-            let thumbnailImage = try ciImage(from: thumbnail)
+            let thumbnail = try XCTUnwrap(Thumbnails.generateCGImage(from: url, maxPixelSize: 40))
+            let thumbnailImage = ciImage(from: thumbnail)
             let commonSize = preview.extent.integral.size
 
             XCTAssertEqual(

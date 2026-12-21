@@ -7,16 +7,9 @@ import XCTest
 @MainActor
 final class ThumbnailSwitchLifecycleTests: TempDirectoryTestCase {
 
-    private func cgImage(from image: NSImage) throws -> CGImage {
-        var proposedRect = CGRect(origin: .zero, size: image.size)
-        return try XCTUnwrap(
-            image.cgImage(forProposedRect: &proposedRect, context: nil, hints: nil)
-        )
-    }
-
     private func publishedThumbnail(
         for assetID: PhotoAssetID, in viewModel: AppViewModel
-    ) throws -> NSImage {
+    ) throws -> CGImage {
         let entry = try XCTUnwrap(
             viewModel.collection.thumbnailEntries.first { $0.id == assetID }
         )
@@ -117,17 +110,10 @@ final class ThumbnailSwitchLifecycleTests: TempDirectoryTestCase {
         await viewModel.collection.scanCompletion()
         let item = try XCTUnwrap(viewModel.collection.items.first { $0.url == source })
         item.setOriginalThumbnail(
-            NSImage(
-                cgImage: try Fixtures.makeCGImage(
-                    width: 3, height: 2, red: 0.8, green: 0.1, blue: 0.1),
-                size: NSSize(width: 3, height: 2)
-            ))
+            try Fixtures.makeCGImage(width: 3, height: 2, red: 0.8, green: 0.1, blue: 0.1))
         item.applyEditedThumbnail(
-            NSImage(
-                cgImage: try Fixtures.makeCGImage(
-                    width: 5, height: 3, red: 0.1, green: 0.8, blue: 0.1),
-                size: NSSize(width: 5, height: 3)
-            ), revision: "materialized-edited")
+            try Fixtures.makeCGImage(width: 5, height: 3, red: 0.1, green: 0.8, blue: 0.1),
+            revision: "materialized-edited")
 
         let index = try XCTUnwrap(viewModel.collection.items.firstIndex { $0.id == item.id })
         viewModel.selectCollectionImage(at: index)
@@ -174,7 +160,7 @@ final class ThumbnailSwitchLifecycleTests: TempDirectoryTestCase {
 
         let assetID = viewModel.collection.items[sourceIndex].id
         let original = try publishedThumbnail(for: assetID, in: viewModel)
-        let originalImage = try cgImage(from: original)
+        let originalImage = original
         let originalLongEdge = max(originalImage.width, originalImage.height)
 
         let crops: [(String, CGRect, ImageRotation, CGSize, Int)] = [
@@ -214,7 +200,7 @@ final class ThumbnailSwitchLifecycleTests: TempDirectoryTestCase {
                     && item.thumbnail != nil
             }
             let settled = try publishedThumbnail(for: assetID, in: viewModel)
-            let settledImage = try cgImage(from: settled)
+            let settledImage = settled
 
             XCTAssertEqual(
                 Double(settledImage.width), expectedSize.width, accuracy: 1,
@@ -1057,7 +1043,7 @@ final class ThumbnailSwitchLifecycleTests: TempDirectoryTestCase {
     /// KRMA-308's Look-scan refresh re-requests every item whose materialized edited thumbnail
     /// references a Look the scan changed, independent of the edit debounce path
     /// above. `applyEditedThumbnail` early-returns when the revision is unchanged (`ImageCollection.swift`),
-    /// so a real refresh must be observed as both a revision change and a new published `NSImage`
+    /// so a real refresh must be observed as both a revision change and a new published raster
     /// instance — a no-op would leave both untouched.
     func testEditAndLUTFolderScanRefreshBothUpdateTheMaterializedEditedThumbnail() async throws {
         let photoFolder = tempDirectory.appendingPathComponent("photos")

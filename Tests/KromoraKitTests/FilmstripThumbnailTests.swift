@@ -64,7 +64,7 @@ final class FilmstripThumbnailTests: TempDirectoryTestCase {
         }
     }
 
-    private func makeRedThumbnail(size: CGSize) throws -> NSImage {
+    private func makeRedThumbnail(size: CGSize) throws -> CGImage {
         let context = try XCTUnwrap(CGContext(
             data: nil, width: Int(size.width), height: Int(size.height),
             bitsPerComponent: 8, bytesPerRow: 0,
@@ -73,6 +73,6 @@ final class FilmstripThumbnailTests: TempDirectoryTestCase {
         ))
         context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
         context.fill(CGRect(origin: .zero, size: size))
-        return NSImage(cgImage: try XCTUnwrap(context.makeImage()), size: size)
+        return try XCTUnwrap(context.makeImage())
     }
 }

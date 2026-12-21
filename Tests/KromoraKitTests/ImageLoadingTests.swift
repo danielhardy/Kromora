@@ -107,10 +107,10 @@ final class ImageLoadingTests: TempDirectoryTestCase {
             width: 80, height: 60, orientation: 6, named: "agree.jpg", in: tempDirectory
         )
         let loaded = try ImageDecoder.load(from: url)
-        let thumbnail = try XCTUnwrap(Thumbnails.generate(from: url))
+        let thumbnail = try XCTUnwrap(Thumbnails.generateCGImage(from: url))
 
         let loadedIsPortrait = loaded.extent.height > loaded.extent.width
-        let thumbIsPortrait = thumbnail.size.height > thumbnail.size.width
+        let thumbIsPortrait = thumbnail.rasterSize.height > thumbnail.rasterSize.width
         XCTAssertEqual(loadedIsPortrait, thumbIsPortrait,
                        "canvas and filmstrip must not disagree about orientation")
         XCTAssertTrue(loadedIsPortrait, "both should be portrait for orientation 6")

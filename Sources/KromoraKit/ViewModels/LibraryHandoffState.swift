@@ -1,4 +1,4 @@
-import AppKit
+import CoreGraphics
 import Observation
 import SwiftUI
 
@@ -11,10 +11,17 @@ import SwiftUI
 final class LibraryHandoffState {
     /// One in-flight photo, positioned in SwiftUI global (window) coordinates.
     struct Flight: Equatable {
-        var image: NSImage
+        var image: CGImage
         var frame: CGRect
         var cornerRadius: CGFloat
         var opacity: Double
+
+        /// The published raster is immutable, so the same bitmap is the same flight image. Pixels
+        /// are compared by identity because `CGImage` is not `Equatable`.
+        static func == (lhs: Flight, rhs: Flight) -> Bool {
+            lhs.image === rhs.image && lhs.frame == rhs.frame
+                && lhs.cornerRadius == rhs.cornerRadius && lhs.opacity == rhs.opacity
+        }
     }
 
     /// The photo currently crossing between the Library cell and the Edit canvas.
@@ -76,7 +83,7 @@ final class LibraryHandoffState {
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
-            self.flight?.frame = Self.canvasFittedRect(imageSize: flight.image.size, in: frame)
+            self.flight?.frame = Self.canvasFittedRect(imageSize: Self.pixelSize(of: flight.image), in: frame)
         }
     }
 
@@ -104,7 +111,7 @@ final class LibraryHandoffState {
     /// Library fades to the canvas tone, then brings the inspector and filmstrip in around it. The
     /// photo never moves again after it lands: the canvas takes over at the same frame. The
     /// caller has already started the (asynchronous) open.
-    func runEntrance(image: NSImage, from cell: CGRect, inspectorWidth: CGFloat) {
+    func runEntrance(image: CGImage, from cell: CGRect, inspectorWidth: CGFloat) {
         task?.cancel()
         generation &+= 1
         let token = generation
@@ -127,7 +134,7 @@ final class LibraryHandoffState {
                 // The canvas is still full width (the inspector is held back) and already has its
                 // final height (the filmstrip's space is reserved); take the inspector's share off.
                 let final = Self.finalCanvasFrame(held: canvasFrame, inspectorWidth: inspectorWidth)
-                let target = Self.canvasFittedRect(imageSize: image.size, in: final)
+                let target = Self.canvasFittedRect(imageSize: Self.pixelSize(of: image), in: final)
                 await animate(.smooth(duration: 0.28), duration: .seconds(0.28)) {
                     self.flight?.frame = target
                     self.flight?.cornerRadius = 0
@@ -153,7 +160,7 @@ final class LibraryHandoffState {
                 transaction.disablesAnimations = true
                 withTransaction(transaction) {
                     self.flight?.frame = Self.canvasFittedRect(
-                        imageSize: image.size, in: self.canvasFrame)
+                        imageSize: Self.pixelSize(of: image), in: self.canvasFrame)
                 }
             }
             await animate(.easeOut(duration: 0.12), duration: .seconds(0.12)) {
@@ -178,7 +185,7 @@ final class LibraryHandoffState {
     /// Contracts `image` from the canvas toward the Library cell for `assetID` once the grid has
     /// laid it out, as the Library fades back up from the canvas tone. Without a usable cell the
     /// photo dissolves in place: no jump, no scrolling.
-    func runReturn(image: NSImage, assetID: PhotoAssetID) {
+    func runReturn(image: CGImage, assetID: PhotoAssetID) {
         task?.cancel()
         generation &+= 1
         let token = generation
@@ -208,7 +215,7 @@ final class LibraryHandoffState {
             transaction.disablesAnimations = true
             withTransaction(transaction) {
                 self.flight = Flight(
-                    image: image, frame: Self.canvasFittedRect(imageSize: image.size, in: startFrame),
+                    image: image, frame: Self.canvasFittedRect(imageSize: Self.pixelSize(of: image), in: startFrame),
                     cornerRadius: 0, opacity: 1)
                 self.libraryScrim = 1
                 self.isCanvasHeld = true
@@ -312,6 +319,11 @@ final class LibraryHandoffState {
     /// Reduce Motion or a missing thumbnail leaves Edit immediately, with no chrome retraction.
     static func returnFlies(reduceMotion: Bool, hasImage: Bool) -> Bool {
         !reduceMotion && hasImage
+    }
+
+    /// The published raster's extent at 1×, which is the size the handoff fits and animates.
+    static func pixelSize(of image: CGImage) -> CGSize {
+        CGSize(width: image.width, height: image.height)
     }
 
     /// Where the single-image canvas draws `imageSize` inside the frame reported for the preview

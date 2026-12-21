@@ -284,8 +284,8 @@ final class LibraryBrowsingCoordinatorTests: XCTestCase {
 
     @MainActor
     private final class RasterAssignmentProbe {
-        private(set) var images: [NSImage] = []
-        func record(_ image: NSImage) { images.append(image) }
+        private(set) var images: [CGImage] = []
+        func record(_ image: CGImage) { images.append(image) }
     }
 
     private actor FrameReadProbe: LaunchHintFrameReading {
@@ -1419,11 +1419,7 @@ final class LibraryBrowsingCoordinatorTests: XCTestCase {
                 let records = await ledger.snapshot()
                 return item.thumbnail != nil && records.count >= 2
             }
-            let image = try XCTUnwrap(item.thumbnail)
-            var proposedRect = CGRect(origin: .zero, size: image.size)
-            let cgImage = try XCTUnwrap(image.cgImage(
-                forProposedRect: &proposedRect, context: nil, hints: nil
-            ))
+            let cgImage = try XCTUnwrap(item.thumbnail)
             let pixels = try Pixels.bytes(of: cgImage)
             let outcomes = Array(Set(await ledger.snapshot().map { $0.outcome.label })).sorted()
             XCTAssertEqual(outcomes, ["exact", "provisionalOnly"])

@@ -282,7 +282,7 @@ final class LibraryGridTests: TempDirectoryTestCase {
             if Date() > deadline { return XCTFail("the portrait thumbnail did not arrive") }
             await Task.yield()
         }
-        XCTAssertLessThan(item.thumbnail!.size.width, item.thumbnail!.size.height)
+        XCTAssertLessThan(item.thumbnail!.rasterSize.width, item.thumbnail!.rasterSize.height)
 
         collection.select(at: 0)
 
@@ -292,7 +292,7 @@ final class LibraryGridTests: TempDirectoryTestCase {
             "selecting the photo must not change the square grid's entry identity"
         )
         XCTAssertEqual(item.libraryAspectRatio, 0.75, accuracy: 0.001)
-        XCTAssertLessThan(item.thumbnail!.size.width, item.thumbnail!.size.height)
+        XCTAssertLessThan(item.thumbnail!.rasterSize.width, item.thumbnail!.rasterSize.height)
     }
 
     func testDemandDrivenGridWaitsForMaterializedCellsBeforeDecoding() async throws {
@@ -473,7 +473,7 @@ final class LibraryGridTests: TempDirectoryTestCase {
         )
         let item = try XCTUnwrap(collection.items.first)
         collection.applyEditedThumbnail(
-            NSImage(cgImage: image, size: NSSize(width: 64, height: 48)),
+            image,
             for: asset.id, revision: "edited")
         XCTAssertNotNil(item.thumbnail)
         XCTAssertNil(item.originalThumbnailForPresentation)
@@ -502,7 +502,7 @@ final class LibraryGridTests: TempDirectoryTestCase {
         let callsBeforeRevert = await providerCalls.count
 
         collection.applyEditedThumbnail(
-            NSImage(cgImage: image, size: NSSize(width: 64, height: 48)),
+            image,
             for: asset.id, revision: "edited"
         )
         collection.applyEditedThumbnail(nil, for: asset.id, revision: "identity")
@@ -612,7 +612,7 @@ final class LibraryGridTests: TempDirectoryTestCase {
         try await waitForThumbnails(in: collection, ids: Array(assets.prefix(3).map(\.id)))
         // A packed or edited frame may already have painted before a cell's onAppear.
         collection.items[5].setOriginalThumbnail(
-            NSImage(cgImage: image, size: NSSize(width: 64, height: 48)))
+            image)
         collection.items[5].asset.thumbnailState = .ready
         let visible = Array(assets.prefix(6).map(\.id))
         for id in visible { collection.requestThumbnail(for: id, priority: .adjacentFilmstrip) }
@@ -678,7 +678,7 @@ final class LibraryGridTests: TempDirectoryTestCase {
         collection.requestThumbnail(for: far)
         try await waitForThumbnails(in: collection, ids: [far])
         let item = collection.items[7]
-        let edited = NSImage(cgImage: image, size: NSSize(width: 64, height: 48))
+        let edited = image
         item.applyEditedThumbnail(edited, revision: "r1")
         XCTAssertNotNil(item.originalThumbnailForPresentation)
         XCTAssertNotNil(item.editedThumbnailForPresentation)

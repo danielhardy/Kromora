@@ -1,4 +1,4 @@
-import AppKit
+import CoreGraphics
 import Observation
 import Photos
 import Synchronization
@@ -6,7 +6,7 @@ import Synchronization
 /// Load state of one Photos review tile.
 enum PhotosThumbnailState {
     case loading
-    case loaded(NSImage)
+    case loaded(CGImage)
     case failed(PhotosThumbnailFailure)
 
     var isFailed: Bool {
@@ -47,7 +47,7 @@ enum PhotosThumbnailFailure: Error, Equatable {
 /// Produces a thumbnail for a Photos local identifier. Tests inject fakes; the app uses
 /// `PhotoKitThumbnailProvider`.
 protocol PhotosThumbnailProviding: Sendable {
-    func thumbnail(for localIdentifier: String) async throws -> NSImage
+    func thumbnail(for localIdentifier: String) async throws -> CGImage
 }
 
 /// Resolves a tile's state from a provider: `.loading` until the provider answers, then `.loaded`
@@ -97,7 +97,7 @@ final class PhotosThumbnailModel {
 struct PhotoKitThumbnailProvider: PhotosThumbnailProviding {
     static let targetSize = CGSize(width: 256, height: 192)
 
-    func thumbnail(for localIdentifier: String) async throws -> NSImage {
+    func thumbnail(for localIdentifier: String) async throws -> CGImage {
         // PhotosPicker's out-of-process access does not authorize PhotoKit: without read access,
         // `fetchAssets` silently returns an empty result. Ask once, then fail with an actionable error.
         var status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
@@ -130,7 +130,13 @@ struct PhotoKitThumbnailProvider: PhotosThumbnailProviding {
                         // Opportunistic delivery sends a degraded image first; wait for its final
                         // result, and finish only once even if PhotoKit calls the handler again.
                         if (info[PHImageResultIsDegradedKey] as? Bool) == true { return }
-                        if completion.finish() { continuation.resume(returning: image) }
+                        guard completion.finish() else { return }
+                        // Only the bitmap crosses the adapter boundary; the native image is never published.
+                        if let raster = AppKitRasterDisplay.cgImage(image) {
+                            continuation.resume(returning: raster)
+                        } else {
+                            continuation.resume(throwing: PhotosThumbnailFailure.assetUnavailable)
+                        }
                     } else if (info[PHImageResultIsInCloudKey] as? Bool) == true {
                         // Network access is enabled above. If Photos still returns no image and
                         // marks the asset as cloud-only, surface a failed tile instead of waiting.

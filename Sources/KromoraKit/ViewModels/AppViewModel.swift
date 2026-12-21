@@ -842,11 +842,11 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     func markEditedThumbnailStale(for assetID: PhotoAssetID) {
         editedThumbnailItem(for: assetID)?.markEditedThumbnailStale()
     }
-    func applyEditedThumbnail(_ image: NSImage?, for assetID: PhotoAssetID, revision: String) {
+    func applyEditedThumbnail(_ image: CGImage?, for assetID: PhotoAssetID, revision: String) {
         collection.applyEditedThumbnail(image, for: assetID, revision: revision)
     }
     func applyStoredEditedThumbnail(
-        _ image: NSImage, metadata: PresentationFrameMetadata, for assetID: PhotoAssetID
+        _ image: CGImage, metadata: PresentationFrameMetadata, for assetID: PhotoAssetID
     ) {
         collection.applyStoredEditedThumbnail(image, metadata: metadata, for: assetID)
     }
@@ -1030,8 +1030,8 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
                 identity: identity, store: store, ledger: ledger, surface: surface
             )
         },
-        embeddedFirstFrameProvider: @escaping @Sendable (URL) async -> NSImage? = { url in
-            Thumbnails.generate(from: url, maxPixelSize: Thumbnails.firstFrameMaxPixelSize)
+        embeddedFirstFrameProvider: @escaping @Sendable (URL) async -> CGImage? = { url in
+            Thumbnails.generateCGImage(from: url, maxPixelSize: Thumbnails.firstFrameMaxPixelSize)
         },
         fileDialog: any FileDialogProviding = AppKitFileDialog(),
         sheets: any SheetPresenting = AppKitSheetPresenter(),
@@ -2281,18 +2281,14 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         if let item = collection.items.first(where: { $0.id == assetID }),
             item.asset.source.portableIdentity == presentationIdentity
         {
-            if let edited = item.editedThumbnailForPresentation,
-                let cgImage = Self.cgImage(from: edited)
-            {
+            if let cgImage = item.editedThumbnailForPresentation {
                 stagedThumbnail = FirstFramePresentationCoordinator.DeferredThumbnail(
                     image: CIImage(cgImage: cgImage), source: .editedThumbnail,
                     assetID: assetID, identity: presentationIdentity,
                     generation: presentationGeneration,
                     nativeExtent: CGSize(width: cgImage.width, height: cgImage.height)
                 )
-            } else if let original = item.originalThumbnailForPresentation,
-                let cgImage = Self.cgImage(from: original)
-            {
+            } else if let cgImage = item.originalThumbnailForPresentation {
                 stagedThumbnail = FirstFramePresentationCoordinator.DeferredThumbnail(
                     image: CIImage(cgImage: cgImage), source: .originalThumbnail,
                     assetID: assetID, identity: presentationIdentity,
@@ -2482,10 +2478,6 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         )
     }
 
-    private static func cgImage(from image: NSImage) -> CGImage? {
-        image.cgImage(forProposedRect: nil, context: nil, hints: nil)
-    }
-
     private func install(
         preparation: ImageSourcePreparation, request: SourceSessionCoordinator.Request
     ) {
@@ -2526,11 +2518,9 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
                 isPreviewLoading: previewState == .loading,
                 hasPublishedFrame: previewPublicationCoordinator.hasPublishedFrame
             )
-        ) == .present,
-            let cgImage = publication.image.cgImage(
-                forProposedRect: nil, context: nil, hints: nil
-            )
+        ) == .present
         else { return }
+        let cgImage = publication.image
 
         // The camera JPEG is a stand-in for the whole photo. Do not rasterize it at
         // native RAW size — that is a 24–60MP GPU upload on every filmstrip click and
@@ -4199,7 +4189,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         from sourceItems: [ImageCollection.Item],
         unloaded: [PhotoAsset] = []
     ) -> ExportWorkflowCoordinator.BatchRequest {
-        // Snapshot only Sendable source/edit values — never carry NSImage thumbnails into export.
+        // Snapshot only Sendable source/edit values — never carry thumbnail rasters into export.
         // A missing session document is intentional: ExportCoordinator asks EditDocumentStore for
         // the durable record, so unopened selected photos still export their own saved edits.
         func batchItem(

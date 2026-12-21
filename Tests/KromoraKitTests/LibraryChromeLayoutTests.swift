@@ -146,7 +146,7 @@ final class LibraryChromeLayoutTests: TempDirectoryTestCase {
 
         viewModel.statusMessage = "Recovered interrupted writes from the previous library session."
         if let item = viewModel.collection.items.first {
-            item.setOriginalThumbnail(NSImage(size: NSSize(width: 40, height: 30)))
+            item.setOriginalThumbnail(Fixtures.placeholderCGImage(width: 40, height: 30))
         }
 
         RenderDiagnostics.reset()

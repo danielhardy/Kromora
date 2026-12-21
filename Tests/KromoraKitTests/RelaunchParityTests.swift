@@ -13,20 +13,20 @@ private actor ThumbnailDecodeProbe {
 
 @MainActor
 private final class ThumbnailRasterProbe {
-    private(set) var rasters: [NSImage] = []
+    private(set) var rasters: [CGImage] = []
 
-    func record(_ image: NSImage) { rasters.append(image) }
+    func record(_ image: CGImage) { rasters.append(image) }
 }
 
 private actor DelayedRelaunchEmbeddedFrame {
-    private let image: NSImage
-    private var continuation: CheckedContinuation<NSImage?, Never>?
+    private let image: CGImage
+    private var continuation: CheckedContinuation<CGImage?, Never>?
     private(set) var requestCount = 0
     private(set) var completedCount = 0
 
-    init(image: NSImage) { self.image = image }
+    init(image: CGImage) { self.image = image }
 
-    func load() async -> NSImage? {
+    func load() async -> CGImage? {
         requestCount += 1
         let result = await withCheckedContinuation { continuation in
             self.continuation = continuation
@@ -65,8 +65,8 @@ final class RelaunchParityTests: TempDirectoryTestCase {
         packageURL: URL, previewDirectory: URL, thumbnailDirectory: URL,
         looksDirectory: URL, engine: FakeRenderEngine,
         decodeProbe: ThumbnailDecodeProbe? = nil,
-        embeddedFirstFrameProvider: @escaping @Sendable (URL) async -> NSImage? = { url in
-            Thumbnails.generate(from: url, maxPixelSize: Thumbnails.firstFrameMaxPixelSize)
+        embeddedFirstFrameProvider: @escaping @Sendable (URL) async -> CGImage? = { url in
+            Thumbnails.generateCGImage(from: url, maxPixelSize: Thumbnails.firstFrameMaxPixelSize)
         }
     ) throws -> (AppViewModel, PortableLibrarySession) {
         let session = try PortableLibrarySession(at: packageURL)
@@ -95,10 +95,8 @@ final class RelaunchParityTests: TempDirectoryTestCase {
         return (viewModel, session)
     }
 
-    private func pixels(of image: NSImage?) throws -> [UInt8] {
-        var rect = CGRect(origin: .zero, size: image?.size ?? .zero)
-        let cgImage = try XCTUnwrap(image?.cgImage(forProposedRect: &rect, context: nil, hints: nil))
-        return try Pixels.bytes(of: cgImage)
+    private func pixels(of image: CGImage?) throws -> [UInt8] {
+        try Pixels.bytes(of: XCTUnwrap(image))
     }
 
     private struct SinglePhotoRelaunch {
@@ -629,10 +627,7 @@ final class RelaunchParityTests: TempDirectoryTestCase {
         }
         await store.waitForPendingWrites()
 
-        let embeddedImage = NSImage(
-            cgImage: try Fixtures.makeCGImage(width: 4, height: 3, red: 0.8, green: 0.2, blue: 0.1),
-            size: NSSize(width: 4, height: 3)
-        )
+        let embeddedImage = try Fixtures.makeCGImage(width: 4, height: 3, red: 0.8, green: 0.2, blue: 0.1)
         let embeddedGate = DelayedRelaunchEmbeddedFrame(image: embeddedImage)
         let secondEngine = FakeRenderEngine()
         let (second, secondSession) = try model(

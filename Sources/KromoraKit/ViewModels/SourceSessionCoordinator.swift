@@ -1,4 +1,4 @@
-import AppKit
+import CoreGraphics
 import Foundation
 
 /// Owns the asynchronous lifetime of one selected source.
@@ -43,7 +43,7 @@ final class SourceSessionCoordinator {
     struct FirstFramePublication {
         let request: Request
         let preparation: ImageSourcePreparation
-        let image: NSImage
+        let image: CGImage
     }
 
     typealias PreparationHandler = @MainActor (PreparationPublication) -> Void
@@ -55,7 +55,7 @@ final class SourceSessionCoordinator {
 
     private let engine: any RenderEngining
     private let editStore: EditDocumentStore
-    private let embeddedFirstFrameProvider: @Sendable (URL) async -> NSImage?
+    private let embeddedFirstFrameProvider: @Sendable (URL) async -> CGImage?
     private var pendingRequest: Request?
     private var workerTask: Task<Void, Never>?
     private var storedLoadTask: Task<EditDocumentLoadResult, Never>?
@@ -90,7 +90,7 @@ final class SourceSessionCoordinator {
     init(
         engine: any RenderEngining,
         editStore: EditDocumentStore,
-        embeddedFirstFrameProvider: @escaping @Sendable (URL) async -> NSImage?
+        embeddedFirstFrameProvider: @escaping @Sendable (URL) async -> CGImage?
     ) {
         self.engine = engine
         self.editStore = editStore
@@ -331,7 +331,7 @@ final class SourceSessionCoordinator {
     }
 
     private func publishFirstFrame(
-        _ image: NSImage, request: Request, preparation: ImageSourcePreparation
+        _ image: CGImage, request: Request, preparation: ImageSourcePreparation
     ) {
         guard isCurrent(request), !Task.isCancelled else { return }
         onFirstFrame?(FirstFramePublication(request: request, preparation: preparation, image: image))

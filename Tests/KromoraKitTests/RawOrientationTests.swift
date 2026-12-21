@@ -171,9 +171,9 @@ final class RawOrientationTests: TempDirectoryTestCase {
             "pipeline preview develop must keep \(url.lastPathComponent) portrait"
         )
 
-        let thumbnail = try XCTUnwrap(Thumbnails.generate(from: url, maxPixelSize: 200))
+        let thumbnail = try XCTUnwrap(Thumbnails.generateCGImage(from: url, maxPixelSize: 200))
         XCTAssertGreaterThan(
-            thumbnail.size.height, thumbnail.size.width,
+            thumbnail.rasterSize.height, thumbnail.rasterSize.width,
             "filmstrip thumbnail for \(url.lastPathComponent) is the portrait reference"
         )
     }

@@ -1,5 +1,4 @@
 import Foundation
-import AppKit
 import ImageIO
 import CoreGraphics
 import os.lock
@@ -24,13 +23,13 @@ import Darwin
 /// non-`Sendable` object and nothing crosses the boundary but a `URL` or a `Data`
 /// (see `docs/architecture/engineering.md`).
 ///
-/// `NSImage` is the return type because the filmstrip is AppKit and that is where these land. It is
-/// not `Sendable`, so the *call* belongs off the main actor and the result is published on it —
-/// which is exactly what `ImageCollection` does.
-/// AppKit/ImageIO adapter used by the library presentation model and render-side first-frame path.
+/// ImageIO adapter used by the library presentation model and render-side first-frame path.
 ///
-/// The adapter returns `NSImage` because its consumers are AppKit presentation surfaces. No
-/// durable model stores this type, and no Core Image/render-engine object crosses this boundary.
+/// The published raster is a `CGImage`: immutable, `Sendable`, and tagged by its own colour space.
+/// ImageIO has already applied EXIF orientation, so no orientation state travels with it. Native
+/// display objects are built only where a view presents the pixels (see
+/// `Presentation/AppKitRasterDisplay.swift` and SwiftUI's `Image(decorative:scale:)`). No durable
+/// model stores a display object, and no Core Image/render-engine object crosses this boundary.
 enum PlatformThumbnailProvider {
 
     /// The filmstrip's thumbnail size, in pixels on the long edge.
@@ -49,8 +48,8 @@ enum PlatformThumbnailProvider {
     static let firstFrameMaxPixelSize = 2880
 
     /// Thumbnails are small, but a long folder navigation session can otherwise retain one image per
-    /// file forever. The cache stores the decoded `CGImage` behind its lock, so a cache hit only has
-    /// to wrap the retained bitmap for AppKit instead of encoding and decoding a PNG.
+    /// file forever. The cache stores the decoded `CGImage` behind its lock, so a cache hit returns
+    /// the retained bitmap instead of encoding and decoding a PNG.
     private static let cache = ThumbnailImageCache(maxEntries: 256, maxCostBytes: 32 * 1024 * 1024)
 
     static func cacheStatistics() -> CacheStatistics { cache.statistics }
@@ -63,17 +62,7 @@ enum PlatformThumbnailProvider {
     static func invalidateCache() { cache.removeAll(countAsEviction: false) }
 
     /// Generate a thumbnail from a file by decoding the full image (see the type documentation).
-    static func generate(
-        from url: URL,
-        maxPixelSize: Int = defaultMaxPixelSize,
-        portableIdentity: PortablePhotoIdentity? = nil
-    ) -> NSImage? {
-        generateCGImage(from: url, maxPixelSize: maxPixelSize, portableIdentity: portableIdentity)
-            .map(nsImage(from:))
-    }
-
-    /// `generate(from:)` for callers that need the bitmap itself (the packed frame store), which is
-    /// also what crosses task boundaries: `CGImage` is `Sendable`, `NSImage` is not.
+    /// The result is the published raster: `CGImage` is `Sendable`, so it can cross task boundaries.
     static func generateCGImage(
         from url: URL,
         maxPixelSize: Int = defaultMaxPixelSize,
@@ -112,18 +101,6 @@ enum PlatformThumbnailProvider {
     /// `dataFingerprint` is supplied by the import record when available. The fallback keeps this
     /// API useful for one-off data opens, while streamed Photos imports avoid hashing the same RAW
     /// again merely to form the thumbnail-cache key.
-    static func generate(
-        from data: Data,
-        maxPixelSize: Int = defaultMaxPixelSize,
-        dataFingerprint: String? = nil,
-        portableIdentity: PortablePhotoIdentity? = nil
-    ) -> NSImage? {
-        generateCGImage(
-            from: data, maxPixelSize: maxPixelSize, dataFingerprint: dataFingerprint,
-            portableIdentity: portableIdentity
-        ).map(nsImage(from:))
-    }
-
     static func generateCGImage(
         from data: Data,
         maxPixelSize: Int = defaultMaxPixelSize,
@@ -180,10 +157,6 @@ enum PlatformThumbnailProvider {
         identity: PortablePhotoIdentity, maxPixelSize: Int
     ) -> String {
         "thumbnail-v\(RenderPipeline.pixelEpoch):\(identity.cacheKey):\(maxPixelSize)"
-    }
-
-    private static func nsImage(from image: CGImage) -> NSImage {
-        return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
     }
 }
 

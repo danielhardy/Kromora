@@ -105,7 +105,7 @@ final class EditedThumbnailCoordinatorTests: XCTestCase {
 
     func testInvalidationKeepsPublishedBitmapButClearsItsRevision() {
         let fixture = makeFixture(document: EditDocument(adjustments: [.exposure(ev: 0.2)]))
-        let thumbnail = NSImage(size: NSSize(width: 3, height: 2))
+        let thumbnail = Fixtures.placeholderCGImage(width: 3, height: 2)
         fixture.item.applyEditedThumbnail(thumbnail, revision: "previous-document")
 
         fixture.coordinator.invalidateWork(for: fixture.assetID)
@@ -117,7 +117,7 @@ final class EditedThumbnailCoordinatorTests: XCTestCase {
     func testMatchingEditedThumbnailStaysVisibleDuringRepeatedDemand() async throws {
         let document = EditDocument(adjustments: [.exposure(ev: 0.2)])
         let fixture = makeFixture(document: document, rendererWaits: true)
-        let previouslyPublished = NSImage(size: NSSize(width: 3, height: 2))
+        let previouslyPublished = Fixtures.placeholderCGImage(width: 3, height: 2)
         fixture.item.applyEditedThumbnail(
             previouslyPublished, revision: document.editHash + noLookRevisionSuffix
         )
@@ -145,8 +145,8 @@ final class EditedThumbnailCoordinatorTests: XCTestCase {
     func testPreviousEditedThumbnailStaysVisibleUntilReplacementCompletes() async throws {
         let document = EditDocument(adjustments: [.exposure(ev: 0.65)])
         let fixture = makeFixture(document: document, rendererWaits: true)
-        let sourceThumbnail = NSImage(size: NSSize(width: 2, height: 2))
-        let previousEditedThumbnail = NSImage(size: NSSize(width: 3, height: 2))
+        let sourceThumbnail = Fixtures.placeholderCGImage(width: 2, height: 2)
+        let previousEditedThumbnail = Fixtures.placeholderCGImage(width: 3, height: 2)
         fixture.item.setOriginalThumbnail(sourceThumbnail)
         fixture.item.applyEditedThumbnail(previousEditedThumbnail, revision: "older-edit")
 
@@ -362,7 +362,7 @@ final class EditedThumbnailCoordinatorTests: XCTestCase {
 
         XCTAssertTrue(fixture.item.shouldFillLibraryThumbnail)
         let editedThumbnail = try XCTUnwrap(fixture.item.thumbnail)
-        fixture.item.setOriginalThumbnail(NSImage(size: NSSize(width: 2, height: 2)))
+        fixture.item.setOriginalThumbnail(Fixtures.placeholderCGImage(width: 2, height: 2))
 
         XCTAssertTrue(
             fixture.item.thumbnail === editedThumbnail,
@@ -374,7 +374,7 @@ final class EditedThumbnailCoordinatorTests: XCTestCase {
 
     func testFailedEditedThumbnailDoesNotSettleFallbackAndVisibleDemandRetries() async throws {
         let fixture = makeFixture(rendererNilResponses: 1, active: false)
-        let sourceThumbnail = NSImage(size: NSSize(width: 2, height: 2))
+        let sourceThumbnail = Fixtures.placeholderCGImage(width: 2, height: 2)
         fixture.item.setOriginalThumbnail(sourceThumbnail)
 
         fixture.coordinator.request(for: fixture.assetID, priority: .visibleGrid)
@@ -546,11 +546,7 @@ final class EditedThumbnailCoordinatorTests: XCTestCase {
         XCTAssertFalse(destination.appliedWasNil)
         XCTAssertNotNil(item.thumbnail, "the edited raster must be published to the library item")
         XCTAssertTrue(item.shouldFillLibraryThumbnail)
-        let thumbnail = try XCTUnwrap(item.thumbnail)
-        var proposedRect = CGRect(origin: .zero, size: thumbnail.size)
-        let cgThumbnail = try XCTUnwrap(thumbnail.cgImage(
-            forProposedRect: &proposedRect, context: nil, hints: nil
-        ))
+        let cgThumbnail = try XCTUnwrap(item.thumbnail)
         // The saved crop is 0.5 wide against the rotated height, so the short side is half the
         // long edge.
         let expectedWidth = Thumbnails.libraryMaxPixelSize / 2
@@ -667,7 +663,7 @@ private final class FakeDestination: EditedThumbnailDestination {
     private(set) var appliedWasNil = false
     private(set) var presentedCrop = CropAdjustments.neutral
     private(set) var presentedRotation = ImageRotation.zero
-    var onApply: ((NSImage?, String) -> Void)?
+    var onApply: ((CGImage?, String) -> Void)?
     var onSetPresentedGeometry: ((CropAdjustments, ImageRotation) -> Void)?
 
     init(
@@ -692,14 +688,14 @@ private final class FakeDestination: EditedThumbnailDestination {
     func markEditedThumbnailStale(for assetID: PhotoAssetID) {
         item.markEditedThumbnailStale()
     }
-    func applyEditedThumbnail(_ image: NSImage?, for assetID: PhotoAssetID, revision: String) {
+    func applyEditedThumbnail(_ image: CGImage?, for assetID: PhotoAssetID, revision: String) {
         appliedWasNil = image == nil
         appliedRevisions.append(revision)
         item.applyEditedThumbnail(image, revision: revision)
         onApply?(image, revision)
     }
     func applyStoredEditedThumbnail(
-        _ image: NSImage, metadata: PresentationFrameMetadata, for assetID: PhotoAssetID
+        _ image: CGImage, metadata: PresentationFrameMetadata, for assetID: PhotoAssetID
     ) {
         item.applyStoredEditedThumbnail(image, metadata: metadata)
     }

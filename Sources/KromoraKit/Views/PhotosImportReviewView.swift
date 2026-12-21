@@ -159,7 +159,7 @@ private struct PhotosReviewThumbnail: View {
         Group {
             switch model.state {
             case .loaded(let image):
-                Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+                Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: .fill)
             case .loading:
                 placeholder { ProgressView().controlSize(.small) }
             case .failed(let failure):

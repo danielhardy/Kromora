@@ -1,5 +1,5 @@
 import Foundation
-import AppKit
+import CoreGraphics
 import ImageIO
 import Observation
 
@@ -58,10 +58,10 @@ final class ImageCollectionPresentationModel {
     @Observable
     final class Item: Identifiable {
         var asset: PhotoAsset
-        private var displayedThumbnail: NSImage?
+        private var displayedThumbnail: CGImage?
         @ObservationIgnored var presentationChangeLedger: PresentationChangeLedger?
         @ObservationIgnored private var pendingThumbnailSource: PresentationRasterSource?
-        @MainActor var thumbnail: NSImage? {
+        @MainActor var thumbnail: CGImage? {
             get { displayedThumbnail }
             set {
                 displayedThumbnail = newValue
@@ -72,12 +72,12 @@ final class ImageCollectionPresentationModel {
             }
         }
         /// Optional observation seam used by relaunch tests to record the rasters that reach a cell.
-        @MainActor var onThumbnailAssignment: (@MainActor @Sendable (NSImage) -> Void)?
+        @MainActor var onThumbnailAssignment: (@MainActor @Sendable (CGImage) -> Void)?
         var metadata: ImageMetadata?
         var subfolder: String
         private var displayNameOverride: String?
-        private var originalThumbnail: NSImage?
-        private var editedThumbnailImage: NSImage?
+        private var originalThumbnail: CGImage?
+        private var editedThumbnailImage: CGImage?
         private var editedThumbnailUsesFallback = false
         private var storedEditedFrameMetadata: PresentationFrameMetadata?
         private(set) var editedThumbnailRevision: String?
@@ -112,8 +112,8 @@ final class ImageCollectionPresentationModel {
         var shouldFillLibraryThumbnail: Bool {
             editedThumbnailImage != nil && !editedThumbnailUsesFallback
         }
-        var originalThumbnailForPresentation: NSImage? { originalThumbnail }
-        var editedThumbnailForPresentation: NSImage? { editedThumbnailImage }
+        var originalThumbnailForPresentation: CGImage? { originalThumbnail }
+        var editedThumbnailForPresentation: CGImage? { editedThumbnailImage }
         /// The final cell shape, independent of which pixels have arrived: live document geometry
         /// when one is installed, else the package summary's published presented ratio, else the
         /// source aspect. Publishing original or edited pixels never changes it.
@@ -142,7 +142,7 @@ final class ImageCollectionPresentationModel {
         }
 
         init(
-            asset: PhotoAsset, thumbnail: NSImage? = nil,
+            asset: PhotoAsset, thumbnail: CGImage? = nil,
             metadata: ImageMetadata? = nil, subfolder: String = ""
         ) {
             self.asset = asset
@@ -153,7 +153,7 @@ final class ImageCollectionPresentationModel {
         }
 
         convenience init(
-            url: URL?, displayName: String, thumbnail: NSImage? = nil,
+            url: URL?, displayName: String, thumbnail: CGImage? = nil,
             imageData: Data?, metadata: ImageMetadata? = nil, subfolder: String = ""
         ) {
             if let url {
@@ -171,7 +171,7 @@ final class ImageCollectionPresentationModel {
             }
         }
 
-        @MainActor func setOriginalThumbnail(_ thumbnail: NSImage?) {
+        @MainActor func setOriginalThumbnail(_ thumbnail: CGImage?) {
             originalThumbnail = thumbnail
             // A displayed edited raster — current or stale — is never replaced by the original.
             if editedThumbnailImage == nil || editedThumbnailUsesFallback {
@@ -199,7 +199,7 @@ final class ImageCollectionPresentationModel {
             displayNameOverride = name
         }
 
-        @MainActor func applyEditedThumbnail(_ thumbnail: NSImage?, revision: String) {
+        @MainActor func applyEditedThumbnail(_ thumbnail: CGImage?, revision: String) {
             let replacesStoredFrame = storedEditedFrameMetadata != nil && thumbnail != nil
             editedThumbnailRevision = revision
             editedThumbnailUsesFallback = thumbnail == nil
@@ -237,7 +237,7 @@ final class ImageCollectionPresentationModel {
         /// it is stale. Ignored when edited pixels are already displayed.
         @discardableResult
         @MainActor func applyStoredEditedThumbnail(
-            _ thumbnail: NSImage, metadata: PresentationFrameMetadata
+            _ thumbnail: CGImage, metadata: PresentationFrameMetadata
         ) -> Bool {
             guard editedThumbnailImage == nil else { return false }
             editedThumbnailUsesFallback = false
@@ -248,7 +248,7 @@ final class ImageCollectionPresentationModel {
         }
 
         @MainActor private func assignThumbnail(
-            _ thumbnail: NSImage?, source: PresentationRasterSource
+            _ thumbnail: CGImage?, source: PresentationRasterSource
         ) {
             pendingThumbnailSource = source
             self.thumbnail = thumbnail
@@ -1036,7 +1036,7 @@ final class ImageCollectionPresentationModel {
         isScanning = false
     }
 
-    func applyEditedThumbnail(_ thumbnail: NSImage?, for id: PhotoAssetID, revision: String) {
+    func applyEditedThumbnail(_ thumbnail: CGImage?, for id: PhotoAssetID, revision: String) {
         guard let index = itemIndex(for: id) else { return }
         items[index].applyEditedThumbnail(thumbnail, revision: revision)
         // Reverting to the original falls back to the original raster. A cell that only ever
@@ -1047,7 +1047,7 @@ final class ImageCollectionPresentationModel {
         }
     }
     func applyStoredEditedThumbnail(
-        _ thumbnail: NSImage, metadata: PresentationFrameMetadata, for id: PhotoAssetID
+        _ thumbnail: CGImage, metadata: PresentationFrameMetadata, for id: PhotoAssetID
     ) {
         items.first { $0.id == id }?.applyStoredEditedThumbnail(thumbnail, metadata: metadata)
     }
@@ -1358,11 +1358,7 @@ final class ImageCollectionPresentationModel {
                 )
             }
             if result.classification.isPresentable {
-                let image = NSImage(
-                    cgImage: hit.image,
-                    size: NSSize(width: hit.image.width, height: hit.image.height)
-                )
-                if item.applyStoredEditedThumbnail(image, metadata: hit.frame.metadata) {
+                if item.applyStoredEditedThumbnail(hit.image, metadata: hit.frame.metadata) {
                     if item.adoptStoredGeometry(hit.frame.geometry) {
                         storedGeometryFallbackReflowCount += 1
                         cropGeneration += 1
@@ -1398,10 +1394,7 @@ final class ImageCollectionPresentationModel {
                     hit.image, identity: identity,
                     maxPixelSize: PlatformThumbnailProvider.libraryMaxPixelSize
                 )
-                item.setOriginalThumbnail(NSImage(
-                    cgImage: hit.image,
-                    size: NSSize(width: hit.image.width, height: hit.image.height)
-                ))
+                item.setOriginalThumbnail(hit.image)
                 item.asset.thumbnailState = .ready
             }
         } else {
@@ -1471,14 +1464,11 @@ final class ImageCollectionPresentationModel {
                 detail: "queueMs=\((startedAt - enqueuedAt).milliseconds) "
                     + "loadMs=\((clock.now - startedAt).milliseconds) loaded=\(image != nil)"
             )
-            let thumbnail = image.map {
-                NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height))
-            }
-            self?.applyThumbnail(thumbnail, itemID: item.id, generation: generation)
+            self?.applyThumbnail(image, itemID: item.id, generation: generation)
         }
         if scheduler.contains(id) { thumbnailJobIDs.insert(id); item.asset.thumbnailState = .loading }
     }
-    private func applyThumbnail(_ thumbnail: NSImage?, itemID: PhotoAssetID, generation: UInt64) {
+    private func applyThumbnail(_ thumbnail: CGImage?, itemID: PhotoAssetID, generation: UInt64) {
         guard generation == thumbnailGeneration, let index = itemIndex(for: itemID), case let item = items[index] else { return }
         thumbnailJobIDs.remove(thumbnailJobID(for: item))
         item.setOriginalThumbnail(thumbnail)

@@ -152,12 +152,10 @@ final class PackageSettingsTests: XCTestCase {
     /// been removed must also leave this list, so the inventory never drifts from the source.
     func testAppKitImportsStayWithinTheTrackedInventory() throws {
         let inventory: Set<String> = [
-            "Models/ImageCollection.swift",
             "Models/KromoraWindowAppearanceController.swift",
-            "Models/PhotosThumbnailLoader.swift",
-            "Models/Thumbnails.swift",
             "Presentation/ActiveLibraryChooser.swift",
             "Presentation/AppKitFileDialogAdapter.swift",
+            "Presentation/AppKitRasterDisplay.swift",
             "Presentation/AppKitSettingsFolderAdapter.swift",
             "Presentation/ExportSetupAccessory.swift",
             "Presentation/ImageDrop.swift",
@@ -170,11 +168,9 @@ final class PackageSettingsTests: XCTestCase {
             "ViewModels/AppViewModel+Masking.swift",
             "ViewModels/AppViewModelContextMenu.swift",
             "ViewModels/CanvasWorkflowCoordinator.swift",
-            "ViewModels/EditedThumbnailCoordinator.swift",
             "ViewModels/ExportCoordinator.swift",
             "ViewModels/ExportWorkflowCoordinator.swift",
             "ViewModels/IdleFrameWarmerCoordinator.swift",
-            "ViewModels/LibraryHandoffState.swift",
             "ViewModels/LibraryMediaWorkflowCoordinator.swift",
             "ViewModels/LibraryPhotoPromise.swift",
             "ViewModels/MaskingWorkflowCoordinator.swift",
@@ -182,7 +178,6 @@ final class PackageSettingsTests: XCTestCase {
             "ViewModels/PreviewAdmissionCoordinator.swift",
             "ViewModels/RetouchWorkflowCoordinator.swift",
             "ViewModels/ReviewPromptCoordinator.swift",
-            "ViewModels/SourceSessionCoordinator.swift",
             "Views/AppearanceModePicker.swift",
             "Views/ContentView.swift",
             "Views/CropInspectorView.swift",

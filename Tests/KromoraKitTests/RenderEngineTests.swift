@@ -223,7 +223,7 @@ final class RenderEngineTests: TempDirectoryTestCase {
         guard MTLCreateSystemDefaultDevice() != nil else {
             throw XCTSkip("Metal is unavailable on this host")
         }
-        guard let embeddedPreview = Thumbnails.generate(
+        guard let embeddedPreview = Thumbnails.generateCGImage(
             from: rawURL, maxPixelSize: Thumbnails.defaultMaxPixelSize
         ) else {
             throw XCTSkip("the local RAW has no ImageIO-readable embedded preview")
@@ -263,7 +263,7 @@ final class RenderEngineTests: TempDirectoryTestCase {
             request.renderScale.factor(for: nativeExtent), expectedFactor,
             "RAW scale must be computed from the crop-expanded source box"
         )
-        XCTAssertGreaterThan(max(embeddedPreview.size.width, embeddedPreview.size.height), 0)
+        XCTAssertGreaterThan(max(embeddedPreview.rasterSize.width, embeddedPreview.rasterSize.height), 0)
 
         let settled = await RenderEngine().makeThumbnailCGImage(request)
         XCTAssertNotNil(settled, "the real RAW crop path must settle after the embedded preview")

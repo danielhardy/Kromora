@@ -214,7 +214,7 @@ private struct SourceBrowserRow: View {
     @ViewBuilder
     private var thumbnail: some View {
         if let thumb = item.thumbnail {
-            Image(nsImage: thumb)
+            Image(decorative: thumb, scale: 1)
                 .resizable()
                 .aspectRatio(contentMode: .fill)
                 .frame(width: 38, height: 38)

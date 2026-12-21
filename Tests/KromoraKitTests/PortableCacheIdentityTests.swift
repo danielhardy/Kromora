@@ -188,7 +188,7 @@ final class PortableCacheIdentityTests: TempDirectoryTestCase {
             )
         )
         Thumbnails.invalidateCache()
-        _ = Thumbnails.generate(from: originalURL, portableIdentity: identity)
+        _ = Thumbnails.generateCGImage(from: originalURL, portableIdentity: identity)
         let before = Thumbnails.cacheStatistics()
 
         let movedURL = tempDirectory.appendingPathComponent("new-volume/thumbnail-after.png")
@@ -196,7 +196,7 @@ final class PortableCacheIdentityTests: TempDirectoryTestCase {
             at: movedURL.deletingLastPathComponent(), withIntermediateDirectories: true
         )
         try FileManager.default.moveItem(at: originalURL, to: movedURL)
-        _ = Thumbnails.generate(from: movedURL, portableIdentity: identity)
+        _ = Thumbnails.generateCGImage(from: movedURL, portableIdentity: identity)
         let after = Thumbnails.cacheStatistics()
 
         XCTAssertEqual(after.hits, before.hits + 1)
