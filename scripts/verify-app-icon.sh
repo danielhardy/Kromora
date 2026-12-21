@@ -64,9 +64,9 @@ if not any(asset.get("Name") == "Kromora" for asset in compiled_assets):
     raise SystemExit("compiled Assets.car has no app icon named Kromora")
 resource_bundle = app_dir / "Contents/Resources/Kromora_KromoraKit.bundle"
 resource_manifest_candidates = [
-    resource_bundle / "Resources/StarterLooks/manifest.json",
+    resource_bundle / "KromoraResources/StarterLooks/manifest.json",
     resource_bundle / "Contents/Resources/StarterLooks/manifest.json",
-    resource_bundle / "Contents/Resources/Resources/StarterLooks/manifest.json",
+    resource_bundle / "Contents/Resources/KromoraResources/StarterLooks/manifest.json",
 ]
 if not any(path.is_file() for path in resource_manifest_candidates):
     raise SystemExit("compiled application resource bundle is missing StarterLooks/manifest.json")

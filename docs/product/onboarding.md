@@ -4,7 +4,7 @@
 
 Kromora's first-run welcome offers three package-backed starting points: import files, import
 from Photos, or copy the bundled sample photos into the open library. The sample photographs
-and their source record live in `Sources/KromoraKit/Resources/SamplePhotos`.
+and their source record live in `Sources/KromoraKit/KromoraResources/SamplePhotos`.
 
 Settings → Welcome → Reset First-Run Experience clears the persisted `hasSeenWelcome` flag so the
 welcome appears the next time the main app opens. The reset touches only that flag: the library,

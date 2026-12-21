@@ -1627,7 +1627,7 @@ enum RenderPipeline {
         ) ?? image
     }
 
-    // Precompiled Metal kernels (Sources/KromoraKit/Resources/KromoraCIKernels.ci.metal).
+    // Precompiled Metal kernels (Sources/KromoraKit/KromoraResources/KromoraCIKernels.ci.metal).
     private static let midtoneMaskKernel = CIKernelLibrary.colorKernel(named: "effectsMidtoneMask")
 
     /// Vignette is pointwise, and its mask is defined in the complete output frame. A color kernel

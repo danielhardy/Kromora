@@ -29,7 +29,7 @@ final class BundledP3LookTests: XCTestCase {
         XCTAssertEqual(library.looks.count, 27)
         XCTAssertTrue(library.warnings.isEmpty, "\(library.warnings)")
         XCTAssertTrue(library.looks.allSatisfy { $0.authoringSpace == .displayP3 })
-        XCTAssertEqual(BundledLookLibrary.resourceSubdirectory, "Resources/StarterLooks")
+        XCTAssertEqual(BundledLookLibrary.resourceSubdirectory, "KromoraResources/StarterLooks")
         let manifest = try BundledLookLibrary.validate(subdirectory: BundledLookLibrary.resourceSubdirectory)
         XCTAssertTrue(manifest.looks.allSatisfy { $0.approval.notes.contains("Display P3") })
         // The 10 resampled starters name the P3 script; the film-family Looks are authored directly in P3.

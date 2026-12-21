@@ -7,7 +7,7 @@ out=${1:?Usage: build.sh OUTPUT_DIRECTORY [APPROVED_RAW_OR_STILL ...]}
 shift
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
-resources=Sources/KromoraKit/Resources
+resources=Sources/KromoraKit/KromoraResources
 models=Sources/KromoraKit/Models
 prototype=Prototypes/MobileRender
 sources=("$prototype/Main.swift" "$prototype/Probe.swift"

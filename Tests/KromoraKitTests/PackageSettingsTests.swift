@@ -131,13 +131,13 @@ final class PackageSettingsTests: XCTestCase {
             "A failed starter-Look validation must stop manifest evaluation."
         )
         XCTAssertTrue(
-            manifest.contains("resources: [.copy(\"Resources\")]"),
-            "KromoraKit must own the copied Resources tree."
+            manifest.contains("resources: [.copy(\"KromoraResources\")]"),
+            "KromoraKit must own the copied KromoraResources tree."
         )
         let packageRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let starterManifest = packageRoot.appendingPathComponent(
-            "Sources/KromoraKit/Resources/StarterLooks/manifest.json"
+            "Sources/KromoraKit/KromoraResources/StarterLooks/manifest.json"
         )
         XCTAssertTrue(
             FileManager.default.fileExists(atPath: starterManifest.path),

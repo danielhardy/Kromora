@@ -61,7 +61,7 @@ final class LocalMaskRenderer {
         )
     }
 
-    // Precompiled Metal kernels (Sources/KromoraKit/Resources/KromoraCIKernels.ci.metal).
+    // Precompiled Metal kernels (Sources/KromoraKit/KromoraResources/KromoraCIKernels.ci.metal).
     private let analyticKernel: CIKernel? = CIKernelLibrary.kernel(named: "localAnalyticMask")
 
     private let invertKernel: CIKernel? = CIKernelLibrary.kernel(named: "localInvertMask")

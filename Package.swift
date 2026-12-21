@@ -18,7 +18,7 @@ private enum StarterLookPackageValidationError: Error, CustomStringConvertible {
 private func validateStarterLookPackage() throws {
     let packageDirectory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
     let resourceDirectory = packageDirectory
-        .appendingPathComponent("Sources/KromoraKit/Resources/StarterLooks", isDirectory: true)
+        .appendingPathComponent("Sources/KromoraKit/KromoraResources/StarterLooks", isDirectory: true)
     let manifestURL = resourceDirectory.appendingPathComponent("manifest.json")
     let object = try JSONSerialization.jsonObject(with: Data(contentsOf: manifestURL))
     guard let manifest = object as? [String: Any],
@@ -139,7 +139,7 @@ let package = Package(
     targets: [
         .target(
             name: "KromoraKit",
-            resources: [.copy("Resources")],
+            resources: [.copy("KromoraResources")],
             swiftSettings: [.swiftLanguageMode(.v6)],
             linkerSettings: [
                 .linkedFramework("Accelerate"),

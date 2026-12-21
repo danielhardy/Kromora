@@ -19,7 +19,7 @@ set -euo pipefail
 project_root="${0:A:h}/.."
 cd "$project_root"
 
-resources="Sources/KromoraKit/Resources"
+resources="Sources/KromoraKit/KromoraResources"
 min_version="26.0"
 
 ci_source="$resources/KromoraCIKernels.ci.metal"

@@ -14,12 +14,12 @@ enum KromoraKitResourceBundle {
         return .module
     }()
 
-    /// SwiftPM `.copy("Resources")` preserves that directory, so shader sources live at
-    /// `Resources/<name>.metal` in packaged and `swift run` bundles. Some SwiftPM module
+    /// SwiftPM `.copy("KromoraResources")` preserves that directory, so shader sources live at
+    /// `KromoraResources/<name>.metal` in packaged and `swift run` bundles. Some SwiftPM module
     /// layouts also expose them at the resource root. Try both.
     static func url(forMetalSource named: String) -> URL? {
         if let url = bundle.url(
-            forResource: named, withExtension: "metal", subdirectory: "Resources"
+            forResource: named, withExtension: "metal", subdirectory: "KromoraResources"
         ) {
             return url
         }
@@ -35,7 +35,7 @@ enum KromoraKitResourceBundle {
     /// Used for the precompiled `.metallib` libraries and their `.sha256` freshness sidecars.
     static func url(forResource named: String, withExtension ext: String) -> URL? {
         if let url = bundle.url(
-            forResource: named, withExtension: ext, subdirectory: "Resources"
+            forResource: named, withExtension: ext, subdirectory: "KromoraResources"
         ) {
             return url
         }

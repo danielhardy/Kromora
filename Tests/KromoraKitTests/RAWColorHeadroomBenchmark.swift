@@ -140,7 +140,7 @@ final class RAWColorHeadroomBenchmark: XCTestCase {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         return try CubeLUT(
-            url: root.appendingPathComponent("Sources/KromoraKit/Resources/StarterLooks/\(name).cube"))
+            url: root.appendingPathComponent("Sources/KromoraKit/KromoraResources/StarterLooks/\(name).cube"))
     }
 
     private func encoded8(_ linear: Float) -> Float {

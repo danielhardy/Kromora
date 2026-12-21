@@ -45,7 +45,7 @@ struct CIKernelLibraryStatus: Sendable {
 
 /// Loads the precompiled Core Image kernels behind the render pipeline.
 ///
-/// The kernel functions live in `Sources/KromoraKit/Resources/KromoraCIKernels.ci.metal` and are
+/// The kernel functions live in `Sources/KromoraKit/KromoraResources/KromoraCIKernels.ci.metal` and are
 /// compiled ahead of time by `scripts/build-metal-libraries.sh` into
 /// `KromoraCIKernels.ci.metallib` (SwiftPM has no Metal build rule, so the library is a checked-in
 /// build input). Loading by function name from library data uses no deprecated CIKernel Language

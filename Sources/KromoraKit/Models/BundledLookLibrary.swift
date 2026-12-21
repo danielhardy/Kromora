@@ -57,8 +57,8 @@ struct BundledLookLibrary: Sendable {
     }
 
     // SwiftPM preserves the copied target resource directory, so Starter Looks are bundled at
-    // Resources/StarterLooks in both .module and the packaged Kromora_KromoraKit.bundle.
-    static let resourceSubdirectory = "Resources/StarterLooks"
+    // KromoraResources/StarterLooks in both .module and the packaged Kromora_KromoraKit.bundle.
+    static let resourceSubdirectory = "KromoraResources/StarterLooks"
     static let manifestName = "manifest"
 
     /// Starter Looks retired in KRMA-1131, keyed by file stem, mapped to the manifest id of the

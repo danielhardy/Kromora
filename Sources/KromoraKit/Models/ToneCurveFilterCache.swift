@@ -10,7 +10,7 @@ import Foundation
 /// the owning `RenderEngine` actor serializes access to this cache.
 final class ToneCurveFilterCache {
     private static let sampleCount = 1024
-    // Precompiled Metal kernel (Sources/KromoraKit/Resources/KromoraCIKernels.ci.metal).
+    // Precompiled Metal kernel (Sources/KromoraKit/KromoraResources/KromoraCIKernels.ci.metal).
     private static let kernel = CIKernelLibrary.kernel(named: "applyToneCurve")
 
     private var curves: [LightToneCurve]?

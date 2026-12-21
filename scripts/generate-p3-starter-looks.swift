@@ -1,5 +1,5 @@
 #!/usr/bin/env swift
-// Regenerates the active Display P3 starter Looks (Sources/KromoraKit/Resources/StarterLooks) from the
+// Regenerates the active Display P3 starter Looks (Sources/KromoraKit/KromoraResources/StarterLooks) from the
 // sRGB source Looks (scripts/starter-looks-srgb, not bundled), which are the defined source
 // parameters: a 3x3x3 sRGB control lattice per Look.
 //
@@ -22,7 +22,7 @@ import UniformTypeIdentifiers
 
 let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
 let sourceDir = root.appendingPathComponent("scripts/starter-looks-srgb")
-let outputDir = root.appendingPathComponent("Sources/KromoraKit/Resources/StarterLooks")
+let outputDir = root.appendingPathComponent("Sources/KromoraKit/KromoraResources/StarterLooks")
 let latticeSize = 17
 let extrapolationBound: Double = 0.5   // extended-sRGB coordinates are bounded to [-0.5, 1.5]
 

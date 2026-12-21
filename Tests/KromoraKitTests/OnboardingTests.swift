@@ -10,7 +10,7 @@ final class OnboardingTests: XCTestCase {
             XCTAssertGreaterThan(try Data(contentsOf: url).count, 10_000)
         }
         let manifestURL = KromoraKitResourceBundle.bundle.url(
-            forResource: "manifest", withExtension: "json", subdirectory: "Resources/SamplePhotos")
+            forResource: "manifest", withExtension: "json", subdirectory: "KromoraResources/SamplePhotos")
         XCTAssertNotNil(manifestURL)
         let manifest = try XCTUnwrap(manifestURL)
         let json = try XCTUnwrap(

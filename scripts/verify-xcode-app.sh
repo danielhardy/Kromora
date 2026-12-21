@@ -109,9 +109,9 @@ guard let packageBundle = Bundle(url: packageURL) else {
 guard let manifestURL = packageBundle.url(
     forResource: "manifest",
     withExtension: "json",
-    subdirectory: "Resources/StarterLooks"
+    subdirectory: "KromoraResources/StarterLooks"
 ) else {
-    fatalError("could not resolve Resources/StarterLooks/manifest.json from the Xcode app's package bundle")
+    fatalError("could not resolve KromoraResources/StarterLooks/manifest.json from the Xcode app's package bundle")
 }
 let manifestData = try Data(contentsOf: manifestURL)
 let manifest = try JSONSerialization.jsonObject(with: manifestData)
@@ -129,7 +129,7 @@ for look in looks {
     guard packageBundle.url(
         forResource: name,
         withExtension: ext,
-        subdirectory: "Resources/StarterLooks"
+        subdirectory: "KromoraResources/StarterLooks"
     ) != nil else {
         fatalError("could not resolve Starter Look resource from the Xcode app bundle: \(resource)")
     }

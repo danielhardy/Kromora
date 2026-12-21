@@ -12,8 +12,8 @@
 //
 // Build (also wired as scripts/build-metal-libraries.sh so CI and clean checkouts agree):
 //   xcrun metal -fcikernel -mmacosx-version-min=14.0 \
-//       Sources/KromoraKit/Resources/KromoraCIKernels.ci.metal \
-//       -o Sources/KromoraKit/Resources/KromoraCIKernels.ci.metallib
+//       Sources/KromoraKit/KromoraResources/KromoraCIKernels.ci.metal \
+//       -o Sources/KromoraKit/KromoraResources/KromoraCIKernels.ci.metallib
 //
 // The `-mmacosx-version-min=26.0` flag matches Package.swift's deployment target so the
 // resulting library loads on every supported macOS release, not just the building SDK.

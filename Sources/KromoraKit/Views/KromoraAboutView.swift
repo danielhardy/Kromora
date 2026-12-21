@@ -41,7 +41,7 @@ enum KromoraAboutContent {
         struct Manifest: Decodable { let acknowledgement: String }
         let bundle = KromoraKitResourceBundle.bundle
         guard let url = bundle.url(
-                forResource: "manifest", withExtension: "json", subdirectory: "Resources/StarterLooks"
+                forResource: "manifest", withExtension: "json", subdirectory: "KromoraResources/StarterLooks"
               ) ?? bundle.url(
                 forResource: "manifest", withExtension: "json", subdirectory: "StarterLooks"
               ),

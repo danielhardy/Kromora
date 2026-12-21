@@ -119,7 +119,7 @@ effect, not every wide-gamut input color.
 
 ### P3 starter assets
 
-`Sources/KromoraKit/Resources/StarterLooks` holds the active Display P3 set of the 10 resampled starter Looks plus the directly authored slide family
+`Sources/KromoraKit/KromoraResources/StarterLooks` holds the active Display P3 set of the 10 resampled starter Looks plus the directly authored slide family
 (stable ids, names and categories, all stamped `displayP3`). The sRGB originals, the defined source
 parameters, are kept outside the bundle in `scripts/starter-looks-srgb`.
 

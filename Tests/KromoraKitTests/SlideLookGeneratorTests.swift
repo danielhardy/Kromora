@@ -17,7 +17,7 @@ final class SlideLookGeneratorTests: XCTestCase {
     private var cleanSlideURL: URL {
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/KromoraKit/Resources/StarterLooks/clean-slide.cube")
+            .appendingPathComponent("Sources/KromoraKit/KromoraResources/StarterLooks/clean-slide.cube")
     }
 
     static let cleanSlideTitle = "Clean Slide"

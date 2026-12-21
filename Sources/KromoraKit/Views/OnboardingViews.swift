@@ -4,7 +4,7 @@ enum StarterSampleLibrary {
     static var urls: [URL] {
         ["DSC01979", "DSC03161", "DSC06905"].compactMap { name in
             KromoraKitResourceBundle.bundle.url(
-                forResource: name, withExtension: "jpg", subdirectory: "Resources/SamplePhotos")
+                forResource: name, withExtension: "jpg", subdirectory: "KromoraResources/SamplePhotos")
         }
     }
 

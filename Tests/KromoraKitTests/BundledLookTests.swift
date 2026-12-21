@@ -19,8 +19,8 @@ final class BundledLookTests: TempDirectoryTestCase {
             XCTAssertFalse(ids.contains("kromora.starter.\(stem)"))
             let forms = [
                 "kromora.starter.\(stem)",
-                "/Applications/Kromora.app/Contents/Resources/Kromora_KromoraKit.bundle/Resources/StarterLooks/\(stem).cube",
-                "/Users/x/Kromora/.build/debug/Kromora_KromoraKit.bundle/Resources/StarterLooks/\(stem).cube",
+                "/Applications/Kromora.app/Contents/Resources/Kromora_KromoraKit.bundle/KromoraResources/StarterLooks/\(stem).cube",
+                "/Users/x/Kromora/.build/debug/Kromora_KromoraKit.bundle/KromoraResources/StarterLooks/\(stem).cube",
             ]
             for form in forms {
                 let resolved = try XCTUnwrap(library.looks.first(matching: LUTID(raw: form)), form)

@@ -78,7 +78,7 @@ final class FilmLookStructureTests: XCTestCase {
     private var starterDirectory: URL {
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/KromoraKit/Resources/StarterLooks", isDirectory: true)
+            .appendingPathComponent("Sources/KromoraKit/KromoraResources/StarterLooks", isDirectory: true)
     }
 
     private func family() throws -> [(entry: BundledLookManifest.Entry, look: CubeLUT)] {
