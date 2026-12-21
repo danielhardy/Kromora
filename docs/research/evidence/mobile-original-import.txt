@@ -1,0 +1,39 @@
+PASS file probe.jpg duplicate=false public.jpeg RAW=false 640x480 EXIF=6 bytes=6331 sha256=960061c711e0ce839fe39c9596cf1e7a18621b048b4ae2347c957abf9c9bc3ba
+PASS file probe.heic duplicate=false public.heic RAW=false 640x480 EXIF=6 bytes=1694 sha256=3acfee77881483965a5469bd7824f1194b82e2542163822bc1cbd535b2cca21d
+PASS file probe.tiff duplicate=false public.tiff RAW=false 640x480 EXIF=6 bytes=922480 sha256=6ca0f80f1ea8c53323d558c4289ff86245598f42bd365ea733fdf481ed8fb52b
+PASS file raw-1.ARW duplicate=false com.sony.arw-raw-image RAW=true 1616x1080 EXIF=1 bytes=49119232 sha256=c72627998590a8acbd6ced6c9a6ebdd35a67229440ef49d53636668747e06bb3
+PASS file raw-2.DNG duplicate=false com.adobe.raw-image RAW=true 4032x3024 EXIF=6 bytes=6314074 sha256=b2756ba6fa36ca8bb81a9ecc4280cb60ed52305b84abe45e26aef6944099961b
+PASS file probe.jpg duplicate=true public.jpeg RAW=false 640x480 EXIF=6 bytes=6331 sha256=960061c711e0ce839fe39c9596cf1e7a18621b048b4ae2347c957abf9c9bc3ba
+PASS rejected rendered.dng
+PASS rejected plain-tiff.dng
+PASS rejected damaged.jpg
+PASS rejected missing.jpg
+PASS retried missing item independently
+OBS PhotoKit initial readWrite authorization=0
+OBS PhotoKit settled readWrite authorization=3
+PASS Photos JPEG original public.jpeg RAW=false 640x480 EXIF=6 bytes=6331 sha256=960061c711e0ce839fe39c9596cf1e7a18621b048b4ae2347c957abf9c9bc3ba
+OBS PhotosPickerItem transfer unavailable: Missing file or picker representation
+PASS Photos adjusted asset retained camera original public.jpeg RAW=false 640x480 EXIF=6 bytes=6331 sha256=960061c711e0ce839fe39c9596cf1e7a18621b048b4ae2347c957abf9c9bc3ba
+PASS Photos standalone RAW raw-1.ARW com.sony.arw-raw-image RAW=true 1616x1080 EXIF=1 bytes=49119232 sha256=c72627998590a8acbd6ced6c9a6ebdd35a67229440ef49d53636668747e06bb3
+PASS Photos standalone RAW raw-2.DNG com.adobe.raw-image RAW=true 4032x3024 EXIF=6 bytes=6314074 sha256=b2756ba6fa36ca8bb81a9ecc4280cb60ed52305b84abe45e26aef6944099961b
+PASS Photos RAW+JPEG chose RAW com.sony.arw-raw-image RAW=true 1616x1080 EXIF=1 bytes=49119232 sha256=c72627998590a8acbd6ced6c9a6ebdd35a67229440ef49d53636668747e06bb3
+PASS all stage directories removed
+PASS self-test
+PhotoKit read status: 3
+Item 1 advertised: ["public.jpeg", "com.apple.private.photos.thumbnail.standard", "com.apple.private.photos.thumbnail.low"]
+Picker candidate (original unproven): public.jpeg RAW=false 640x480 EXIF=6 bytes=6571 sha256=0ddc8b0c6cd64f9cddef14c11337d2bc6f132bc7ed82a1c76d9772cda3400536
+Original resource: com.sony.arw-raw-image RAW=true 1616x1080 EXIF=1 bytes=49119232 sha256=c72627998590a8acbd6ced6c9a6ebdd35a67229440ef49d53636668747e06bb3
+Picker equals original: false
+Item 2 advertised: ["public.jpeg", "com.apple.private.photos.thumbnail.standard", "com.apple.private.photos.thumbnail.low"]
+Picker candidate (original unproven): public.jpeg RAW=false 480x640 EXIF=1 bytes=6671 sha256=7736081c0455cd53a85d56019d97a78acf2660c6c678230a0f9a691ddc9bd433
+Original resource: public.jpeg RAW=false 640x480 EXIF=6 bytes=6331 sha256=960061c711e0ce839fe39c9596cf1e7a18621b048b4ae2347c957abf9c9bc3ba
+Picker equals original: false
+Stage directories remaining: 0
+OBS native Files: local shared Documents JPEG selected; enabled Open remained displayed, no URL/callback/receipt within 45 s
+OBS simulator DocumentManager/FileProvider log: Failed opening URL: 2; NSFileProviderErrorDomain -1005; underlying NSFileProviderResolverErrorDomain -1012
+PASS final run.sh exit 0; iPhone 17 Pro arm64 iOS 26.0 (23A343), Xcode 27.2 / SDK 27.2
+PASS PickerTests.testImportAndNativePhotosSelection
+SKIP PickerTests.testNativeFilesSelection: Native Files picker stayed open after Open; no received URL or receipt. See B5-04.
+XCTest summary: 2 tests, 1 passed, 1 skipped, 0 failed, 0 runtime warnings
+PASS standalone arm64 iOS device and simulator builds, Swift 6 warnings as errors
+PASS self-test and picker result files identical to preceding run; all owned simulators shut down and deleted

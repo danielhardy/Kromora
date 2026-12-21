@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.kromora.research.mobileimport</string>
+<key>CFBundleExecutable</key><string>MobileImport</string>
+<key>CFBundleName</key><string>MobileImport</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>MinimumOSVersion</key><string>26.0</string>
+<key>NSPhotoLibraryUsageDescription</key><string>Compare selected Photos files with their camera originals.</string>
+<key>NSPhotoLibraryAddUsageDescription</key><string>Create disposable import research fixtures.</string>
+<key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
+<key>UILaunchScreen</key><dict/>
+<key>UIFileSharingEnabled</key><true/>
+<key>LSSupportsOpeningDocumentsInPlace</key><true/>
+</dict></plist>
