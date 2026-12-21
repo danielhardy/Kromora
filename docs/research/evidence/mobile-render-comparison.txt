@@ -1,0 +1,33 @@
+DSC00324.ARW-full.jpg 4800x3200 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.012 p95=0 p99=1 >32=0/130560 max=2 alphaMax=0
+DSC00324.ARW-metal.png 410x274 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.022 p95=0 p99=1 >32=0/131328 max=2 alphaMax=0
+DSC00324.ARW-preview.png 410x274 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.022 p95=0 p99=1 >32=0/131328 max=2 alphaMax=0
+IMG_0206.DNG-full.jpg 2420x3226 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.001 p95=0 p99=0 >32=0/147456 max=1 alphaMax=0
+IMG_0206.DNG-metal.png 308x410 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.000 p95=0 p99=0 >32=0/147456 max=1 alphaMax=0
+IMG_0206.DNG-preview.png 308x410 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.000 p95=0 p99=0 >32=0/147456 max=1 alphaMax=0
+IMG_0695.DNG-full.jpg 2420x3226 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.001 p95=0 p99=0 >32=0/147456 max=1 alphaMax=0
+IMG_0695.DNG-metal.png 308x410 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.000 p95=0 p99=0 >32=0/147456 max=1 alphaMax=0
+IMG_0695.DNG-preview.png 308x410 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.000 p95=0 p99=0 >32=0/147456 max=1 alphaMax=0
+ai-clear-backlit-portrait.jpg-decoded.png 512x342 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.393 p95=1 p99=3 >32=0/131328 max=29 alphaMax=0
+ai-clear-backlit-portrait.jpg-full.jpg 1280x854 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.290 p95=1 p99=2 >32=0/130560 max=3 alphaMax=0
+ai-clear-backlit-portrait.jpg-metal.png 410x274 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.520 p95=2 p99=5 >32=10/131328 max=41 alphaMax=0
+ai-clear-backlit-portrait.jpg-preview.png 410x274 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.522 p95=2 p99=5 >32=10/131328 max=41 alphaMax=0
+alpha-full.png 64x48 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.000 p95=0 p99=0 >32=0/9216 max=0 alphaMax=0
+alpha-full.tif 64x48 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=16/16 RGB mean=0.000 p95=0 p99=0 >32=0/9216 max=0 alphaMax=0
+chart.jpg-decoded.png 192x320 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.445 p95=1 p99=9 >32=304/117504 max=61 alphaMax=0
+chart.jpg-full.16.png 154x256 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=16/16 RGB mean=0.840 p95=1 p99=27 >32=972/118272 max=93 alphaMax=0
+chart.jpg-full.heic 154x256 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.427 p95=2 p99=5 >32=0/118272 max=25 alphaMax=0
+chart.jpg-full.jpg 154x256 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.459 p95=2 p99=6 >32=0/118272 max=27 alphaMax=0
+chart.jpg-full.png 154x256 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.840 p95=1 p99=27 >32=972/118272 max=93 alphaMax=0
+chart.jpg-full.tif 154x256 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=16/16 RGB mean=0.840 p95=1 p99=27 >32=972/118272 max=93 alphaMax=0
+chart.jpg-metal.png 154x256 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.813 p95=1 p99=27 >32=972/118272 max=94 alphaMax=0
+chart.jpg-preview.png 154x256 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.840 p95=1 p99=27 >32=972/118272 max=93 alphaMax=0
+QUAD Mac DSC00324.ARW-metal.png 410x274 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.055 p95=1 p99=1 >32=0/131328 max=1 alphaMax=0
+QUAD Mac IMG_0206.DNG-metal.png 308x410 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.053 p95=1 p99=1 >32=0/147456 max=1 alphaMax=0
+QUAD Mac IMG_0695.DNG-metal.png 308x410 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.050 p95=0 p99=1 >32=0/147456 max=1 alphaMax=0
+QUAD Mac ai-clear-backlit-portrait.jpg-metal.png 410x274 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.030 p95=0 p99=1 >32=0/131328 max=1 alphaMax=0
+QUAD Mac chart.jpg-metal.png 154x256 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.024 p95=0 p99=1 >32=0/118272 max=1 alphaMax=0
+QUAD Simulator DSC00324.ARW-metal.png 410x274 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.055 p95=1 p99=1 >32=0/131328 max=1 alphaMax=0
+QUAD Simulator IMG_0206.DNG-metal.png 308x410 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.053 p95=1 p99=1 >32=0/147456 max=1 alphaMax=0
+QUAD Simulator IMG_0695.DNG-metal.png 308x410 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.050 p95=0 p99=1 >32=0/147456 max=1 alphaMax=0
+QUAD Simulator ai-clear-backlit-portrait.jpg-metal.png 410x274 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.030 p95=0 p99=1 >32=0/131328 max=1 alphaMax=0
+QUAD Simulator chart.jpg-metal.png 154x256 profiles=kCGColorSpaceDisplayP3/kCGColorSpaceDisplayP3 bits=8/8 RGB mean=0.053 p95=1 p99=1 >32=0/118272 max=1 alphaMax=0

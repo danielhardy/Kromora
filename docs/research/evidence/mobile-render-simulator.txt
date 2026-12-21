@@ -1,0 +1,52 @@
+OS Version 26.5 (Build 23F77) Metal Apple iOS simulator GPU
+CONTRACTS PASS revision, source switch, fake Vision out-of-order/error, mask recipe, RAW settings round-trip, injected export failure, corrupt RAW
+ALPHA PASS png bits=8 coverage=128
+ALPHA PASS tif bits=16 coverage=128
+INPUT chart.jpg sha256=7416003eea83c7125aaad398a1c8873a1950880df4ec75956d6fb27deb64d3de
+PREVIEW chart.jpg 154x256
+METAL PASS chart.jpg completed texture and shared quad 154x256
+DRAWABLE SIZE 402x874
+DRAWABLE PASS chart.jpg
+EXPORT PASS chart.jpg jpg 154x256 bits=8 profile=kCGColorSpaceDisplayP3
+EXPORT PASS chart.jpg png 154x256 bits=8 profile=kCGColorSpaceDisplayP3
+EXPORT PASS chart.jpg heic 154x256 bits=8 profile=kCGColorSpaceDisplayP3
+EXPORT PASS chart.jpg tif 154x256 bits=16 profile=kCGColorSpaceDisplayP3
+EXPORT PASS chart.jpg 16.png 154x256 bits=16 profile=kCGColorSpaceDisplayP3
+VISION FOREGROUND GAP chart.jpg: Error Domain=com.apple.Vision Code=9 "Could not create inference context" UserInfo={NSLocalizedDescription=Could not create inference context}
+VISION PERSON GAP chart.jpg: Error Domain=com.apple.VisionCore Code=1 "E5RT is not supported" UserInfo={NSLocalizedDescription=E5RT is not supported}
+INPUT DSC00324.ARW sha256=c72627998590a8acbd6ced6c9a6ebdd35a67229440ef49d53636668747e06bb3
+PREVIEW DSC00324.ARW 410x274
+METAL PASS DSC00324.ARW completed texture and shared quad 410x274
+DRAWABLE SIZE 402x874
+DRAWABLE PASS DSC00324.ARW
+RAW DSC00324.ARW com.sony.arw-raw-image native=(6000.0, 4000.0) orientation=1 decoder=CIRAWDecoderVersion(_rawValue: 8) highlight=true localTone=false lens=true sharp=true detail=true colorNR=true luminanceNR=true wb=4819.767/-0.48560742
+EXPORT PASS DSC00324.ARW jpg 4800x3200 bits=8 profile=kCGColorSpaceDisplayP3
+VISION FOREGROUND GAP DSC00324.ARW: Error Domain=com.apple.Vision Code=9 "Could not create inference context" UserInfo={NSLocalizedDescription=Could not create inference context}
+VISION PERSON GAP DSC00324.ARW: nilError
+INPUT IMG_0206.DNG sha256=2aa31c643f74dbcd6225c56928a7686738a14f8c48d25fa7b36c8bce5899e8f4
+PREVIEW IMG_0206.DNG 308x410
+METAL PASS IMG_0206.DNG completed texture and shared quad 308x410
+DRAWABLE SIZE 402x874
+DRAWABLE PASS IMG_0206.DNG
+RAW IMG_0206.DNG com.adobe.raw-image native=(4032.0, 3024.0) orientation=6 decoder=CIRAWDecoderVersion(_rawValue: 8.dng) highlight=true localTone=true lens=false sharp=true detail=true colorNR=true luminanceNR=true wb=4885.702/7.277297
+EXPORT PASS IMG_0206.DNG jpg 2420x3226 bits=8 profile=kCGColorSpaceDisplayP3
+VISION FOREGROUND GAP IMG_0206.DNG: Error Domain=com.apple.Vision Code=9 "Could not create inference context" UserInfo={NSLocalizedDescription=Could not create inference context}
+VISION PERSON GAP IMG_0206.DNG: nilError
+INPUT IMG_0695.DNG sha256=b2756ba6fa36ca8bb81a9ecc4280cb60ed52305b84abe45e26aef6944099961b
+PREVIEW IMG_0695.DNG 308x410
+METAL PASS IMG_0695.DNG completed texture and shared quad 308x410
+DRAWABLE SIZE 402x874
+DRAWABLE PASS IMG_0695.DNG
+RAW IMG_0695.DNG com.adobe.raw-image native=(4032.0, 3024.0) orientation=6 decoder=CIRAWDecoderVersion(_rawValue: 8.dng) highlight=true localTone=true lens=false sharp=true detail=true colorNR=true luminanceNR=true wb=5019.204/18.167374
+EXPORT PASS IMG_0695.DNG jpg 2420x3226 bits=8 profile=kCGColorSpaceDisplayP3
+VISION FOREGROUND GAP IMG_0695.DNG: Error Domain=com.apple.Vision Code=9 "Could not create inference context" UserInfo={NSLocalizedDescription=Could not create inference context}
+VISION PERSON GAP IMG_0695.DNG: nilError
+INPUT ai-clear-backlit-portrait.jpg sha256=c3758113c7658fc03f6ebffd07f067b5f0aa1093f270e4a8588c6c0fdd8d7c78
+PREVIEW ai-clear-backlit-portrait.jpg 410x274
+METAL PASS ai-clear-backlit-portrait.jpg completed texture and shared quad 410x274
+DRAWABLE SIZE 402x874
+DRAWABLE PASS ai-clear-backlit-portrait.jpg
+EXPORT PASS ai-clear-backlit-portrait.jpg jpg 1280x854 bits=8 profile=kCGColorSpaceDisplayP3
+VISION FOREGROUND GAP ai-clear-backlit-portrait.jpg: Error Domain=com.apple.Vision Code=9 "Could not create inference context" UserInfo={NSLocalizedDescription=Could not create inference context}
+VISION PERSON GAP ai-clear-backlit-portrait.jpg: nilError
+COMPLETE
