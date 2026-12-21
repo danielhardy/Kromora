@@ -1,0 +1,16 @@
+# KRMA-1301 P0-10, revision 399ad3af, macOS 27.2.1, Xcode 27.2, Swift 6.4.2
+# swift test --filter FormatCompatibilityContractTests
+Test Case '-[KromoraKitTests.FormatCompatibilityContractTests testCurrentReaderAdmitsNewerFormatMinimumReaderRequiredFeatureAndRecoveryVersion]' passed (0.223 seconds).
+Test Case '-[KromoraKitTests.FormatCompatibilityContractTests testCurrentReaderRejectsOnlyNonPositiveFormatEmptyVersionsAndShardGeometry]' passed (0.372 seconds).
+Test Case '-[KromoraKitTests.FormatCompatibilityContractTests testMissingManifestMembersFailClosed]' passed (0.518 seconds).
+Test Case '-[KromoraKitTests.FormatCompatibilityContractTests testNewerEditDocumentSchemaIsRejectedNotNarrowed]' passed (0.004 seconds).
+Test Case '-[KromoraKitTests.FormatCompatibilityContractTests testNewerEditRevisionEnvelopeSchemaIsNotChecked]' passed (0.281 seconds).
+Test Case '-[KromoraKitTests.FormatCompatibilityContractTests testOlderEditDocumentSchemaMigratesMissingFieldsToNeutralAndStampsCurrent]' passed (0.001 seconds).
+Test Case '-[KromoraKitTests.FormatCompatibilityContractTests testUnknownAdjustmentNodeCaseFailsDecodeInsteadOfDroppingTheStage]' passed (0.001 seconds).
+Test Case '-[KromoraKitTests.FormatCompatibilityContractTests testUnknownKeyInCurrentVersionDocumentIsSilentlyIgnored]' passed (0.001 seconds).
+Test Case '-[KromoraKitTests.FormatCompatibilityContractTests testUnknownManifestShardAndRecordMembersRoundTripButNestedMembersDoNot]' passed (0.121 seconds).
+Test Case '-[KromoraKitTests.FormatCompatibilityContractTests testUnknownMemberInAssetEditPointerIsDroppedOnRecordRewrite]' passed (0.119 seconds).
+Test Case '-[KromoraKitTests.FormatCompatibilityContractTests testUnknownMembersInEditRevisionJSONAreNotPreservedByTypedRewrite]' passed (0.275 seconds).
+	 Executed 11 tests, with 0 failures (0 unexpected) in 1.916 (1.918) seconds
+	 Executed 11 tests, with 0 failures (0 unexpected) in 1.916 (1.918) seconds
+	 Executed 11 tests, with 0 failures (0 unexpected) in 1.916 (1.919) seconds
