@@ -992,12 +992,7 @@ final class ExportCoordinator {
     private static func resolveScopedURL(url: URL, bookmarkData: Data?) -> URL {
         guard let bookmarkData else { return url }
         var isStale = false
-        guard let resolved = try? URL(
-            resolvingBookmarkData: bookmarkData,
-            options: [.withSecurityScope],
-            relativeTo: nil,
-            bookmarkDataIsStale: &isStale
-        ) else {
+        guard let resolved = try? SecurityScopedBookmark.resolve(bookmarkData, isStale: &isStale) else {
             return url
         }
         return resolved

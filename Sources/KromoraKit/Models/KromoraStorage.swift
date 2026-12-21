@@ -72,9 +72,19 @@ enum KromoraStorage {
 
     static func picturesDirectory(fileManager: FileManager = .default) -> URL {
         fileManager.urls(for: .picturesDirectory, in: .userDomainMask).first
-            ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent(
+            ?? homeDirectory(fileManager: fileManager).appendingPathComponent(
                 "Pictures", isDirectory: true
             )
+    }
+
+    /// The fallback home for the Pictures default. `homeDirectoryForCurrentUser` is macOS-only, so the
+    /// other platforms use the process home, which is their container.
+    private static func homeDirectory(fileManager: FileManager) -> URL {
+        #if os(macOS)
+        return fileManager.homeDirectoryForCurrentUser
+        #else
+        return URL(filePath: NSHomeDirectory(), directoryHint: .isDirectory)
+        #endif
     }
 
     static func defaultExportDirectory(fileManager: FileManager = .default) -> URL {

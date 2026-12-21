@@ -272,11 +272,7 @@ public final class KromoraSettings {
             return false
         }
         do {
-            let bookmark = try url.bookmarkData(
-                options: [.withSecurityScope],
-                includingResourceValuesForKeys: nil,
-                relativeTo: nil
-            )
+            let bookmark = try SecurityScopedBookmark.create(for: url)
             records[kind] = PersistedFolder(
                 bookmarkData: bookmark,
                 displayName: url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent,
@@ -311,12 +307,7 @@ public final class KromoraSettings {
                 continue
             }
             var stale = false
-            guard let url = try? URL(
-                resolvingBookmarkData: record.bookmarkData,
-                options: [.withSecurityScope],
-                relativeTo: nil,
-                bookmarkDataIsStale: &stale
-            ) else {
+            guard let url = try? SecurityScopedBookmark.resolve(record.bookmarkData, isStale: &stale) else {
                 updateStatus(for: kind, availability: .unavailable, url: nil)
                 continue
             }
@@ -340,9 +331,7 @@ public final class KromoraSettings {
 
             // Only replace a stale record once the resolved resource is usable. The preference is
             // therefore recoverable even if a drive is unavailable during launch.
-            if stale, let fresh = try? url.bookmarkData(
-                options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil
-            ) {
+            if stale, let fresh = try? SecurityScopedBookmark.create(for: url) {
                 let refreshed = PersistedFolder(
                     bookmarkData: fresh, displayName: record.displayName, pathHint: url.path
                 )
@@ -432,10 +421,7 @@ public final class KromoraSettings {
         guard preferences.data(forKey: key(for: kind)) == nil,
               let data = preferences.data(forKey: oldKey) else { return }
         var stale = false
-        let url = try? URL(
-            resolvingBookmarkData: data,
-            options: [.withSecurityScope], relativeTo: nil, bookmarkDataIsStale: &stale
-        )
+        let url = try? SecurityScopedBookmark.resolve(data, isStale: &stale)
         let displayName = url?.lastPathComponent ?? "Configured folder"
         let path = url?.path ?? displayName
         let record = PersistedFolder(bookmarkData: data, displayName: displayName, pathHint: path)

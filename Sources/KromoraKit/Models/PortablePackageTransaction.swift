@@ -128,7 +128,12 @@ struct PortablePackageLeaseInfo: Codable, Equatable, Sendable {
         return currentStart == processStartedAt ? .live : .dead
     }
 
+    /// The machine identity and process start time are read through macOS process APIs
+    /// (`kern.uuid`, `proc_pidinfo`). Other platforms have no such inspection, so they report
+    /// `nil` and every lease they write is `.remoteOrUnknown`: liveness cannot be proven, and the
+    /// lease is reclaimable only after expiry. The mobile lease policy (P2-02) replaces this.
     private static func currentHostID() -> String? {
+        #if os(macOS)
         var bytes = [CChar](repeating: 0, count: 128)
         var length = bytes.count
         let result = bytes.withUnsafeMutableBufferPointer { buffer in
@@ -137,9 +142,13 @@ struct PortablePackageLeaseInfo: Codable, Equatable, Sendable {
         guard result == 0 else { return nil }
         let utf8 = bytes.prefix(length).prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
         return String(decoding: utf8, as: UTF8.self)
+        #else
+        return nil
+        #endif
     }
 
     private static func processStartTime(_ pid: Int32) -> String? {
+        #if os(macOS)
         var info = proc_bsdinfo()
         errno = 0
         let infoSize = Int32(MemoryLayout<proc_bsdinfo>.size)
@@ -147,6 +156,9 @@ struct PortablePackageLeaseInfo: Codable, Equatable, Sendable {
                                  infoSize)
         guard count == infoSize else { return nil }
         return "\(info.pbi_start_tvsec):\(info.pbi_start_tvusec)"
+        #else
+        return nil
+        #endif
     }
 
     static var currentProcessIdentity: (hostID: String?, startedAt: String?) {

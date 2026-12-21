@@ -44,12 +44,7 @@ struct MediaVolume: Identifiable, Codable, Hashable, Sendable {
     func resolvedAccessURL() -> URL {
         guard let bookmarkData else { return url }
         var isStale = false
-        return (try? URL(
-            resolvingBookmarkData: bookmarkData,
-            options: [.withSecurityScope],
-            relativeTo: nil,
-            bookmarkDataIsStale: &isStale
-        )) ?? url
+        return (try? SecurityScopedBookmark.resolve(bookmarkData, isStale: &isStale)) ?? url
     }
 }
 

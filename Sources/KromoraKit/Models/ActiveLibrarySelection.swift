@@ -48,9 +48,7 @@ struct ActiveLibrarySelection {
     var chosenURL: URL? {
         guard let data = preferences.data(forKey: Self.bookmarkKey) else { return nil }
         var stale = false
-        return try? URL(
-            resolvingBookmarkData: data, options: [.withSecurityScope],
-            relativeTo: nil, bookmarkDataIsStale: &stale)
+        return try? SecurityScopedBookmark.resolve(data, isStale: &stale)
     }
 
     /// The package's own structural validation (manifest and membership shards), not an extension check.
@@ -66,9 +64,7 @@ struct ActiveLibrarySelection {
     /// preference writes, so it can run off the main actor. An invalid folder throws.
     nonisolated private static func bookmark(for url: URL) throws -> Data {
         try validate(url)
-        guard let data = try? url.bookmarkData(
-            options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil
-        ) else {
+        guard let data = try? SecurityScopedBookmark.create(for: url) else {
             throw ChoiceError.bookmarkFailed(name: url.lastPathComponent)
         }
         return data
@@ -106,9 +102,7 @@ struct ActiveLibrarySelection {
     /// notice does not repeat, and the old path is never modified.
     func resolve(
         bookmarkResolver: (Data, inout Bool) throws -> URL = { data, stale in
-            try URL(
-                resolvingBookmarkData: data, options: [.withSecurityScope],
-                relativeTo: nil, bookmarkDataIsStale: &stale)
+            try SecurityScopedBookmark.resolve(data, isStale: &stale)
         },
         accessStarter: (URL) -> SecurityScopedResourceAccess? = {
             SecurityScopedResourceAccess.startAccessing($0)

@@ -360,11 +360,7 @@ struct PhotoAssetSource: Codable, Hashable, Sendable, Equatable {
     /// Mint a security-scoped bookmark when the caller has authority to persist one. Failure is
     /// non-fatal: the path and fingerprint still support the normal in-session workflow.
     static func bookmarkData(for url: URL) -> Data? {
-        try? url.bookmarkData(
-            options: [.withSecurityScope],
-            includingResourceValuesForKeys: nil,
-            relativeTo: nil
-        )
+        try? SecurityScopedBookmark.create(for: url)
     }
 
     /// The source record is an immutable observation. Render-boundary `ImageSource` values refresh

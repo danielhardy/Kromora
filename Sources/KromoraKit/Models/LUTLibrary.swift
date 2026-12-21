@@ -266,12 +266,7 @@ final class LUTLibrary {
     func restoreFolder() {
         guard let data = preferences.data(forKey: Self.settingsKey) else { return }
         var isStale = false
-        guard let url = try? URL(
-            resolvingBookmarkData: data,
-            options: [.withSecurityScope],
-            relativeTo: nil,
-            bookmarkDataIsStale: &isStale
-        ) else { return }
+        guard let url = try? SecurityScopedBookmark.resolve(data, isStale: &isStale) else { return }
 
         guard let access = SecurityScopedResourceAccess.startAccessing(url) else { return }
         scopedAccess = access
@@ -286,11 +281,7 @@ final class LUTLibrary {
 
     private func saveBookmark(for url: URL) {
         do {
-            let bookmark = try url.bookmarkData(
-                options: [.withSecurityScope],
-                includingResourceValuesForKeys: nil,
-                relativeTo: nil
-            )
+            let bookmark = try SecurityScopedBookmark.create(for: url)
             preferences.set(bookmark, forKey: Self.settingsKey)
         } catch {
             Self.log.error("Failed to save LUT folder bookmark: \(error, privacy: .private)")
@@ -494,12 +485,7 @@ final class LUTLibrary {
         let records = preferences.array(forKey: Self.importedBookmarksKey) as? [Data] ?? []
         for data in records {
             var isStale = false
-            guard let url = try? URL(
-                resolvingBookmarkData: data,
-                options: [.withSecurityScope],
-                relativeTo: nil,
-                bookmarkDataIsStale: &isStale
-            ) else { continue }
+            guard let url = try? SecurityScopedBookmark.resolve(data, isStale: &isStale) else { continue }
             retainSecurityScope(for: url)
             if isStale { persistImportedBookmarks() }
             if !importedSourceURLs.contains(where: { Self.canonicalPath($0) == Self.canonicalPath(url) }) {
@@ -520,11 +506,7 @@ final class LUTLibrary {
 
     private func persistImportedBookmarks() {
         let bookmarks = importedSourceURLs.compactMap { url -> Data? in
-            try? url.bookmarkData(
-                options: [.withSecurityScope],
-                includingResourceValuesForKeys: nil,
-                relativeTo: nil
-            )
+            try? SecurityScopedBookmark.create(for: url)
         }
         preferences.set(bookmarks, forKey: Self.importedBookmarksKey)
         preferences.set(importedSourceURLs.map { Self.canonicalPath($0) }, forKey: Self.importedPathsKey)
