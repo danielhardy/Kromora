@@ -1,0 +1,248 @@
+{
+  "issue": "KRMA-1292",
+  "base_revision": "67bb287390ee89cf1d1e845a9cbceade5b2e2bd1",
+  "tested_prototype_sha256": {
+    "Prototypes/MobileEditor/App/CanvasSurface.swift": "7d80d8b3679c44e51769943723d1261beab586415b90e6c13983e59d4f48a91e",
+    "Prototypes/MobileEditor/App/EditorState.swift": "33dff456cebe98b58db8c1eb885cc79f6161a9c6fa5b827f9be05c546c3ad1d9",
+    "Prototypes/MobileEditor/App/MobileEditorApp.swift": "a96924d383767d44d61102b4d414369786794b57e3c5e6b941ab7681b6ada6bb",
+    "Prototypes/MobileEditor/MobileEditor.xcodeproj/project.pbxproj": "1cc139793e8c6feb3cc3366bcc07eb140b420ef57acdfda0140fe00931242382",
+    "Prototypes/MobileEditor/MobileEditor.xcodeproj/xcshareddata/xcschemes/MobileEditor.xcscheme": "8915af11e5051ceccd2a76b11e07434ce7503f879f23c7f61d3c404ac5f9f310",
+    "Prototypes/MobileEditor/UITests/StateTests.swift": "f32b50dd730feabc3cf1a66542cf46bff7ba3f9d197dc678a85fe6ec8032341a",
+    "Prototypes/MobileEditor/UITests/WorkspaceTests.swift": "9c3c347af1ffdabb3233406ed79ac3e3824def72252095e04a765ee9e9300e18"
+  },
+  "host": "macOS 27.2.1 (26B131), arm64",
+  "xcode": "27.2 (27B52)",
+  "swift": "6.4.2, Swift 6 language mode, warnings as errors",
+  "iphoneos_and_iphonesimulator_sdk": "27.2",
+  "deployment_target": "26.0",
+  "generic_ios_release_build": {
+    "destination": "generic/platform=iOS",
+    "signing_allowed": false,
+    "architecture": "arm64",
+    "device_families": [
+      1,
+      2
+    ],
+    "exit_status": 0
+  },
+  "swift_format_exit_status": 0,
+  "simulator_runs": [
+    {
+      "result_bundle": "build/mobile-editor-phone/phone-verified.xcresult",
+      "device": {
+        "architecture": "arm64",
+        "deviceId": "3F2BB72F-97A8-4B27-B415-C7BC094A56BB",
+        "deviceName": "iPhone 17 Pro",
+        "modelName": "iPhone 17 Pro",
+        "osBuildNumber": "23F77",
+        "osVersion": "26.5",
+        "platform": "iOS Simulator"
+      },
+      "command_exit_status": 0,
+      "result": "Passed",
+      "passed": 6,
+      "skipped": 1,
+      "failed": 0,
+      "tests": [
+        {
+          "test": "StateTests/testCentroidZoomAndResize()",
+          "result": "Passed"
+        },
+        {
+          "test": "StateTests/testExposureGroupingClampAndFineStep()",
+          "result": "Passed"
+        },
+        {
+          "test": "StateTests/testFilteredSelectionAndRestore()",
+          "result": "Passed"
+        },
+        {
+          "test": "StateTests/testInputPolicyAndPredictionCancellation()",
+          "result": "Passed"
+        },
+        {
+          "test": "WorkspaceTests/testAccessibilitySize()",
+          "result": "Passed"
+        },
+        {
+          "test": "WorkspaceTests/testAdaptiveWorkflow()",
+          "result": "Passed"
+        },
+        {
+          "test": "WorkspaceTests/testPointerKeyboardRoutes()",
+          "result": "Skipped"
+        }
+      ]
+    },
+    {
+      "result_bundle": "build/mobile-editor-pad/pad-verified.xcresult",
+      "device": {
+        "architecture": "arm64",
+        "deviceId": "DD9B71C5-321F-4336-9FAE-ED3038D8C118",
+        "deviceName": "iPad Pro 13-inch (M5)",
+        "modelName": "iPad Pro 13-inch (M5)",
+        "osBuildNumber": "23F77",
+        "osVersion": "26.5",
+        "platform": "iOS Simulator"
+      },
+      "command_exit_status": 0,
+      "result": "Passed",
+      "passed": 7,
+      "skipped": 0,
+      "failed": 0,
+      "tests": [
+        {
+          "test": "StateTests/testCentroidZoomAndResize()",
+          "result": "Passed"
+        },
+        {
+          "test": "StateTests/testExposureGroupingClampAndFineStep()",
+          "result": "Passed"
+        },
+        {
+          "test": "StateTests/testFilteredSelectionAndRestore()",
+          "result": "Passed"
+        },
+        {
+          "test": "StateTests/testInputPolicyAndPredictionCancellation()",
+          "result": "Passed"
+        },
+        {
+          "test": "WorkspaceTests/testAccessibilitySize()",
+          "result": "Passed"
+        },
+        {
+          "test": "WorkspaceTests/testAdaptiveWorkflow()",
+          "result": "Passed"
+        },
+        {
+          "test": "WorkspaceTests/testPointerKeyboardRoutes()",
+          "result": "Passed"
+        }
+      ]
+    }
+  ],
+  "screenshots": [
+    {
+      "file": "docs/research/evidence/mobile-editor-krma-1292/phone-large-type-numeric.jpg",
+      "device": "iPhone 17 Pro",
+      "test": "WorkspaceTests/testAccessibilitySize()",
+      "attachment": "large-type-numeric_0_9D183BE9-291B-4A95-8D94-0D7AB35AB0AC.png",
+      "original_png_sha256": "7a9810396f32cb417edf527922afa6dae3f88d225b22dd06854d9dd291b50365",
+      "rotation_to_display_orientation_degrees_ccw": 0
+    },
+    {
+      "file": "docs/research/evidence/mobile-editor-krma-1292/phone-large-type-edit.jpg",
+      "device": "iPhone 17 Pro",
+      "test": "WorkspaceTests/testAccessibilitySize()",
+      "attachment": "large-type-edit_0_73F0A75F-0133-4DED-AEF0-078A3EF2EC8F.png",
+      "original_png_sha256": "28fcb13701cb933d87b612a70aad971caeb574dcda4f8a8fc1cb067c81fc43da",
+      "rotation_to_display_orientation_degrees_ccw": 0
+    },
+    {
+      "file": "docs/research/evidence/mobile-editor-krma-1292/phone-mask.jpg",
+      "device": "iPhone 17 Pro",
+      "test": "WorkspaceTests/testAdaptiveWorkflow()",
+      "attachment": "mask_0_1CF4C55B-5C02-418B-AB26-43302752CD34.png",
+      "original_png_sha256": "b1d564199755cd0291dd4297bbfebd3d4c388d76e6f1fae7d22d11539da38122",
+      "rotation_to_display_orientation_degrees_ccw": 0
+    },
+    {
+      "file": "docs/research/evidence/mobile-editor-krma-1292/phone-compare-landscape.jpg",
+      "device": "iPhone 17 Pro",
+      "test": "WorkspaceTests/testAdaptiveWorkflow()",
+      "attachment": "compare-landscape_0_1010B6A9-590B-472A-8A16-FB98283861E1.png",
+      "original_png_sha256": "17d5a458d4b0a1370f562d0bc900249674c62aded8c8920a427657cf8db6f21b",
+      "rotation_to_display_orientation_degrees_ccw": 90
+    },
+    {
+      "file": "docs/research/evidence/mobile-editor-krma-1292/phone-edit-landscape.jpg",
+      "device": "iPhone 17 Pro",
+      "test": "WorkspaceTests/testAdaptiveWorkflow()",
+      "attachment": "edit-landscape_0_C9664491-BE13-47F6-B20C-8CF83B702885.png",
+      "original_png_sha256": "44e156ce3ce8617469a42d3afeda138deba71726bc363d0588375db859790dab",
+      "rotation_to_display_orientation_degrees_ccw": 90
+    },
+    {
+      "file": "docs/research/evidence/mobile-editor-krma-1292/phone-edit-portrait.jpg",
+      "device": "iPhone 17 Pro",
+      "test": "WorkspaceTests/testAdaptiveWorkflow()",
+      "attachment": "edit-portrait_0_2E0EEB4A-88B1-4405-8EA4-B0CEE7E0C29F.png",
+      "original_png_sha256": "6370701884dc21716f27f12a1726891d9cc9d6108d8ffc367c3faa40c7a5b96e",
+      "rotation_to_display_orientation_degrees_ccw": 0
+    },
+    {
+      "file": "docs/research/evidence/mobile-editor-krma-1292/phone-review.jpg",
+      "device": "iPhone 17 Pro",
+      "test": "WorkspaceTests/testAdaptiveWorkflow()",
+      "attachment": "review_0_06018638-C776-4301-8F5C-496FBC89093F.png",
+      "original_png_sha256": "8aa22abfb4393bc48231b8bae3209926f8495a0f1efe5523f363985b8af851f2",
+      "rotation_to_display_orientation_degrees_ccw": 0
+    },
+    {
+      "file": "docs/research/evidence/mobile-editor-krma-1292/phone-library.jpg",
+      "device": "iPhone 17 Pro",
+      "test": "WorkspaceTests/testAdaptiveWorkflow()",
+      "attachment": "library_0_B2C81091-08AE-410C-A476-C6BDAC9309B0.png",
+      "original_png_sha256": "24f1d14fb04cde417d8b204476b9575e4d2b9bc2a56d28e10867aae85a8036c4",
+      "rotation_to_display_orientation_degrees_ccw": 0
+    },
+    {
+      "file": "docs/research/evidence/mobile-editor-krma-1292/pad-large-type-edit.jpg",
+      "device": "iPad Pro 13-inch (M5)",
+      "test": "WorkspaceTests/testAccessibilitySize()",
+      "attachment": "large-type-edit_0_60B2E773-2A53-4873-B198-E9E2339C7499.png",
+      "original_png_sha256": "f35bdec46dd7b68a673fe88f30362f2bf3b58c1569f7987e28251ff99b46bd9e",
+      "rotation_to_display_orientation_degrees_ccw": 0
+    },
+    {
+      "file": "docs/research/evidence/mobile-editor-krma-1292/pad-narrow.jpg",
+      "device": "iPad Pro 13-inch (M5)",
+      "test": "WorkspaceTests/testAdaptiveWorkflow()",
+      "attachment": "ipad-narrow_0_1D4FC664-A192-47A8-B066-F519F60D619C.png",
+      "original_png_sha256": "bd10ec37f74be22c5fdb0b6606fa90eead81677f08e7bf365d17581c0f8bb514",
+      "rotation_to_display_orientation_degrees_ccw": 90
+    },
+    {
+      "file": "docs/research/evidence/mobile-editor-krma-1292/pad-compare-landscape.jpg",
+      "device": "iPad Pro 13-inch (M5)",
+      "test": "WorkspaceTests/testAdaptiveWorkflow()",
+      "attachment": "compare-landscape_0_FA5EA1DD-3C86-460E-B2A0-49CA84CC7BA0.png",
+      "original_png_sha256": "8b4622d90f90d9829f541c01dd9784b71f2e2a5c36745707661449e4f916cef9",
+      "rotation_to_display_orientation_degrees_ccw": 90
+    },
+    {
+      "file": "docs/research/evidence/mobile-editor-krma-1292/pad-edit-landscape.jpg",
+      "device": "iPad Pro 13-inch (M5)",
+      "test": "WorkspaceTests/testAdaptiveWorkflow()",
+      "attachment": "edit-landscape_0_F67AF6D9-F940-4E85-9FFA-DFB85B838075.png",
+      "original_png_sha256": "96ede00f64912e290243b3bf5c697c8a0aa441d1982d223e089f4cfb5ad52564",
+      "rotation_to_display_orientation_degrees_ccw": 90
+    },
+    {
+      "file": "docs/research/evidence/mobile-editor-krma-1292/pad-edit-portrait.jpg",
+      "device": "iPad Pro 13-inch (M5)",
+      "test": "WorkspaceTests/testAdaptiveWorkflow()",
+      "attachment": "edit-portrait_0_77CE3DCB-787D-42A1-870D-7A6A6F6740CC.png",
+      "original_png_sha256": "4927ddecbf92a4c63d621507f75057bed4da72bc609ad1501bcd3c3fe8e374c3",
+      "rotation_to_display_orientation_degrees_ccw": 0
+    },
+    {
+      "file": "docs/research/evidence/mobile-editor-krma-1292/pad-library.jpg",
+      "device": "iPad Pro 13-inch (M5)",
+      "test": "WorkspaceTests/testAdaptiveWorkflow()",
+      "attachment": "library_0_901362AF-B4B4-4632-989D-30B57FEABF64.png",
+      "original_png_sha256": "5b7d6ed382408dbac50728d0c8fa1855990878bb0a3480b00f2fa73cd19ceb6e",
+      "rotation_to_display_orientation_degrees_ccw": 0
+    },
+    {
+      "file": "docs/research/evidence/mobile-editor-krma-1292/pad-pointer-keyboard.jpg",
+      "device": "iPad Pro 13-inch (M5)",
+      "test": "WorkspaceTests/testPointerKeyboardRoutes()",
+      "attachment": "ipad-pointer-keyboard_0_CC0CFA21-9063-4765-AC3F-8000451450A0.png",
+      "original_png_sha256": "74df570514b0a37f67bb12dfa58259544c3f120a8a1c16334f96254e62f725f7",
+      "rotation_to_display_orientation_degrees_ccw": 90
+    }
+  ],
+  "capture_transformation": "XCUIScreen attachments rotated to display orientation when necessary, resized preserving aspect ratio to fit 1400 by 1400 pixels, encoded as JPEG."
+}
