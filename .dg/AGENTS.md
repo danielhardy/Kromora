@@ -10,17 +10,15 @@ This project is managed with DispatchGraph: markdown issues, YAML boards, and an
 - Skip permission prompts on pickup for: cursor, claude, opencode, codex, pi.
 - Pickup is enabled (`dg pickup`) with runner `claude` (model `haiku`).
 - Yolo mode is enabled: pickup promotes successful `review` handoffs to `verification`, except issues marked `human_review_required: true`; those stay at the human review gate.
-- Each claim picked up by `dg pickup` runs in its own git worktree (`../.dg-worktrees/<issue-id>`), so concurrent claims and a human working in the main checkout do not block each other.
-- The live DispatchGraph space (nested `.dg`) is linked into each worktree; use CLI/MCP from the worktree cwd as usual. `DG_SPACE_ROOT` also points at the live space.
-- Worktree pickup installs Node.js dependencies only (npm, pnpm, yarn, bun when package.json is present). Other stacks (Python, Ruby, Java, Swift, etc.) are not installed automatically — agents must set up each worktree themselves.
-- Counterpoint verification is enabled; default verifier: `codex` (model `gpt-6-luna`).
+- Worktree isolation is disabled; `dg pickup` permits only one active claim in this shared working tree and waits for it to be released or expire before starting another.
+- Counterpoint verification is enabled; default verifier: `pi` (model `omlx/Qwen4-35B-A3B-oQ4e-mtp`).
 - Pickup automatically moves successful implementation handoffs from `review` to `verification`, releases the implementation lease, and launches the verifier.
-- Verification uses its own process pool (max 2), independent from implementation pickup (max 3); worktrees isolate checkouts, but API spend and local services remain shared.
-- Verifiers review correctness, maintainability, security, and performance; apply only localized safe fixes; create `verification`-labeled child tickets for broader findings; for blocking implementation rework, update the issue body with exact corrections and send it to `ready`, or create a specific linked child; use `review` only when a human is needed or the issue has `human_review_required: true`; pass by completing to `integrating`; the serial lander moves it to `done`.
+- Verification uses its own process pool (max 1), but shares the working tree with implementation; process one issue at a time and avoid overlapping changes.
+- Verifiers review correctness, maintainability, security, and performance; apply only localized safe fixes; create `verification`-labeled child tickets for broader findings; for blocking implementation rework, update the issue body with exact corrections and send it to `ready`, or create a specific linked child; use `review` only when a human is needed or the issue has `human_review_required: true`; pass by completing to `done`.
 - Verification report contract: every pass records `verdict`, `acceptance_criteria` (each with `criterion`, `result`, and optional `notes`), `checks_run`, `findings`, `fixes`, and `verification_commits` through `project_complete_issue` or `dg issue complete --verification-report '<json>'`. Completion fills `actor` and the resolved pickup `model` authoritatively; use `unknown` when no model was available.
 - For a blocker needing implementation rework, update the issue body with what failed, what must change, and how to verify it, then use `dg issue report-blocker <id> --verification-report '<json>' --summary "<plain-text summary>"`; it records the report, releases the verifier claim, and returns the issue to `ready`. For an isolated blocker, create/link an urgent child in one operation with `--follow-up-title "<title>" --follow-up-body "<failed behavior; expected outcome; acceptance criteria>" [--destination READY]` or `project_report_verification_blocker` with `follow_up` containing both title and body. The parent stays in `verification` until every child is done. Pass the same `--operation-id` (MCP `operation_id`) when retrying. Use `review` only when a human is needed (including `dg issue block`) or the issue explicitly has `human_review_required: true`. Do not complete a blocker to `done`.
 - The structured report is machine-readable input for the completion tool only. Do not paste raw JSON into your final response; end with a concise, normal-text summary of the outcome, checks, findings, fixes, and any child blocker ticket.
-- Queue landing is enabled: passing verification enters `integrating`; pickup's single lander rebases and lands into `development`. Verifiers submit the completion report and do not merge manually.
+- Work directly on `development`; passing verification completes the issue without a separate landing queue.
 
 ## Quick start for agents
 
@@ -67,18 +65,14 @@ free-form actor strings and do not enforce this rule.
 
 ## Git workflow
 
-- Claims set `branch` to `agent/<issue-id-lowercase>` (override when claiming if needed).
-- After claiming, create or check out that branch from the default branch (`main` / `master`).
-- Keep the working tree to **one issue** — do not pile unrelated tickets onto the same branch.
-- Commit coherent work on that branch when the change is ready for review.
+- Work directly on `development`; claims do not create per-issue branches or worktrees.
+- Keep the working tree to **one issue** at a time — do not pile unrelated tickets into the same session.
+- Commit coherent work on `development` when the change is ready for review.
 - Start every commit subject with the issue id and a colon, followed by a short description (for example, KRMA-105: fix board column overflow). This applies to the implementation handoff commit and any follow-up verification fix commits for that issue.
 - Keep `.dg/` issue, board, and asset changes for an issue together with its code in one commit, or group them in a single tracker batch; never make one commit per tracker file.
 - At implementation handoff with `git.auto_commit` off, leave DispatchGraph-owned lifecycle writes (claims, comments, status transitions, and event records) uncommitted; let DispatchGraph record them through its normal lifecycle.
-- Stay within the issue's declared or planned footprint. If the work needs another path, include that path in the handoff comment so the footprint can be corrected before more work is dispatched.
-- The serial lander owns updates to `development`. Do not merge or rebase onto the target branch yourself; on a rework brief, rebase this issue branch onto the stated target, resolve only the described conflict while preserving this issue's intent, rerun `context.commands`, and hand off through the normal review lifecycle.
 - Implementation agents move the issue to `review` with a short summary comment. Do **not** mark `done` or merge unless a human or CI asks you to.
-- Verification agents continue on the same issue branch; on pass they submit a structured report and complete to `integrating`. Pickup's serial lander handles the rebase and merge; do not merge manually.
-- Queue landing uses pickup's serial lander for `development`; verification completion only queues the issue in `integrating`. Do not merge manually.
+- Verification agents continue in the same working tree; on pass they submit a structured report and complete to `done`.
 - Push or open a PR only when a human asks or project policy clearly allows it (`git.mode` is manual and `auto_commit` is off by default).
 
 ## Implementation handoff termination

@@ -15,9 +15,9 @@ git:
   mode: manual
   auto_commit: false
   target_branch: development
-  branch_per_issue: true
+  branch_per_issue: false
   landing:
-    mode: queue
+    mode: immediate
     gate_commands:
       - swift build
     command_timeout_minutes: 20
@@ -55,20 +55,23 @@ agents:
       kind: claude
       model: haiku
       thinking: xhigh
-    max_concurrency: 3
+    max_concurrency: 1
     labels: []
     context_budget: 12000
     retry:
       on_limit: true
       fallback_delay_minutes: 60
     worktrees:
-      enabled: true
+      enabled: false
     occupancy:
-      mode: files
+      mode: none
       unplanned: serialize
       conflict: write_write
-      shared_paths: []
-      on_drift: hold_promotion
+      shared_paths:
+        - pnpm-lock.yaml
+        - CHANGELOG.md
+        - packages/core/src/build-info.generated.ts
+      on_drift: warn
       drift_interval_seconds: 45
   planner:
     enabled: false
@@ -84,14 +87,14 @@ agents:
     use_history: true
   verification:
     enabled: true
-    max_concurrency: 2
-    default_actor: codex
+    max_concurrency: 1
+    default_actor: pi
     runner:
-      kind: codex
-      model: gpt-6-luna
-      thinking: xhigh
+      kind: pi
+      model: omlx/Qwen4-35B-A3B-oQ4e-mtp
+      thinking: high
     action_mode: safe_fixes
     completion: auto
     different_agent: warn
     merge_on_done: false
-    rebase_before: true
+    rebase_before: false
