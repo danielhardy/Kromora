@@ -1,0 +1,17 @@
+P0-06 mobile library transfer evidence (KRMA-1298)
+Host: Apple Silicon arm64, macOS 27.2.1; Xcode 27.2, Swift 6.4.2, Swift 6 mode
+Date: 2026-12-21; branch agent/krma-1298 from e29a83df
+
+Command: swift test --filter PortableLibraryValidationTests
+Result: Executed 4 tests, 0 failures
+
+Command: scripts/test-affected.sh MobileLibraryTransferPrototypeTests
+PASS testForgedArchiveInventoryAndMissingCanonicalFileFailBeforePublication
+PASS testPathAndSizePreflightRejectsHostileInventory
+PASS testRestoreFailsWithoutReplacingOrPublishing
+PASS testRoundTripHistoryTrashLooksAndDivergence
+PASS testSnapshotRejectsWriterDirtyStateLinksAndUnsupportedManifest
+Result: Executed 5 tests, 0 failures
+
+Scope: local Mac storage, cooperative single process, synthetic payloads.
+Not covered: physical devices, real File Provider round trips, real disk exhaustion.

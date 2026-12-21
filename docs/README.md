@@ -63,6 +63,7 @@ These record a method and a result. They do not define current behavior.
 | [Mobile release preparation](research/mobile-release-preparation.md) | P0-01 audit and proposed native targets, universal purchase, versioning, signing and privacy gates. |
 | [iOS API and build compatibility audit](research/ios-api-build-audit.md) | P0-02 source and SDK compatibility ledger, compile probes, and platform extraction ownership. |
 | [Mobile package ownership and durability](research/mobile-package-durability.md) | P0-05 app-local lifetime lock, transaction and checkpoint evidence, recovery prerequisites and physical B5-03 procedure. |
+| [Mobile library transfer and instance identity](research/mobile-library-transfer.md) | P0-06 verified snapshots, archive and restore design, deterministic package fixtures, storage policy and B5-04 provider qualification. |
 | [Mobile RAW, Metal, Vision and codec feasibility](research/mobile-render-feasibility.md) | P0-04 isolated simulator and Mac render spike, measured parity, capability gaps, and physical qualification procedure. |
 | [Shared mobile architecture](research/shared-mobile-architecture.md) | P0-03 dependency contracts, composition, dual-platform build design, and P1 extraction briefs. |
 | [Mobile original-fidelity import](research/mobile-original-import.md) | P0-07 Photos resource policy, file-backed import harness, staging and B5-04 qualification. |
