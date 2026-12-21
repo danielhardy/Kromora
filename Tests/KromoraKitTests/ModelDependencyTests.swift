@@ -36,7 +36,6 @@ final class ModelDependencyTests: XCTestCase {
         let allowed = Set([
             "ImageCollection.swift",
             "Thumbnails.swift",
-            "PhotosThumbnailLoader.swift",
             "KromoraWindowAppearanceController.swift",
         ])
         let enumerator = try XCTUnwrap(
@@ -51,6 +50,64 @@ final class ModelDependencyTests: XCTestCase {
                     allowed.contains(url.lastPathComponent),
                     "UI imports in Models must belong to an explicitly named presentation owner: " + url.path
                 )
+            }
+        }
+    }
+
+    /// P1-09 (KRMA-1304): the decode, colour, render, kernel, and analysis closure must name no UI
+    /// framework and no AppKit- or UIKit-only image or colour type, so one source compiles for macOS
+    /// and iOS. Native conversions belong to `Platform/` or `Presentation/` owners. Comment lines are
+    /// skipped so documentation can still name the Mac types it replaced.
+    func testProcessingClosureNamesNoUIFrameworkOrNativeImageType() throws {
+        let processingFiles = [
+            "Models/ImageDecoder.swift",
+            "Models/ImageSource.swift",
+            "Models/ImageMetadata.swift",
+            "Models/RAWDevelopSettings.swift",
+            "Models/RAWCapabilities.swift",
+            "Models/RenderEngine.swift",
+            "Models/RenderEngine+Histogram.swift",
+            "Models/RenderEngineResources.swift",
+            "Models/RenderPipeline.swift",
+            "Models/RenderStageFacade.swift",
+            "Models/ExportRasterizer.swift",
+            "Models/WorkingSpace.swift",
+            "Models/CompletedFrameTexture.swift",
+            "Models/ToneCurveFilterCache.swift",
+            "Models/LUTFilterCache.swift",
+            "Models/CubeLUT.swift",
+            "Models/LocalMaskRenderer.swift",
+            "Models/LocalMaskRendering.swift",
+            "Models/RetouchRenderer.swift",
+            "Models/PhotosThumbnailLoader.swift",
+            "Support/CIKernelLibrary.swift",
+        ]
+        let analysisURL = Self.packageRoot.appendingPathComponent("Sources/KromoraKit/Models/PhotoAnalysis")
+        let analysisFiles = try XCTUnwrap(
+            FileManager.default.enumerator(at: analysisURL, includingPropertiesForKeys: nil)
+        ).allObjects.compactMap { $0 as? URL }
+            .filter { $0.pathExtension == "swift" }
+            .map { "Models/PhotoAnalysis/" + $0.lastPathComponent }
+
+        let uiImports = ["import AppKit", "import UIKit", "import SwiftUI"]
+        let nativeTypes = ["NSImage", "NSBitmapImageRep", "NSColor", "NSScreen", "UIImage", "UIColor",
+                           "AppKitRasterDisplay"]
+        for relativePath in processingFiles + analysisFiles {
+            let url = Self.packageRoot.appendingPathComponent("Sources/KromoraKit/" + relativePath)
+            let codeLines = try String(contentsOf: url, encoding: .utf8)
+                .split(separator: "\n", omittingEmptySubsequences: false)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.hasPrefix("//") }
+            for line in codeLines {
+                for prefix in uiImports {
+                    XCTAssertFalse(line.hasPrefix(prefix), "\(relativePath) must not import UI frameworks: \(line)")
+                }
+                for name in nativeTypes {
+                    XCTAssertNil(
+                        line.range(of: "\\b\(name)\\b", options: .regularExpression),
+                        "\(relativePath) names the native type \(name); convert at a Platform or Presentation owner: \(line)"
+                    )
+                }
             }
         }
     }

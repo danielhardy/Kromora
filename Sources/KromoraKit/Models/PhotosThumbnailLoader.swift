@@ -131,8 +131,8 @@ struct PhotoKitThumbnailProvider: PhotosThumbnailProviding {
                         // result, and finish only once even if PhotoKit calls the handler again.
                         if (info[PHImageResultIsDegradedKey] as? Bool) == true { return }
                         guard completion.finish() else { return }
-                        // Only the bitmap crosses the adapter boundary; the native image is never published.
-                        if let raster = AppKitRasterDisplay.cgImage(image) {
+                        // Only the bitmap crosses the platform boundary; the native image is never published.
+                        if let raster = PhotoKitRasterBridge.cgImage(image) {
                             continuation.resume(returning: raster)
                         } else {
                             continuation.resume(throwing: PhotosThumbnailFailure.assetUnavailable)

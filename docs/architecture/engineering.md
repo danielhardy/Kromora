@@ -61,6 +61,13 @@ identity/intensity, and local mask definitions. An empty or neutral document is 
 transform. Preview, comparison, histogram, and export consume snapshots of this value rather than
 baked preview pixels.
 
+Core Image kernels are compiled once per build destination from `KromoraCIKernels.ci.metal`: macOS,
+iPhoneOS, and iPhone Simulator, each with its SDK's floor (`scripts/build-metal-libraries.sh`). The
+loader selects exactly one artifact by `CIKernelDestination.current` and fails closed if it is
+missing, so the Mac library is never loaded on a mobile destination. Shared processing code (decode,
+colour, render, kernels, analysis) names no AppKit, UIKit, or SwiftUI type; native image conversion
+lives in `Platform/` or `Presentation/` owners (`ModelDependencyTests` enforces this).
+
 Light tone data keeps the legacy `toneCurve` key as the master RGB curve, then stores optional
 `redToneCurve`, `greenToneCurve`, `blueToneCurve`, and `parametricCurve` values. Missing keys decode
 to identity, so existing edit documents retain their master curve unchanged. The renderer composes

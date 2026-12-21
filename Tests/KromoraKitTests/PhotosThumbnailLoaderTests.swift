@@ -9,6 +9,16 @@ final class PhotosThumbnailLoaderTests: XCTestCase {
         func thumbnail(for localIdentifier: String) async throws -> CGImage { try result(localIdentifier) }
     }
 
+    /// P1-09: the PhotoKit native-image conversion now lives in `Platform/PhotoKitRasterBridge.swift`.
+    /// The macOS arm must keep handing back the same pixel extent PhotoKit delivered.
+    func testNativeImageBridgeReturnsTheDeliveredBitmap() throws {
+        let raster = Fixtures.placeholderCGImage(width: 6, height: 4)
+        let native = NSImage(cgImage: raster, size: NSSize(width: 6, height: 4))
+        let bridged = try XCTUnwrap(PhotoKitRasterBridge.cgImage(native))
+        XCTAssertEqual(bridged.width, 6)
+        XCTAssertEqual(bridged.height, 4)
+    }
+
     func testLoadedWhenProviderReturnsImage() async {
         let loader = PhotosThumbnailLoader(provider: Provider { _ in Fixtures.placeholderCGImage(width: 4, height: 4) })
         guard case .loaded = await loader.load("a") else { return XCTFail("expected loaded") }

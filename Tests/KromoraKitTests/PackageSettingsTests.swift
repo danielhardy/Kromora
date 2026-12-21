@@ -153,6 +153,7 @@ final class PackageSettingsTests: XCTestCase {
     func testAppKitImportsStayWithinTheTrackedInventory() throws {
         let inventory: Set<String> = [
             "Models/KromoraWindowAppearanceController.swift",
+            "Platform/PhotoKitRasterBridge.swift",  // P1-09: `#if os(macOS)` AppKit arm; UIKit arm on iOS.
             "Presentation/ActiveLibraryChooser.swift",
             "Presentation/AppKitFileDialogAdapter.swift",
             "Presentation/AppKitRasterDisplay.swift",

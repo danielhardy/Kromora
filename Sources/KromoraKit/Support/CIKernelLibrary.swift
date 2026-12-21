@@ -43,14 +43,44 @@ struct CIKernelLibraryStatus: Sendable {
     }
 }
 
+/// The build destination whose compiled Core Image library this process loads. Metal libraries are
+/// SDK-specific, so a macOS library is not a valid iOS library: each destination names exactly one
+/// artifact, selected from the compile-time destination, and the loader never falls back to another.
+enum CIKernelDestination: Sendable, CaseIterable {
+    case macosx
+    case iphoneos
+    case iphonesimulator
+
+    /// The destination this binary was compiled for.
+    static var current: CIKernelDestination {
+        #if os(macOS)
+        .macosx
+        #elseif targetEnvironment(simulator)
+        .iphonesimulator
+        #else
+        .iphoneos
+        #endif
+    }
+
+    /// Base name of this destination's library; the extension is `metallib`. These names are the
+    /// contract with `scripts/build-metal-libraries.sh`, so renaming one is a build-input change.
+    var libraryResourceName: String {
+        switch self {
+        case .macosx: "KromoraCIKernels.ci"
+        case .iphoneos: "KromoraCIKernels-iphoneos.ci"
+        case .iphonesimulator: "KromoraCIKernels-iphonesimulator.ci"
+        }
+    }
+}
+
 /// Loads the precompiled Core Image kernels behind the render pipeline.
 ///
 /// The kernel functions live in `Sources/KromoraKit/KromoraResources/KromoraCIKernels.ci.metal` and are
-/// compiled ahead of time by `scripts/build-metal-libraries.sh` into
-/// `KromoraCIKernels.ci.metallib` (SwiftPM has no Metal build rule, so the library is a checked-in
-/// build input). Loading by function name from library data uses no deprecated CIKernel Language
-/// API and performs no runtime source compilation; the same library loads on Metal and software
-/// CIContexts, preserving the CPU compatibility seam.
+/// compiled ahead of time by `scripts/build-metal-libraries.sh`, once per build destination, into the
+/// checked-in libraries named by ``CIKernelDestination``. SwiftPM has no Metal build rule, so the
+/// libraries are build inputs. Loading by function name from library data uses no deprecated CIKernel
+/// Language API and performs no runtime source compilation; the same library loads on Metal and
+/// software CIContexts, preserving the CPU compatibility seam.
 ///
 /// A missing or unloadable library yields `nil` kernels from the optional accessors, which the
 /// graph builders treat as "stage not applied". That is only acceptable because
@@ -84,13 +114,16 @@ enum CIKernelLibrary {
         "effectsMidtoneMask", "effectsVignette", "effectsGrain", "hslMixer", "colorGrading",
     ]
 
+    /// The library for ``CIKernelDestination/current`` only. A missing destination artifact fails closed
+    /// here rather than loading another platform's library, which Core Image would reject or misread.
     private static let libraryData: Result<Data, CIKernelLibraryError> = {
+        let resourceName = CIKernelDestination.current.libraryResourceName
         guard let url = KromoraKitResourceBundle.url(
-            forResource: "KromoraCIKernels.ci", withExtension: "metallib")
+            forResource: resourceName, withExtension: "metallib")
         else {
             return .failure(.libraryUnavailable(underlying: CocoaError(
                 .fileNoSuchFile, userInfo: [
-                    NSLocalizedDescriptionKey: "KromoraCIKernels.ci.metallib is not in the app bundle",
+                    NSLocalizedDescriptionKey: "\(resourceName).metallib is not in the app bundle",
                 ])))
         }
         do {
