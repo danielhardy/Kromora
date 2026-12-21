@@ -1,0 +1,50 @@
+BUILD macosx ok
+BUILD iphoneos ok
+BUILD iphonesimulator ok
+PASS tier selection
+INFO 48 MP peak 1098 MiB; 100 MP peak 2288 MiB
+INFO 48 MP tiled peak 530 MiB; 100 MP tiled peak 828 MiB
+PASS 48MP untiled export on ram6 is rejected (needs tiling)
+PASS 48MP and 100MP tiled exports admitted on ram6 at full resolution
+PASS 48MP untiled export on ram8 is admitted
+PASS 48MP and 100MP tiled exports admitted on ram8 at full resolution
+PASS 48MP untiled export on ram12plus is admitted
+PASS 48MP and 100MP tiled exports admitted on ram12plus at full resolution
+PASS 100MP export rejected, never downscaled, on ram6
+PASS 100MP export admitted on ram12plus
+PASS heavy concurrency cap
+PASS memory reservation defers
+PASS OS available memory defers
+PASS low power defers analysis
+PASS low power keeps export
+PASS fair thermal defers analysis
+PASS critical thermal defers export
+PASS background without grant defers export
+PASS background CPU-only grant defers GPU export
+PASS background CPU-only grant admits import
+PASS background GPU grant admits export
+PASS background never admits speculative work
+PASS eviction order is prefetch, analysis, thumbnails
+PASS memory warning keeps the active frame
+PASS legal transitions
+PASS terminal states are final
+PASS cannot skip admission
+PASS illegal move throws
+PASS foreground export completes
+PASS outputs are full resolution
+PASS background grant runs work — done=3
+PASS expiration suspends job with checkpoint
+PASS expiration discards the in-flight partial
+PASS background without grant does not restart
+PASS foreground fallback finishes remaining items exactly once — j-i1.out,j-i2.out,j-i3.out,j-i4.out,j-i5.out,j-i6.out
+PASS all outputs full resolution after fallback
+PASS no grant: suspended at boundary needing foreground
+PASS no grant: in-flight item finished before suspension — done=2
+PASS no grant: session checkpointed before suspension
+PASS serious thermal admits one heavy job on ram12plus
+PASS critical thermal pauses export
+PASS cooling resumes and completes both
+PASS relaunch marks job interrupted and removes partial — ["recover j: running -> suspended(interrupted)", "recover removed j-i3.partial"]
+PASS relaunch resumes without redoing finished items
+PASS oversize job fails as unsupported
+RESULT PASS
