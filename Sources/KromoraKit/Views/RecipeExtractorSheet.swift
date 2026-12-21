@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -184,3 +185,4 @@ struct RecipeExtractorSheet: View {
         }
     }
 }
+#endif

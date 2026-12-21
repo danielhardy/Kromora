@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 /// On-demand analysis details embedded at the bottom of the Info inspector. This intentionally
@@ -242,3 +243,4 @@ private extension SemanticMaskKind {
         }
     }
 }
+#endif

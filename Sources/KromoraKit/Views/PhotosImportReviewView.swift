@@ -1,3 +1,4 @@
+#if os(macOS)
 import Photos
 import SwiftUI
 
@@ -183,3 +184,4 @@ private struct PhotosReviewThumbnail: View {
 
     private func retry() { attempt += 1 }
 }
+#endif

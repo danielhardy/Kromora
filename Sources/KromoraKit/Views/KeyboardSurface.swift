@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 // Keyboard routing (KRMA-920, KRMA-966). Kromora has no `NSEvent` monitor: the responder chain
@@ -247,3 +248,4 @@ final class KeyboardChainTail: NSResponder {
         )
     }
 }
+#endif

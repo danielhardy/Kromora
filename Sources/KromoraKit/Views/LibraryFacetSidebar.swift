@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 /// The optional advanced filter sidebar beside the Library grid.
@@ -348,3 +349,4 @@ private struct RangeSlider: View {
             }
     }
 }
+#endif

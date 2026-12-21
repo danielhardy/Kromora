@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import PhotosUI
 import SwiftUI
@@ -808,3 +809,4 @@ private struct LibraryHandoffOverlay: View {
         .accessibilityHidden(true)
     }
 }
+#endif

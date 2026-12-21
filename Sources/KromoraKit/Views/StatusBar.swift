@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 // The bar along the bottom of the window: current status on the left, a
@@ -162,3 +163,4 @@ struct KeyHint: View {
         }
     }
 }
+#endif

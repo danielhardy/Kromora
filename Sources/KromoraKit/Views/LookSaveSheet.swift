@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 /// Reviews the versioned LUT support matrix before the user chooses a destination.
@@ -130,3 +131,4 @@ struct LookSaveSheet: View {
         }
     }
 }
+#endif

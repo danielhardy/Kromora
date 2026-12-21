@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 import AppKit
 
@@ -513,3 +514,4 @@ struct ParametricToneCurveControls: View {
         }
     }
 }
+#endif

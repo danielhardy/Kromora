@@ -1,4 +1,3 @@
-import AppKit
 import CoreGraphics
 import Foundation
 import SwiftUI
@@ -1045,7 +1044,7 @@ final class MaskingWorkflowCoordinator {
         radialHandle: MaskInteractionState.RadialHandle? = nil,
         sourceSize: CGSize = CGSize(width: 1, height: 1),
         pressure: Double? = nil,
-        modifiers: NSEvent.ModifierFlags = []
+        modifiers: EventModifiers = []
     ) {
         guard let destination, interactionState.activeTool != .selection else { return }
         let clamped = NormalizedMaskPoint.clampedToUnitSquare(point)
@@ -1184,7 +1183,7 @@ final class MaskingWorkflowCoordinator {
 
     func updateMaskGesture(
         to point: CGPoint, pressure: Double? = nil,
-        modifiers: NSEvent.ModifierFlags = NSEvent.modifierFlags,
+        modifiers: EventModifiers = [],
         sourceDelta: CGPoint? = nil
     ) {
         guard var draft = interactionState.draftLayer,

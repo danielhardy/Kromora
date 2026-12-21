@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import SwiftUI
 
@@ -1711,11 +1712,11 @@ struct MaskCanvasOverlay: View {
             viewModel.beginMaskGesture(
                 at: point, linearHandle: handle, radialHandle: radial,
                 sourceSize: transform.sourceSize, pressure: first.pressure,
-                modifiers: NSEvent.modifierFlags)
+                modifiers: .current)
             for sample in samples.dropFirst() {
                 guard let point = transform.sourceNormalizedPoint(forViewport: sample.point) else { continue }
                 viewModel.updateMaskGesture(
-                    to: point, pressure: sample.pressure, modifiers: NSEvent.modifierFlags,
+                    to: point, pressure: sample.pressure, modifiers: .current,
                     sourceDelta: sourceDelta(for: sample))
             }
         case .dragged(let samples):
@@ -1725,7 +1726,7 @@ struct MaskCanvasOverlay: View {
                     pan(sample)
                 } else if let point = transform.sourceNormalizedPoint(forViewport: sample.point) {
                     viewModel.updateMaskGesture(
-                        to: point, pressure: sample.pressure, modifiers: NSEvent.modifierFlags,
+                        to: point, pressure: sample.pressure, modifiers: .current,
                         sourceDelta: sourceDelta(for: sample))
                 }
             }
@@ -1736,7 +1737,7 @@ struct MaskCanvasOverlay: View {
                     lastPanPoint = nil
                 } else if let point = transform.sourceNormalizedPoint(forViewport: sample.point) {
                     viewModel.updateMaskGesture(
-                        to: point, pressure: sample.pressure, modifiers: NSEvent.modifierFlags,
+                        to: point, pressure: sample.pressure, modifiers: .current,
                         sourceDelta: sourceDelta(for: sample))
                 }
             }
@@ -2364,3 +2365,4 @@ extension LocalAdjustmentLayer {
         return copy
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if os(macOS)
 import Combine
 import MetalKit
 import SwiftUI
@@ -312,3 +313,4 @@ private final class DiscoveryMTKView: MTKView {
         onVisibilityChange?()
     }
 }
+#endif

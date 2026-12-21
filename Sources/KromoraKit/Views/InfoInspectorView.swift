@@ -1,3 +1,4 @@
+#if os(macOS)
 import MapKit
 import SwiftUI
 
@@ -965,3 +966,4 @@ private struct GamutPlot: View {
         .accessibilityValue(InfoGamutSection.summary(for: tally))
     }
 }
+#endif

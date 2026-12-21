@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import UniformTypeIdentifiers
 
@@ -113,3 +114,4 @@ protocol PortablePackageLeaseRecoveryConfirming {
         info: PortablePackageLeaseInfo
     ) -> Bool
 }
+#endif

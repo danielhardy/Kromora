@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import SwiftUI
 
@@ -400,3 +401,4 @@ struct CropInspectorView: View {
     }
 
 }
+#endif

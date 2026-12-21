@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import SwiftUI
 
@@ -141,7 +142,7 @@ struct RetouchCanvasOverlay: View {
             lastPointerPoint = samples.last?.point
             guard !state.isSpacePanning else { return }
             guard let sample = samples.last, let p = sourcePoint(sample.point) else { return }
-            viewModel.retouchWorkflow.beginGesture(at: p, pressure: sample.pressure, modifiers: NSEvent.modifierFlags)
+            viewModel.retouchWorkflow.beginGesture(at: p, pressure: sample.pressure, modifiers: .current)
         case .dragged(let samples):
             for sample in samples {
                 if state.isSpacePanning {
@@ -169,3 +170,4 @@ struct RetouchCanvasOverlay: View {
         }
     }
 }
+#endif

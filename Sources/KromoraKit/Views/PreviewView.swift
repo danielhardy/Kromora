@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 /// Main image preview area. Supports side-by-side (original vs Look)
@@ -600,3 +601,4 @@ private struct WhiteBalanceLoupeOverlay: View {
         }
     }
 }
+#endif

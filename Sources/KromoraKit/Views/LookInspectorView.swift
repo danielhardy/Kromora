@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 @MainActor
@@ -727,3 +728,4 @@ private struct LookPreviewFallback: View {
         .overlay(Color.black.opacity(0.16))
     }
 }
+#endif

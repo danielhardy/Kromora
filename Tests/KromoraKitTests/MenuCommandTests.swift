@@ -25,7 +25,11 @@ final class MenuCommandTests: XCTestCase {
         XCTAssertTrue(app.contains("@NSApplicationDelegateAdaptor(KromoraAppDelegate.self)"))
 
         XCTAssertFalse(menuCommands.contains("SettingsLink()"))
-        XCTAssertEqual(scene.components(separatedBy: "\n        Settings {").count - 1, 1)
+        // The scene file sits inside a `#if os(macOS)` region, so match the line, not its indentation.
+        let settingsScenes = scene.split(separator: "\n").filter {
+            $0.trimmingCharacters(in: .whitespaces) == "Settings {"
+        }
+        XCTAssertEqual(settingsScenes.count, 1)
     }
 
     func testUndoRedoLiveOnlyInTheEditMenu() throws {

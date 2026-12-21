@@ -1,4 +1,3 @@
-import AppKit
 import CoreGraphics
 import Foundation
 import SwiftUI
@@ -148,7 +147,7 @@ extension AppViewModel {
         radialHandle: MaskInteractionState.RadialHandle? = nil,
         sourceSize: CGSize = CGSize(width: 1, height: 1),
         pressure: Double? = nil,
-        modifiers: NSEvent.ModifierFlags = []
+        modifiers: EventModifiers = []
     ) {
         maskingWorkflow.beginMaskGesture(
             at: point, linearHandle: linearHandle, radialHandle: radialHandle,
@@ -158,7 +157,7 @@ extension AppViewModel {
 
     func updateMaskGesture(
         to point: CGPoint, pressure: Double? = nil,
-        modifiers: NSEvent.ModifierFlags = NSEvent.modifierFlags,
+        modifiers: EventModifiers = [],
         sourceDelta: CGPoint? = nil
     ) {
         maskingWorkflow.updateMaskGesture(

@@ -1,6 +1,6 @@
-import AppKit
 import CoreGraphics
 import Foundation
+import SwiftUI
 
 @MainActor
 protocol RetouchWorkflowDestination: AnyObject {
@@ -99,7 +99,7 @@ final class RetouchWorkflowCoordinator {
         destination?.setRetouchCanvasActive(armed)
     }
 
-    func beginGesture(at point: CGPoint, pressure: Double? = nil, modifiers: NSEvent.ModifierFlags = []) {
+    func beginGesture(at point: CGPoint, pressure: Double? = nil, modifiers: EventModifiers = []) {
         guard !isShutDown, let destination, interactionState.isArmed, normalized(point) else { return }
         startPoint = point
         isShiftSegment = modifiers.contains(.shift)

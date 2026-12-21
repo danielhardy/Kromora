@@ -145,83 +145,143 @@ final class PackageSettingsTests: XCTestCase {
         )
     }
 
-    /// P1-01 starting inventory for platform boundaries. Each shared KromoraKit source that imports AppKit
-    /// today is listed here until its owning P1 ticket moves the AppKit use behind a Mac-only boundary
-    /// (ledger: docs/research/ios-api-build-audit.md; briefs: docs/research/shared-mobile-architecture.md).
-    /// The check is exact in both directions: a new AppKit import fails, and an entry whose import has
-    /// been removed must also leave this list, so the inventory never drifts from the source.
-    func testAppKitImportsStayWithinTheTrackedInventory() throws {
+    /// Platform boundary inventory (P1-01, narrowed by P1-11). Shared KromoraKit sources may not import
+    /// AppKit outside a `#if os(macOS)` region: native Mac views, windows, menus, input surfaces and
+    /// adapters compile only for macOS, either as a whole guarded file or behind a guarded import.
+    /// The files below are the remaining unguarded importers, all composition and lifecycle roots or
+    /// the sheet seam whose signatures still name AppKit panels. P1-05 (KRMA-1309) owns each of them
+    /// by injecting native services at the shell (ledger: docs/research/ios-api-build-audit.md;
+    /// briefs: docs/research/shared-mobile-architecture.md).
+    /// The check is exact in both directions: a new unguarded import fails, and an entry whose import
+    /// has been removed or guarded must also leave this list, so the inventory never drifts.
+    func testUnguardedAppKitImportsStayWithinTheCompositionInventory() throws {
         let inventory: Set<String> = [
-            "Models/KromoraWindowAppearanceController.swift",
-            "Platform/PhotoKitRasterBridge.swift",  // P1-09: `#if os(macOS)` AppKit arm; UIKit arm on iOS.
+            // P1-05: relaunch default and `SheetPresenting` default for the Settings library flow.
             "Presentation/ActiveLibraryChooser.swift",
-            // P1-10: export panels, Share picker, and file promises.
-            "Presentation/AppKitExportDelivery.swift",
-            "Presentation/AppKitFileDialogAdapter.swift",
-            "Presentation/AppKitRasterDisplay.swift",
-            "Presentation/AppKitSettingsFolderAdapter.swift",
-            // P1-10: Share picker sessions and the Copy service.
-            "Presentation/AppKitSharePicker.swift",
-            // P1-10: moved from ViewModels/ExportCoordinator.swift.
-            "Presentation/ExportFormatAccessoryView.swift",
-            "Presentation/ExportSetupAccessory.swift",
-            "Presentation/ImageDropPasteboard.swift",
-            "Presentation/KromoraAppDelegate.swift",
-            "Presentation/MaskInteractionPresentationBridge.swift",
+            // P1-05: `SheetPresenting` still names `NSSavePanel`, `NSOpenPanel`, `NSView`, `NSAlert`.
             "Presentation/SheetPresenting.swift",
-            "Presentation/TerminationGuard.swift",
+            // P1-05: workspace and application notifications.
+            "ViewModels/ApplicationShellCoordinator.swift",
+            // P1-05: composition root.
+            "ViewModels/AppViewModel.swift",
+            // P1-05: `NSApp` window coverage for the review prompt.
+            "ViewModels/ReviewPromptCoordinator.swift",
+        ]
+        var importers: Set<String> = []
+        for (path, text) in try Self.kromoraKitSources() {
+            if Self.unguardedLines(of: text).contains(where: {
+                $0.trimmingCharacters(in: .whitespaces).hasPrefix("import AppKit")
+            }) {
+                importers.insert(path)
+            }
+        }
+        XCTAssertEqual(
+            importers.subtracting(inventory), [],
+            "AppKit is imported outside a `#if os(macOS)` region. Guard the file or the import, or list it here with its owning ticket."
+        )
+        XCTAssertEqual(
+            inventory.subtracting(importers), [],
+            "These inventory entries no longer import AppKit unguarded. Remove them from the inventory."
+        )
+    }
+
+    /// P1-11: native AppKit-only types must not appear outside a `#if os(macOS)` region in shared
+    /// presentation or workflow sources, even in files that import only SwiftUI or MetalKit (both
+    /// re-export AppKit on macOS, which hides such a use from the import check above). Gesture
+    /// workflows take `EventModifiers` and normalized points; native event types stay in guarded
+    /// adapters. The composition inventory is exempt until P1-05 injects its native services.
+    func testSharedSourcesDoNotNameAppKitOnlyTypesOutsideMacGuards() throws {
+        let exempt: Set<String> = [
+            "Presentation/ActiveLibraryChooser.swift",
+            "Presentation/SheetPresenting.swift",
             "ViewModels/ApplicationShellCoordinator.swift",
             "ViewModels/AppViewModel.swift",
-            "ViewModels/AppViewModel+Masking.swift",
-            "ViewModels/AppViewModelContextMenu.swift",
-            "ViewModels/CanvasWorkflowCoordinator.swift",
-            "ViewModels/IdleFrameWarmerCoordinator.swift",
-            "ViewModels/LibraryPhotoPromise.swift",
-            "ViewModels/MaskingWorkflowCoordinator.swift",
-            "ViewModels/PreviewAdmissionCoordinator.swift",
-            "ViewModels/RetouchWorkflowCoordinator.swift",
             "ViewModels/ReviewPromptCoordinator.swift",
-            "Views/AppearanceModePicker.swift",
-            "Views/ContentView.swift",
-            "Views/CropInspectorView.swift",
-            "Views/FilmstripView.swift",
-            "Views/ImageDropDelegate.swift",
-            "Views/KromoraAboutView.swift",
-            "Views/KromoraTheme.swift",
-            "Views/LibraryCellClickSurface.swift",
-            "Views/LibraryContextMenuItems.swift",
-            "Views/LibraryGridView.swift",
-            "Views/LightInspectorView.swift",
-            "Views/MaskingWorkspace.swift",
-            "Views/MaskPointerSurface.swift",
-            "Views/NeutralOriginSlider.swift",
-            "Views/RemovableMediaSelectorView.swift",
-            "Views/RetouchCanvasOverlay.swift",
-            "Views/ShareAnchorView.swift",
-            "Views/SliderValueField.swift",
-            "Views/SourceBrowserView.swift",
+            // The Mac delivery default for `AppLaunch.init`; P1-05 supplies it from the Mac root.
+            "Presentation/AppLaunch.swift",
         ]
+        let pattern = try NSRegularExpression(
+            pattern: #"\b(NSEvent|NSWindow|NSView|NSViewRepresentable|NSColor|NSImage|NSApp|NSApplication|NSScreen|NSWorkspace|NSPasteboard|NSAlert|NSOpenPanel|NSSavePanel|NSSlider|NSSliderCell|NSCursor|NSResponder|NSHostingView|NSBezierPath|NSFilePromiseProvider|NSAppearance|NSGraphicsContext|NSTextView)\b|\bnsColor:|\bnsImage:"#
+        )
+        var offenders: [String] = []
+        for (path, text) in try Self.kromoraKitSources() where !exempt.contains(path) {
+            for line in Self.unguardedLines(of: text) {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                guard !trimmed.hasPrefix("//") else { continue }
+                let range = NSRange(trimmed.startIndex..., in: trimmed)
+                if pattern.firstMatch(in: trimmed, range: range) != nil {
+                    offenders.append("\(path): \(trimmed.prefix(100))")
+                }
+            }
+        }
+        XCTAssertEqual(
+            offenders, [],
+            "AppKit-only types appear outside a `#if os(macOS)` region in shared sources. Move them behind a Mac-only boundary."
+        )
+    }
+
+    /// The `#if os(macOS)` guard reader used by the boundary checks: every line of `text` that is not
+    /// inside a macOS-only branch. A nested `#if` is tracked, and `#else` flips a macOS branch to the
+    /// shared one. A guard that is not exactly `os(macOS)` is treated as shared code.
+    static func unguardedLines(of text: String) -> [String] {
+        var stack: [Bool] = []  // true while the current branch of that `#if` is macOS-only
+        var result: [String] = []
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("#if ") {
+                stack.append(trimmed == "#if os(macOS)")
+                continue
+            }
+            if trimmed.hasPrefix("#else") || trimmed.hasPrefix("#elseif") {
+                if !stack.isEmpty { stack[stack.count - 1] = false }
+                continue
+            }
+            if trimmed.hasPrefix("#endif") {
+                if !stack.isEmpty { stack.removeLast() }
+                continue
+            }
+            if !stack.contains(true) { result.append(String(line)) }
+        }
+        return result
+    }
+
+    /// Every Swift file in `Sources/KromoraKit`, keyed by its path relative to that directory.
+    static func kromoraKitSources() throws -> [(path: String, text: String)] {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/KromoraKit", isDirectory: true)
         let enumerator = try XCTUnwrap(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil))
-        var importers: Set<String> = []
+        var sources: [(path: String, text: String)] = []
         while let url = enumerator.nextObject() as? URL {
             guard url.pathExtension == "swift" else { continue }
-            let text = try String(contentsOf: url, encoding: .utf8)
-            let importsAppKit = text.split(separator: "\n").contains {
-                $0.trimmingCharacters(in: .whitespaces).hasPrefix("import AppKit")
-            }
-            guard importsAppKit else { continue }
-            importers.insert(String(url.path.dropFirst(root.path.count + 1)))
+            let path = String(url.path.dropFirst(root.path.count + 1))
+            sources.append((path, try String(contentsOf: url, encoding: .utf8)))
         }
+        return sources.sorted { $0.path < $1.path }
+    }
+
+    /// P1-11: the guard reader treats `#else` as shared code and honors nesting, so a file cannot hide
+    /// an AppKit use behind a guard that does not mean macOS only.
+    func testUnguardedLinesReaderHonorsNestingAndElse() {
+        let source = """
+            import Foundation
+            #if os(macOS)
+            import AppKit
+            #if DEBUG
+            let debugOnly = NSWindow.self
+            #endif
+            let macOnly = NSEvent.self
+            #else
+            import UIKit
+            #endif
+            #if canImport(AppKit)
+            let notAMacGuard = 1
+            #endif
+            let shared = 2
+            """
         XCTAssertEqual(
-            importers.subtracting(inventory), [],
-            "New AppKit import in shared KromoraKit sources. Move it behind a Mac-only platform boundary, or list it here with its owning ticket."
-        )
-        XCTAssertEqual(
-            inventory.subtracting(importers), [],
-            "These inventory entries no longer import AppKit. Remove them from the P1-01 inventory."
+            Self.unguardedLines(of: source).map { $0.trimmingCharacters(in: .whitespaces) },
+            ["import Foundation", "import UIKit", "let notAMacGuard = 1", "let shared = 2"]
         )
     }
 

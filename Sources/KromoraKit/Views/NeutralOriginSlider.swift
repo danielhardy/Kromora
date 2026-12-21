@@ -1,73 +1,6 @@
+#if os(macOS)
 import AppKit
 import SwiftUI
-
-struct SliderSourceAnimation: Equatable, Sendable {
-    let assetID: PhotoAssetID?
-    let isEnabled: Bool
-    var isAwaitingDocument = false
-}
-
-/// A cubic Hermite segment lets a changing bound value retarget an in-flight presentation without
-/// resetting its position or velocity. The view can keep one frame loop alive while SwiftUI sends
-/// newer targets during a source change.
-struct SliderValueAnimation: Equatable, Sendable {
-    private(set) var startValue: Double
-    private(set) var targetValue: Double
-    private(set) var startTime: Double
-    private(set) var duration: Double
-    private(set) var startVelocity: Double
-
-    init(from startValue: Double, to targetValue: Double, at startTime: Double, duration: Double) {
-        self.startValue = startValue
-        self.targetValue = targetValue
-        self.startTime = startTime
-        self.duration = duration
-        self.startVelocity = 0
-    }
-
-    func value(at time: Double) -> Double {
-        let progress = min(max((time - startTime) / duration, 0), 1)
-        let progressSquared = progress * progress
-        let progressCubed = progressSquared * progress
-        let startWeight = 2 * progressCubed - 3 * progressSquared + 1
-        let velocityWeight = progressCubed - 2 * progressSquared + progress
-        let targetWeight = -2 * progressCubed + 3 * progressSquared
-        return startWeight * startValue
-            + velocityWeight * duration * startVelocity
-            + targetWeight * targetValue
-    }
-
-    func velocity(at time: Double) -> Double {
-        let progress = min(max((time - startTime) / duration, 0), 1)
-        let progressSquared = progress * progress
-        let startWeight = 6 * progressSquared - 6 * progress
-        let velocityWeight = 3 * progressSquared - 4 * progress + 1
-        let targetWeight = -6 * progressSquared + 6 * progress
-        return (startWeight * startValue + targetWeight * targetValue) / duration
-            + velocityWeight * startVelocity
-    }
-
-    mutating func retarget(to target: Double, at time: Double, duration: Double) {
-        let currentValue = value(at: time)
-        let currentVelocity = velocity(at: time)
-        startValue = currentValue
-        targetValue = target
-        startTime = time
-        self.duration = duration
-        startVelocity = currentVelocity
-    }
-}
-
-private struct SliderSourceAnimationKey: EnvironmentKey {
-    static let defaultValue = SliderSourceAnimation(assetID: nil, isEnabled: false)
-}
-
-extension EnvironmentValues {
-    var sliderSourceAnimation: SliderSourceAnimation {
-        get { self[SliderSourceAnimationKey.self] }
-        set { self[SliderSourceAnimationKey.self] = newValue }
-    }
-}
 
 /// A slider whose filled track starts at the control's neutral value rather than at the left edge.
 ///
@@ -370,34 +303,7 @@ struct NeutralOriginSlider: NSViewRepresentable {
     }
 }
 
-/// The colour vocabulary used by photographic slider tracks.
-///
-/// These are deliberately *descriptions of the adjustment*, rather than the colour of the current
-/// image: a slider needs to explain its available direction before it has a pixel to sample. Every
-/// ramp spans the entire knob travel and is muted outside the active `SliderFill` span; the neutral
-/// marker therefore remains useful at zero/as-shot while either end still advertises its result.
-///
-/// - `temperature`: cool blue → daylight neutral → amber. This is used for both RAW and local
-///   Kelvin controls as well as the standard-image, slider-mapped temperature control.
-/// - `tint`: green → neutral → magenta.
-/// - `saturation` and `vibrance`: restrained/chroma-reduced → neutral → increasingly vivid. They
-///   are intentionally not photo previews; the ramp communicates chroma direction without
-///   suggesting that any one hue will be added to an image.
-/// - `hue`: the continuous colour wheel, appropriate only where the value itself is an absolute
-///   hue. Controls whose effect has no honest colour direction stay `.neutral`.
-enum SliderTrackStyle: Equatable, Sendable {
-    case neutral
-    case temperature
-    case tint
-    case saturation
-    case vibrance
-    case hue
-    /// Local hue ramp around a channel centre. `center` and `halfSpan` are fractions of the hue
-    /// wheel (0…1), matching the mixer kernel's photographic endpoint range.
-    case localizedHue(center: Double, halfSpan: Double)
-    /// Gray through a soft channel colour to a fully saturated swatch at `hue` (0…1).
-    case channelSaturation(hue: Double)
-
+extension SliderTrackStyle {
     fileprivate var usesGradient: Bool { self != .neutral }
 
     fileprivate func gradient(neutralFraction: CGFloat) -> NSGradient? {
@@ -736,3 +642,4 @@ final class NeutralOriginSliderCell: NSSliderCell {
         )
     }
 }
+#endif

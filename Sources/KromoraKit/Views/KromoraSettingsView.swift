@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 /// The app-wide Settings surface. Folder defaults are intentionally separate from the currently
@@ -303,3 +304,4 @@ public struct KromoraSettingsView: View {
         else { exportTestMessage = "Ready for future exports." }
     }
 }
+#endif

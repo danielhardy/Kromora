@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 enum StarterSampleLibrary {
@@ -377,3 +378,4 @@ struct GuidedEditCards: View {
         }
     }
 }
+#endif

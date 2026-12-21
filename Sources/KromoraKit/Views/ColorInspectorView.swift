@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 /// The photographer-facing colour surface.
@@ -974,3 +975,4 @@ private struct ColorGradingWheelControl: View {
         )
     }
 }
+#endif

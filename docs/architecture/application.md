@@ -501,6 +501,39 @@ ownership even while the package is incrementally reorganized. Compatibility typ
 (`ImageCollection`, `Thumbnails`, and `KromoraWindowAppearanceController`) preserve existing callers
 and test seams during that transition.
 
+### Mac presentation and input isolation (P1-11)
+
+Native Mac views, window and menu code, event and pointer surfaces, and the Mac adapters are compiled
+only for macOS. Each is either a whole file wrapped in `#if os(macOS)` (the `Views/` layer,
+`KromoraScene`, `KromoraAppDelegate`, the `AppKit*` adapters, `PreviewSurfaceView`) or keeps its
+`import AppKit` inside a macOS guard. `PackageSettingsTests` enforces this in both directions:
+no unguarded `import AppKit` outside the P1-05 composition inventory, and no AppKit-only type
+(`NSEvent`, `NSView`, `NSColor`, `Color(nsColor:)`, and so on) outside a guard, which also catches uses
+that SwiftUI or MetalKit hide behind their own imports.
+
+Shared values that both shells need stay in unguarded files:
+
+- Gesture workflows (`MaskingWorkflowCoordinator`, `RetouchWorkflowCoordinator`, and the
+  `AppViewModel` facade) take SwiftUI `EventModifiers`, normalized points, and pressure. They never
+  read global keyboard state. `AppKitInputModifiers.swift` translates `NSEvent.ModifierFlags` once, at
+  the native input surface (`EventModifiers.current` for the sample being delivered).
+- `PreviewSurface` owns frame identity, the presentation stack, telemetry and the draw seam
+  (`presentationStack(for:)`, `markPresentationSubmitted`, and the related marks, now internal rather
+  than file-private). `PreviewSurfaceView`, its `Coordinator`, and `PreviewMTKView` are the Mac host
+  and live in `Views/PreviewSurfaceView.swift`. Splitting `Coordinator.draw(in:)` from the AppKit
+  display observers for an iOS host is P3-03.
+- `CommandVocabulary.swift` holds the command shortcut values and notification names,
+  `SliderTrackStyle` and the slider animation values are plain values, and
+  `NeutralControlModifiers.swift` holds the tint-reset view helpers. `TerminationGuard` keeps its
+  activity policy and the `QuitConfirmationPresenting` seam; `AppKitQuitConfirmation` is the Mac
+  presenter.
+
+The remaining unguarded AppKit imports are composition roots owned by P1-05 (`AppViewModel`,
+`ApplicationShellCoordinator`, `ReviewPromptCoordinator`) and the sheet seam whose signatures still
+name AppKit panels (`SheetPresenting`, `ActiveLibraryChooser`). `scripts/ios-presentation-probe.sh`
+typechecks the whole module for both iOS SDKs and fails on any error outside
+`scripts/ios-presentation-probe/residual.txt`, so the list can only shrink as P1-05 lands.
+
 New durable model files must not import `AppKit`, `SwiftUI`, or `Combine`. If a value needs a
 platform representation, add a named adapter or presentation bridge at the platform boundary.
 Core Image, Core Graphics, ImageIO, Photos, and Metal remain allowed where they are intentional

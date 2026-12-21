@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 import AppKit
 
@@ -253,3 +254,4 @@ private struct RemovableMediaThumbnail: View {
         Thumbnails.generateCGImage(from: url, maxPixelSize: 256)
     }
 }
+#endif

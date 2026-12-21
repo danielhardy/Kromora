@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 /// Presents the derive, Look-save and removable-media sheets by observing those coordinators
@@ -76,3 +77,4 @@ struct SelectiveCopySheetModifier: ViewModifier {
         }
     }
 }
+#endif

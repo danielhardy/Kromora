@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import Foundation
 import UniformTypeIdentifiers
@@ -100,3 +101,4 @@ extension ImageDrop {
         return PromiseReceiveResult(urls: urls, failures: failures)
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import ImageIO
 
@@ -182,3 +183,4 @@ final class ExportBackAccessoryView: NSView {
         (window as? NSSavePanel)?.cancel(nil)
     }
 }
+#endif

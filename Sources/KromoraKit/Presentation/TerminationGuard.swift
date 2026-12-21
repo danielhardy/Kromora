@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 
 /// A long-running operation that quitting would cancel.
 struct TerminationActivity: Equatable, Sendable {
@@ -68,22 +68,6 @@ struct TerminationGuard: Equatable, Sendable {
 protocol QuitConfirmationPresenting {
     /// Returns true when the user chose to quit and cancel the running work.
     func confirmQuit(message: String) async -> Bool
-}
-
-@MainActor
-struct AppKitQuitConfirmation: QuitConfirmationPresenting {
-    var sheets: any SheetPresenting = AppKitSheetPresenter()
-
-    func confirmQuit(message: String) async -> Bool {
-        // Cancel is first so it is the default button; the seam reports the first button as true.
-        let cancelled = await sheets.confirm(
-            message: message,
-            informativeText: "Work already finished is kept. Anything still running stops.",
-            style: .warning,
-            buttons: ["Cancel", "Quit"]
-        )
-        return !cancelled
-    }
 }
 
 extension TerminationGuard {

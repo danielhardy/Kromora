@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 /// Value editor for retouch recipes. Geometry stays in source-normalized coordinates so the
@@ -311,3 +312,4 @@ struct RetouchInspectorView: View {
         selectedEyeID = values[(index + step + values.count) % values.count].id
     }
 }
+#endif

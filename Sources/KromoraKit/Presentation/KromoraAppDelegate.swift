@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 
 enum SaveFailureChoice {
@@ -201,3 +202,4 @@ public final class KromoraAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 }
+#endif

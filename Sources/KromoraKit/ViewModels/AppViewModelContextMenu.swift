@@ -1,4 +1,6 @@
+#if os(macOS)
 import AppKit
+#endif
 import Foundation
 
 private struct ContextMenuStoredEditsUnavailable: LocalizedError {
@@ -107,12 +109,14 @@ extension AppViewModel {
         return selectedBatchExportRequest
     }
 
+    #if os(macOS)
     /// The lazily rendered full-size JPEG files for a Library drag that starts on `id`.
     func libraryDragProviders(startingAt id: PhotoAssetID) -> [NSFilePromiseProvider] {
         exportDelivery.libraryDragProviders(
             for: exportWorkflow.libraryDragFiles(for: libraryDragRequest(startingAt: id))
         )
     }
+    #endif
 
     /// Duplicates the photo under the pointer. The open photo uses its live document; any other
     /// photo is copied from its durable edit, and the library is reloaded without opening the copy.

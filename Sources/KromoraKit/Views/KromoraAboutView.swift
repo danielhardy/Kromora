@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import SwiftUI
 import Foundation
@@ -166,3 +167,4 @@ private struct KromoraAboutModal<Content: View>: View {
         .frame(width: 460, height: 360)
     }
 }
+#endif

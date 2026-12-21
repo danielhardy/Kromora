@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 import AppKit
 
@@ -216,3 +217,4 @@ struct FilmstripThumbnail: View {
         .padding(4)
     }
 }
+#endif
