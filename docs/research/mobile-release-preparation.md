@@ -66,8 +66,9 @@ and [Universal purchase](https://developer.apple.com/help/glossary/universal-pur
   planning assumption. The actual pricing tier, territories, free/paid status and agreements
   are account facts to confirm. A paid app requires an active Paid Apps Agreement.
   [Apple, Pricing and availability](https://developer.apple.com/help/app-store-connect/reference/pricing-and-availability/app-pricing-and-availability).
-- All local editing, import, export and transfer features are available offline after app
-  acquisition. The planned launch requires no new IAP, subscription, account, network receipt
+- Local editing, file import/export and explicit package transfer work offline after app
+  acquisition; importing a cloud-only Photos original may require a network connection. The
+  planned launch requires no new IAP, subscription, account, network receipt
   validation or app-owned entitlement gate. Review prompting uses an independent StoreKit API.
   If the record currently has IAPs or subscriptions, B5-01 must establish the entitlement
   contract and preservation strategy before release. Any future premium StoreKit product or
