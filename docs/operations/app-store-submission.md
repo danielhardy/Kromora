@@ -49,8 +49,8 @@ The repository evidence supports this answer for the current macOS app:
 The privacy answer is separate from `PrivacyInfo.xcprivacy`: Apple's manifest documentation
 describes collected-data types and required-reason APIs as distinct declarations, and its required-
 reason list names iOS, iPadOS, tvOS, visionOS, and watchOS ([privacy-manifest guidance](https://developer.apple.com/documentation/bundleresources/privacy-manifest-files)).
-The current package and Xcode target are macOS-only ([Package.swift](../../Package.swift#L119-L147),
-[project target](../../Kromora.xcodeproj/project.pbxproj#L83-L105)); the sandbox audit likewise
+The current Xcode target is macOS-only ([project target](../../Kromora.xcodeproj/project.pbxproj#L83-L105)).
+The package also declares iOS 26 for the shared library ([Package.swift](../../Package.swift)), with no iOS app target yet; the sandbox audit likewise
 states that App Store Connect data-collection answers reflect actual practices independently of a
 manifest ([sandbox audit](../../.context/audits/2026-11-01-app-store-sandbox-audit.md#L375-L385)).
 

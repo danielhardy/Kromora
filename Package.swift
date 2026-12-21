@@ -116,9 +116,22 @@ do {
 // code can be unit-tested: `@testable` cannot import an executable target.
 // Everything of substance lives in KromoraKit; the Kromora target is just the entry
 // point and app delegate. Production packaging inputs live in Kromora/.
+//
+// Destination boundaries (macOS 26 and iOS/iPadOS 26, Apple Silicon):
+// - `KromoraKit` is the one shared library and the only product the iOS and iPadOS app depends
+//   on. It does not compile for iOS yet: Mac-only AppKit surfaces are isolated by P1-02…P1-11.
+//   Until then, iOS checks compile the common units listed in docs/research/ios-api-build-audit.md.
+//   The AppKit import inventory in PackageSettingsTests lists every file still awaiting extraction.
+// - The `Kromora` executable is the macOS development launcher. Its `@main` scene is compiled
+//   only on macOS, so iOS builds select the library product instead of the executable.
+// - `KromoraKitTests` runs on the macOS host through `swift test`. Mobile test destinations
+//   (simulator XCTest, the native app scheme) are owned by P1-07 and P1-12.
+// - Platform guards are destination-based: Swift sources use `#if os(...)`, and manifest
+//   conditions use `.when(platforms:)`. Never use `#if os(...)` in this file; it is evaluated
+//   for the host, not the build destination.
 let package = Package(
     name: "Kromora",
-    platforms: [.macOS(.v26)],
+    platforms: [.macOS(.v26), .iOS(.v26)],
     products: [
         .executable(name: "Kromora", targets: ["Kromora"]),
         .library(name: "KromoraKit", targets: ["KromoraKit"]),

@@ -80,6 +80,153 @@ final class PackageSettingsTests: XCTestCase {
         )
     }
 
+    /// P1-01: one manifest serves both deployment floors, so the iOS and iPadOS app can depend on the
+    /// same library at the same floor as the Mac app. Kromora has no third-party package dependencies.
+    func testManifestDeclaresTheMacOSAndIOSFloorsTogether() throws {
+        let manifest = try Self.manifest
+        XCTAssertTrue(
+            manifest.contains("platforms: [.macOS(.v26), .iOS(.v26)]"),
+            "Kromora targets macOS 26 and iOS/iPadOS 26 from one manifest. Found no matching platforms declaration."
+        )
+        XCTAssertFalse(
+            manifest.contains(".package("),
+            "Kromora has zero third-party dependencies; the manifest must not declare package dependencies."
+        )
+    }
+
+    /// P1-01: the Mac `@main` scene and its AppKit delegate adaptor compile only for macOS. The iOS and
+    /// iPadOS app has its own launcher, so this file must never reach `@main` on another destination.
+    func testMacLauncherEntryPointIsCompiledOnlyForMacOS() throws {
+        let packageRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let launcher = try String(
+            contentsOf: packageRoot.appendingPathComponent("Sources/Kromora/KromoraApp.swift"),
+            encoding: .utf8
+        )
+        let lines = launcher.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        let guardOpen = try XCTUnwrap(
+            lines.firstIndex(of: "#if os(macOS)"),
+            "Sources/Kromora/KromoraApp.swift must compile its @main scene only under #if os(macOS)."
+        )
+        let guardClose = try XCTUnwrap(lines.lastIndex(of: "#endif"))
+        let entry = try XCTUnwrap(lines.firstIndex(of: "@main"))
+        let adaptor = try XCTUnwrap(lines.firstIndex { $0.hasPrefix("@NSApplicationDelegateAdaptor") })
+        XCTAssertLessThan(guardOpen, entry)
+        XCTAssertLessThan(entry, adaptor)
+        XCTAssertLessThan(adaptor, guardClose)
+    }
+
+    /// P1-01: the starter-Look gate still runs during manifest evaluation, and the resource tree it
+    /// validates is owned by KromoraKit, the one target both destinations build. A platform change must
+    /// not silently drop either.
+    func testStarterLookGateAndResourceOwnershipStayWired() throws {
+        let manifest = try Self.manifest
+        XCTAssertTrue(
+            manifest.contains("try validateStarterLookPackage()"),
+            "The manifest must validate the starter-Look package during evaluation."
+        )
+        XCTAssertTrue(
+            manifest.contains("fatalError(\"Starter Look package validation failed"),
+            "A failed starter-Look validation must stop manifest evaluation."
+        )
+        XCTAssertTrue(
+            manifest.contains("resources: [.copy(\"Resources\")]"),
+            "KromoraKit must own the copied Resources tree."
+        )
+        let packageRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let starterManifest = packageRoot.appendingPathComponent(
+            "Sources/KromoraKit/Resources/StarterLooks/manifest.json"
+        )
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: starterManifest.path),
+            "The starter-Look manifest must stay in the KromoraKit resource tree."
+        )
+    }
+
+    /// P1-01 starting inventory for platform boundaries. Each shared KromoraKit source that imports AppKit
+    /// today is listed here until its owning P1 ticket moves the AppKit use behind a Mac-only boundary
+    /// (ledger: docs/research/ios-api-build-audit.md; briefs: docs/research/shared-mobile-architecture.md).
+    /// The check is exact in both directions: a new AppKit import fails, and an entry whose import has
+    /// been removed must also leave this list, so the inventory never drifts from the source.
+    func testAppKitImportsStayWithinTheTrackedInventory() throws {
+        let inventory: Set<String> = [
+            "Models/ImageCollection.swift",
+            "Models/KromoraWindowAppearanceController.swift",
+            "Models/PhotosThumbnailLoader.swift",
+            "Models/Thumbnails.swift",
+            "Presentation/ActiveLibraryChooser.swift",
+            "Presentation/AppKitFileDialogAdapter.swift",
+            "Presentation/AppKitSettingsFolderAdapter.swift",
+            "Presentation/ExportSetupAccessory.swift",
+            "Presentation/ImageDrop.swift",
+            "Presentation/KromoraAppDelegate.swift",
+            "Presentation/MaskInteractionPresentationBridge.swift",
+            "Presentation/SheetPresenting.swift",
+            "Presentation/TerminationGuard.swift",
+            "ViewModels/ApplicationShellCoordinator.swift",
+            "ViewModels/AppViewModel.swift",
+            "ViewModels/AppViewModel+Masking.swift",
+            "ViewModels/AppViewModelContextMenu.swift",
+            "ViewModels/CanvasWorkflowCoordinator.swift",
+            "ViewModels/EditedThumbnailCoordinator.swift",
+            "ViewModels/ExportCoordinator.swift",
+            "ViewModels/ExportWorkflowCoordinator.swift",
+            "ViewModels/IdleFrameWarmerCoordinator.swift",
+            "ViewModels/LibraryHandoffState.swift",
+            "ViewModels/LibraryMediaWorkflowCoordinator.swift",
+            "ViewModels/LibraryPhotoPromise.swift",
+            "ViewModels/MaskingWorkflowCoordinator.swift",
+            "ViewModels/PackageSourceImportCoordinator.swift",
+            "ViewModels/PreviewAdmissionCoordinator.swift",
+            "ViewModels/RetouchWorkflowCoordinator.swift",
+            "ViewModels/ReviewPromptCoordinator.swift",
+            "ViewModels/SourceSessionCoordinator.swift",
+            "Views/AppearanceModePicker.swift",
+            "Views/ContentView.swift",
+            "Views/CropInspectorView.swift",
+            "Views/FilmstripView.swift",
+            "Views/ImageDropDelegate.swift",
+            "Views/KromoraAboutView.swift",
+            "Views/KromoraTheme.swift",
+            "Views/LibraryCellClickSurface.swift",
+            "Views/LibraryContextMenuItems.swift",
+            "Views/LibraryGridView.swift",
+            "Views/LightInspectorView.swift",
+            "Views/MaskingWorkspace.swift",
+            "Views/MaskPointerSurface.swift",
+            "Views/NeutralOriginSlider.swift",
+            "Views/RemovableMediaSelectorView.swift",
+            "Views/RetouchCanvasOverlay.swift",
+            "Views/ShareAnchorView.swift",
+            "Views/SliderValueField.swift",
+            "Views/SourceBrowserView.swift",
+        ]
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/KromoraKit", isDirectory: true)
+        let enumerator = try XCTUnwrap(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil))
+        var importers: Set<String> = []
+        while let url = enumerator.nextObject() as? URL {
+            guard url.pathExtension == "swift" else { continue }
+            let text = try String(contentsOf: url, encoding: .utf8)
+            let importsAppKit = text.split(separator: "\n").contains {
+                $0.trimmingCharacters(in: .whitespaces).hasPrefix("import AppKit")
+            }
+            guard importsAppKit else { continue }
+            importers.insert(String(url.path.dropFirst(root.path.count + 1)))
+        }
+        XCTAssertEqual(
+            importers.subtracting(inventory), [],
+            "New AppKit import in shared KromoraKit sources. Move it behind a Mac-only platform boundary, or list it here with its owning ticket."
+        )
+        XCTAssertEqual(
+            inventory.subtracting(importers), [],
+            "These inventory entries no longer import AppKit. Remove them from the P1-01 inventory."
+        )
+    }
+
     /// The manifest evaluates the starter-Look gate on every build, so a trap there breaks `swift build`
     /// for everyone. Its comment strip must keep the empty piece: with empty pieces omitted, a bare `#`
     /// has nothing to index and `# 0.1 0.2 0.3` reads as a table row. The manifest cannot be imported
