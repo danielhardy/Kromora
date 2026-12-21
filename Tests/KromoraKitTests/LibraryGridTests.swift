@@ -777,6 +777,53 @@ final class LibraryGridTests: TempDirectoryTestCase {
             })
     }
 
+    /// Selection prepares the five photos around it, clamped at both ends of the library.
+    func testSelectionPreparesOnlyTheFivePhotosAroundIt() async throws {
+        let collection = ImageCollection(originalThumbnailProvider: { _, _, _, _, _, _, _ in nil })
+        let assets = (0..<40).map {
+            PhotoAsset(url: tempDirectory.appendingPathComponent("adjacent-\($0).jpg"))
+        }
+        collection.loadPortableWindow(
+            assets: assets, totalCount: 40, pageIndex: 0, pageSize: 40, query: .all)
+        collection.beginThumbnailDemand()
+        var demanded: [PhotoAssetID] = []
+        collection.onThumbnailDemand = { id, priority in
+            if priority == .adjacentFilmstrip { demanded.append(id) }
+        }
+
+        for (selected, expected) in [(20, 18...22), (0, 0...2), (39, 37...39)] {
+            demanded.removeAll()
+            collection.select(at: selected)
+            XCTAssertEqual(
+                Set(demanded), Set(expected.map { assets[$0].id }), "selecting \(selected)")
+        }
+        await collection.shutdown()
+    }
+
+    /// `select(at:)` used to rescan and re-index every loaded photo (about 27 ms at 50,000 in
+    /// release). Best-of-N keeps the bound robust against scheduling noise while still failing
+    /// by an order of magnitude if the whole-library scan returns.
+    func testSelectionCostDoesNotScaleWithLoadedPhotoCount() async throws {
+        let collection = ImageCollection(originalThumbnailProvider: { _, _, _, _, _, _, _ in nil })
+        let count = 50_000
+        let assets = (0..<count).map {
+            PhotoAsset(url: tempDirectory.appendingPathComponent("bounded-\($0).jpg"))
+        }
+        collection.loadPortableWindow(
+            assets: assets, totalCount: count, pageIndex: 0, pageSize: count, query: .all)
+        collection.beginThumbnailDemand()
+        collection.select(at: 25_000)  // warm the id-to-index cache outside the measurement
+
+        let clock = ContinuousClock()
+        var best = Duration.seconds(10)
+        for step in 1...15 {
+            let elapsed = clock.measure { collection.select(at: 25_000 + step * 7) }
+            best = min(best, elapsed)
+        }
+        XCTAssertLessThan(best, .milliseconds(5), "selection must not scan every loaded photo")
+        await collection.shutdown()
+    }
+
     func testScriptedScrollEvaluatesGridBodyOncePerRowCrossing() throws {
         let collection = ImageCollection()
         let assets = (0..<500).map {

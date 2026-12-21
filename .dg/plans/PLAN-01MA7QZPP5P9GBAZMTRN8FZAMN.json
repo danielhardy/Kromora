@@ -1,0 +1,2932 @@
+{
+  "base_commit": "03e749cf99519962c5c9291978f8b80b076b727c",
+  "conflict_pairs": [
+    {
+      "from": "KRMA-1171",
+      "kind": "soft",
+      "paths": [
+        "Sources/KromoraKit/ViewModels/PreviewAdmissionCoordinator.swift"
+      ],
+      "to": "KRMA-1172"
+    },
+    {
+      "from": "KRMA-1171",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md",
+        "Sources/KromoraKit/Models/EditDocumentStore.swift",
+        "Tests/KromoraKitTests/EditDocumentStoreTests.swift"
+      ],
+      "to": "KRMA-1226"
+    },
+    {
+      "from": "KRMA-1171",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md"
+      ],
+      "to": "KRMA-1228"
+    },
+    {
+      "from": "KRMA-1171",
+      "kind": "soft",
+      "paths": [
+        "Sources/KromoraKit/ViewModels/ExportCoordinator.swift"
+      ],
+      "to": "KRMA-1254"
+    },
+    {
+      "from": "KRMA-1171",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md"
+      ],
+      "to": "KRMA-1263"
+    },
+    {
+      "from": "KRMA-1171",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md"
+      ],
+      "to": "KRMA-1264"
+    },
+    {
+      "from": "KRMA-1171",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md",
+        "Sources/KromoraKit/ViewModels/PreviewAdmissionCoordinator.swift"
+      ],
+      "to": "KRMA-1265"
+    },
+    {
+      "from": "KRMA-1171",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md"
+      ],
+      "to": "KRMA-1266"
+    },
+    {
+      "from": "KRMA-1171",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md"
+      ],
+      "to": "KRMA-1267"
+    },
+    {
+      "from": "KRMA-1171",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md"
+      ],
+      "to": "KRMA-1268"
+    },
+    {
+      "from": "KRMA-1171",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md"
+      ],
+      "to": "KRMA-1271"
+    },
+    {
+      "from": "KRMA-1172",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/ViewModels/AppViewModel.swift",
+        "Sources/KromoraKit/ViewModels/PreviewCoordinator.swift"
+      ],
+      "to": "KRMA-1220"
+    },
+    {
+      "from": "KRMA-1172",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/Models/RenderEngine.swift"
+      ],
+      "to": "KRMA-1221"
+    },
+    {
+      "from": "KRMA-1172",
+      "kind": "soft",
+      "paths": [
+        "Sources/KromoraKit/ViewModels/AppViewModel.swift"
+      ],
+      "to": "KRMA-1227"
+    },
+    {
+      "from": "KRMA-1172",
+      "kind": "soft",
+      "paths": [
+        "Sources/KromoraKit/ViewModels/AppViewModel.swift"
+      ],
+      "to": "KRMA-1254"
+    },
+    {
+      "from": "KRMA-1172",
+      "kind": "soft",
+      "paths": [
+        "Sources/KromoraKit/ViewModels/AppViewModel.swift"
+      ],
+      "to": "KRMA-1257"
+    },
+    {
+      "from": "KRMA-1172",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/Models/RenderEngine.swift"
+      ],
+      "to": "KRMA-1263"
+    },
+    {
+      "from": "KRMA-1172",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/Models/RenderEngine.swift"
+      ],
+      "to": "KRMA-1264"
+    },
+    {
+      "from": "KRMA-1172",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/ViewModels/AppViewModel.swift",
+        "Sources/KromoraKit/ViewModels/PreviewAdmissionCoordinator.swift",
+        "Sources/KromoraKit/ViewModels/PreviewCoordinator.swift"
+      ],
+      "to": "KRMA-1265"
+    },
+    {
+      "from": "KRMA-1172",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/Models/RenderEngine.swift"
+      ],
+      "to": "KRMA-1266"
+    },
+    {
+      "from": "KRMA-1172",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/Models/RenderEngine.swift"
+      ],
+      "to": "KRMA-1267"
+    },
+    {
+      "from": "KRMA-1172",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/Models/RenderEngine.swift"
+      ],
+      "to": "KRMA-1268"
+    },
+    {
+      "from": "KRMA-1172",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/ViewModels/PreviewCoordinator.swift",
+        "Tests/KromoraKitTests/PreviewCoordinatorTests.swift"
+      ],
+      "to": "KRMA-1271"
+    },
+    {
+      "from": "KRMA-1185",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/Models/RenderPipeline.swift"
+      ],
+      "to": "KRMA-1221"
+    },
+    {
+      "from": "KRMA-1185",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/Models/RenderPipeline.swift"
+      ],
+      "to": "KRMA-1263"
+    },
+    {
+      "from": "KRMA-1185",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/Models/RenderPipeline.swift"
+      ],
+      "to": "KRMA-1266"
+    },
+    {
+      "from": "KRMA-1185",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/Models/RenderPipeline.swift"
+      ],
+      "to": "KRMA-1268"
+    },
+    {
+      "from": "KRMA-1210",
+      "kind": "hard",
+      "paths": [
+        "docs/research/measurements.md"
+      ],
+      "to": "KRMA-1263"
+    },
+    {
+      "from": "KRMA-1210",
+      "kind": "hard",
+      "paths": [
+        "docs/research/measurements.md"
+      ],
+      "to": "KRMA-1264"
+    },
+    {
+      "from": "KRMA-1210",
+      "kind": "hard",
+      "paths": [
+        "docs/research/measurements.md"
+      ],
+      "to": "KRMA-1265"
+    },
+    {
+      "from": "KRMA-1210",
+      "kind": "hard",
+      "paths": [
+        "docs/research/measurements.md"
+      ],
+      "to": "KRMA-1266"
+    },
+    {
+      "from": "KRMA-1210",
+      "kind": "hard",
+      "paths": [
+        "docs/research/measurements.md",
+        "Sources/KromoraKit/Views/PreviewSurface.swift",
+        "Tests/KromoraKitTests/MetalPresentationBenchmark.swift",
+        "Tests/KromoraKitTests/PreviewSurfaceCoordinator+Testing.swift",
+        "Tests/KromoraKitTests/PreviewSurfaceTests.swift"
+      ],
+      "to": "KRMA-1267"
+    },
+    {
+      "from": "KRMA-1210",
+      "kind": "hard",
+      "paths": [
+        "docs/research/measurements.md"
+      ],
+      "to": "KRMA-1268"
+    },
+    {
+      "from": "KRMA-1210",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/Views/PreviewSurface.swift",
+        "Tests/KromoraKitTests/PreviewSurfaceCoordinator+Testing.swift",
+        "Tests/KromoraKitTests/PreviewSurfaceTests.swift"
+      ],
+      "to": "KRMA-1271"
+    },
+    {
+      "from": "KRMA-1220",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/ViewModels/AppViewModel.swift",
+        "Tests/KromoraKitTests/PackageSettingsTests.swift"
+      ],
+      "to": "KRMA-1227"
+    },
+    {
+      "from": "KRMA-1220",
+      "kind": "soft",
+      "paths": [
+        "Tests/KromoraKitTests/PackageSettingsTests.swift"
+      ],
+      "to": "KRMA-1234"
+    },
+    {
+      "from": "KRMA-1220",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/ViewModels/AppViewModel.swift"
+      ],
+      "to": "KRMA-1254"
+    },
+    {
+      "from": "KRMA-1220",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/ViewModels/AppViewModel.swift"
+      ],
+      "to": "KRMA-1257"
+    },
+    {
+      "from": "KRMA-1220",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/ViewModels/AppViewModel.swift",
+        "Sources/KromoraKit/ViewModels/PreviewCoordinator.swift"
+      ],
+      "to": "KRMA-1265"
+    },
+    {
+      "from": "KRMA-1220",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/ViewModels/PreviewCoordinator.swift"
+      ],
+      "to": "KRMA-1271"
+    },
+    {
+      "from": "KRMA-1221",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/Models/RenderEngine.swift",
+        "Sources/KromoraKit/Models/RenderPipeline.swift",
+        "Tests/KromoraKitTests/RenderPipelineTests.swift"
+      ],
+      "to": "KRMA-1263"
+    },
+    {
+      "from": "KRMA-1221",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/Models/RenderEngine.swift"
+      ],
+      "to": "KRMA-1264"
+    },
+    {
+      "from": "KRMA-1221",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/Models/RenderEngine.swift",
+        "Sources/KromoraKit/Models/RenderPipeline.swift"
+      ],
+      "to": "KRMA-1266"
+    },
+    {
+      "from": "KRMA-1221",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/Models/RenderEngine.swift"
+      ],
+      "to": "KRMA-1267"
+    },
+    {
+      "from": "KRMA-1221",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/Models/RenderEngine.swift",
+        "Sources/KromoraKit/Models/RenderPipeline.swift"
+      ],
+      "to": "KRMA-1268"
+    },
+    {
+      "from": "KRMA-1226",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md",
+        "docs/architecture/storage.md"
+      ],
+      "to": "KRMA-1228"
+    },
+    {
+      "from": "KRMA-1226",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md"
+      ],
+      "to": "KRMA-1263"
+    },
+    {
+      "from": "KRMA-1226",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md"
+      ],
+      "to": "KRMA-1264"
+    },
+    {
+      "from": "KRMA-1226",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md"
+      ],
+      "to": "KRMA-1265"
+    },
+    {
+      "from": "KRMA-1226",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md"
+      ],
+      "to": "KRMA-1266"
+    },
+    {
+      "from": "KRMA-1226",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md"
+      ],
+      "to": "KRMA-1267"
+    },
+    {
+      "from": "KRMA-1226",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md"
+      ],
+      "to": "KRMA-1268"
+    },
+    {
+      "from": "KRMA-1226",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md"
+      ],
+      "to": "KRMA-1271"
+    },
+    {
+      "from": "KRMA-1227",
+      "kind": "hard",
+      "paths": [
+        "Tests/KromoraKitTests/PackageSettingsTests.swift"
+      ],
+      "to": "KRMA-1234"
+    },
+    {
+      "from": "KRMA-1227",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/ViewModels/AppViewModel.swift"
+      ],
+      "to": "KRMA-1254"
+    },
+    {
+      "from": "KRMA-1227",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/Models/PortableLibrarySession.swift",
+        "Sources/KromoraKit/ViewModels/AppViewModel.swift"
+      ],
+      "to": "KRMA-1257"
+    },
+    {
+      "from": "KRMA-1227",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/ViewModels/AppViewModel.swift"
+      ],
+      "to": "KRMA-1265"
+    },
+    {
+      "from": "KRMA-1228",
+      "kind": "hard",
+      "paths": [
+        "Package.swift"
+      ],
+      "to": "KRMA-1234"
+    },
+    {
+      "from": "KRMA-1228",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md"
+      ],
+      "to": "KRMA-1263"
+    },
+    {
+      "from": "KRMA-1228",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md"
+      ],
+      "to": "KRMA-1264"
+    },
+    {
+      "from": "KRMA-1228",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md"
+      ],
+      "to": "KRMA-1265"
+    },
+    {
+      "from": "KRMA-1228",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md"
+      ],
+      "to": "KRMA-1266"
+    },
+    {
+      "from": "KRMA-1228",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md"
+      ],
+      "to": "KRMA-1267"
+    },
+    {
+      "from": "KRMA-1228",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md"
+      ],
+      "to": "KRMA-1268"
+    },
+    {
+      "from": "KRMA-1228",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md"
+      ],
+      "to": "KRMA-1271"
+    },
+    {
+      "from": "KRMA-1235",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/Models/LocalMaskRenderer.swift",
+        "Tests/KromoraKitTests/LocalMaskRenderingTests.swift"
+      ],
+      "to": "KRMA-1266"
+    },
+    {
+      "from": "KRMA-1254",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/ViewModels/AppViewModel.swift"
+      ],
+      "to": "KRMA-1257"
+    },
+    {
+      "from": "KRMA-1254",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/ViewModels/AppViewModel.swift"
+      ],
+      "to": "KRMA-1265"
+    },
+    {
+      "from": "KRMA-1257",
+      "kind": "hard",
+      "paths": [
+        "Sources/KromoraKit/ViewModels/AppViewModel.swift"
+      ],
+      "to": "KRMA-1265"
+    },
+    {
+      "from": "KRMA-1263",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md",
+        "docs/research/measurements.md",
+        "Sources/KromoraKit/Models/RenderEngine.swift"
+      ],
+      "to": "KRMA-1264"
+    },
+    {
+      "from": "KRMA-1263",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md",
+        "docs/research/measurements.md"
+      ],
+      "to": "KRMA-1265"
+    },
+    {
+      "from": "KRMA-1263",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md",
+        "docs/research/measurements.md",
+        "Sources/KromoraKit/Models/RenderEngine.swift",
+        "Sources/KromoraKit/Models/RenderPipeline.swift"
+      ],
+      "to": "KRMA-1266"
+    },
+    {
+      "from": "KRMA-1263",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md",
+        "docs/research/measurements.md",
+        "Sources/KromoraKit/Models/RenderEngine.swift"
+      ],
+      "to": "KRMA-1267"
+    },
+    {
+      "from": "KRMA-1263",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md",
+        "docs/research/measurements.md",
+        "Sources/KromoraKit/Models/RenderDocumentIdentity.swift",
+        "Sources/KromoraKit/Models/RenderEngine.swift",
+        "Sources/KromoraKit/Models/RenderPipeline.swift",
+        "Tests/KromoraKitTests/RenderEngineProcessingPrefixAcceptanceTests.swift"
+      ],
+      "to": "KRMA-1268"
+    },
+    {
+      "from": "KRMA-1263",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md"
+      ],
+      "to": "KRMA-1271"
+    },
+    {
+      "from": "KRMA-1264",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md",
+        "docs/research/measurements.md"
+      ],
+      "to": "KRMA-1265"
+    },
+    {
+      "from": "KRMA-1264",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md",
+        "docs/research/measurements.md",
+        "Sources/KromoraKit/Models/RenderEngine.swift"
+      ],
+      "to": "KRMA-1266"
+    },
+    {
+      "from": "KRMA-1264",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md",
+        "docs/research/measurements.md",
+        "Sources/KromoraKit/Models/RenderEngine.swift"
+      ],
+      "to": "KRMA-1267"
+    },
+    {
+      "from": "KRMA-1264",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md",
+        "docs/research/measurements.md",
+        "Sources/KromoraKit/Models/RenderEngine.swift"
+      ],
+      "to": "KRMA-1268"
+    },
+    {
+      "from": "KRMA-1264",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md"
+      ],
+      "to": "KRMA-1271"
+    },
+    {
+      "from": "KRMA-1265",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md",
+        "docs/research/measurements.md"
+      ],
+      "to": "KRMA-1266"
+    },
+    {
+      "from": "KRMA-1265",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md",
+        "docs/research/measurements.md"
+      ],
+      "to": "KRMA-1267"
+    },
+    {
+      "from": "KRMA-1265",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md",
+        "docs/research/measurements.md"
+      ],
+      "to": "KRMA-1268"
+    },
+    {
+      "from": "KRMA-1265",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md",
+        "Sources/KromoraKit/ViewModels/PreviewCoordinator.swift"
+      ],
+      "to": "KRMA-1271"
+    },
+    {
+      "from": "KRMA-1266",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md",
+        "docs/research/measurements.md",
+        "Sources/KromoraKit/Models/RenderEngine.swift"
+      ],
+      "to": "KRMA-1267"
+    },
+    {
+      "from": "KRMA-1266",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md",
+        "docs/research/measurements.md",
+        "Sources/KromoraKit/Models/RenderCacheKey.swift",
+        "Sources/KromoraKit/Models/RenderEngine.swift",
+        "Sources/KromoraKit/Models/RenderPipeline.swift"
+      ],
+      "to": "KRMA-1268"
+    },
+    {
+      "from": "KRMA-1266",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md"
+      ],
+      "to": "KRMA-1271"
+    },
+    {
+      "from": "KRMA-1267",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md",
+        "docs/research/measurements.md",
+        "Sources/KromoraKit/Models/RenderEngine.swift"
+      ],
+      "to": "KRMA-1268"
+    },
+    {
+      "from": "KRMA-1267",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md",
+        "Sources/KromoraKit/ViewModels/PreviewPublicationCoordinator.swift",
+        "Sources/KromoraKit/Views/PreviewSurface.swift",
+        "Tests/KromoraKitTests/PreviewSurfaceCoordinator+Testing.swift",
+        "Tests/KromoraKitTests/PreviewSurfaceTests.swift"
+      ],
+      "to": "KRMA-1271"
+    },
+    {
+      "from": "KRMA-1268",
+      "kind": "hard",
+      "paths": [
+        "docs/architecture/engineering.md"
+      ],
+      "to": "KRMA-1271"
+    }
+  ],
+  "contract_version": 1,
+  "created_at": "2026-12-19T18:10:50.693Z",
+  "execution": {
+    "duration_ms": 183827,
+    "phase1_chunks": 1,
+    "phase2_chunks": 1,
+    "planner_duration_ms": 159033,
+    "planner_runs": [
+      {
+        "attempts": 1,
+        "duration_ms": 68680,
+        "runner": "claude",
+        "usage": {
+          "availability": "available",
+          "cached_input_tokens": 539347,
+          "input_tokens": 14,
+          "output_tokens": 7762,
+          "source": "claude",
+          "total_tokens": 7776
+        }
+      },
+      {
+        "attempts": 2,
+        "duration_ms": 90353,
+        "runner": "claude",
+        "usage": {
+          "availability": "available",
+          "cached_input_tokens": 107219,
+          "input_tokens": 4,
+          "output_tokens": 3679,
+          "source": "claude",
+          "total_tokens": 3683
+        }
+      }
+    ],
+    "runner_count": 3,
+    "sequential_makespan": 65,
+    "simulated_makespan": 42
+  },
+  "id": "PLAN-01MA7QZPP5P9GBAZMTRN8FZAMN",
+  "inputs": {
+    "tickets": [
+      {
+        "content_hash": "9b64da7b3ac7bf30bee562513d57f8a0ab3e3aced97f1fe2ba6803ce6daf3796",
+        "depends_on_before": [],
+        "footprint_before": {
+          "content_hash": "b4f7fe29fba20b879314aaba4d3747f9367fb0cfe082492b81f62e95a6d6f5b9",
+          "paths": [
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Sources/KromoraKit/Models/StoredLookRegistry.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.8,
+              "path": "Sources/KromoraKit/Models/EditDocumentStore.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6,
+              "path": "Tests/KromoraKitTests/EmbeddedLookResolutionTests.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.55,
+              "path": "Tests/KromoraKitTests/EditDocumentStoreTests.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.4,
+              "path": "docs/architecture/engineering.md",
+              "rationale": "document working set bound"
+            },
+            {
+              "access": "read",
+              "confidence": 0.4,
+              "path": "Sources/KromoraKit/ViewModels/ExportCoordinator.swift"
+            },
+            {
+              "access": "read",
+              "confidence": 0.4,
+              "path": "Sources/KromoraKit/ViewModels/PreviewAdmissionCoordinator.swift"
+            }
+          ],
+          "plan_id": "PLAN-01MA7H17QFZ02BWERSFYQXJXJA",
+          "planned_at": "2026-12-19T16:09:20.879Z",
+          "source": "planned"
+        },
+        "issue_id": "KRMA-1171",
+        "status": "ready"
+      },
+      {
+        "content_hash": "d9a1a55f611bed02ca07c386e4cf4472d389c36dbd8e2e2428b8b74a8503ecdd",
+        "depends_on_before": [],
+        "footprint_before": {
+          "content_hash": "00173ed08612a0790752aa0ad406393a8cc773f6aa5b7d9bf702332065363e74",
+          "paths": [
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Tests/KromoraKitTests/PreviewCutoverTests.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.75,
+              "path": "Sources/KromoraKit/ViewModels/PreviewCoordinator.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6470588235294118,
+              "path": "Sources/KromoraKit/ViewModels/PreviewAdmissionCoordinator.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.4,
+              "path": "Sources/KromoraKit/Models/RenderEngine.swift",
+              "rationale": "render lane"
+            },
+            {
+              "access": "write",
+              "confidence": 0.4,
+              "path": "Tests/KromoraKitTests/FakeRenderEngine.swift"
+            },
+            {
+              "access": "read",
+              "confidence": 0.3,
+              "path": "Sources/KromoraKit/ViewModels/AppViewModel.swift"
+            }
+          ],
+          "plan_id": "PLAN-01MA7H17QFZ02BWERSFYQXJXJA",
+          "planned_at": "2026-12-19T16:09:20.879Z",
+          "source": "planned"
+        },
+        "issue_id": "KRMA-1172",
+        "status": "ready"
+      },
+      {
+        "content_hash": "fc2d34e95727b140d6cae0efe46f6806fe70cea52cdd630d0a5c9f7e2254a099",
+        "depends_on_before": [],
+        "footprint_before": null,
+        "issue_id": "KRMA-1185",
+        "status": "ready"
+      },
+      {
+        "content_hash": "84d1f8027d9ac36ea9b3e9cffa82e73868cddee53203048afe49f4f53374f398",
+        "depends_on_before": [
+          "KRMA-1262"
+        ],
+        "footprint_before": null,
+        "issue_id": "KRMA-1210",
+        "status": "ready"
+      },
+      {
+        "content_hash": "9f1804644f07140dc4f444320fdd3242e047b83e72e832f675e9011a8c87598e",
+        "depends_on_before": [],
+        "footprint_before": null,
+        "issue_id": "KRMA-1220",
+        "status": "ready"
+      },
+      {
+        "content_hash": "038aee7ee35eba1a7afa0b259226f5f1384afdb1adce4feee677a40477937a15",
+        "depends_on_before": [],
+        "footprint_before": null,
+        "issue_id": "KRMA-1221",
+        "status": "ready"
+      },
+      {
+        "content_hash": "ab1eb3f28045396256a42febb2bb1dd5272e33c177ce020b2e86e63d2a61c04d",
+        "depends_on_before": [],
+        "footprint_before": null,
+        "issue_id": "KRMA-1226",
+        "status": "ready"
+      },
+      {
+        "content_hash": "37c7638c9a49094bc138c297be8f400ea858ee67ca58f6752f33a4356e60a12a",
+        "depends_on_before": [],
+        "footprint_before": null,
+        "issue_id": "KRMA-1227",
+        "status": "ready"
+      },
+      {
+        "content_hash": "5af9cb1d7c14501bc0134e33a3ae9786740b7e5e89d78c965683a5a7a948a599",
+        "depends_on_before": [],
+        "footprint_before": {
+          "content_hash": "591812ba4c3d8839a4f36d6082da96adc77b32d55e840ce82b22d639b948c548",
+          "paths": [
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Sources/KromoraKit/Models/PortableLibraryBackup.swift",
+              "rationale": "remove"
+            },
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Sources/KromoraKit/Models/PortableLibraryRestore.swift",
+              "rationale": "remove"
+            },
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Tests/KromoraKitTests/PortableLibraryBackupTests.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Tests/KromoraKitTests/PortableLibraryRestoreTests.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "docs/architecture/storage.md",
+              "rationale": "docs/STORAGE_POLICY.md moved here"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6470588235294118,
+              "path": "README.md"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6470588235294118,
+              "path": "docs/architecture/engineering.md"
+            },
+            {
+              "access": "write",
+              "confidence": 0.3,
+              "path": "Sources/KromoraKit/Models/PortablePackageTransaction.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.3,
+              "path": "docs/architecture/package-format.md"
+            },
+            {
+              "access": "write",
+              "confidence": 0.25,
+              "path": "Package.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.25,
+              "path": "Sources/KromoraKit/Models/PortableLibraryPackage.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.2,
+              "path": "Sources/KromoraKit/Models/HexEncoding.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.2,
+              "path": "Sources/KromoraKit/Models/PortablePackageTrash.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.15,
+              "path": "Sources/KromoraKit/Models/CubeLUT.swift"
+            },
+            {
+              "access": "read",
+              "confidence": 1,
+              "path": "docs/STORAGE_POLICY.md",
+              "rationale": "context.files hint"
+            }
+          ],
+          "plan_id": "PLAN-01MA7H17QFZ02BWERSFYQXJXJA",
+          "planned_at": "2026-12-19T16:09:20.879Z",
+          "source": "planned"
+        },
+        "issue_id": "KRMA-1228",
+        "status": "ready"
+      },
+      {
+        "content_hash": "7f4bbce9a3369903bf621bf3e15856d39f47eb672ba2ef84f21f114548b9f579",
+        "depends_on_before": [],
+        "footprint_before": {
+          "content_hash": "6a4c14517deb0d9e5f7b3a771d3b6558fb6dd30a00449403beeb254b2a5d46ac",
+          "paths": [
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Package.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6470588235294118,
+              "path": "Tests/KromoraKitTests/PackageSettingsTests.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.4,
+              "path": "Tests/KromoraKitTests/BundledLookTests.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.3,
+              "path": "Tests/KromoraKitTests/BundledP3LookTests.swift"
+            },
+            {
+              "access": "read",
+              "confidence": 0.4,
+              "path": "Sources/KromoraKit/Models/CubeLUT.swift",
+              "rationale": "runtime parser reference"
+            }
+          ],
+          "plan_id": "PLAN-01MA7H17QFZ02BWERSFYQXJXJA",
+          "planned_at": "2026-12-19T16:09:20.879Z",
+          "source": "planned"
+        },
+        "issue_id": "KRMA-1234",
+        "status": "ready"
+      },
+      {
+        "content_hash": "e6c6bd27c966db2e0b1ed4f517c6ef9935b03bf96ed55412288dc6ece4f6edfa",
+        "depends_on_before": [],
+        "footprint_before": {
+          "content_hash": "a3b2b6bce1353f7b13196a5326337fb806fc45ef717f0e79e8c1fb8cd0158801",
+          "paths": [
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Sources/KromoraKit/Models/LocalMaskRenderer.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.75,
+              "path": "Tests/KromoraKitTests/LocalMaskRenderingTests.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.35,
+              "path": "Tests/KromoraKitTests/LocalMaskTests.swift"
+            }
+          ],
+          "plan_id": "PLAN-01MA7H17QFZ02BWERSFYQXJXJA",
+          "planned_at": "2026-12-19T16:09:20.879Z",
+          "source": "planned"
+        },
+        "issue_id": "KRMA-1235",
+        "status": "ready"
+      },
+      {
+        "content_hash": "efae3446f4b4dad17cf63adf48ea0554d9e4c76086d3ed6341f6182714114faa",
+        "depends_on_before": [],
+        "footprint_before": {
+          "content_hash": "31d305a64ad7b6205ccadf97b51e3c0de6a5227a8bb845e8911e403508cf4c46",
+          "paths": [
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Sources/KromoraKit/ViewModels/ExportCoordinator.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Sources/KromoraKit/ViewModels/ExportWorkflowCoordinator.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.8,
+              "path": "Tests/KromoraKitTests/ExportCoordinatorTests.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.8,
+              "path": "Tests/KromoraKitTests/ExportWorkflowCoordinatorTests.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.55,
+              "path": "Tests/KromoraKitTests/ExportJobOwnershipTests.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.5,
+              "path": "Sources/KromoraKit/ViewModels/AppViewModel.swift",
+              "rationale": "context.files hint"
+            }
+          ],
+          "plan_id": "PLAN-01MA7H17QFZ02BWERSFYQXJXJA",
+          "planned_at": "2026-12-19T16:09:20.879Z",
+          "source": "planned"
+        },
+        "issue_id": "KRMA-1254",
+        "status": "ready"
+      },
+      {
+        "content_hash": "392cd37f34f481fd6ca430a13de4367769eaf15b1d621286a1b8a5854a5b3893",
+        "depends_on_before": [],
+        "footprint_before": {
+          "content_hash": "b2a91ed1ff21c64b74c3cbd753326bbfbb2c71d019b0b819ad275ba72d8f6bbb",
+          "paths": [
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Tests/KromoraKitTests/Fixtures.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.8,
+              "path": "Sources/KromoraKit/Models/PortableLibrarySession.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6470588235294118,
+              "path": "Sources/KromoraKit/ViewModels/AppViewModel.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6470588235294118,
+              "path": "Tests/KromoraKitTests/LibraryDeletionTests.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6,
+              "path": "Sources/KromoraKit/Models/KromoraStorage.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.3,
+              "path": "Tests/KromoraKitTests/LibraryDeletionCoordinatorTests.swift"
+            }
+          ],
+          "plan_id": "PLAN-01MA7H17QFZ02BWERSFYQXJXJA",
+          "planned_at": "2026-12-19T16:09:20.879Z",
+          "source": "planned"
+        },
+        "issue_id": "KRMA-1257",
+        "status": "ready"
+      },
+      {
+        "content_hash": "daa405d64db98c56565de798b291798beaee352df1d36c0ab0c54b80b662b776",
+        "depends_on_before": [
+          "KRMA-1262"
+        ],
+        "footprint_before": null,
+        "issue_id": "KRMA-1263",
+        "status": "ready"
+      },
+      {
+        "content_hash": "7bdc7bcf53b66b4fd63f299a6aaa2c770fc4cdea953ab598a283da3038d7f1d7",
+        "depends_on_before": [
+          "KRMA-1262"
+        ],
+        "footprint_before": null,
+        "issue_id": "KRMA-1264",
+        "status": "ready"
+      },
+      {
+        "content_hash": "dc1aa350e85e2c829577d9d1bf7148c650ee431b546e53a28cb91c7b763d7e1b",
+        "depends_on_before": [
+          "KRMA-1262"
+        ],
+        "footprint_before": null,
+        "issue_id": "KRMA-1265",
+        "status": "ready"
+      },
+      {
+        "content_hash": "83d489945450d2106d18d7df4c41f41aa4bad219cde6b867f444079bb0fbe37f",
+        "depends_on_before": [
+          "KRMA-1263"
+        ],
+        "footprint_before": null,
+        "issue_id": "KRMA-1266",
+        "status": "ready"
+      },
+      {
+        "content_hash": "03a7b2fb92a430091e7b247c7eac9536e1da7e532e8108e9c8cb5e65f4a01881",
+        "depends_on_before": [
+          "KRMA-1262"
+        ],
+        "footprint_before": null,
+        "issue_id": "KRMA-1267",
+        "status": "ready"
+      },
+      {
+        "content_hash": "e02fe65ea38c0cc449aa49fcfdd1966f3416db66db1f8970669890db757a9f48",
+        "depends_on_before": [
+          "KRMA-1263"
+        ],
+        "footprint_before": null,
+        "issue_id": "KRMA-1268",
+        "status": "ready"
+      },
+      {
+        "content_hash": "06807c18b1dbe6edae20f42f8927e66cab16b2c30534d861adf4535193aeaa1e",
+        "depends_on_before": [
+          "KRMA-1261",
+          "KRMA-1262",
+          "KRMA-1267"
+        ],
+        "footprint_before": null,
+        "issue_id": "KRMA-1271",
+        "status": "ready"
+      }
+    ]
+  },
+  "phase1": {
+    "footprints": [
+      {
+        "estimated_size": "m",
+        "footprint": {
+          "paths": [
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Sources/KromoraKit/Models/StoredLookRegistry.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.8,
+              "path": "Sources/KromoraKit/Models/EditDocumentStore.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6,
+              "path": "Tests/KromoraKitTests/EmbeddedLookResolutionTests.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.55,
+              "path": "Tests/KromoraKitTests/EditDocumentStoreTests.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.4,
+              "path": "docs/architecture/engineering.md",
+              "rationale": "document working set bound"
+            },
+            {
+              "access": "read",
+              "confidence": 0.4,
+              "path": "Sources/KromoraKit/ViewModels/ExportCoordinator.swift"
+            },
+            {
+              "access": "read",
+              "confidence": 0.4,
+              "path": "Sources/KromoraKit/ViewModels/PreviewAdmissionCoordinator.swift"
+            }
+          ],
+          "source": "planned"
+        },
+        "issue_id": "KRMA-1171",
+        "quality": {
+          "breadth": 7,
+          "verified_fraction": 1
+        },
+        "risk_flags": []
+      },
+      {
+        "estimated_size": "m",
+        "footprint": {
+          "paths": [
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Tests/KromoraKitTests/PreviewCutoverTests.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.75,
+              "path": "Sources/KromoraKit/ViewModels/PreviewCoordinator.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6470588235294118,
+              "path": "Sources/KromoraKit/ViewModels/PreviewAdmissionCoordinator.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.4,
+              "path": "Sources/KromoraKit/Models/RenderEngine.swift",
+              "rationale": "render lane"
+            },
+            {
+              "access": "write",
+              "confidence": 0.4,
+              "path": "Tests/KromoraKitTests/FakeRenderEngine.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.4,
+              "path": "Tests/KromoraKitTests/PreviewCoordinatorTests.swift"
+            },
+            {
+              "access": "read",
+              "confidence": 0.3,
+              "path": "Sources/KromoraKit/ViewModels/AppViewModel.swift"
+            }
+          ],
+          "source": "planned"
+        },
+        "issue_id": "KRMA-1172",
+        "quality": {
+          "breadth": 7,
+          "verified_fraction": 1
+        },
+        "risk_flags": []
+      },
+      {
+        "estimated_size": "m",
+        "footprint": {
+          "paths": [
+            {
+              "access": "write",
+              "confidence": 0.6470588235294118,
+              "path": "docs/research/raw-pipeline.md",
+              "rationale": "evidence note; RAW_PIPELINE_INSPECTION moved here"
+            },
+            {
+              "access": "write",
+              "confidence": 0.45,
+              "path": "Tests/KromoraKitTests/RAWColorHeadroomBenchmark.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.2,
+              "path": "Sources/KromoraKit/Models/RenderPipeline.swift"
+            },
+            {
+              "access": "read",
+              "confidence": 0.5,
+              "path": "Sources/KromoraKit/Models/ColorAdjustments.swift"
+            }
+          ],
+          "source": "planned"
+        },
+        "issue_id": "KRMA-1185",
+        "quality": {
+          "breadth": 4,
+          "verified_fraction": 1
+        },
+        "risk_flags": []
+      },
+      {
+        "estimated_size": "m",
+        "footprint": {
+          "paths": [
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Sources/KromoraKit/Views/PreviewSurface.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.8,
+              "path": "Tests/KromoraKitTests/MetalPresentationBenchmark.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.8,
+              "path": "Tests/KromoraKitTests/PreviewSurfaceTests.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.75,
+              "path": "docs/research/measurements.md"
+            },
+            {
+              "access": "write",
+              "confidence": 0.4,
+              "path": "Tests/KromoraKitTests/PreviewSurfaceCoordinator+Testing.swift"
+            },
+            {
+              "access": "read",
+              "confidence": 0.4,
+              "path": "Sources/KromoraKit/Resources/PreviewSurface.metal"
+            }
+          ],
+          "source": "planned"
+        },
+        "issue_id": "KRMA-1210",
+        "quality": {
+          "breadth": 6,
+          "verified_fraction": 1
+        },
+        "risk_flags": []
+      },
+      {
+        "estimated_size": "s",
+        "footprint": {
+          "paths": [
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Sources/KromoraKit/ViewModels/AppViewModel.swift",
+              "rationale": "shrink below 5120 lines"
+            },
+            {
+              "access": "write",
+              "confidence": 0.4,
+              "path": "Sources/KromoraKit/ViewModels/AppViewModel+Develop.swift",
+              "rationale": "likely extraction target"
+            },
+            {
+              "access": "write",
+              "confidence": 0.25,
+              "path": "Sources/KromoraKit/ViewModels/AppViewModel+Library.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.25,
+              "path": "Sources/KromoraKit/ViewModels/PreviewCoordinator.swift",
+              "rationale": "background-engine wiring"
+            },
+            {
+              "access": "read",
+              "confidence": 0.6470588235294118,
+              "path": "Tests/KromoraKitTests/PackageSettingsTests.swift"
+            }
+          ],
+          "source": "planned"
+        },
+        "issue_id": "KRMA-1220",
+        "quality": {
+          "breadth": 5,
+          "verified_fraction": 1
+        },
+        "risk_flags": [
+          "touches_shared_file"
+        ]
+      },
+      {
+        "estimated_size": "s",
+        "footprint": {
+          "paths": [
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Sources/KromoraKit/Models/RenderEngine.swift",
+              "rationale": "geometry ROI support margin"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6,
+              "path": "Tests/KromoraKitTests/CropROITests.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.5,
+              "path": "Sources/KromoraKit/Models/RenderPipeline.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.35,
+              "path": "Tests/KromoraKitTests/RenderPipelineTests.swift"
+            },
+            {
+              "access": "read",
+              "confidence": 0.2,
+              "path": "Sources/KromoraKit/Models/ResolutionPlanner.swift"
+            }
+          ],
+          "source": "planned"
+        },
+        "issue_id": "KRMA-1221",
+        "quality": {
+          "breadth": 5,
+          "verified_fraction": 1
+        },
+        "risk_flags": [
+          "touches_shared_file"
+        ]
+      },
+      {
+        "estimated_size": "s",
+        "footprint": {
+          "paths": [
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Sources/KromoraKit/Models/EditDocumentStore.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6470588235294118,
+              "path": "Tests/KromoraKitTests/EditDocumentStoreTests.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.3,
+              "path": "docs/architecture/engineering.md"
+            },
+            {
+              "access": "write",
+              "confidence": 0.2,
+              "path": "docs/architecture/storage.md"
+            }
+          ],
+          "source": "planned"
+        },
+        "issue_id": "KRMA-1226",
+        "quality": {
+          "breadth": 4,
+          "verified_fraction": 1
+        },
+        "risk_flags": []
+      },
+      {
+        "estimated_size": "m",
+        "footprint": {
+          "paths": [
+            {
+              "access": "write",
+              "confidence": 0.6,
+              "path": "Sources/KromoraKit/Models/PortableLibrarySession.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.55,
+              "path": "Sources/KromoraKit/ViewModels/AppViewModel.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.45,
+              "path": "Sources/KromoraKit/Views/MaskingWorkspace.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.4,
+              "path": "docs/architecture/application.md"
+            },
+            {
+              "access": "write",
+              "confidence": 0.3,
+              "path": "Sources/KromoraKit/ViewModels/AppViewModel+Masking.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.3,
+              "path": "Tests/KromoraKitTests/PackageSettingsTests.swift"
+            }
+          ],
+          "source": "planned"
+        },
+        "issue_id": "KRMA-1227",
+        "quality": {
+          "breadth": 6,
+          "verified_fraction": 1
+        },
+        "risk_flags": [
+          "touches_shared_file",
+          "vague"
+        ]
+      },
+      {
+        "estimated_size": "m",
+        "footprint": {
+          "paths": [
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Sources/KromoraKit/Models/PortableLibraryBackup.swift",
+              "rationale": "remove"
+            },
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Sources/KromoraKit/Models/PortableLibraryRestore.swift",
+              "rationale": "remove"
+            },
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Tests/KromoraKitTests/PortableLibraryBackupTests.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Tests/KromoraKitTests/PortableLibraryRestoreTests.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "docs/architecture/storage.md"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6470588235294118,
+              "path": "README.md"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6470588235294118,
+              "path": "docs/architecture/engineering.md"
+            },
+            {
+              "access": "write",
+              "confidence": 0.3,
+              "path": "Sources/KromoraKit/Models/PortablePackageTransaction.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.3,
+              "path": "docs/architecture/package-format.md"
+            },
+            {
+              "access": "write",
+              "confidence": 0.25,
+              "path": "Sources/KromoraKit/Models/PortableLibraryPackage.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.25,
+              "path": "docs/README.md"
+            },
+            {
+              "access": "write",
+              "confidence": 0.2,
+              "path": "Package.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.2,
+              "path": "Sources/KromoraKit/Models/HexEncoding.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.2,
+              "path": "Sources/KromoraKit/Models/PortablePackageTrash.swift"
+            },
+            {
+              "access": "read",
+              "confidence": 1,
+              "path": "docs/STORAGE_POLICY.md",
+              "rationale": "context.files hint"
+            }
+          ],
+          "source": "planned"
+        },
+        "issue_id": "KRMA-1228",
+        "quality": {
+          "breadth": 14,
+          "verified_fraction": 1
+        },
+        "risk_flags": []
+      },
+      {
+        "estimated_size": "s",
+        "footprint": {
+          "paths": [
+            {
+              "access": "write",
+              "confidence": 0.75,
+              "path": "Package.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6,
+              "path": "Tests/KromoraKitTests/PackageSettingsTests.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.45,
+              "path": "Tests/KromoraKitTests/BundledLookTests.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.3,
+              "path": "Sources/KromoraKit/Models/BundledLookLibrary.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.3,
+              "path": "Tests/KromoraKitTests/BundledP3LookTests.swift"
+            },
+            {
+              "access": "read",
+              "confidence": 0.4,
+              "path": "Sources/KromoraKit/Models/CubeLUT.swift",
+              "rationale": "runtime parser reference"
+            },
+            {
+              "access": "read",
+              "confidence": 0.4,
+              "path": "Sources/KromoraKit/Resources/StarterLooks/"
+            }
+          ],
+          "source": "planned"
+        },
+        "issue_id": "KRMA-1234",
+        "quality": {
+          "breadth": 34,
+          "verified_fraction": 1
+        },
+        "risk_flags": []
+      },
+      {
+        "estimated_size": "s",
+        "footprint": {
+          "paths": [
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Sources/KromoraKit/Models/LocalMaskRenderer.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.75,
+              "path": "Tests/KromoraKitTests/LocalMaskRenderingTests.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.4,
+              "path": "Tests/KromoraKitTests/LocalMaskTests.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.3,
+              "path": "Sources/KromoraKit/Models/LocalMaskModels.swift"
+            }
+          ],
+          "source": "planned"
+        },
+        "issue_id": "KRMA-1235",
+        "quality": {
+          "breadth": 4,
+          "verified_fraction": 1
+        },
+        "risk_flags": []
+      },
+      {
+        "estimated_size": "m",
+        "footprint": {
+          "paths": [
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Sources/KromoraKit/ViewModels/ExportCoordinator.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Sources/KromoraKit/ViewModels/ExportWorkflowCoordinator.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.8,
+              "path": "Tests/KromoraKitTests/ExportCoordinatorTests.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.75,
+              "path": "Tests/KromoraKitTests/ExportWorkflowCoordinatorTests.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6,
+              "path": "Sources/KromoraKit/ViewModels/AppViewModel.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.5,
+              "path": "Tests/KromoraKitTests/ExportJobOwnershipTests.swift"
+            },
+            {
+              "access": "read",
+              "confidence": 0.3,
+              "path": "Sources/KromoraKit/ViewModels/ExportJob.swift"
+            }
+          ],
+          "source": "planned"
+        },
+        "issue_id": "KRMA-1254",
+        "quality": {
+          "breadth": 7,
+          "verified_fraction": 1
+        },
+        "risk_flags": [
+          "touches_shared_file"
+        ]
+      },
+      {
+        "estimated_size": "m",
+        "footprint": {
+          "paths": [
+            {
+              "access": "write",
+              "confidence": 0.8,
+              "path": "Tests/KromoraKitTests/Fixtures.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6470588235294118,
+              "path": "Sources/KromoraKit/Models/PortableLibrarySession.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6470588235294118,
+              "path": "Sources/KromoraKit/ViewModels/AppViewModel.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6470588235294118,
+              "path": "Tests/KromoraKitTests/LibraryDeletionTests.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6,
+              "path": "Sources/KromoraKit/Models/KromoraStorage.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.35,
+              "path": "Tests/KromoraKitTests/AppViewModelTests.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.3,
+              "path": "Tests/KromoraKitTests/LibraryDeletionCoordinatorTests.swift"
+            }
+          ],
+          "source": "planned"
+        },
+        "issue_id": "KRMA-1257",
+        "quality": {
+          "breadth": 7,
+          "verified_fraction": 1
+        },
+        "risk_flags": [
+          "touches_shared_file"
+        ]
+      },
+      {
+        "estimated_size": "l",
+        "footprint": {
+          "paths": [
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Sources/KromoraKit/Models/RenderEngine.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.8,
+              "path": "Sources/KromoraKit/Models/RenderPipeline.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.75,
+              "path": "Tests/KromoraKitTests/RenderEngineProcessingPrefixAcceptanceTests.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6470588235294118,
+              "path": "Sources/KromoraKit/Models/RenderDocumentIdentity.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6,
+              "path": "docs/research/measurements.md"
+            },
+            {
+              "access": "write",
+              "confidence": 0.45,
+              "path": "docs/architecture/engineering.md"
+            },
+            {
+              "access": "write",
+              "confidence": 0.3,
+              "path": "Tests/KromoraKitTests/RenderPipelineTests.swift"
+            }
+          ],
+          "source": "planned"
+        },
+        "issue_id": "KRMA-1263",
+        "quality": {
+          "breadth": 7,
+          "verified_fraction": 1
+        },
+        "risk_flags": [
+          "touches_shared_file",
+          "cross_cutting"
+        ]
+      },
+      {
+        "estimated_size": "l",
+        "footprint": {
+          "paths": [
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Sources/KromoraKit/Models/RAWExposureRouting.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.8,
+              "path": "Sources/KromoraKit/Models/RenderEngine.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6470588235294118,
+              "path": "Tests/KromoraKitTests/RAWExposureRoutingRenderTests.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6,
+              "path": "Sources/KromoraKit/Models/RenderRequest.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6,
+              "path": "Tests/KromoraKitTests/RAWExposureRoutingBenchmark.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6,
+              "path": "docs/research/measurements.md"
+            },
+            {
+              "access": "write",
+              "confidence": 0.5,
+              "path": "Sources/KromoraKit/Models/RenderScale.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.5,
+              "path": "docs/research/raw-exposure.md"
+            },
+            {
+              "access": "write",
+              "confidence": 0.45,
+              "path": "Tests/KromoraKitTests/RAWExposureRoutingTests.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.45,
+              "path": "docs/architecture/engineering.md"
+            }
+          ],
+          "source": "planned"
+        },
+        "issue_id": "KRMA-1264",
+        "quality": {
+          "breadth": 10,
+          "verified_fraction": 1
+        },
+        "risk_flags": [
+          "touches_shared_file"
+        ]
+      },
+      {
+        "estimated_size": "m",
+        "footprint": {
+          "paths": [
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Sources/KromoraKit/ViewModels/PreviewAdmissionCoordinator.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.8,
+              "path": "Sources/KromoraKit/ViewModels/AppViewModel.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.75,
+              "path": "Sources/KromoraKit/Views/NeutralOriginSlider.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.75,
+              "path": "Tests/KromoraKitTests/PreviewAdmissionCoordinatorTests.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6470588235294118,
+              "path": "Tests/KromoraKitTests/NeutralOriginSliderTests.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6,
+              "path": "docs/research/measurements.md"
+            },
+            {
+              "access": "write",
+              "confidence": 0.45,
+              "path": "docs/architecture/engineering.md"
+            },
+            {
+              "access": "write",
+              "confidence": 0.3,
+              "path": "Sources/KromoraKit/ViewModels/PreviewCoordinator.swift"
+            }
+          ],
+          "source": "planned"
+        },
+        "issue_id": "KRMA-1265",
+        "quality": {
+          "breadth": 8,
+          "verified_fraction": 1
+        },
+        "risk_flags": [
+          "touches_shared_file"
+        ]
+      },
+      {
+        "estimated_size": "l",
+        "footprint": {
+          "paths": [
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Sources/KromoraKit/Models/LocalMaskRendering.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.8,
+              "path": "Sources/KromoraKit/Models/RenderEngine.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.75,
+              "path": "Tests/KromoraKitTests/LocalMaskRenderingTests.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6470588235294118,
+              "path": "Sources/KromoraKit/Models/RenderPipeline.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6,
+              "path": "docs/research/measurements.md"
+            },
+            {
+              "access": "write",
+              "confidence": 0.45,
+              "path": "docs/architecture/engineering.md"
+            },
+            {
+              "access": "write",
+              "confidence": 0.3,
+              "path": "Sources/KromoraKit/Models/LocalMaskRenderer.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.3,
+              "path": "Sources/KromoraKit/Models/RenderCacheKey.swift"
+            }
+          ],
+          "source": "planned"
+        },
+        "issue_id": "KRMA-1266",
+        "quality": {
+          "breadth": 8,
+          "verified_fraction": 1
+        },
+        "risk_flags": [
+          "touches_shared_file"
+        ]
+      },
+      {
+        "estimated_size": "l",
+        "footprint": {
+          "paths": [
+            {
+              "access": "write",
+              "confidence": 0.8,
+              "path": "Sources/KromoraKit/Models/RenderEngine.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.8,
+              "path": "Sources/KromoraKit/ViewModels/PreviewPublicationCoordinator.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.8,
+              "path": "Sources/KromoraKit/Views/PreviewSurface.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6470588235294118,
+              "path": "Tests/KromoraKitTests/PreviewSurfaceTests.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6,
+              "path": "Tests/KromoraKitTests/MetalPresentationBenchmark.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6,
+              "path": "docs/research/measurements.md"
+            },
+            {
+              "access": "write",
+              "confidence": 0.45,
+              "path": "docs/architecture/engineering.md"
+            },
+            {
+              "access": "write",
+              "confidence": 0.35,
+              "path": "Sources/KromoraKit/Models/Histogram.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.3,
+              "path": "Tests/KromoraKitTests/PreviewSurfaceCoordinator+Testing.swift"
+            }
+          ],
+          "source": "planned"
+        },
+        "issue_id": "KRMA-1267",
+        "quality": {
+          "breadth": 9,
+          "verified_fraction": 1
+        },
+        "risk_flags": [
+          "touches_shared_file"
+        ]
+      },
+      {
+        "estimated_size": "l",
+        "footprint": {
+          "paths": [
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Sources/KromoraKit/Models/RenderEngine.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.8,
+              "path": "Sources/KromoraKit/Models/RenderPipeline.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.75,
+              "path": "Tests/KromoraKitTests/RenderEngineProcessingPrefixAcceptanceTests.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6470588235294118,
+              "path": "Sources/KromoraKit/Models/RenderDocumentIdentity.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6,
+              "path": "docs/research/measurements.md"
+            },
+            {
+              "access": "write",
+              "confidence": 0.45,
+              "path": "docs/architecture/engineering.md"
+            },
+            {
+              "access": "write",
+              "confidence": 0.35,
+              "path": "Sources/KromoraKit/Models/RenderCacheKey.swift"
+            }
+          ],
+          "source": "planned"
+        },
+        "issue_id": "KRMA-1268",
+        "quality": {
+          "breadth": 7,
+          "verified_fraction": 1
+        },
+        "risk_flags": [
+          "touches_shared_file",
+          "cross_cutting"
+        ]
+      },
+      {
+        "estimated_size": "m",
+        "footprint": {
+          "paths": [
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Sources/KromoraKit/ViewModels/PreviewCoordinator.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.85,
+              "path": "Sources/KromoraKit/Views/PreviewSurface.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.75,
+              "path": "Tests/KromoraKitTests/PreviewCoordinatorTests.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.75,
+              "path": "Tests/KromoraKitTests/PreviewSurfaceTests.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.6470588235294118,
+              "path": "Sources/KromoraKit/Models/LiveEditTelemetry.swift",
+              "rationale": "context.files hint"
+            },
+            {
+              "access": "write",
+              "confidence": 0.45,
+              "path": "docs/architecture/engineering.md"
+            },
+            {
+              "access": "write",
+              "confidence": 0.4,
+              "path": "Sources/KromoraKit/ViewModels/PreviewPublicationCoordinator.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.35,
+              "path": "Sources/KromoraKit/ViewModels/PreviewPresentationCoordinator.swift"
+            },
+            {
+              "access": "write",
+              "confidence": 0.35,
+              "path": "Tests/KromoraKitTests/PreviewSurfaceCoordinator+Testing.swift"
+            }
+          ],
+          "source": "planned"
+        },
+        "issue_id": "KRMA-1271",
+        "quality": {
+          "breadth": 9,
+          "verified_fraction": 1
+        },
+        "risk_flags": [
+          "touches_shared_file"
+        ]
+      }
+    ],
+    "history_feedback": {
+      "confidence_calibration": {
+        "bins": [
+          {
+            "count": 7,
+            "hit_rate": 0.5714285714285714,
+            "range": "0.00–0.49"
+          },
+          {
+            "count": 17,
+            "hit_rate": 0.6470588235294118,
+            "range": "0.50–0.74"
+          },
+          {
+            "count": 20,
+            "hit_rate": 0.85,
+            "range": "0.75–1.00"
+          }
+        ],
+        "min_samples": 3
+      },
+      "evidence_count": 12,
+      "used": true
+    },
+    "prompt_version": "planner-phase1-v4",
+    "status": "complete",
+    "validator_version": "planner-phase1-validator-v2"
+  },
+  "phase2": {
+    "affinity_groups": [
+      {
+        "confidence": 0.8,
+        "id": "affinity-8238c90c8438",
+        "issue_ids": [
+          "KRMA-1172",
+          "KRMA-1210",
+          "KRMA-1265",
+          "KRMA-1267",
+          "KRMA-1271"
+        ],
+        "rationale": "Preview admission, publication and presentation path."
+      },
+      {
+        "confidence": 0.75,
+        "id": "affinity-bbd7ba289133",
+        "issue_ids": [
+          "KRMA-1220",
+          "KRMA-1227",
+          "KRMA-1254",
+          "KRMA-1257"
+        ],
+        "rationale": "AppViewModel and coordinator ownership changes."
+      },
+      {
+        "confidence": 0.85,
+        "id": "affinity-abebd039144c",
+        "issue_ids": [
+          "KRMA-1221",
+          "KRMA-1263",
+          "KRMA-1264",
+          "KRMA-1266",
+          "KRMA-1268"
+        ],
+        "rationale": "Render engine and pipeline performance work contending on RenderEngine.swift and RenderPipeline.swift."
+      }
+    ],
+    "failures": [],
+    "hot_file_report": [
+      {
+        "issue_ids": [
+          "KRMA-1171",
+          "KRMA-1226",
+          "KRMA-1228",
+          "KRMA-1263",
+          "KRMA-1264",
+          "KRMA-1265",
+          "KRMA-1266",
+          "KRMA-1267",
+          "KRMA-1268",
+          "KRMA-1271"
+        ],
+        "mentions": 10,
+        "path": "docs/architecture/engineering.md",
+        "rationale": "Written by nearly every ticket in this chunk."
+      },
+      {
+        "issue_ids": [
+          "KRMA-1210",
+          "KRMA-1263",
+          "KRMA-1264",
+          "KRMA-1265",
+          "KRMA-1266",
+          "KRMA-1267",
+          "KRMA-1268"
+        ],
+        "mentions": 7,
+        "path": "docs/research/measurements.md",
+        "rationale": "Shared by several performance measurement tickets."
+      },
+      {
+        "issue_ids": [
+          "KRMA-1172",
+          "KRMA-1221",
+          "KRMA-1263",
+          "KRMA-1264",
+          "KRMA-1266",
+          "KRMA-1267",
+          "KRMA-1268"
+        ],
+        "mentions": 7,
+        "path": "Sources/KromoraKit/Models/RenderEngine.swift",
+        "rationale": "Written by many render performance tickets (KRMA-1172, 1221, 1263, 1264, 1266, 1267, 1268)."
+      },
+      {
+        "issue_ids": [
+          "KRMA-1185",
+          "KRMA-1221",
+          "KRMA-1263",
+          "KRMA-1266",
+          "KRMA-1268"
+        ],
+        "mentions": 5,
+        "path": "Sources/KromoraKit/Models/RenderPipeline.swift"
+      },
+      {
+        "issue_ids": [
+          "KRMA-1172",
+          "KRMA-1220",
+          "KRMA-1227",
+          "KRMA-1254",
+          "KRMA-1257",
+          "KRMA-1265"
+        ],
+        "mentions": 6,
+        "path": "Sources/KromoraKit/ViewModels/AppViewModel.swift",
+        "rationale": "Written by KRMA-1172, 1220, 1227, 1254, 1257, 1265."
+      },
+      {
+        "issue_ids": [
+          "KRMA-1171",
+          "KRMA-1172",
+          "KRMA-1265"
+        ],
+        "mentions": 3,
+        "path": "Sources/KromoraKit/ViewModels/PreviewAdmissionCoordinator.swift"
+      },
+      {
+        "issue_ids": [
+          "KRMA-1172",
+          "KRMA-1220",
+          "KRMA-1265",
+          "KRMA-1271"
+        ],
+        "mentions": 4,
+        "path": "Sources/KromoraKit/ViewModels/PreviewCoordinator.swift",
+        "rationale": "Shared by KRMA-1172, 1220, 1265, 1271."
+      },
+      {
+        "issue_ids": [
+          "KRMA-1210",
+          "KRMA-1267",
+          "KRMA-1271"
+        ],
+        "mentions": 3,
+        "path": "Sources/KromoraKit/Views/PreviewSurface.swift"
+      },
+      {
+        "issue_ids": [
+          "KRMA-1220",
+          "KRMA-1227",
+          "KRMA-1234"
+        ],
+        "mentions": 3,
+        "path": "Tests/KromoraKitTests/PackageSettingsTests.swift"
+      },
+      {
+        "issue_ids": [
+          "KRMA-1210",
+          "KRMA-1267",
+          "KRMA-1271"
+        ],
+        "mentions": 3,
+        "path": "Tests/KromoraKitTests/PreviewSurfaceCoordinator+Testing.swift"
+      },
+      {
+        "issue_ids": [
+          "KRMA-1210",
+          "KRMA-1267",
+          "KRMA-1271"
+        ],
+        "mentions": 3,
+        "path": "Tests/KromoraKitTests/PreviewSurfaceTests.swift"
+      }
+    ],
+    "low_confidence": [],
+    "prompt_version": "planner-phase2-v3",
+    "proposed_edges": [
+      {
+        "confidence": 0.75,
+        "evidence": "Sources/KromoraKit/ViewModels/PreviewAdmissionCoordinator.swift",
+        "from": "KRMA-1172",
+        "kind": "ordering",
+        "rationale": "Both modify PreviewAdmissionCoordinator and PreviewCoordinator; the next-photo admission fix should settle before the slider admission work.",
+        "to": "KRMA-1265"
+      },
+      {
+        "confidence": 0.78,
+        "evidence": "Sources/KromoraKit/Views/PreviewSurface.swift",
+        "from": "KRMA-1210",
+        "kind": "ordering",
+        "rationale": "Both edit PreviewSurface.swift and the Metal presentation benchmark and tests; the quad-allocation change is smaller.",
+        "to": "KRMA-1267"
+      },
+      {
+        "confidence": 0.75,
+        "evidence": "Sources/KromoraKit/Models/RenderEngine.swift",
+        "from": "KRMA-1221",
+        "kind": "ordering",
+        "rationale": "Both rewrite RenderEngine and RenderPipeline; the small ROI padding fix should land before the larger prefix-reuse change.",
+        "to": "KRMA-1263"
+      },
+      {
+        "confidence": 0.75,
+        "evidence": "Sources/KromoraKit/Models/EditDocumentStore.swift",
+        "from": "KRMA-1226",
+        "kind": "ordering",
+        "rationale": "Both write EditDocumentStore.swift, its tests and engineering.md; removing the decoded-document cache first simplifies the working-set bounding.",
+        "to": "KRMA-1171"
+      },
+      {
+        "confidence": 0.72,
+        "evidence": "Sources/KromoraKit/Models/PortableLibrarySession.swift",
+        "from": "KRMA-1227",
+        "kind": "ordering",
+        "rationale": "Both write PortableLibrarySession.swift and AppViewModel.swift; the ownership extraction should land before the test-seam change.",
+        "to": "KRMA-1257"
+      },
+      {
+        "confidence": 0.7,
+        "evidence": "Package.swift",
+        "from": "KRMA-1228",
+        "kind": "ordering",
+        "rationale": "Both write Package.swift; the backup/restore removal edits sources and manifest entries the starter-Look check shares.",
+        "to": "KRMA-1234"
+      },
+      {
+        "confidence": 0.75,
+        "evidence": "Sources/KromoraKit/Models/LocalMaskRenderer.swift",
+        "from": "KRMA-1235",
+        "kind": "ordering",
+        "rationale": "Both write LocalMaskRenderer.swift and LocalMaskRenderingTests.swift; the small extent-validation fix goes first.",
+        "to": "KRMA-1266"
+      },
+      {
+        "confidence": 0.7,
+        "evidence": "Sources/KromoraKit/ViewModels/AppViewModel.swift",
+        "from": "KRMA-1254",
+        "kind": "ordering",
+        "rationale": "Both write AppViewModel.swift; serialise to avoid conflicts.",
+        "to": "KRMA-1257"
+      },
+      {
+        "confidence": 0.72,
+        "evidence": "Sources/KromoraKit/Models/RenderEngine.swift",
+        "from": "KRMA-1263",
+        "kind": "ordering",
+        "rationale": "Both write RenderEngine, engineering.md and measurements.md; the larger render-path change goes first.",
+        "to": "KRMA-1264"
+      },
+      {
+        "confidence": 0.72,
+        "evidence": "Sources/KromoraKit/ViewModels/PreviewCoordinator.swift",
+        "from": "KRMA-1265",
+        "kind": "ordering",
+        "rationale": "Both write PreviewCoordinator.swift; admission changes precede the backpressure changes.",
+        "to": "KRMA-1271"
+      }
+    ],
+    "status": "complete",
+    "suggestions": [
+      {
+        "confidence": 0.7,
+        "issue_id": "KRMA-1265",
+        "kind": "prerequisite",
+        "rationale": "KRMA-1220 and KRMA-1227 reshape AppViewModel.swift, which KRMA-1265 also writes.",
+        "title": "Land AppViewModel size-guard work first"
+      }
+    ],
+    "unplaceable_tickets": [],
+    "validator_version": "planner-phase2-validator-v1"
+  },
+  "plan_format": 1,
+  "provenance": {
+    "actor": "cli",
+    "runner": "claude"
+  },
+  "target_ref": "development",
+  "warnings": [
+    {
+      "code": "confidence_downweighted",
+      "issue_id": "KRMA-1172",
+      "message": "Reduced KRMA-1172 path confidence from 0.65 to 0.6470588235294118 using observed calibration"
+    },
+    {
+      "code": "confidence_downweighted",
+      "issue_id": "KRMA-1185",
+      "message": "Reduced KRMA-1185 path confidence from 0.7 to 0.6470588235294118 using observed calibration"
+    },
+    {
+      "code": "confidence_downweighted",
+      "issue_id": "KRMA-1210",
+      "message": "Reduced KRMA-1210 path confidence from 0.92 to 0.85 using observed calibration"
+    },
+    {
+      "code": "confidence_downweighted",
+      "issue_id": "KRMA-1220",
+      "message": "Reduced KRMA-1220 path confidence from 0.7 to 0.6470588235294118 using observed calibration"
+    },
+    {
+      "code": "confidence_downweighted",
+      "issue_id": "KRMA-1220",
+      "message": "Reduced KRMA-1220 path confidence from 0.95 to 0.85 using observed calibration"
+    },
+    {
+      "code": "confidence_downweighted",
+      "issue_id": "KRMA-1221",
+      "message": "Reduced KRMA-1221 path confidence from 0.9 to 0.85 using observed calibration"
+    },
+    {
+      "code": "confidence_downweighted",
+      "issue_id": "KRMA-1226",
+      "message": "Reduced KRMA-1226 path confidence from 0.7 to 0.6470588235294118 using observed calibration"
+    },
+    {
+      "code": "confidence_downweighted",
+      "issue_id": "KRMA-1226",
+      "message": "Reduced KRMA-1226 path confidence from 0.9 to 0.85 using observed calibration"
+    },
+    {
+      "code": "confidence_downweighted",
+      "issue_id": "KRMA-1228",
+      "message": "Reduced KRMA-1228 path confidence from 0.65 to 0.6470588235294118 using observed calibration"
+    },
+    {
+      "code": "confidence_downweighted",
+      "issue_id": "KRMA-1228",
+      "message": "Reduced KRMA-1228 path confidence from 0.7 to 0.6470588235294118 using observed calibration"
+    },
+    {
+      "code": "confidence_downweighted",
+      "issue_id": "KRMA-1228",
+      "message": "Reduced KRMA-1228 path confidence from 0.9 to 0.85 using observed calibration"
+    },
+    {
+      "code": "confidence_downweighted",
+      "issue_id": "KRMA-1235",
+      "message": "Reduced KRMA-1235 path confidence from 0.9 to 0.85 using observed calibration"
+    },
+    {
+      "code": "confidence_downweighted",
+      "issue_id": "KRMA-1254",
+      "message": "Reduced KRMA-1254 path confidence from 0.88 to 0.85 using observed calibration"
+    },
+    {
+      "code": "confidence_downweighted",
+      "issue_id": "KRMA-1257",
+      "message": "Reduced KRMA-1257 path confidence from 0.65 to 0.6470588235294118 using observed calibration"
+    },
+    {
+      "code": "confidence_downweighted",
+      "issue_id": "KRMA-1257",
+      "message": "Reduced KRMA-1257 path confidence from 0.7 to 0.6470588235294118 using observed calibration"
+    },
+    {
+      "code": "confidence_downweighted",
+      "issue_id": "KRMA-1263",
+      "message": "Reduced KRMA-1263 path confidence from 0.7 to 0.6470588235294118 using observed calibration"
+    },
+    {
+      "code": "confidence_downweighted",
+      "issue_id": "KRMA-1263",
+      "message": "Reduced KRMA-1263 path confidence from 0.9 to 0.85 using observed calibration"
+    },
+    {
+      "code": "confidence_downweighted",
+      "issue_id": "KRMA-1264",
+      "message": "Reduced KRMA-1264 path confidence from 0.7 to 0.6470588235294118 using observed calibration"
+    },
+    {
+      "code": "confidence_downweighted",
+      "issue_id": "KRMA-1265",
+      "message": "Reduced KRMA-1265 path confidence from 0.7 to 0.6470588235294118 using observed calibration"
+    },
+    {
+      "code": "confidence_downweighted",
+      "issue_id": "KRMA-1266",
+      "message": "Reduced KRMA-1266 path confidence from 0.7 to 0.6470588235294118 using observed calibration"
+    },
+    {
+      "code": "confidence_downweighted",
+      "issue_id": "KRMA-1266",
+      "message": "Reduced KRMA-1266 path confidence from 0.88 to 0.85 using observed calibration"
+    },
+    {
+      "code": "confidence_downweighted",
+      "issue_id": "KRMA-1267",
+      "message": "Reduced KRMA-1267 path confidence from 0.7 to 0.6470588235294118 using observed calibration"
+    },
+    {
+      "code": "confidence_downweighted",
+      "issue_id": "KRMA-1268",
+      "message": "Reduced KRMA-1268 path confidence from 0.7 to 0.6470588235294118 using observed calibration"
+    },
+    {
+      "code": "confidence_downweighted",
+      "issue_id": "KRMA-1268",
+      "message": "Reduced KRMA-1268 path confidence from 0.9 to 0.85 using observed calibration"
+    },
+    {
+      "code": "confidence_downweighted",
+      "issue_id": "KRMA-1271",
+      "message": "Reduced KRMA-1271 path confidence from 0.7 to 0.6470588235294118 using observed calibration"
+    },
+    {
+      "code": "oversize_conflict_component",
+      "message": "Conflict component KRMA-1171, KRMA-1172, KRMA-1185, KRMA-1210, KRMA-1220, KRMA-1221, KRMA-1226, KRMA-1227, KRMA-1228, KRMA-1234, KRMA-1235, KRMA-1254, KRMA-1257, KRMA-1263, KRMA-1264, KRMA-1265, KRMA-1266, KRMA-1267, KRMA-1268, KRMA-1271 estimates 14704 tokens, above the 12000-token context budget; it was kept intact."
+    }
+  ],
+  "waves": [
+    {
+      "index": 0,
+      "issue_ids": [
+        "KRMA-1263",
+        "KRMA-1254"
+      ]
+    },
+    {
+      "index": 1,
+      "issue_ids": [
+        "KRMA-1264",
+        "KRMA-1227"
+      ]
+    },
+    {
+      "index": 2,
+      "issue_ids": [
+        "KRMA-1267"
+      ]
+    },
+    {
+      "index": 3,
+      "issue_ids": [
+        "KRMA-1271"
+      ]
+    },
+    {
+      "index": 4,
+      "issue_ids": [
+        "KRMA-1268"
+      ]
+    },
+    {
+      "index": 5,
+      "issue_ids": [
+        "KRMA-1266"
+      ]
+    },
+    {
+      "index": 6,
+      "issue_ids": [
+        "KRMA-1172",
+        "KRMA-1210",
+        "KRMA-1185",
+        "KRMA-1235"
+      ]
+    },
+    {
+      "index": 7,
+      "issue_ids": [
+        "KRMA-1265",
+        "KRMA-1221"
+      ]
+    },
+    {
+      "index": 8,
+      "issue_ids": [
+        "KRMA-1171",
+        "KRMA-1220"
+      ]
+    },
+    {
+      "index": 9,
+      "issue_ids": [
+        "KRMA-1228",
+        "KRMA-1257"
+      ]
+    },
+    {
+      "index": 10,
+      "issue_ids": [
+        "KRMA-1226",
+        "KRMA-1234"
+      ]
+    }
+  ],
+  "workstreams": [
+    {
+      "id": "WS-001",
+      "issue_ids": [
+        "KRMA-1263",
+        "KRMA-1264",
+        "KRMA-1267",
+        "KRMA-1271",
+        "KRMA-1268",
+        "KRMA-1266",
+        "KRMA-1172",
+        "KRMA-1220",
+        "KRMA-1257"
+      ],
+      "wave": 0
+    },
+    {
+      "id": "WS-002",
+      "issue_ids": [
+        "KRMA-1210"
+      ],
+      "wave": 6
+    },
+    {
+      "id": "WS-003",
+      "issue_ids": [
+        "KRMA-1254",
+        "KRMA-1227",
+        "KRMA-1265",
+        "KRMA-1171",
+        "KRMA-1228",
+        "KRMA-1226"
+      ],
+      "wave": 0
+    },
+    {
+      "id": "WS-004",
+      "issue_ids": [
+        "KRMA-1185",
+        "KRMA-1221"
+      ],
+      "wave": 6
+    },
+    {
+      "id": "WS-005",
+      "issue_ids": [
+        "KRMA-1235"
+      ],
+      "wave": 6
+    },
+    {
+      "id": "WS-006",
+      "issue_ids": [
+        "KRMA-1234"
+      ],
+      "wave": 10
+    }
+  ]
+}

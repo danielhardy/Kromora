@@ -9,14 +9,14 @@ labels:
   - epic:quality
   - phase:10
 created: 2026-08-30T18:30:37.650Z
-updated: 2026-11-16T21:57:24.769Z
+updated: 2026-12-21T04:13:28.316Z
 depends_on:
   - KRMA-056
   - KRMA-1016
   - KRMA-1066
 blockers: []
 estimate: 5
-order: 2mtuqcai
+order: 0y3sf5ol
 board: product
 context:
   files:

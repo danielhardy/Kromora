@@ -2,7 +2,7 @@
 id: KRMA-960
 title: "Plan: adopt a String Catalog and stop composing user-facing strings in view models"
 type: task
-status: backlog
+status: done
 priority: low
 human_review_required: true
 creation_provenance:
@@ -15,10 +15,10 @@ labels:
   - localization
   - needs-decomposition
 created: 2026-10-13T14:48:10.444Z
-updated: 2026-11-16T21:57:24.904Z
+updated: 2026-12-20T20:59:00.860Z
 parent: KRMA-922
 blockers: []
-order: 59npgol0
+order: 4cllllla
 board: product
 context:
   files: []
@@ -52,3 +52,12 @@ Epic KRMA-994 tracks the note. This issue stays a child of KRMA-922.
 ## Implementation notes
 
 Block for the human choice before creating child tickets. `dg issue block KRMA-960 --reason "v1 language scope is undecided" --action "Choose English-only for v1, or approve a String Catalog now"`.
+
+
+### Comment — human @ 2026-12-19T17:07:52.169Z
+
+Owner decision 2026-12-19: v1 is English-only because v1 is already submitted to Apple. Recorded as ADR-KRMA-960. No catalog or migration tickets. Closing.
+
+## Agent log
+
+- 2026-12-19T17:07:52.552Z: Owner decided v1 is English-only (v1 already submitted to Apple); see ADR-KRMA-960. No catalog work.

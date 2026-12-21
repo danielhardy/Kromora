@@ -1523,11 +1523,19 @@ struct PortablePackageTransaction {
                 packageRoot.standardizedFileURL.path,
                 packageRoot.resolvingSymlinksInPath().standardizedFileURL.path,
             ]
-            guard let prefix = roots.first(where: { backupPath.hasPrefix($0 + "/") }) else {
+            let marker = "/\(journal.stagingDirectory)/Backups/"
+            guard let boundary = backupPath.range(of: marker, options: .backwards) else {
                 throw PortablePackageTransactionError.unsafeJournal(
                     "backup path '\(backupPath)' is outside the package")
             }
-            relative = String(backupPath.dropFirst(prefix.count + 1))
+            let recordedRoot = String(backupPath[..<boundary.lowerBound])
+            let resolvedRoot = URL(fileURLWithPath: recordedRoot)
+                .resolvingSymlinksInPath().standardizedFileURL.path
+            guard roots.contains(resolvedRoot) else {
+                throw PortablePackageTransactionError.unsafeJournal(
+                    "backup path '\(backupPath)' is outside the package")
+            }
+            relative = String(backupPath[backupPath.index(after: boundary.lowerBound)...])
         }
         guard relative.hasPrefix("\(journal.stagingDirectory)/Backups/") else {
             throw PortablePackageTransactionError.unsafeJournal(

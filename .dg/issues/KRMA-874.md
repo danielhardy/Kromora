@@ -39,7 +39,7 @@ labels:
   - architecture
   - maintainability
 created: 2026-10-11T13:33:40.807Z
-updated: 2026-12-18T23:30:38.670Z
+updated: 2026-12-20T20:59:09.782Z
 blockers:
   - id: evt_mv3xjodj_6h0ezh
     type: human
@@ -48,7 +48,7 @@ blockers:
     created_at: 2026-10-11T14:40:06.439Z
     resolved_at: 2026-10-20T02:49:32.471Z
     resolved_by: cli
-order: vfj6res0
+order: q8zzzzy2
 board: product
 blocked_reason: "Stale premise: removable-media state/workflow already live in LibraryMediaWorkflowCoordinator (7 tests, no AppViewModel, documented). What remains in AppViewModel is thin forwarders plus importRemovableMedia, the root-owned package transaction; extracting it needs a broad back-reference. No code changed."
 blocked_action: "Decide: close KRMA-874 as already satisfied, or re-scope (e.g. a narrow-protocol import-admission collaborator shared with folder import, or a different AppViewModel section)."

@@ -1575,16 +1575,18 @@ final class ImageCollectionPresentationModel {
     ) {
         guard isThumbnailDemandDriven else { return }
         let previousPreparedIDs = preparedThumbnailIDs
-        preparedThumbnailIDs = Set(items.indices.filter { abs($0 - index) <= 2 }.map { items[$0].id })
+        // Slice the five-photo window around `index`; selection must not scan the whole library.
+        let lower = min(max(0, index - 2), items.count)
+        let window = lower..<max(lower, min(items.count, index + 3))
+        let preparedIDs = items[window].map(\.id)
+        var indexByID: [PhotoAssetID: Int] = [:]
+        indexByID.reserveCapacity(window.count)
+        for position in window { indexByID[items[position].id] = position }
+        preparedThumbnailIDs = Set(preparedIDs)
         evictThumbnailsOutsideWorkingSet(previousPreparedIDs.subtracting(preparedThumbnailIDs))
         for id in preparedThumbnailIDs {
             thumbnailDemandPriorities[id] = .adjacentFilmstrip
         }
-        var indexByID: [PhotoAssetID: Int] = [:]
-        indexByID.reserveCapacity(items.count)
-        for (itemIndex, item) in items.enumerated() { indexByID[item.id] = itemIndex }
-        let preparedIDs = items.indices.filter { preparedThumbnailIDs.contains(items[$0].id) }
-            .map { items[$0].id }
         _ = admitFrameReads(visible: preparedIDs, indexByID: indexByID, prefetch: false)
         fillThumbnailQueue()
         guard requestsEditedThumbnails else { return }

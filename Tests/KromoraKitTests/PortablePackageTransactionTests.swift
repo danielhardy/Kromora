@@ -863,6 +863,50 @@ final class PortablePackageTransactionTests: TempDirectoryTestCase {
         }
     }
 
+    func testRecoveryAcceptsBackupPathThroughPackageSymlink() throws {
+        let packageURL = try makePackage()
+        let alias = tempDirectory.appendingPathComponent("PackageAlias")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: packageURL)
+        let id = UUID()
+        let staging = "Recovery/Staging/\(id.uuidString)"
+        let backup = "\(staging)/Backups/0/a.txt"
+        let backupURL = packageURL.appendingPathComponent(backup)
+        try FileManager.default.createDirectory(
+            at: backupURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("original".utf8).write(to: backupURL)
+        let file = PortablePackageTransactionFile(
+            relativePath: "State/a.txt", stagingPath: "\(staging)/State/a.txt",
+            backupPath: alias.appendingPathComponent(backup).path,
+            byteCount: 0, stagedChecksum: "", publicationState: .published)
+        var value = journal(staging: staging, files: [file], id: id)
+        value.state = .publishing
+        try writeJournal(value, in: packageURL)
+
+        _ = try PortablePackageTransaction.recover(at: packageURL)
+
+        XCTAssertEqual(
+            try Data(contentsOf: packageURL.appendingPathComponent("State/a.txt")),
+            Data("original".utf8))
+    }
+
+    func testRecoveryAcceptsSymlinkedPackageWhenBackupHasNotBeenCreated() throws {
+        let packageURL = try makePackage()
+        let alias = tempDirectory.appendingPathComponent("PackageAlias")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: packageURL)
+        let id = UUID()
+        let staging = "Recovery/Staging/\(id.uuidString)"
+        let file = PortablePackageTransactionFile(
+            relativePath: "State/a.txt", stagingPath: "\(staging)/State/a.txt",
+            backupPath: alias.appendingPathComponent("\(staging)/Backups/0/a.txt").path,
+            byteCount: 0, stagedChecksum: "", publicationState: .staged)
+        var value = journal(staging: staging, files: [file], id: id)
+        value.state = .publishing
+        try writeJournal(value, in: packageURL)
+
+        let report = try PortablePackageTransaction.recover(at: packageURL)
+        XCTAssertEqual(report.recoveredTransactionIDs, [id])
+    }
+
     func testRecoveryRejectsCleanupTargetsInRecoveryStorage() throws {
         let packageURL = try makePackage()
         let sibling = try makeSentinel(named: "UnrelatedSibling")

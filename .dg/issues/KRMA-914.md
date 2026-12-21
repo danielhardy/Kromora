@@ -69,7 +69,7 @@ labels:
   - design
   - performance
 created: 2026-10-12T21:56:49.211Z
-updated: 2026-12-18T23:30:36.210Z
+updated: 2026-12-20T20:59:07.163Z
 blockers:
   - id: evt_mv6x4j4h_ul6zvn
     type: human
@@ -78,7 +78,7 @@ blockers:
     created_at: 2026-10-13T16:51:38.321Z
     resolved_at: 2026-10-14T12:23:35.454Z
     resolved_by: web
-order: nkne2k30
+order: jsssssrc
 board: product
 blocked_reason: Remaining acceptance needs a live, in-motion visual review of the 'Darkroom Development' treatment (5a090b2c) across bright/dark/portrait/landscape/busy photos, canvas sizes and zoom. The ticket's prior feedback was 'underwhelming', and I cannot see motion in a non-interactive run.
 blocked_action: Run 'swift run', request a Smart Mask on several photos, and record accept / what to change. Say whether to build the optional extras (cursor-as-safelight, haptic at edge lock-in, sound, longer-wait choreography). A supervised GPU-contention measurement per CLAUDE.md is also needed if near-zero interference is to be claimed.
