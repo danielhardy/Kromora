@@ -14,9 +14,9 @@ labels:
   - readiness-2026-10-14
   - epic
 created: 2026-10-14T16:08:51.303Z
-updated: 2026-12-20T18:56:18.649Z
+updated: 2026-12-21T04:13:28.511Z
 blockers: []
-order: 7g4yrb66
+order: 1w7kubd6
 board: product
 context:
   files:

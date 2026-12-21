@@ -79,7 +79,7 @@ An **idea** is a proposal or historical brief that has not been ticketed.
 | Document | Role |
 | --- | --- |
 | [`.context/README.md`](../.context/README.md) | Index of plans, audits, and ideas. |
-| [`.context/plans/README.md`](../.context/plans/README.md) | No feature roadmap is ticketed and open. |
+| [`.context/plans/README.md`](../.context/plans/README.md) | Index of ticketed roadmaps. |
 | [Release-readiness review](../.context/audits/2026-10-19-release-readiness-review.md) | Findings are KRMA-1051 and its children. |
 | [KRMA-1063 retouch qualification](../.context/audits/2026-10-20-KRMA-1063-retouch-qualification.md) | Execution record. Cited by the retouch camera-scale note. |
 | [Code-quality audit](../.context/audits/2026-11-03-code-quality-audit.md) | Findings 01–15 are KRMA-1155–KRMA-1169. Finding 16 is KRMA-1016. S01–S14 are KRMA-1226–KRMA-1239, tracked by KRMA-1225. |
@@ -92,7 +92,7 @@ An **idea** is a proposal or historical brief that has not been ticketed.
 | [Probe results](../.context/audits/evidence/2026-11-03/results.txt) | Recorded outputs, toolchain, and focused-test result. |
 | [Initial concept](../.context/ideas/initial_concept.md) | Pre-fork brief. Not an open roadmap. |
 | [iCloud sync](../.context/ideas/2026-10-03-icloud-sync-plan.md) | Unticketed proposal. Storage policy stays authoritative until a phase ships. |
-| [iPhone and iPad universal app](../.context/ideas/2026-12-17-ios-ipados-universal-app-plan.md) | Unticketed product, architecture, native UI, portability, and phased implementation proposal. |
+| [iPhone and iPad universal app](../.context/plans/2026-12-17-ios-ipados-universal-app-plan.md) | v1.2 product, architecture, native UI, portability, and implementation roadmap; tracked by KRMA-1289. |
 | [`.dg/decisions/`](../.dg/decisions/), [`.dg/issues/`](../.dg/issues/) | Decision records and issue history. |
 
 ## Not documentation
