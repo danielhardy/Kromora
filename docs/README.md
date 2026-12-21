@@ -62,6 +62,7 @@ These record a method and a result. They do not define current behavior.
 | [CI job review](research/ci-job-review-2026-12.md) | December 2026 inventory of the hosted CI jobs, their failure evidence, and the recommendation. |
 | [Mobile release preparation](research/mobile-release-preparation.md) | P0-01 audit and proposed native targets, universal purchase, versioning, signing and privacy gates. |
 | [iOS API and build compatibility audit](research/ios-api-build-audit.md) | P0-02 source and SDK compatibility ledger, compile probes, and platform extraction ownership. |
+| [Mobile package ownership and durability](research/mobile-package-durability.md) | P0-05 app-local lifetime lock, transaction and checkpoint evidence, recovery prerequisites and physical B5-03 procedure. |
 | [Mobile RAW, Metal, Vision and codec feasibility](research/mobile-render-feasibility.md) | P0-04 isolated simulator and Mac render spike, measured parity, capability gaps, and physical qualification procedure. |
 | [Shared mobile architecture](research/shared-mobile-architecture.md) | P0-03 dependency contracts, composition, dual-platform build design, and P1 extraction briefs. |
 | [Native mobile editor design](research/mobile-editor-design.md) | P0-08 runnable adaptive editor, simulator evidence, interaction policy and B5-05 hardware checklist. |

@@ -1,0 +1,22 @@
+PASS rollback after diskFull
+PASS rollback after stage
+PASS rollback after flush
+PASS rollback after checksum
+PASS rollback after publish
+PASS rollback after leaseLoss
+PASS expiry ignored, registry and kernel contention, stale commit and abort denied, acknowledged commit
+PASS modeled protection denial pauses writes and recovery; unlock recovers
+PASS Mac-encoded expired legacy lock and malformed lock rejected without mutation
+PASS marker from a different local instance rejected
+PASS interrupted rollback retried after restored-file rename
+PASS existing absolute backup path rejects relocated dirty package; recover at original path
+PASS modeled migration rollback before and after manifest publish; successful retry
+PASS Mac-encoded clean manifest remains identical across independent local instances
+PASS observed recovery stop preserves missing-manifest backup gap
+PASS committed journal cleanup retains published revision
+PASS durable checkpoint replay, idempotence and conflicting base preservation
+PASS pending publish parked with OS lock held
+PASS independent host process denied while simulator app alive
+PASS independent host process denied while simulator app SIGSTOP-ed
+PASS lock reclaimed after simctl terminate
+PASS relaunch after termination restored acknowledged revision
