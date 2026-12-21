@@ -47,7 +47,7 @@ creation_provenance:
 labels:
   - appstore
 created: 2026-10-04T16:06:19.487Z
-updated: 2026-12-18T23:30:35.867Z
+updated: 2026-12-20T20:59:06.797Z
 blockers:
   - id: evt_muvcl1ka_1z9ujn
     type: human
@@ -56,7 +56,7 @@ blockers:
     created_at: 2026-10-05T14:31:08.842Z
     resolved_at: 2026-10-19T21:58:22.713Z
     resolved_by: cli
-order: mh6e94x0
+order: iweeeed0
 board: product
 blocked_reason: TIFF output save/open, direct single-image Finder drop/import, and folder Finder drop/enumeration/review now pass by human report and screenshot. The user approves the distinct single-image and folder interactions. Copying/opening the three selected folder photos after confirming the review remains unverified. The old generated removable sample was found only in Recovery/Quarantine, with no matching original under Assets; preserve recovery contents.
 blocked_action: In the open folder review, choose Import Selected to Library and confirm all three new photos import and open correctly after the dialog closes. Preserve the existing TIFF and single-image passes and the user-approved distinction between direct image import and folder review, then resume KRMA-818 to verification. Do not delete quarantine/recovery contents as part of this review.

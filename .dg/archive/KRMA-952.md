@@ -12,7 +12,7 @@ creation_provenance:
 labels:
   - performance
 created: 2026-10-13T14:48:02.806Z
-updated: 2026-11-16T21:57:24.994Z
+updated: 2026-12-19T17:10:11.107Z
 blockers: []
 order: 70vly8s0
 board: product
@@ -59,3 +59,8 @@ Updated for the 2026-10-14 review. The recorded M1 Pro numbers are warm Edit p95
 ### Comment — codex @ 2026-10-15T02:34:30.407Z
 
 Per owner direction, this is now optional future performance work rather than a decision ticket. The historical 50/100 ms budgets are non-gating context; use the KRMA-1002 profile and same-configuration deterministic measurements when the work is picked up.
+
+
+### Comment — human @ 2026-12-19T17:10:11.105Z
+
+Owner decision 2026-12-19: optional warm Edit/Library navigation latency polish is declined for v1 (v1 already submitted to Apple). Closed without work. If wanted later, file focused render-latency tickets using the KRMA-1002 profile.
