@@ -209,7 +209,9 @@ state and never carries them.
 
 ## Moving or backing up a library
 
-Verified backup/restore is post-MVP (ADR-936). The supported path is manual:
+Verified snapshots and restore are implemented in the package layer (`PortableLibraryBackup`,
+`PortableLibraryRestore`); the manual Finder copy below remains supported for a quit, unwritten
+package:
 
 1. Quit Kromora so no writer holds the package.
 2. Copy the `.kromoralibrary` package in Finder. Time Machine already covers `~/Pictures`.
@@ -217,12 +219,46 @@ Verified backup/restore is post-MVP (ADR-936). The supported path is manual:
    choose it in Settings > Choose Library…; the choice applies on the next launch. Kromora does not
    register as a Finder opener for the package, so double-clicking it does not open it.
 
-Restoring is the same copy in reverse. The local index and caches rebuild from the package.
+Restoring a manually copied package is the same copy in reverse. The local index and caches
+rebuild from the package.
+
+### Verified snapshots (`PortableLibraryBackup`)
+
+A snapshot is a point-in-time copy of the canonical bytes only — manifest, membership shards,
+asset records and embedded originals, edit revisions and XMP sidecars, Look blobs, and
+`Recovery/Quarantine/` retained trash — captured under the package writer lease after pending
+edits are flushed and transaction recovery has run. A live writer (session or lease holder) is
+refused rather than bypassed; dirty transaction/staging state after recovery refuses the
+capture. Files are hash-verified as they copy into private sibling staging, the staged package
+must pass the same semantic validation as the source (embedded-original fingerprints,
+revision/XMP agreement, Look hashes, retained-trash graph), and the source is re-inventoried to
+prove it did not move mid-capture. Only then is staging renamed to a destination that did not
+already exist; destinations are never overwritten, and interrupted staging is recognized by
+marker and replaced — never published — by the next capture. `Derived/` and other projections
+never travel. The result carries the version-1 canonical checkpoint digest (SHA-256 over the
+length-framed logical ID and each file's path, size and digest), which two copies of the same
+bytes reproduce on any device.
+
+### Verified restore (`PortableLibraryRestore`)
+
+Restore validates the snapshot, copies it with the same hash and semantic gates into owned
+staging on the registry volume, rebuilds the index for the new instance, publishes by exclusive
+rename to the new instance's canonical root, and only then registers it. The logical library ID
+and every asset/revision ID are preserved; the instance ID is freshly allocated, so restoring
+the same snapshot twice yields two distinct instances. Restore never replaces or deletes an
+existing instance — same-logical-ID or otherwise — and never changes the active selection;
+selection stays an explicit act. A write-ahead intent in `RestoreIntents/` makes a crash around
+publication or registration recoverable: `recoverPendingRestores` registers a candidate that
+still verifies to its intent checkpoint, rolls back an unpublished one, and preserves anything
+mismatched untouched. `PortableLibraryBackup.comparisons(for:in:)` reports each same-logical-ID
+registry instance as `identical`, one-side-changed or both-changed against the last common
+verified checkpoint recorded in provenance, or `noCommonBaseline` when none is known — the
+divergence evidence transfer UI presents without ever merging or overwriting.
 
 ## What a copy must keep
 
-> Verified backup and restore code is not in the app (ADR-936). The manual copy above is the only
-> supported path; the matrix's "Backup / restore" column describes what that copy must keep.
+> The verified snapshot/restore path above enforces this contract in code; the manual copy is
+> held to the same must-keep set by the "Backup / restore" column of the matrix.
 
 Canonical components are the manifest, catalog, originals, metadata, edit revisions, and Look blobs.
 Previews and thumbnails under `Derived/` are optional, and transient `Recovery/` journals and staging

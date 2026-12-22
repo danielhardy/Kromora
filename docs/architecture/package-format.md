@@ -1,8 +1,8 @@
 # Portable library package format
 
 > **Format reference, not an implementation-phase plan.** The phase wording below records the
-> format's design origin. Current runtime ownership and data-safety behavior (verified backup/restore
-> is not shipped) are specified in
+> format's design origin. Current runtime ownership and data-safety behavior (including verified
+> backup/restore snapshots) are specified in
 > [Storage](storage.md) and [Application](application.md).
 
 The format began as a read/write contract; the transaction journal, import, edit sidecars, and
