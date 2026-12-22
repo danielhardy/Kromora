@@ -44,8 +44,14 @@ final class LibraryShellStateTests: XCTestCase {
 
     /// The shell mounts on the shared launch but never opens it: no view model, so no package location
     /// is resolved, no writer lease is taken and nothing can write, however the window is resized.
-    func testConstructingTheSharedLaunchOpensNoLibrary() {
-        let launch = AppLaunch(native: .unavailable)
+    func testConstructingTheSharedLaunchOpensNoLibrary() throws {
+        let suiteName = "LibraryShellStateTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+        let directory = try Fixtures.makeTempDirectory("LibraryShellStateTests")
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let settings = KromoraSettings(preferences: defaults, userLookFolderURL: directory)
+        let launch = AppLaunch(settings: settings, native: .unavailable)
         XCTAssertNil(launch.viewModel)
         _ = LibraryShellState()
         XCTAssertNil(

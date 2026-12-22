@@ -238,25 +238,75 @@ final class PackageSettingsTests: XCTestCase {
         )
     }
 
-    /// The lines the Mac compiles: everything except an `#if os(iOS)` branch and the `#else` of an
-    /// `#if os(macOS)`. Any other condition is treated as compiled, so it cannot hide an import.
+    func testMacOSCompiledLinesReaderHonorsElseIfChains() {
+        let source = """
+            #if os(iOS)
+            import UIKit
+            #elseif os(macOS)
+            let mac = 1
+            #elseif os(iOS)
+            import UIKit
+            #else
+            let fallback = 2
+            #endif
+            """
+        XCTAssertEqual(
+            Self.macOSCompiledLines(of: source).map { $0.trimmingCharacters(in: .whitespaces) },
+            ["let mac = 1"]
+        )
+    }
+
+    /// The lines the Mac compiles. Known OS conditions select the first matching branch. Any other
+    /// condition leaves every remaining branch visible, so an unrecognized condition cannot hide an import.
     static func macOSCompiledLines(of text: String) -> [String] {
-        enum Branch { case compiled, notCompiled }
-        var stack: [(condition: String, branch: Branch)] = []
+        enum Condition { case matched, notMatched, unknown }
+        struct Frame {
+            var isCompiled: Bool
+            var conditionMatched: Bool
+            var hasUnknownCondition: Bool
+        }
+        func evaluate(_ text: String) -> Condition {
+            switch text.trimmingCharacters(in: .whitespaces) {
+            case "os(macOS)": .matched
+            case "os(iOS)": .notMatched
+            default: .unknown
+            }
+        }
+
+        var stack: [Frame] = []
         var result: [String] = []
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.hasPrefix("#if ") {
-                stack.append((trimmed, trimmed == "#if os(iOS)" ? .notCompiled : .compiled))
+                let condition = evaluate(String(trimmed.dropFirst("#if ".count)))
+                stack.append(
+                    Frame(
+                        isCompiled: condition != .notMatched,
+                        conditionMatched: condition == .matched,
+                        hasUnknownCondition: condition == .unknown
+                    ))
                 continue
             }
-            if trimmed.hasPrefix("#else") || trimmed.hasPrefix("#elseif") {
+            if trimmed.hasPrefix("#elseif ") {
                 if var top = stack.popLast() {
-                    switch top.condition {
-                    case "#if os(iOS)": top.branch = .compiled
-                    case "#if os(macOS)": top.branch = .notCompiled
-                    default: top.branch = .compiled
+                    let condition = evaluate(String(trimmed.dropFirst("#elseif ".count)))
+                    if top.hasUnknownCondition {
+                        top.isCompiled = true
+                    } else if top.conditionMatched {
+                        top.isCompiled = false
+                    } else {
+                        top.isCompiled = condition != .notMatched
+                        top.conditionMatched = condition == .matched
+                        top.hasUnknownCondition = condition == .unknown
                     }
+                    stack.append(top)
+                }
+                continue
+            }
+            if trimmed.hasPrefix("#else") {
+                if var top = stack.popLast() {
+                    top.isCompiled = top.hasUnknownCondition || !top.conditionMatched
+                    top.conditionMatched = true
                     stack.append(top)
                 }
                 continue
@@ -265,7 +315,7 @@ final class PackageSettingsTests: XCTestCase {
                 _ = stack.popLast()
                 continue
             }
-            if !stack.contains(where: { $0.branch == .notCompiled }) { result.append(String(line)) }
+            if stack.allSatisfy({ $0.isCompiled }) { result.append(String(line)) }
         }
         return result
     }
