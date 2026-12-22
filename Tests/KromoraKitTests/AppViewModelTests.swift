@@ -537,7 +537,10 @@ final class AppViewModelTests: TempDirectoryTestCase {
         viewModel.openImage(url: sourceURL)
         let deadline = Date().addingTimeInterval(5)
         while await fake.sourcePreparationCount == 0 {
-            XCTAssertLessThan(Date(), deadline, "source preparation did not start")
+            guard Date() < deadline else {
+                XCTFail("source preparation did not start")
+                return
+            }
             try await Task.sleep(for: .milliseconds(10))
         }
 
