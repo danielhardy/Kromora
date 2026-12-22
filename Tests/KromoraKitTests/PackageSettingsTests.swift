@@ -145,28 +145,13 @@ final class PackageSettingsTests: XCTestCase {
         )
     }
 
-    /// Platform boundary inventory (P1-01, narrowed by P1-11). Shared KromoraKit sources may not import
-    /// AppKit outside a `#if os(macOS)` region: native Mac views, windows, menus, input surfaces and
-    /// adapters compile only for macOS, either as a whole guarded file or behind a guarded import.
-    /// The files below are the remaining unguarded importers, all composition and lifecycle roots or
-    /// the sheet seam whose signatures still name AppKit panels. P1-05 (KRMA-1309) owns each of them
-    /// by injecting native services at the shell (ledger: docs/research/ios-api-build-audit.md;
-    /// briefs: docs/research/shared-mobile-architecture.md).
-    /// The check is exact in both directions: a new unguarded import fails, and an entry whose import
-    /// has been removed or guarded must also leave this list, so the inventory never drifts.
-    func testUnguardedAppKitImportsStayWithinTheCompositionInventory() throws {
-        let inventory: Set<String> = [
-            // P1-05: relaunch default and `SheetPresenting` default for the Settings library flow.
-            "Presentation/ActiveLibraryChooser.swift",
-            // P1-05: `SheetPresenting` still names `NSSavePanel`, `NSOpenPanel`, `NSView`, `NSAlert`.
-            "Presentation/SheetPresenting.swift",
-            // P1-05: workspace and application notifications.
-            "ViewModels/ApplicationShellCoordinator.swift",
-            // P1-05: composition root.
-            "ViewModels/AppViewModel.swift",
-            // P1-05: `NSApp` window coverage for the review prompt.
-            "ViewModels/ReviewPromptCoordinator.swift",
-        ]
+    /// Platform boundary (P1-01, narrowed by P1-11, closed by P1-05). Shared KromoraKit sources may not
+    /// import AppKit outside a `#if os(macOS)` region: native Mac views, windows, menus, input surfaces,
+    /// adapters and the Mac composition services compile only for macOS, either as a whole guarded file
+    /// or behind a guarded import. The composition root no longer builds AppKit services itself; the
+    /// platform root supplies them through `NativeServices` (`Presentation/AppKitNativeServices.swift`).
+    /// There is no inventory of exceptions left, so any unguarded importer fails.
+    func testNoSharedSourceImportsAppKitOutsideAMacGuard() throws {
         var importers: Set<String> = []
         for (path, text) in try Self.kromoraKitSources() {
             if Self.unguardedLines(of: text).contains(where: {
@@ -176,35 +161,22 @@ final class PackageSettingsTests: XCTestCase {
             }
         }
         XCTAssertEqual(
-            importers.subtracting(inventory), [],
-            "AppKit is imported outside a `#if os(macOS)` region. Guard the file or the import, or list it here with its owning ticket."
-        )
-        XCTAssertEqual(
-            inventory.subtracting(importers), [],
-            "These inventory entries no longer import AppKit unguarded. Remove them from the inventory."
+            importers, [],
+            "AppKit is imported outside a `#if os(macOS)` region. Guard the file or the import, or inject the native service through NativeServices."
         )
     }
 
-    /// P1-11: native AppKit-only types must not appear outside a `#if os(macOS)` region in shared
-    /// presentation or workflow sources, even in files that import only SwiftUI or MetalKit (both
-    /// re-export AppKit on macOS, which hides such a use from the import check above). Gesture
-    /// workflows take `EventModifiers` and normalized points; native event types stay in guarded
-    /// adapters. The composition inventory is exempt until P1-05 injects its native services.
+    /// P1-11, completed by P1-05: native AppKit-only types must not appear outside a `#if os(macOS)`
+    /// region in shared presentation, workflow or composition sources, even in files that import only
+    /// SwiftUI or MetalKit (both re-export AppKit on macOS, which hides such a use from the import
+    /// check above). Gesture workflows take `EventModifiers` and normalized points; native event types
+    /// stay in guarded adapters. No file is exempt.
     func testSharedSourcesDoNotNameAppKitOnlyTypesOutsideMacGuards() throws {
-        let exempt: Set<String> = [
-            "Presentation/ActiveLibraryChooser.swift",
-            "Presentation/SheetPresenting.swift",
-            "ViewModels/ApplicationShellCoordinator.swift",
-            "ViewModels/AppViewModel.swift",
-            "ViewModels/ReviewPromptCoordinator.swift",
-            // The Mac delivery default for `AppLaunch.init`; P1-05 supplies it from the Mac root.
-            "Presentation/AppLaunch.swift",
-        ]
         let pattern = try NSRegularExpression(
             pattern: #"\b(NSEvent|NSWindow|NSView|NSViewRepresentable|NSColor|NSImage|NSApp|NSApplication|NSScreen|NSWorkspace|NSPasteboard|NSAlert|NSOpenPanel|NSSavePanel|NSSlider|NSSliderCell|NSCursor|NSResponder|NSHostingView|NSBezierPath|NSFilePromiseProvider|NSAppearance|NSGraphicsContext|NSTextView)\b|\bnsColor:|\bnsImage:"#
         )
         var offenders: [String] = []
-        for (path, text) in try Self.kromoraKitSources() where !exempt.contains(path) {
+        for (path, text) in try Self.kromoraKitSources() {
             for line in Self.unguardedLines(of: text) {
                 let trimmed = line.trimmingCharacters(in: .whitespaces)
                 guard !trimmed.hasPrefix("//") else { continue }
@@ -217,6 +189,38 @@ final class PackageSettingsTests: XCTestCase {
         XCTAssertEqual(
             offenders, [],
             "AppKit-only types appear outside a `#if os(macOS)` region in shared sources. Move them behind a Mac-only boundary."
+        )
+    }
+
+    /// P1-05: the shared composition root and launch name no Mac service type. Each is built by the
+    /// macOS native root and reaches the root as a protocol through `NativeServices`.
+    func testSharedCompositionNamesNoMacServiceType() throws {
+        let macServices = [
+            "AppKitSheetPresenter", "AppKitFileDialog", "AppKitExportDelivery", "AppKitApplicationLifecycle",
+            "AppKitRelauncher", "SystemReviewPromptPresenter", "AppKitPanelPresenting",
+        ]
+        let shared = [
+            "ViewModels/AppViewModel.swift", "Presentation/AppLaunch.swift",
+            "ViewModels/ApplicationShellCoordinator.swift", "ViewModels/ReviewPromptCoordinator.swift",
+            "Presentation/ActiveLibraryChooser.swift", "Presentation/SheetPresenting.swift",
+            "ViewModels/LookSaveCoordinator.swift", "ViewModels/DeriveCoordinator.swift",
+            "ViewModels/LookLibrarySheets.swift", "Platform/NativeServices.swift",
+        ]
+        let sources = Dictionary(uniqueKeysWithValues: try Self.kromoraKitSources().map { ($0.path, $0.text) })
+        var offenders: [String] = []
+        for path in shared {
+            let text = try XCTUnwrap(sources[path], "\(path) moved; update this list")
+            for line in Self.unguardedLines(of: text) {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                guard !trimmed.hasPrefix("//") else { continue }
+                if let name = macServices.first(where: { trimmed.contains($0) }) {
+                    offenders.append("\(path): \(name) in \(trimmed.prefix(100))")
+                }
+            }
+        }
+        XCTAssertEqual(
+            offenders, [],
+            "A shared composition file names a Mac service type. Take it from NativeServices instead."
         )
     }
 

@@ -17,12 +17,11 @@ final class LookLibrarySheets {
     func chooseFolder() -> Task<Void, Never> {
         Task { [weak self] in
             guard let self else { return }
-            let urls = await self.sheets.chooseOpenURLs { panel in
-                panel.title = "Select Look Folder"
-                panel.canChooseFiles = false
-                panel.canChooseDirectories = true
-                panel.allowsMultipleSelection = false
-            }
+            let urls = await self.sheets.chooseOpenURLs(
+                OpenURLRequest(
+                    title: "Select Look Folder", canChooseFiles: false, canChooseDirectories: true,
+                    allowsMultipleSelection: false)
+            )
             guard let url = urls?.first else { return }
             self.library.setFolder(url, access: .systemGranted(for: url))
         }
@@ -33,16 +32,15 @@ final class LookLibrarySheets {
     func chooseFiles() -> Task<Void, Never> {
         Task { [weak self] in
             guard let self else { return }
-            let urls = await self.sheets.chooseOpenURLs { panel in
-                panel.title = "Import Look"
-                panel.canChooseFiles = true
-                panel.canChooseDirectories = false
-                panel.allowsMultipleSelection = true
-                panel.allowedContentTypes = [
-                    UTType(filenameExtension: "cube"),
-                    UTType(filenameExtension: "look"),
-                ].compactMap { $0 }
-            }
+            let urls = await self.sheets.chooseOpenURLs(
+                OpenURLRequest(
+                    title: "Import Look", canChooseFiles: true, canChooseDirectories: false,
+                    allowsMultipleSelection: true,
+                    allowedContentTypes: [
+                        UTType(filenameExtension: "cube"),
+                        UTType(filenameExtension: "look"),
+                    ].compactMap { $0 })
+            )
             for url in urls ?? [] {
                 self.library.importLUT(from: url, access: .systemGranted(for: url))
             }

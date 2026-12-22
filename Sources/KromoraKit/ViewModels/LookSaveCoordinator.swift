@@ -34,7 +34,7 @@ final class LookSaveCoordinator {
 
     init(
         authoringSpace: WorkingSpace = .current,
-        sheets: any SheetPresenting = AppKitSheetPresenter()
+        sheets: any SheetPresenting
     ) {
         self.authoringSpace = authoringSpace
         self.sheets = sheets
@@ -118,14 +118,11 @@ final class LookSaveCoordinator {
         }
 
         let folder = libraryFolder?() ?? canonicalLibraryFolder?()
-        guard let destination = await sheets.chooseSaveURL(configure: { panel in
-            panel.title = "Save Look"
-            panel.nameFieldStringValue = validName + ".cube"
-            if let folder { panel.directoryURL = folder }
-            if let cubeType = UTType(filenameExtension: "cube") {
-                panel.allowedContentTypes = [cubeType]
-            }
-        }) else { return }
+        guard let destination = await sheets.chooseSaveURL(
+            SaveURLRequest(
+                title: "Save Look", suggestedName: validName + ".cube", directoryURL: folder,
+                allowedContentTypes: [UTType(filenameExtension: "cube")].compactMap { $0 })
+        ) else { return }
         let access = SecurityScopedResourceAccess.systemGranted(for: destination)
         defer { access.release() }
 

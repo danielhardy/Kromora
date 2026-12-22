@@ -528,11 +528,43 @@ Shared values that both shells need stay in unguarded files:
   activity policy and the `QuitConfirmationPresenting` seam; `AppKitQuitConfirmation` is the Mac
   presenter.
 
-The remaining unguarded AppKit imports are composition roots owned by P1-05 (`AppViewModel`,
-`ApplicationShellCoordinator`, `ReviewPromptCoordinator`) and the sheet seam whose signatures still
-name AppKit panels (`SheetPresenting`, `ActiveLibraryChooser`). `scripts/ios-presentation-probe.sh`
-typechecks the whole module for both iOS SDKs and fails on any error outside
-`scripts/ios-presentation-probe/residual.txt`, so the list can only shrink as P1-05 lands.
+No shared source imports `AppKit` or names an AppKit-only type outside a macOS guard, and no file is
+exempt: `PackageSettingsTests` fails on the first unguarded importer or type. `scripts/ios-presentation-probe.sh`
+typechecks the whole module for both iOS SDKs and fails on any error.
+
+### Native services and application lifecycle (P1-05)
+
+The composition root, launch and lifecycle code are shared; the native services they use are not.
+`NativeServices` (`Platform/NativeServices.swift`) is the one value a platform root builds and hands
+to `AppLaunch` and `AppViewModel`:
+
+| Member | Shared contract | macOS implementation |
+| --- | --- | --- |
+| `sheets` | `SheetPresenting`: `chooseSaveURL(_: SaveURLRequest)`, `chooseOpenURLs(_: OpenURLRequest)`, `confirm(…style: ConfirmationStyle…)`. Requests and styles are values; a cancelled or unavailable presenter answers `nil` or `false`. | `AppKitSheetPresenter`, through `AppKitPanelPresenting`, which adds the panel-configuring and accessory overloads and forwards the value requests to them. |
+| `fileDialog` | `FileDialogProviding` | `AppKitFileDialog` |
+| `exportDelivery` | `ExportDelivering` | `AppKitExportDelivery`; Mac views and library drags reach the concrete type through `AppViewModel.appKitExportDelivery`. |
+| `lifecycle` | `ApplicationLifecycleObserving`: value events (`mediaVolumesChanged`, `didBecomeActive`, `didResignActive`), `isApplicationActive`, and a cancellable subscription. | `AppKitApplicationLifecycle` maps `NSWorkspace` mount/unmount and `NSApplication` activation notifications. |
+| `reviewPresenter` | `ReviewPromptPresenting`: `isWindowCovered` and `requestReview()` | `SystemReviewPromptPresenter` (StoreKit, scoped to the key window's view controller) |
+
+`NativeServices.platform` selects the set for the destination: `NativeServices.macOS(…)` on macOS and
+`NativeServices.unavailable` elsewhere. The unavailable set is fail-closed: every choice is a
+cancellation, every delivery reports that nothing was delivered, the app never counts as active and the
+review prompt never asks, so no workflow can report a success the platform did not perform. It is a
+placeholder for capabilities whose native implementation belongs to a later ticket, not a mobile feature.
+
+`ApplicationShellCoordinator` owns one lifecycle subscription, maintenance admission, the debounced
+media refresh and the drain order; it never names a notification or application type. Its Mac convenience
+initializer, which takes the two notification centers, lives with the adapter. `AppViewModel.init` takes
+`native:` instead of per-service defaults. It builds `DeriveCoordinator`, `LookSaveCoordinator` and
+`LookLibrarySheets` over `native.sheets`, so the sheets a test or platform injects are the ones those flows
+use. Mac convenience initializers for the coordinators and `ActiveLibraryChooser` that default to the AppKit
+presenter live in `Presentation/AppKit*.swift`. Drop handling is split the same way: `AppViewModel.importDroppedItems(receivedBy:)`
+is shared and `handleDrop(_:)`, which parses the AppKit pasteboard payload, is a Mac extension.
+
+Ownership is unchanged: one `AppViewModel` per `AppLaunch`, one shell, one render graph and one session.
+`AppLaunch.open()` returns the same model on every call, and shutdown drains it before the package lease is
+released. Device lifecycle checkpoints (background, suspension, protected data) are P2-13 and consume
+`ApplicationLifecycleEvent`.
 
 New durable model files must not import `AppKit`, `SwiftUI`, or `Combine`. If a value needs a
 platform representation, add a named adapter or presentation bridge at the platform boundary.

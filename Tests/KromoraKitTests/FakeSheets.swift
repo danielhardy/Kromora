@@ -2,10 +2,10 @@ import AppKit
 
 @testable import KromoraKit
 
-/// Scripted `SheetPresenting`: tests set the answer each sheet returns (`nil`/`false` = cancel) and
+/// Scripted `AppKitPanelPresenting`: tests set the answer each sheet returns (`nil`/`false` = cancel) and
 /// read back the panels as `configure` left them.
 @MainActor
-final class FakeSheets: SheetPresenting {
+final class FakeSheets: AppKitPanelPresenting {
     var saveURL: URL?
     var openURLs: [URL]?
     var confirmResult = true
@@ -52,7 +52,7 @@ final class FakeSheets: SheetPresenting {
     }
 
     func confirm(
-        message: String, informativeText: String, style: NSAlert.Style, buttons: [String]
+        message: String, informativeText: String, style: ConfirmationStyle, buttons: [String]
     ) async -> Bool {
         confirmCalls += 1
         lastConfirmButtons = buttons

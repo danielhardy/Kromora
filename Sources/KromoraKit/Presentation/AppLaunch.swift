@@ -16,28 +16,33 @@ final class AppLaunch {
     /// Held for the session so a chosen library's security scope outlives every package read.
     @ObservationIgnored private var libraryAccess: SecurityScopedResourceAccess?
     @ObservationIgnored private let sheets: any SheetPresenting
-    @ObservationIgnored private let makeViewModel: (KromoraSettings, URL) -> AppViewModel
+    @ObservationIgnored private let makeViewModel: @MainActor (KromoraSettings, URL) -> AppViewModel
     @ObservationIgnored private var libraryOpenTask: Task<Void, Never>?
 
+    /// - Parameters:
+    ///   - native: the services the platform root supplies once. The launch asks its sheets the
+    ///     launch-time questions, and the default composition hands the same set to the view model.
+    ///   - makeViewModel: builds the composition root for the resolved package; tests substitute it.
     init(
         settings: KromoraSettings = KromoraSettings(),
         packageURL: URL? = nil,
-        sheets: any SheetPresenting = AppKitSheetPresenter(),
-        makeViewModel: @escaping (KromoraSettings, URL) -> AppViewModel = { settings, packageURL in
+        native: NativeServices = .platform,
+        makeViewModel: (@MainActor (KromoraSettings, URL) -> AppViewModel)? = nil
+    ) {
+        self.settings = settings
+        self.packageURL = packageURL
+        self.sheets = native.sheets
+        self.makeViewModel = makeViewModel ?? { settings, packageURL in
             AppViewModel(
                 engine: RenderEngine.shared,
                 includeBundledLooks: true,
                 portablePackageURL: packageURL,
                 settings: settings,
                 asynchronousPortableLibraryIndexLoading: true,
-                defersLibraryOpen: true
+                defersLibraryOpen: true,
+                native: native
             )
         }
-    ) {
-        self.settings = settings
-        self.packageURL = packageURL
-        self.sheets = sheets
-        self.makeViewModel = makeViewModel
     }
 
     /// Returns the composition root, creating it and starting the library open on first call.

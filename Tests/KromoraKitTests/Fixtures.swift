@@ -818,13 +818,14 @@ class TempDirectoryTestCase: XCTestCase {
             Thumbnails.generateCGImage(from: url, maxPixelSize: Thumbnails.firstFrameMaxPixelSize)
         },
         fileDialog: any FileDialogProviding = AppKitFileDialog(),
-        sheets: any SheetPresenting = FakeSheets(),
+        sheets: any AppKitPanelPresenting = FakeSheets(),
         fileDropActionPolicy: FileDropActionPolicy = FileDropActionPolicy(),
         leaseRecoveryConfirmer: (any PortablePackageLeaseRecoveryConfirming)? = nil,
         persistenceCheckpointWait: EditPersistenceCoordinator.CheckpointWait? = nil,
         packageOpener: any PackageOpening = PortablePackageOpener(),
         shareRoot: URL? = nil,
         reviewPresenter: any ReviewPromptPresenting = FakeReviewPresenter(),
+        lifecycle: (any ApplicationLifecycleObserving)? = nil,
         isCoveredByUI: Bool = false
     ) -> AppViewModel {
         let isolatedPreferences: UserDefaults
@@ -839,8 +840,6 @@ class TempDirectoryTestCase: XCTestCase {
             editStore: editStore ?? (portablePackageURL == nil ? makeInMemoryEditStore() : nil),
             preferences: isolatedPreferences,
             mediaVolumeProvider: mediaVolumeProvider,
-            mediaVolumeNotificationCenter: mediaVolumeNotificationCenter,
-            applicationNotificationCenter: applicationNotificationCenter,
             includeBundledLooks: includeBundledLooks,
             userLookFolderURL: userLookFolderURL
                 ?? tempDirectory.appendingPathComponent("looks", isDirectory: true),
@@ -856,8 +855,6 @@ class TempDirectoryTestCase: XCTestCase {
             portableMaintenanceIdleDelay: portableMaintenanceIdleDelay,
             originalThumbnailProvider: originalThumbnailProvider,
             embeddedFirstFrameProvider: embeddedFirstFrameProvider,
-            fileDialog: fileDialog,
-            sheets: sheets,
             fileDropActionPolicy: fileDropActionPolicy,
             leaseRecoveryConfirmer: leaseRecoveryConfirmer,
             persistenceCheckpointWait: persistenceCheckpointWait,
@@ -867,7 +864,12 @@ class TempDirectoryTestCase: XCTestCase {
             packageOpener: packageOpener,
             shareRoot: shareRoot,
             reviewPromptNow: { Date(timeIntervalSince1970: 1_800_000_000) },
-            reviewPresenter: reviewPresenter
+            native: .macOS(
+                sheets: sheets, fileDialog: fileDialog,
+                lifecycle: lifecycle ?? AppKitApplicationLifecycle(
+                    mediaNotificationCenter: mediaVolumeNotificationCenter,
+                    applicationNotificationCenter: applicationNotificationCenter),
+                reviewPresenter: reviewPresenter)
         )
         viewModel.isSheetOrActivityCoveringWindow = { isCoveredByUI }
         appViewModels.append(viewModel)
@@ -900,6 +902,7 @@ class TempDirectoryTestCase: XCTestCase {
 @MainActor
 final class FakeReviewPresenter: ReviewPromptPresenting {
     private(set) var requestCount = 0
+    var isWindowCovered = false
     func requestReview() -> Bool {
         requestCount += 1
         return true

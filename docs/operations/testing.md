@@ -138,6 +138,28 @@ The pre-package folder-backed library baseline is documented in
 optional lane with `KROMORA_LIBRARY_BASELINE_BENCHMARK=1` and emits the stable JSON report shape
 described there.
 
+## iOS library build check
+
+The shared `KromoraKit` library must build for both iOS destinations without a signing identity. The Mac
+`Kromora.xcodeproj` at the repository root would be picked up by `xcodebuild`, so stage the package alone
+in a scratch directory outside the checkout and build its generated `KromoraKit` scheme there. This
+compiles the real sources and SwiftPM's generated resource accessor with Swift 6 and warnings as errors;
+it does not run anything and needs no simulator.
+
+```sh
+stage="$(mktemp -d)"
+cp Package.swift "$stage/" && cp -R Sources Tests "$stage/"
+(cd "$stage" && for destination in 'generic/platform=iOS Simulator' 'generic/platform=iOS'; do
+  xcodebuild -scheme KromoraKit -destination "$destination" -derivedDataPath "$stage/build" \
+    ARCHS=arm64 CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES build || exit 1
+done)
+```
+
+Prefer this over a standalone SwiftPM simulator build, which stops at resource-bundle signing.
+`scripts/ios-presentation-probe.sh` is the faster diagnostic over the same sources: a bare `swiftc`
+typecheck for both SDKs that fails on any error and, unlike the Xcode build, lists them all at once. It
+substitutes a one-line stand-in for SwiftPM's generated `Bundle.module`.
+
 ## Optional RAW and performance work
 
 Use local RAW fixtures in `realworldtest/` by default, or set `KROMORA_RAW_FIXTURE_DIR` to another

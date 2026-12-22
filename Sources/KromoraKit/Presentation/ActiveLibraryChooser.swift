@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import Observation
 
 /// Restarts the app so a new library choice takes effect.
@@ -18,15 +18,6 @@ public enum LibraryReleaseOutcome: Equatable, Sendable {
     /// A flush failed and the user chose Quit Without Saving. Edits were discarded and the library is
     /// closed, but the failed flush never authorizes a replacement process.
     case releasedWithoutSaving
-}
-
-struct AppKitRelauncher: AppRelaunching {
-    func relaunch() async throws {
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.createsNewApplicationInstance = true
-        _ = try await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration)
-        NSApp.terminate(nil)
-    }
 }
 
 /// The Settings > Library flow: pick a package, validate it, store the bookmark, offer a relaunch.
@@ -55,8 +46,8 @@ final class ActiveLibraryChooser {
     init(
         selection: ActiveLibrarySelection,
         fileDialog: any FileDialogProviding,
-        sheets: any SheetPresenting = AppKitSheetPresenter(),
-        relauncher: any AppRelaunching = AppKitRelauncher(),
+        sheets: any SheetPresenting,
+        relauncher: any AppRelaunching,
         releaseLibrary: @escaping @MainActor () async -> LibraryReleaseOutcome = { .released }
     ) {
         self.selection = selection

@@ -25,7 +25,7 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
     }
 
     private func makeWorkflow(
-        shareRoot: URL? = nil, sheets: any SheetPresenting = FakeSheets()
+        shareRoot: URL? = nil, sheets: any AppKitPanelPresenting = FakeSheets()
     ) -> (ExportWorkflowCoordinator, Destination) {
         let destination = Destination()
         let workflow = ExportWorkflowCoordinator(
@@ -1084,7 +1084,7 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
 /// A save sheet that stays up until the test answers it, so the open photo can change while the
 /// command is suspended. Other panels answer as `FakeSheets` does.
 @MainActor
-private final class HeldSaveSheet: SheetPresenting {
+private final class HeldSaveSheet: AppKitPanelPresenting {
     private(set) var isPresented = false
     private var presentedWaiters: [CheckedContinuation<Void, Never>] = []
     private var answer: CheckedContinuation<URL?, Never>?
@@ -1118,7 +1118,7 @@ private final class HeldSaveSheet: SheetPresenting {
     }
 
     func confirm(
-        message: String, informativeText: String, style: NSAlert.Style, buttons: [String]
+        message: String, informativeText: String, style: ConfirmationStyle, buttons: [String]
     ) async -> Bool {
         await others.confirm(
             message: message,

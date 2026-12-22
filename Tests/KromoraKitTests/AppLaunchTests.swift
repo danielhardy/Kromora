@@ -54,7 +54,7 @@ final class AppLaunchTests: XCTestCase {
         return AppLaunch(
             settings: KromoraSettings(preferences: defaults),
             packageURL: url,
-            sheets: sheets,
+            native: .macOS(sheets: sheets),
             makeViewModel: { settings, packageURL in
                 AppViewModel(
                     engine: RenderEngine.shared,

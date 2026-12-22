@@ -8,7 +8,7 @@
     /// nothing about what is exported; `ExportWorkflowCoordinator` and `ExportCoordinator` own that.
     @MainActor
     final class AppKitExportDelivery: ExportDelivering {
-        private let sheets: any SheetPresenting
+        private let sheets: any AppKitPanelPresenting
         /// The Share control the picker anchors to, registered by `ShareAnchorView`.
         weak var shareAnchorView: NSView?
         /// Presents the picker at the Share control. Tests replace it to observe ordering.
@@ -24,7 +24,7 @@
         /// The live pickers, keyed by their share session's directory.
         private var sharePickerSessions: [URL: SharePickerSession] = [:]
 
-        init(sheets: any SheetPresenting = AppKitSheetPresenter()) {
+        init(sheets: any AppKitPanelPresenting = AppKitSheetPresenter()) {
             self.sheets = sheets
         }
 
@@ -240,5 +240,11 @@
                 return provider
             }
         }
+    }
+
+    extension AppViewModel {
+        /// The Mac export delivery behind `exportDelivery`, for the Share anchor, library drags and
+        /// the pasteboard. Nil when the composition supplied another delivery.
+        var appKitExportDelivery: AppKitExportDelivery? { exportDelivery as? AppKitExportDelivery }
     }
 #endif

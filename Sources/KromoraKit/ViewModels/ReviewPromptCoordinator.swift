@@ -1,22 +1,13 @@
-import AppKit
 import Foundation
-import StoreKit
 
 /// The system call behind the policy, so tests never present the real sheet.
 @MainActor
 protocol ReviewPromptPresenting {
+    /// Whether a sheet, modal, or inactive app is covering the window. A request made then would
+    /// interrupt the user, so the coordinator treats it as "not now".
+    var isWindowCovered: Bool { get }
     /// Returns whether a request was actually made.
     func requestReview() -> Bool
-}
-
-@MainActor
-struct SystemReviewPromptPresenter: ReviewPromptPresenting {
-    func requestReview() -> Bool {
-        // On macOS the API is scoped to a view controller, not a scene.
-        guard let controller = NSApp.keyWindow?.contentViewController else { return false }
-        AppStore.requestReview(in: controller)
-        return true
-    }
 }
 
 /// Counts clean edited exports and edited Share completions and, when the policy and quiet-app gates allow, asks the system for
@@ -24,13 +15,6 @@ struct SystemReviewPromptPresenter: ReviewPromptPresenting {
 @MainActor
 final class ReviewPromptCoordinator {
     static let delay: Duration = .seconds(1)
-
-    /// Whether a sheet, modal, or inactive app is covering the window.
-    static let isWindowCovered: () -> Bool = {
-        !NSApp.isActive || NSApp.keyWindow == nil
-            || NSApp.windows.contains { $0.attachedSheet != nil }
-            || NSApp.modalWindow != nil
-    }
 
     private let policy: ReviewPromptPolicy
     private let presenter: any ReviewPromptPresenting

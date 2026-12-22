@@ -1,107 +1,49 @@
-import AppKit
+import Foundation
+import UniformTypeIdentifiers
 
-/// The seam for window-attached save/open panels and confirmations. Coordinators describe the
-/// panel through `configure` and await the result, so tests can accept or cancel without AppKit.
-/// `configure` runs on the real panel just before it is shown; fakes need not call it.
+/// How serious a confirmation is. A platform presenter maps it to its native alert style.
+enum ConfirmationStyle: Sendable {
+    case informational
+    case warning
+    case critical
+}
+
+/// A request for a place to save one file. Values only: the platform presenter decides how to ask.
+struct SaveURLRequest: Sendable {
+    var title: String
+    var suggestedName: String?
+    var directoryURL: URL?
+    var allowedContentTypes: [UTType] = []
+}
+
+/// A request for existing files or folders. Values only: the platform presenter decides how to ask.
+/// The defaults are those of a plain open panel: files, no folders, one item.
+struct OpenURLRequest: Sendable {
+    var title: String
+    var message: String?
+    var prompt: String?
+    var canChooseFiles = true
+    var canChooseDirectories = false
+    var canCreateDirectories = false
+    var allowsMultipleSelection = false
+    var allowedContentTypes: [UTType] = []
+    var directoryURL: URL?
+}
+
+/// The seam for window-attached file choices and confirmations. Coordinators describe what they
+/// need as values and await the result, so tests can accept or cancel without a platform window.
+///
+/// A presenter that cannot show a sheet answers as a cancellation: `nil` for a choice and `false`
+/// for a confirmation. Callers treat both as "nothing was chosen", so an unavailable presenter can
+/// never report a success.
 @MainActor
 protocol SheetPresenting {
     /// The chosen save URL, or `nil` when the user cancelled.
-    func chooseSaveURL(configure: (NSSavePanel) -> Void) async -> URL?
+    func chooseSaveURL(_ request: SaveURLRequest) async -> URL?
     /// The chosen URLs, or `nil` when the user cancelled.
-    func chooseOpenURLs(configure: (NSOpenPanel) -> Void) async -> [URL]?
-    /// Export Step 1: shows `accessory` (target review and settings) with Continue and Cancel.
-    /// `true` when the user chose Continue; nothing is started or written either way.
-    func confirmExportSetup(title: String, message: String, accessory: NSView) async -> Bool
+    func chooseOpenURLs(_ request: OpenURLRequest) async -> [URL]?
     /// `true` when the user chose the first (default) button.
     func confirm(
-        message: String, informativeText: String, style: NSAlert.Style, buttons: [String]
+        message: String, informativeText: String, style: ConfirmationStyle, buttons: [String]
     ) async -> Bool
-}
-
-/// Production implementation: attaches to the key (else main) window as a sheet, and uses
-/// a free-standing alert window when none exists, without entering a nested modal run loop.
-@MainActor
-struct AppKitSheetPresenter: SheetPresenting {
-    private var hostWindow: NSWindow? { NSApp.keyWindow ?? NSApp.mainWindow }
-
-    func chooseSaveURL(configure: (NSSavePanel) -> Void) async -> URL? {
-        let panel = NSSavePanel()
-        configure(panel)
-        let response = await present(panel)
-        return response == .OK ? panel.url : nil
-    }
-
-    func chooseOpenURLs(configure: (NSOpenPanel) -> Void) async -> [URL]? {
-        let panel = NSOpenPanel()
-        configure(panel)
-        let response = await present(panel)
-        return response == .OK ? panel.urls : nil
-    }
-
-    func confirmExportSetup(title: String, message: String, accessory: NSView) async -> Bool {
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.informativeText = message
-        alert.addButton(withTitle: "Continue")
-        alert.addButton(withTitle: "Cancel")
-        accessory.layoutSubtreeIfNeeded()
-        accessory.setFrameSize(accessory.fittingSize)
-        alert.accessoryView = accessory
-        return await presentConfirmation(alert)
-    }
-
-    func confirm(
-        message: String, informativeText: String, style: NSAlert.Style, buttons: [String]
-    ) async -> Bool {
-        let alert = NSAlert()
-        alert.messageText = message
-        alert.informativeText = informativeText
-        alert.alertStyle = style
-        buttons.forEach { alert.addButton(withTitle: $0) }
-        return await presentConfirmation(alert)
-    }
-
-    private func presentConfirmation(_ alert: NSAlert) async -> Bool {
-        if let window = hostWindow {
-            return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
-        }
-        // No window to attach to (a quit after the last window closed): show the alert's own window
-        // without a nested run loop and route the buttons through `AlertButtonResponder`.
-        NSApp.activate()
-        return await withCheckedContinuation { continuation in
-            let responder = AlertButtonResponder()
-            responder.onChoose = { index in
-                alert.window.orderOut(nil)
-                responder.onChoose = nil
-                continuation.resume(returning: index == 0)
-            }
-            for (index, button) in alert.buttons.enumerated() {
-                button.tag = index
-                button.target = responder
-                button.action = #selector(AlertButtonResponder.choose(_:))
-            }
-            // Buttons hold their target weakly; `onChoose` captures the responder until it fires.
-            alert.layout()
-            alert.window.center()
-            alert.window.makeKeyAndOrderFront(nil)
-        }
-    }
-
-    private func present(_ panel: NSSavePanel) async -> NSApplication.ModalResponse {
-        await withCheckedContinuation { continuation in
-            if let window = hostWindow {
-                panel.beginSheetModal(for: window) { continuation.resume(returning: $0) }
-            } else {
-                panel.begin { continuation.resume(returning: $0) }
-            }
-        }
-    }
-}
-
-/// Target for the buttons of an alert shown without a host window.
-@MainActor
-private final class AlertButtonResponder: NSObject {
-    var onChoose: ((Int) -> Void)?
-
-    @objc func choose(_ sender: NSButton) { onChoose?(sender.tag) }
 }

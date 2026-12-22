@@ -112,9 +112,9 @@ extension AppViewModel {
     #if os(macOS)
     /// The lazily rendered full-size JPEG files for a Library drag that starts on `id`.
     func libraryDragProviders(startingAt id: PhotoAssetID) -> [NSFilePromiseProvider] {
-        exportDelivery.libraryDragProviders(
+        appKitExportDelivery?.libraryDragProviders(
             for: exportWorkflow.libraryDragFiles(for: libraryDragRequest(startingAt: id))
-        )
+        ) ?? []
     }
     #endif
 

@@ -101,4 +101,22 @@ extension ImageDrop {
         return PromiseReceiveResult(urls: urls, failures: failures)
     }
 }
+
+extension AppViewModel {
+    /// Routes what a Mac drop delivered: URLs and image data open through the shared library entry
+    /// points, and file promises are redeemed here before the shared import sees their files.
+    func handleDrop(_ payload: ImageDrop.Payload) {
+        guard requirePortableLibrary() else { return }
+        switch payload {
+        case .urls(let urls):
+            libraryMediaWorkflow.handleDroppedURLs(urls)
+        case .image(let data, let name):
+            openImage(data: data, name: name)
+        case .promises(let receivers):
+            importDroppedItems { directory in
+                await ImageDrop.receive(receivers, into: directory)
+            }
+        }
+    }
+}
 #endif

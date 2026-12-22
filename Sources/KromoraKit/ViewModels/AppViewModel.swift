@@ -1,4 +1,3 @@
-import AppKit
 import CoreImage
 import Foundation
 import ImageIO
@@ -717,13 +716,15 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     let export: ExportCoordinator
     /// Export entry points, Share, external-editor handoff, and bundle export.
     let exportWorkflow: ExportWorkflowCoordinator
-    /// The Mac presentation behind `exportWorkflow`: panels, the Share picker, and file promises.
-    let exportDelivery: AppKitExportDelivery
+    /// The native presentation behind `exportWorkflow`: panels, the Share picker, and file hand-off.
+    /// The platform root supplies it; Mac-only callers reach their concrete type through
+    /// `appKitExportDelivery`.
+    let exportDelivery: any ExportDelivering
     /// The "Derive Look from JPG" flow and its scratch-until-saved result.
-    let derive = DeriveCoordinator()
+    let derive: DeriveCoordinator
     /// The active-document global Look export flow. It snapshots edits and never mutates them while
     /// the user reviews omissions or chooses a destination.
-    let lookSave = LookSaveCoordinator()
+    let lookSave: LookSaveCoordinator
     let libraryMediaWorkflow: LibraryMediaWorkflowCoordinator
     private let libraryDeletionCoordinator: LibraryDeletionCoordinator
     @ObservationIgnored lazy var libraryBrowsingCoordinator = LibraryBrowsingCoordinator(
@@ -857,8 +858,9 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     }
     private let preferences: UserDefaults
     @ObservationIgnored private var reviewPrompts: ReviewPromptCoordinator!
-    /// Reports whether an AppKit/SwiftUI sheet or modal is up. Injected so tests control it.
-    @ObservationIgnored var isSheetOrActivityCoveringWindow = ReviewPromptCoordinator.isWindowCovered
+    /// Reports whether a sheet or modal is up. It starts as the review presenter's answer; tests
+    /// replace it to control the review prompt's quiet-app gate.
+    @ObservationIgnored var isSheetOrActivityCoveringWindow: () -> Bool = { false }
     static let reviewPromptDelay = ReviewPromptCoordinator.delay
     /// An injected edit store is a non-production composition boundary. It may be used while a
     /// second model is inspecting the same package, so source navigation can fall back to the
@@ -984,8 +986,6 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         editStore: EditDocumentStore? = nil,
         preferences: UserDefaults = .standard,
         mediaVolumeProvider: any MediaVolumeProviding = MountedMediaVolumeProvider(),
-        mediaVolumeNotificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
-        applicationNotificationCenter: NotificationCenter = .default,
         includeBundledLooks: Bool = false,
         userLookFolderURL: URL? = nil,
         photoAnalysisCoordinator: PhotoAnalysisCoordinator? = nil,
@@ -1006,8 +1006,6 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         embeddedFirstFrameProvider: @escaping @Sendable (URL) async -> CGImage? = { url in
             Thumbnails.generateCGImage(from: url, maxPixelSize: Thumbnails.firstFrameMaxPixelSize)
         },
-        fileDialog: any FileDialogProviding = AppKitFileDialog(),
-        sheets: any SheetPresenting = AppKitSheetPresenter(),
         fileDropActionPolicy: FileDropActionPolicy = FileDropActionPolicy(),
         leaseRecoveryConfirmer: (any PortablePackageLeaseRecoveryConfirming)? = nil,
         persistenceCheckpointWait: EditPersistenceCoordinator.CheckpointWait? = nil,
@@ -1018,7 +1016,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         packageOpener: any PackageOpening = PortablePackageOpener(),
         shareRoot: URL? = nil,
         reviewPromptNow: @escaping () -> Date = Date.init,
-        reviewPresenter: any ReviewPromptPresenting = SystemReviewPromptPresenter()
+        native: NativeServices = .platform
     ) {
         var interval = KromoraSignpostInterval(.launch, context: .unknown)
         defer { interval.end() }
@@ -1126,16 +1124,17 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
             userLookFolderURL: settings.ensureUserLookFolder(),
             includeBundled: includeBundledLooks
         )
-        self.lookSheets = LookLibrarySheets(sheets: sheets, library: self.library)
+        self.lookSheets = LookLibrarySheets(sheets: native.sheets, library: self.library)
+        self.derive = DeriveCoordinator(sheets: native.sheets)
+        self.lookSave = LookSaveCoordinator(sheets: native.sheets)
         self.export = ExportCoordinator(
             engine: engine,
             maskResolver: CoordinatorLocalMaskResolver(coordinator: analysisCoordinator),
             editStore: effectiveEditStore
         )
-        let exportDelivery = AppKitExportDelivery(sheets: sheets)
-        self.exportDelivery = exportDelivery
+        self.exportDelivery = native.exportDelivery
         self.exportWorkflow = ExportWorkflowCoordinator(
-            export: self.export, delivery: exportDelivery, shareRoot: shareRoot
+            export: self.export, delivery: native.exportDelivery, shareRoot: shareRoot
         )
         self.previewCoordinator = PreviewCoordinator(engine: engine, scheduler: workScheduler)
         let previewFrameStore = LatestPreviewFrameStore(
@@ -1158,14 +1157,13 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
             engine: engine, editStore: effectiveEditStore,
             embeddedFirstFrameProvider: embeddedFirstFrameProvider
         )
-        self.fileDialog = fileDialog
+        self.fileDialog = native.fileDialog
         self.libraryMediaWorkflow = LibraryMediaWorkflowCoordinator(
-            provider: mediaVolumeProvider, fileDialog: fileDialog,
+            provider: mediaVolumeProvider, fileDialog: native.fileDialog,
             fileDropActionPolicy: fileDropActionPolicy
         )
         self.applicationShell = ApplicationShellCoordinator(
-            mediaNotificationCenter: mediaVolumeNotificationCenter,
-            applicationNotificationCenter: applicationNotificationCenter,
+            lifecycle: native.lifecycle,
             scheduler: workScheduler,
             maintenance: PortablePackageMaintenance(scheduler: workScheduler),
             packageURL: normalizedPortablePackageURL,
@@ -1400,6 +1398,8 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
             self.presentPendingImportOutcome()
         }
 
+        let reviewPresenter = native.reviewPresenter
+        self.isSheetOrActivityCoveringWindow = { reviewPresenter.isWindowCovered }
         self.reviewPrompts = ReviewPromptCoordinator(
             policy: reviewPolicy, presenter: reviewPresenter,
             canRequestNow: { [weak self] in self?.canRequestReviewNow() ?? false })
@@ -2951,18 +2951,10 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         libraryMediaWorkflow.handleDroppedURL(url)
     }
 
-    func handleDrop(_ payload: ImageDrop.Payload) {
-        guard requirePortableLibrary() else { return }
-        switch payload {
-        case .urls(let urls):
-            libraryMediaWorkflow.handleDroppedURLs(urls)
-        case .image(let data, let name):
-            openImage(data: data, name: name)
-        case .promises(let receivers):
-            packageSourceImports.importDroppedItems { directory in
-                await ImageDrop.receive(receivers, into: directory)
-            }
-        }
+    /// Imports the items a drop delivered. `receive` is the platform's redemption step (the Mac
+    /// adapter redeems file promises); the import itself only sees the file-backed results.
+    func importDroppedItems(receivedBy receive: @escaping ImageDrop.ItemReceiver) {
+        packageSourceImports.importDroppedItems(receivedBy: receive)
     }
 
     /// Import supported images from `url` into the package and open the first imported image.
@@ -4899,7 +4891,7 @@ extension AppViewModel: IdleFrameWarmerDestination {
         return IdleFrameWarmerConditions(
             isLowPowerModeEnabled: ProcessInfo.processInfo.isLowPowerModeEnabled,
             isThermalStateSeriousOrWorse: thermal == .serious || thermal == .critical,
-            isApplicationActive: NSApplication.shared.isActive
+            isApplicationActive: applicationShell.isApplicationActive
         )
     }
 

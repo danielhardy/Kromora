@@ -1,12 +1,6 @@
 #if os(macOS)
 import SwiftUI
 
-@MainActor
-protocol LookPreviewProviding: AnyObject {
-    var lookPreviewRevision: UInt64 { get }
-    func lookPreview(for look: CubeLUT) async -> CGImage?
-}
-
 /// The empty browser has a small, explicit presentation matrix so its copy and icon stay aligned
 /// across the initial, loading, unavailable-folder, and missing-reference states. Keeping this
 /// decision outside the `ViewBuilder` also makes the view-level state matrix easy to exercise.

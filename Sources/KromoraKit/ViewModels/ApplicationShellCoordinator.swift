@@ -1,20 +1,48 @@
-import AppKit
 import Foundation
 
-/// Owns process-level notifications and package maintenance admission. Feature coordinators expose
-/// value-oriented refresh hooks; the shell owns observer tokens and their cancellation order.
+/// What the platform tells the shell, as values. The platform root maps its own notifications or
+/// scene phases to these, so the shell never names a native event type.
+enum ApplicationLifecycleEvent: Sendable, Equatable {
+    /// Removable media was mounted or unmounted.
+    case mediaVolumesChanged
+    /// The application became the one the user is working in.
+    case didBecomeActive
+    /// The user moved to something else.
+    case didResignActive
+}
+
+/// The platform's side of the application lifecycle. A platform root supplies one implementation;
+/// the shared shell subscribes through it and keeps maintenance admission, refresh sequencing and
+/// the drain order.
+@MainActor
+protocol ApplicationLifecycleObserving: AnyObject {
+    /// Whether the application is the one the user is working in right now.
+    var isApplicationActive: Bool { get }
+    /// Delivers events to `handler` on the main actor until the subscription is cancelled.
+    func observe(
+        _ handler: @escaping @MainActor (ApplicationLifecycleEvent) -> Void
+    ) -> any ApplicationLifecycleSubscription
+}
+
+/// A live ``ApplicationLifecycleObserving`` subscription. Cancelling is idempotent and, once it
+/// returns, no further event is delivered.
+@MainActor
+protocol ApplicationLifecycleSubscription: AnyObject {
+    func cancel()
+}
+
+/// Owns lifecycle events and package maintenance admission. Feature coordinators expose
+/// value-oriented refresh hooks; the shell owns the subscription and its cancellation order.
 @MainActor
 final class ApplicationShellCoordinator {
-    private let mediaNotificationCenter: NotificationCenter
-    private let applicationNotificationCenter: NotificationCenter
+    private let lifecycle: any ApplicationLifecycleObserving
     private let scheduler: ImageWorkScheduler
     let maintenance: PortablePackageMaintenance
     private let packageURL: URL?
     private var packageLease: PortablePackageLease?
     private let idleDelay: Duration
     private let maintenanceJobID = ImageWorkScheduler.JobID("portable-package-maintenance")
-    private var mediaObservers: [NSObjectProtocol] = []
-    private var applicationObservers: [NSObjectProtocol] = []
+    private var subscription: (any ApplicationLifecycleSubscription)?
     private var mediaRefreshTask: Task<Void, Never>?
     private var maintenanceTriggerTask: Task<Void, Never>?
     private var isShuttingDown = false
@@ -24,16 +52,14 @@ final class ApplicationShellCoordinator {
     var onApplicationDeactivated: (@MainActor () -> Void)?
 
     init(
-        mediaNotificationCenter: NotificationCenter,
-        applicationNotificationCenter: NotificationCenter,
+        lifecycle: any ApplicationLifecycleObserving,
         scheduler: ImageWorkScheduler,
         maintenance: PortablePackageMaintenance,
         packageURL: URL?,
         packageLease: PortablePackageLease?,
         idleDelay: Duration
     ) {
-        self.mediaNotificationCenter = mediaNotificationCenter
-        self.applicationNotificationCenter = applicationNotificationCenter
+        self.lifecycle = lifecycle
         self.scheduler = scheduler
         self.maintenance = maintenance
         self.packageURL = packageURL
@@ -41,41 +67,29 @@ final class ApplicationShellCoordinator {
         self.idleDelay = idleDelay
     }
 
+    /// Whether the application is the one the user is working in right now.
+    var isApplicationActive: Bool { lifecycle.isApplicationActive }
+
     /// Supplies the package lease to a shell composed before the package was open.
     func bind(packageLease: PortablePackageLease) { self.packageLease = packageLease }
 
     func start() {
-        guard mediaObservers.isEmpty, !isShuttingDown else { return }
-        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
-            mediaObservers.append(
-                mediaNotificationCenter.addObserver(forName: name, object: nil, queue: .main) {
-                    [weak self] _ in
-                    Task { @MainActor [weak self] in self?.scheduleMediaRefresh() }
-                }
-            )
+        guard subscription == nil, !isShuttingDown else { return }
+        subscription = lifecycle.observe { [weak self] event in self?.handle(event) }
+    }
+
+    private func handle(_ event: ApplicationLifecycleEvent) {
+        switch event {
+        case .mediaVolumesChanged:
+            scheduleMediaRefresh()
+        case .didBecomeActive:
+            scheduleMediaRefresh()
+            scheduleMaintenance()
+            onApplicationActivated?()
+        case .didResignActive:
+            guard !isShuttingDown else { return }
+            onApplicationDeactivated?()
         }
-        applicationObservers.append(
-            applicationNotificationCenter.addObserver(
-                forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    self.scheduleMediaRefresh()
-                    self.scheduleMaintenance()
-                    self.onApplicationActivated?()
-                }
-            }
-        )
-        applicationObservers.append(
-            applicationNotificationCenter.addObserver(
-                forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    guard let self, !self.isShuttingDown else { return }
-                    self.onApplicationDeactivated?()
-                }
-            }
-        )
     }
 
     private func scheduleMediaRefresh() {
@@ -118,10 +132,8 @@ final class ApplicationShellCoordinator {
         let tasks = [mediaRefreshTask, maintenanceTriggerTask]
         mediaRefreshTask = nil
         maintenanceTriggerTask = nil
-        for observer in mediaObservers { mediaNotificationCenter.removeObserver(observer) }
-        for observer in applicationObservers { applicationNotificationCenter.removeObserver(observer) }
-        mediaObservers.removeAll()
-        applicationObservers.removeAll()
+        subscription?.cancel()
+        subscription = nil
         maintenance.shutdown()
         for task in tasks { await task?.value }
     }

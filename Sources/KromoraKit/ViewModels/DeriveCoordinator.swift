@@ -66,7 +66,7 @@ final class DeriveCoordinator {
     init(
         extractor: Extractor? = nil,
         authoringSpace: WorkingSpace = .current,
-        sheets: any SheetPresenting = AppKitSheetPresenter(),
+        sheets: any SheetPresenting,
         scratchRoot: URL = FileManager.default.temporaryDirectory
     ) {
         self.extractor = extractor ?? { raw, jpg, progress, isCancelled in
@@ -285,14 +285,11 @@ final class DeriveCoordinator {
         }
 
         let folder = libraryFolder?() ?? canonicalLibraryFolder?()
-        guard let destination = await sheets.chooseSaveURL(configure: { panel in
-            panel.title = "Save Derived Look"
-            if let cubeType = UTType(filenameExtension: "cube") {
-                panel.allowedContentTypes = [cubeType]
-            }
-            panel.nameFieldStringValue = lut.name + ".cube"
-            if let folder { panel.directoryURL = folder }
-        }) else { return }
+        guard let destination = await sheets.chooseSaveURL(
+            SaveURLRequest(
+                title: "Save Derived Look", suggestedName: lut.name + ".cube", directoryURL: folder,
+                allowedContentTypes: [UTType(filenameExtension: "cube")].compactMap { $0 })
+        ) else { return }
         let access = SecurityScopedResourceAccess.systemGranted(for: destination)
         defer { access.release() }
 

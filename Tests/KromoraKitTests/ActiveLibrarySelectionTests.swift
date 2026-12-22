@@ -113,7 +113,7 @@ final class ActiveLibrarySelectionTests: XCTestCase {
         let settings = KromoraSettings(preferences: defaults)
         try ActiveLibrarySelection(preferences: defaults).choose(url, access: access(url))
         var opened: URL?
-        let launch = AppLaunch(settings: settings, sheets: FakeSheets(), makeViewModel: { settings, packageURL in
+        let launch = AppLaunch(settings: settings, native: .macOS(sheets: FakeSheets()), makeViewModel: { settings, packageURL in
             opened = packageURL
             return AppViewModel(
                 engine: RenderEngine.shared, preferences: self.defaults, includeBundledLooks: false,

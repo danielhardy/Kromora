@@ -633,7 +633,11 @@ public struct ContentView: View {
             } label: {
                 Label("Export", systemImage: "square.and.arrow.up")
             }
-            .background(ShareAnchorView(delivery: viewModel.exportDelivery))
+            .background {
+                if let delivery = viewModel.appKitExportDelivery {
+                    ShareAnchorView(delivery: delivery)
+                }
+            }
             .disabled(!viewModel.toolbarPhotoActionsAvailable)
             // ⌘S remains bound only to the File ▸ Export menu item.
             .help("Export selected photos or the active photo (⌘S)")
