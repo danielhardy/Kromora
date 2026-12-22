@@ -36,15 +36,21 @@ probe_status=0
 for entry in "iphoneos arm64-apple-ios26.0" "iphonesimulator arm64-apple-ios26.0-simulator"; do
     read -r sdk target <<<"$entry"
     log="$(mktemp)"
+    compiler_status=0
     (cd "$scratch" && xcrun --sdk "$sdk" swiftc -swift-version 6 -typecheck -continue-building-after-errors \
-        -target "$target" -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" "${files[@]}") >"$log" 2>&1
+        -target "$target" -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" "${files[@]}") >"$log" 2>&1 || compiler_status=$?
     errors="$(sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -E '^[^ |`]+\.swift:[0-9]+:[0-9]+: error' | sort -u || true)"
     count="$(printf '%s\n' "$errors" | grep -c . || true)"
 
     echo "== $sdk ($target): $count errors"
-    if [ "$count" -ne 0 ]; then
+    if [ "$compiler_status" -ne 0 ] || [ "$count" -ne 0 ]; then
         echo "FAIL: the shared module must typecheck for iOS with no error:"
-        printf '%s\n' "$errors" | while IFS= read -r line; do echo "  ${line:0:240}"; done
+        if [ "$count" -ne 0 ]; then
+            printf '%s\n' "$errors" | while IFS= read -r line; do echo "  ${line:0:240}"; done
+        else
+            echo "  Compiler exited with status $compiler_status without a source diagnostic:"
+            tail -n 20 "$log"
+        fi
         probe_status=1
     else
         echo "PASS: the shared module typechecks for $sdk"
