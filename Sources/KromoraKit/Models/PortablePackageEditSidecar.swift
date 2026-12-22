@@ -1039,16 +1039,10 @@ extension PortableLibraryPackage {
     /// whatever happened to the intent file afterwards.
     func appliedRevision(forOperation operationID: UUID, assetID: PortablePhotoAssetID) throws -> UInt64? {
         let record = try readAssetRecord(for: assetID)
-        if let pointer = record.editHistory.edits.first(where: { $0.operationID == operationID }) {
-            return pointer.revision
-        }
-        // A pointer pruned by a later branch can still name the operation in its immutable
-        // revision envelope; the ledger survives while the sidecar does.
-        for pointer in record.editHistory.edits {
-            let revision = try readEditRevision(for: assetID, revision: pointer.revision, record: record)
-            if revision.operationID == operationID { return revision.revision }
-        }
-        return nil
+        // The pointer and the revision envelope are stamped with the operation ID in the same
+        // transaction, so the pointer alone answers the question. Reading every envelope here
+        // would make each ordinary save (always a miss) cost one file read per history entry.
+        return record.editHistory.edits.first(where: { $0.operationID == operationID })?.revision
     }
 
     /// Moves the package's current edit position without creating a new revision. Returns the
