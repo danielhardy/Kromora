@@ -57,6 +57,12 @@ final class PortableLibrarySession {
     let lease: PortablePackageLease
     let rootURL: URL
     let indexURL: URL
+    /// The local instance this session was opened as, or nil on the legacy path-based route.
+    /// Instance sessions route their index by instance ID so same-logical-ID instances never
+    /// share a projection.
+    let instanceID: UUID?
+    /// Held for the session so a resolved external root's scope outlives every package read.
+    @ObservationIgnored private let libraryAccess: SecurityScopedResourceAccess?
 
     private(set) var queryController: LibraryQueryController
     /// Advances whenever the published index is replaced, so an index-side plan built from an
@@ -139,12 +145,13 @@ final class PortableLibrarySession {
         clock: PortableLibrarySessionClock = .init(),
         scheduler: ImageWorkScheduler? = nil,
         asynchronousIndexLoading: Bool = false,
-        presentedAspectRatioRepairLockHook: (@Sendable () -> Void)? = nil
+        presentedAspectRatioRepairLockHook: (@Sendable () -> Void)? = nil,
+        instanceID: UUID? = nil
     ) throws {
         let opened = try Self.acquire(
             at: rootURL, now: now ?? clock.now(), leaseDuration: leaseDuration,
             recoverExpiredLease: recoverExpiredLease,
-            asynchronousIndexLoading: asynchronousIndexLoading
+            asynchronousIndexLoading: asynchronousIndexLoading, instanceID: instanceID
         )
         try self.init(
             opened: opened, indexURL: indexURL, projectionRoot: projectionRoot,
@@ -162,9 +169,16 @@ final class PortableLibrarySession {
         now: Date,
         leaseDuration: TimeInterval = PortablePackageLease.defaultDuration,
         recoverExpiredLease: Bool = false,
-        asynchronousIndexLoading: Bool = false
+        asynchronousIndexLoading: Bool = false,
+        instanceID: UUID? = nil
     ) throws -> OpenedPackage {
         let normalizedRoot = rootURL.standardizedFileURL
+        // Instance opens never create: a registered instance whose root is missing fails here
+        // instead of acquiring a lease over a silently substituted empty library. The legacy
+        // path route keeps its first-launch creation below.
+        if let instanceID, !FileManager.default.fileExists(atPath: normalizedRoot.path) {
+            throw LocalLibraryRegistryError.missingPackage(instanceID: instanceID)
+        }
         // A missing path is the only create case. An existing placeholder, file, or malformed
         // package is opened and rejected; it is never replaced with an empty library.
         var package: PortableLibraryPackage
@@ -196,7 +210,29 @@ final class PortableLibrarySession {
             try? lease.release()
             throw error
         }
-        return OpenedPackage(package: package, lease: lease)
+        return OpenedPackage(package: package, lease: lease, instanceID: instanceID)
+    }
+
+    /// Opens a registered instance by ID: resolves the root through the registry (refusing
+    /// missing or displaced roots before any lease is touched), then binds the session with
+    /// the instance-routed index. The registry root doubles as the projection root.
+    convenience init(
+        instanceID: UUID,
+        registry: LocalLibraryRegistry,
+        pageSize: Int = 500,
+        clock: PortableLibrarySessionClock = .init(),
+        scheduler: ImageWorkScheduler? = nil,
+        asynchronousIndexLoading: Bool = false
+    ) throws {
+        let resolved = try registry.resolve(instanceID)
+        var opened = try Self.acquire(
+            at: resolved.url, now: clock.now(),
+            asynchronousIndexLoading: asynchronousIndexLoading, instanceID: instanceID)
+        opened.libraryAccess = resolved.access
+        try self.init(
+            opened: opened, indexURL: registry.indexURL(forInstanceID: instanceID),
+            pageSize: pageSize, clock: clock, scheduler: scheduler,
+            asynchronousIndexLoading: asynchronousIndexLoading)
     }
 
     nonisolated private static func openExistingPackage(
@@ -232,9 +268,28 @@ final class PortableLibrarySession {
             self.package = package
             self.lease = lease
             self.rootURL = normalizedRoot
+            self.libraryAccess = opened.libraryAccess
+            self.instanceID = opened.instanceID
             self.indexURL =
                 indexURL?.standardizedFileURL
+                ?? opened.instanceID.map {
+                    KromoraStorage.indexURL(forInstanceID: $0, in: projectionRoot)
+                }
                 ?? KromoraStorage.indexURL(for: package.manifest.libraryID, in: projectionRoot)
+            // First instance open seeds the instance index from the legacy logical-ID index
+            // when one exists. The legacy file is copied, never moved or deleted, and the
+            // membership reconciliation below still decides every entry, so a legacy index
+            // shared by same-logical-ID instances cannot leak one instance's rows into
+            // another.
+            if opened.instanceID != nil, !fileManager.fileExists(atPath: self.indexURL.path) {
+                let legacyURL = KromoraStorage.indexURL(
+                    for: package.manifest.libraryID, in: projectionRoot)
+                if let legacy = try? LibraryIndexProjection.load(from: legacyURL) {
+                    if legacy.libraryID == package.manifest.libraryID {
+                        try? legacy.write(to: self.indexURL)
+                    }
+                }
+            }
             let hadPersistedIndex = fileManager.fileExists(atPath: self.indexURL.path)
 
             // A warm projection is preferred, but every mismatch/corruption is recoverable from

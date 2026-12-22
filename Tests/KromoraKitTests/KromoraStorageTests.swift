@@ -29,4 +29,27 @@ final class KromoraStorageTests: XCTestCase {
         XCTAssertEqual(
             KromoraStorage.defaultPortableLibraryPackageURL.deletingLastPathComponent(), pictures)
     }
+
+    func testInstanceStorageRootsAreOwnedAndIndexKeyedByInstance() {
+        let root = URL(fileURLWithPath: "/tmp/KromoraStorageTests", isDirectory: true)
+        let instanceID = UUID(uuidString: "D90B0CF5-85E5-4E5E-AD66-3E3B44F9B8B0")!
+        let logicalID = UUID(uuidString: "1D2C3B4A-5968-4712-8F9E-0A1B2C3D4E5F")!
+
+        XCTAssertEqual(
+            KromoraStorage.registryURL(in: root),
+            root.appendingPathComponent("LibraryRegistry.json"))
+        XCTAssertEqual(
+            KromoraStorage.libraryPackageURL(forInstanceID: instanceID, in: root),
+            root.appendingPathComponent("Libraries", isDirectory: true)
+                .appendingPathComponent(
+                    "d90b0cf5-85e5-4e5e-ad66-3e3b44f9b8b0.kromoralibrary", isDirectory: true))
+        XCTAssertEqual(
+            KromoraStorage.indexURL(forInstanceID: instanceID, in: root),
+            root.appendingPathComponent("Indexes", isDirectory: true)
+                .appendingPathComponent("d90b0cf5-85e5-4e5e-ad66-3e3b44f9b8b0", isDirectory: true)
+                .appendingPathComponent("LibraryIndex.store"))
+        XCTAssertNotEqual(
+            KromoraStorage.indexURL(forInstanceID: instanceID, in: root),
+            KromoraStorage.indexURL(for: logicalID, in: root))
+    }
 }

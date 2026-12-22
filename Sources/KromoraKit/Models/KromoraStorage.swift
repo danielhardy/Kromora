@@ -70,6 +70,35 @@ enum KromoraStorage {
         root.appendingPathComponent("LaunchHints.json", isDirectory: false)
     }
 
+    /// The registry file for device-local library instances (KRMA-1314). It lives beside the
+    /// indexes in the projection root, never inside a package, so transferring a package copy
+    /// cannot carry another device's instance identity or active selection with it.
+    static func registryURL(in root: URL) -> URL {
+        root.appendingPathComponent("LibraryRegistry.json", isDirectory: false)
+    }
+
+    /// The app-owned storage root for local instances. Every writable app-local package lives
+    /// directly beneath it as `<instance-id>.kromoralibrary`; provider-backed locations are
+    /// import/export sources only and are never opened as a writable instance.
+    static func librariesRoot(in root: URL) -> URL {
+        root.appendingPathComponent("Libraries", isDirectory: true)
+    }
+
+    static func libraryPackageURL(forInstanceID instanceID: UUID, in root: URL) -> URL {
+        librariesRoot(in: root)
+            .appendingPathComponent(
+                "\(instanceID.uuidString.lowercased()).kromoralibrary", isDirectory: true)
+    }
+
+    /// The index label for one local instance. Two instances may retain the same logical
+    /// library ID, so instance indexes must never be keyed by logical ID alone.
+    static func indexURL(forInstanceID instanceID: UUID, in root: URL) -> URL {
+        root
+            .appendingPathComponent("Indexes", isDirectory: true)
+            .appendingPathComponent(instanceID.uuidString.lowercased(), isDirectory: true)
+            .appendingPathComponent("LibraryIndex.store")
+    }
+
     static func picturesDirectory(fileManager: FileManager = .default) -> URL {
         fileManager.urls(for: .picturesDirectory, in: .userDomainMask).first
             ?? homeDirectory(fileManager: fileManager).appendingPathComponent(

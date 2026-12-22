@@ -9,6 +9,11 @@ struct OpenedPackage: Sendable {
     let package: PortableLibraryPackage
     let lease: PortablePackageLease
     var recoveredPreviousWriter = false
+    /// The local instance this package was opened as, when opened by instance ID. Legacy
+    /// path-based opens leave it nil and keep logical-ID index routing.
+    var instanceID: UUID?
+    /// A resolved external root's access scope, held so the grant outlives the open.
+    var libraryAccess: SecurityScopedResourceAccess?
 
     /// Releases a lease that was acquired but never bound. Idempotent: a released lease is a no-op.
     func releaseUnbound() { try? lease.release() }
@@ -19,6 +24,32 @@ protocol PackageOpening: Sendable {
     /// `allowsExpiredLeaseTakeover` answers the question about a lease that expired under a writer
     /// that is not conclusively dead; a conclusively dead local writer is always recovered.
     func open(at url: URL, allowsExpiredLeaseTakeover: Bool) async throws -> OpenedPackage
+
+    /// Opens a registered local instance by instance ID. Resolution through the registry
+    /// refuses missing or displaced roots before any lease is touched, so opening an
+    /// instance can never create a replacement package at its path.
+    func open(
+        instanceID: UUID, in registry: LocalLibraryRegistry, allowsExpiredLeaseTakeover: Bool
+    ) async throws -> OpenedPackage
+}
+
+extension PackageOpening {
+    func open(
+        instanceID: UUID, in registry: LocalLibraryRegistry, allowsExpiredLeaseTakeover: Bool
+    ) async throws -> OpenedPackage {
+        let resolved = try registry.resolve(instanceID)
+        var opened = try await open(
+            at: resolved.url, allowsExpiredLeaseTakeover: allowsExpiredLeaseTakeover)
+        opened.instanceID = instanceID
+        opened.libraryAccess = resolved.access
+        // Re-check after the lease is held: a root swapped between resolution and open must
+        // not be bound as this instance, and its lease is released unbound.
+        guard opened.package.manifest.libraryID == resolved.logicalLibraryID else {
+            opened.releaseUnbound()
+            throw LocalLibraryRegistryError.displacedPackage(instanceID: instanceID)
+        }
+        return opened
+    }
 }
 
 struct PortablePackageOpener: PackageOpening {

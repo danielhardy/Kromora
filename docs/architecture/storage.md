@@ -23,7 +23,10 @@ are not opened as a fallback or alternate authority.
 | Latest presentation frame (one 2048 px preview per asset) | `LatestPreviewFrameStore` | Package `Derived/Previews/<asset-hash>.kframe` | Optional package-derived cache; one atomically replaced envelope per asset, 1 GB LRU cap, safe to delete and regenerate | Optional; a copy may omit it and it regenerates |
 | Packed thumbnails | `ThumbnailFrameStore` (actor facade over `PortablePackagePackedThumbnailStore`) | Package `Derived/Thumbnails/` | Optional package-derived cache; at most two live records per asset (`original` and latest `edited`) under stable asset-UUID keys; a replacement appends bytes and moves the index pointer; compacted during maintenance | Optional; missing, stale, or corrupt records regenerate from originals and never block open |
 | Recovery journals, transaction staging, quarantine and audit | `PortableLibraryPackage` | Package `Recovery/` | Package-local recovery boundary; journals/staging are removed after commit, while quarantine remains until reclaim/restore | Recovery is resolved before open; transient `Recovery/` journals and staging are not required in a copy |
-| Library query/index projection | `LibraryIndexProjection` | `~/Library/Application Support/Kromora/Indexes/<library-id>/LibraryIndex.store` | Rebuildable projection; never package truth | Optional; rebuilt from membership shards when missing or stale |
+| Library query/index projection | `LibraryIndexProjection` | `~/Library/Application Support/Kromora/Indexes/<library-id>/LibraryIndex.store` (legacy Mac path route) or `Indexes/<instance-id>/LibraryIndex.store` (instance route) | Rebuildable projection; never package truth | Optional; rebuilt from membership shards when missing or stale |
+| Local instance registry | `LocalLibraryRegistry` | `~/Library/Application Support/Kromora/LibraryRegistry.json` (the container equivalent on iOS) | Device-local operational record; instance identity, roots, and active selection | Not package data and never transferred inside a package; a restored device registry is validated against each package's logical ID before opening |
+| App-local instance packages | `LocalLibraryRegistry` + `PortableLibraryPackage` | `~/Library/Application Support/Kromora/Libraries/<instance-id>.kromoralibrary` (the container equivalent on iOS) | The writable local copy of a logical library on this device | The package directory itself remains the portable, transferable artifact |
+| External (Mac-chosen) instance roots | `LocalLibraryRegistry` | The registered package path plus its volume/file identifiers | The existing Mac library choice, recorded as one registry entry per real root | Resolved by bookmark/path identity; a renamed root in the same folder is re-adopted, a replacement at the same path is refused |
 | Launch hints | `LaunchHintsStore` | `~/Library/Application Support/Kromora/LaunchHints.json` | Device-local, bounded, atomically replaced operational hint; safe to delete and regenerate | Excluded from backup; never required to open or navigate the package |
 | Edit revision reads | `EditDocumentStore` (no retained edit values) | In memory only for the duration of a load or save; no production standalone edit database is authoritative | Nothing to rebuild: each load validates and decodes the package's native/XMP revision pair | Not required; edits are restored from package sidecars |
 | GPU/Core Image/Metal render caches and transient render intermediates | `RenderEngine` | Process memory and system cache boundary as applicable | Device-specific and disposable | Never required; recreated on demand |
@@ -120,6 +123,27 @@ rendering. Records under older `-o900` / `-e900` keys are never read under the n
 as cache misses and regenerate from package originals. Their bytes may linger until the pack is
 rebuilt. The `originalThumbnail480` / `editedThumbnail480` kind names remain persisted identifiers;
 no package format version changes.
+
+## Local library instances
+
+A logical library (`manifest.libraryID`) and a local instance are different identities. Verified
+copies of one logical library keep the same logical ID on every device, and each device copy gets
+a fresh instance ID recorded only in the device-local registry above — never in the package
+manifest or the canonical checkpoint. Two instances of one logical library therefore have
+distinct roots and distinct instance-keyed indexes, and opening or editing one never reads or
+writes the other's projection.
+
+Registration happens only after the package has been validated (manifest plus every membership
+shard, and the expected logical ID when the caller supplies one); a failed validation registers
+nothing and leaves the active selection untouched. Opening by instance ID resolves through the
+registry first: a missing root fails closed and is never recreated as an empty library, and a
+different logical library found at a registered root is refused as displaced. Writable app-local
+instances must live under the app-owned `Libraries/` root, so a provider-backed location is
+always an import/export source, never a writable instance root. External entries exist only for
+the established Mac library choice and are matched by volume/file identity. The first instance
+open seeds its index from the legacy logical-ID index without deleting it; membership
+reconciliation still decides every entry, and a missing, foreign, or corrupt instance index is
+rebuilt from the membership shards.
 
 ## Moving or backing up a library
 
