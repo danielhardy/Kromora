@@ -39,7 +39,7 @@
 # is exit 3, never a silent retry.
 set -euo pipefail
 
-project_root="${0:A:h}/.."
+project_root="${0:A:h:h}"
 cd "$project_root"
 
 command_name="${1:-}"

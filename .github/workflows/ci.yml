@@ -139,7 +139,7 @@ jobs:
           swift --version
           xcodebuild -version
           xcrun simctl list runtimes
-          xcrun simctl list devicetypes | head -n 5
+          xcrun simctl list devicetypes
 
       - name: Unsigned generic iOS builds
         run: scripts/ci-mobile.sh build
