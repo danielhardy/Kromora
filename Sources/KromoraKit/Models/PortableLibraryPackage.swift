@@ -575,6 +575,12 @@ struct PortablePackageEditPointer: Codable, Equatable, Sendable {
     /// Whether this revision is a named snapshot. Nil identifies pointers written before this
     /// metadata was added, so maintenance can preserve their historical sidecar-based behavior.
     var isNamedSnapshot: Bool?
+    /// The durable edit operation that produced this revision (KRMA-1320), stamped in the same
+    /// transaction as the revision itself. Nil for revisions committed without a persisted
+    /// intent (snapshots, direct saves, records written before this field existed). This is the
+    /// applied-operation ledger replay consults: an intent whose operation ID appears here was
+    /// already applied, even if the process died before deleting the intent file.
+    var operationID: UUID?
     /// Members written by a newer producer, retained on rewrite (P2-03). Excluded from
     /// equality for the same reason as in `PortablePackageCaptureSettings`.
     var unknownJSONValues: [String: PortablePackageRawJSONValue] = [:]
@@ -584,12 +590,14 @@ struct PortablePackageEditPointer: Codable, Equatable, Sendable {
         relativePath: String,
         xmpRelativePath: String? = nil,
         isNamedSnapshot: Bool? = false,
+        operationID: UUID? = nil,
         unknownJSONValues: [String: PortablePackageRawJSONValue] = [:]
     ) {
         self.revision = revision
         self.relativePath = relativePath
         self.xmpRelativePath = xmpRelativePath
         self.isNamedSnapshot = isNamedSnapshot
+        self.operationID = operationID
         self.unknownJSONValues = unknownJSONValues
     }
 
@@ -597,11 +605,12 @@ struct PortablePackageEditPointer: Codable, Equatable, Sendable {
         lhs.revision == rhs.revision && lhs.relativePath == rhs.relativePath
             && lhs.xmpRelativePath == rhs.xmpRelativePath
             && lhs.isNamedSnapshot == rhs.isNamedSnapshot
+            && lhs.operationID == rhs.operationID
     }
 
     private enum KnownKeys {
         static let all: Set<String> = [
-            "revision", "relativePath", "xmpRelativePath", "isNamedSnapshot",
+            "revision", "relativePath", "xmpRelativePath", "isNamedSnapshot", "operationID",
         ]
     }
 
@@ -611,6 +620,7 @@ struct PortablePackageEditPointer: Codable, Equatable, Sendable {
         relativePath = try container.decode(String.self, forKey: "relativePath")
         xmpRelativePath = try container.decodeIfPresent(String.self, forKey: "xmpRelativePath")
         isNamedSnapshot = try container.decodeIfPresent(Bool.self, forKey: "isNamedSnapshot")
+        operationID = try container.decodeIfPresent(UUID.self, forKey: "operationID")
         unknownJSONValues = try container.decodeUnknownJSONValues(
             excludingKnownKeys: KnownKeys.all)
     }
@@ -621,6 +631,7 @@ struct PortablePackageEditPointer: Codable, Equatable, Sendable {
         try container.encode(relativePath, forKey: "relativePath")
         try container.encodeIfPresent(xmpRelativePath, forKey: "xmpRelativePath")
         try container.encodeIfPresent(isNamedSnapshot, forKey: "isNamedSnapshot")
+        try container.encodeIfPresent(operationID, forKey: "operationID")
         try container.encodeUnknownJSONValues(unknownJSONValues)
     }
 }
@@ -758,6 +769,9 @@ enum PortablePackageError: Error, Equatable, CustomStringConvertible, LocalizedE
     case invalidLookReference(String)
     case lookChecksumMismatch(expected: String, actual: String)
     case missingLook(String)
+    /// An intent-carrying commit found the asset at a different current revision than the base
+    /// the proposed document was derived from, so committing would overwrite a newer revision.
+    case conflictingEditBase(assetID: String, expected: UInt64, actual: UInt64)
 
     var description: String {
         switch self {
@@ -797,6 +811,9 @@ enum PortablePackageError: Error, Equatable, CustomStringConvertible, LocalizedE
         case .lookChecksumMismatch(let expected, let actual):
             return "Embedded Look checksum mismatch: expected \(expected), got \(actual)"
         case .missingLook(let hash): return "Embedded Look blob is missing: \(hash)"
+        case .conflictingEditBase(let assetID, let expected, let actual):
+            return
+                "Edit for asset \(assetID) was based on revision \(expected), but the package is at revision \(actual); refusing to overwrite the newer revision"
         }
     }
 

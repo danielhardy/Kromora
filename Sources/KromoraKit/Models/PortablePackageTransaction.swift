@@ -2178,7 +2178,10 @@ struct PortablePackageTransaction {
         return String(url.standardizedFileURL.path.dropFirst(rootPath.count))
     }
 }
-private func writeDurably(_ data: Data, to url: URL) throws {
+/// Publishes one file durably: sync the contents, replace/move into place, then sync the
+/// containing directory. Internal so the edit-intent recovery records publish with the same
+/// checked-sync primitive the transaction journal uses.
+func writeDurably(_ data: Data, to url: URL) throws {
     let temporary = url.deletingLastPathComponent().appendingPathComponent(
         ".\(url.lastPathComponent).tmp-\(UUID().uuidString)")
     FileManager.default.createFile(atPath: temporary.path, contents: nil)

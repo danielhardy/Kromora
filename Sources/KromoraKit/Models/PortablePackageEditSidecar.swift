@@ -23,6 +23,10 @@ struct PortablePackageEditRevision: Codable, Equatable, Sendable {
     let lookReferences: [PortablePackageLookReference]
     /// User-authored snapshot label. Nil for ordinary edit commits.
     var snapshotName: String? = nil
+    /// The durable edit operation that produced this revision (KRMA-1320), stamped in the same
+    /// transaction as the revision. Nil for commits made without a persisted intent. Mirrors the
+    /// history pointer's operation ID so either record can answer "was this operation applied?".
+    var operationID: UUID? = nil
     /// Envelope members written by a newer producer, retained when this value is re-encoded
     /// (P2-03). Revisions are immutable on disk, so this only matters if a future copy,
     /// migration or repair re-encodes one. Excluded from equality.
@@ -35,6 +39,7 @@ struct PortablePackageEditRevision: Codable, Equatable, Sendable {
         document: EditDocument,
         lookReferences: [PortablePackageLookReference] = [],
         snapshotName: String? = nil,
+        operationID: UUID? = nil,
         unknownJSONValues: [String: PortablePackageRawJSONValue] = [:]
     ) {
         self.schemaVersion = Self.currentSchemaVersion
@@ -44,6 +49,7 @@ struct PortablePackageEditRevision: Codable, Equatable, Sendable {
         self.document = document
         self.lookReferences = lookReferences
         self.snapshotName = snapshotName
+        self.operationID = operationID
         self.unknownJSONValues = unknownJSONValues
     }
 
@@ -51,13 +57,13 @@ struct PortablePackageEditRevision: Codable, Equatable, Sendable {
         lhs.schemaVersion == rhs.schemaVersion && lhs.assetID == rhs.assetID
             && lhs.revision == rhs.revision && lhs.createdAt == rhs.createdAt
             && lhs.document == rhs.document && lhs.lookReferences == rhs.lookReferences
-            && lhs.snapshotName == rhs.snapshotName
+            && lhs.snapshotName == rhs.snapshotName && lhs.operationID == rhs.operationID
     }
 
     private enum KnownKeys {
         static let all: Set<String> = [
             "schemaVersion", "assetID", "revision", "createdAt", "document",
-            "lookReferences", "snapshotName",
+            "lookReferences", "snapshotName", "operationID",
         ]
     }
 
@@ -71,6 +77,7 @@ struct PortablePackageEditRevision: Codable, Equatable, Sendable {
         lookReferences = try c.decode(
             [PortablePackageLookReference].self, forKey: "lookReferences")
         snapshotName = try c.decodeIfPresent(String.self, forKey: "snapshotName")
+        operationID = try c.decodeIfPresent(UUID.self, forKey: "operationID")
         unknownJSONValues = try c.decodeUnknownJSONValues(excludingKnownKeys: KnownKeys.all)
     }
 
@@ -83,6 +90,7 @@ struct PortablePackageEditRevision: Codable, Equatable, Sendable {
         try c.encode(document, forKey: "document")
         try c.encode(lookReferences, forKey: "lookReferences")
         try c.encodeIfPresent(snapshotName, forKey: "snapshotName")
+        try c.encodeIfPresent(operationID, forKey: "operationID")
         try c.encodeUnknownJSONValues(unknownJSONValues)
     }
 }
@@ -503,6 +511,8 @@ extension PortableLibraryPackage {
         lookBytes: [Data] = [],
         carriedLookReferences: [PortablePackageLookReference] = [],
         lease: PortablePackageLease,
+        expectedBaseRevision: UInt64? = nil,
+        operationID: UUID? = nil,
         now: Date = Date(),
         isCancelled: @Sendable () -> Bool = { false },
         faultInjector: PortablePackageFaultInjector? = nil
@@ -512,7 +522,8 @@ extension PortableLibraryPackage {
                 for: assetID, document: document, snapshotName: snapshotName,
                 preservingCurrent: preservingCurrent,
                 lookBytes: lookBytes, carriedLookReferences: carriedLookReferences,
-                lease: lease, now: now,
+                lease: lease, expectedBaseRevision: expectedBaseRevision,
+                operationID: operationID, now: now,
                 isCancelled: isCancelled, faultInjector: faultInjector
             )
         }
@@ -526,11 +537,23 @@ extension PortableLibraryPackage {
         lookBytes: [Data] = [],
         carriedLookReferences: [PortablePackageLookReference] = [],
         lease: PortablePackageLease,
+        expectedBaseRevision: UInt64? = nil,
+        operationID: UUID? = nil,
         now: Date = Date(),
         isCancelled: @Sendable () -> Bool = { false },
         faultInjector: PortablePackageFaultInjector? = nil
     ) throws -> PortablePackageEditCommit {
         var record = try readAssetRecord(for: assetID)
+        // KRMA-1320 base fence: an intent-carrying commit must still sit on the revision its
+        // document was derived from. Checked here, inside the writer lock and after re-reading
+        // the record, so no writer can move the base between the check and the commit. A
+        // mismatch refuses the commit before any file is staged; the intent stays retained.
+        if let expectedBaseRevision,
+           record.editHistory.currentRevision != expectedBaseRevision {
+            throw PortablePackageError.conflictingEditBase(
+                assetID: assetID.raw, expected: expectedBaseRevision,
+                actual: record.editHistory.currentRevision)
+        }
         let recordedRevision = max(
             record.currentRevision,
             record.editHistory.currentRevision,
@@ -582,7 +605,8 @@ extension PortableLibraryPackage {
 
         let revision = PortablePackageEditRevision(
             assetID: assetID, revision: nextRevision, createdAt: now,
-            document: document, lookReferences: references, snapshotName: snapshotName
+            document: document, lookReferences: references, snapshotName: snapshotName,
+            operationID: operationID
         )
         // JSON's ISO-8601 representation is the durable clock precision. Return the same decoded
         // value that a later reader will observe, rather than a pre-encoding Date with sub-second
@@ -623,7 +647,8 @@ extension PortableLibraryPackage {
                         revision: nextRevision,
                         relativePath: nativePath,
                         xmpRelativePath: xmpPath,
-                        isNamedSnapshot: snapshotName != nil
+                        isNamedSnapshot: snapshotName != nil,
+                        operationID: operationID
                     )
                 )
                 try transaction.stage(
@@ -656,7 +681,8 @@ extension PortableLibraryPackage {
                     revision: nextRevision,
                     relativePath: nativePath,
                     xmpRelativePath: xmpPath,
-                    isNamedSnapshot: snapshotName != nil
+                    isNamedSnapshot: snapshotName != nil,
+                    operationID: operationID
                 )
             )
             try transaction.stage(data: try encodedAssetRecord(record), at: assetRecordPath(for: assetID))
@@ -1005,6 +1031,24 @@ extension PortableLibraryPackage {
         return PortablePackageEditHistorySnapshot(
             revisions: revisions, currentRevision: record.editHistory.currentRevision
         )
+    }
+
+    /// The revision an acknowledged edit operation produced, when its operation ID is recorded
+    /// in the asset's history pointers. This is the applied-operation ledger check behind
+    /// intent replay and idempotent retry (KRMA-1320): a hit means the canonical commit landed,
+    /// whatever happened to the intent file afterwards.
+    func appliedRevision(forOperation operationID: UUID, assetID: PortablePhotoAssetID) throws -> UInt64? {
+        let record = try readAssetRecord(for: assetID)
+        if let pointer = record.editHistory.edits.first(where: { $0.operationID == operationID }) {
+            return pointer.revision
+        }
+        // A pointer pruned by a later branch can still name the operation in its immutable
+        // revision envelope; the ledger survives while the sidecar does.
+        for pointer in record.editHistory.edits {
+            let revision = try readEditRevision(for: assetID, revision: pointer.revision, record: record)
+            if revision.operationID == operationID { return revision.revision }
+        }
+        return nil
     }
 
     /// Moves the package's current edit position without creating a new revision. Returns the

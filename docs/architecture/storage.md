@@ -23,6 +23,7 @@ are not opened as a fallback or alternate authority.
 | Latest presentation frame (one 2048 px preview per asset) | `LatestPreviewFrameStore` | Package `Derived/Previews/<asset-hash>.kframe` | Optional package-derived cache; one atomically replaced envelope per asset, 1 GB LRU cap, safe to delete and regenerate | Optional; a copy may omit it and it regenerates |
 | Packed thumbnails | `ThumbnailFrameStore` (actor facade over `PortablePackagePackedThumbnailStore`) | Package `Derived/Thumbnails/` | Optional package-derived cache; at most two live records per asset (`original` and latest `edited`) under stable asset-UUID keys; a replacement appends bytes and moves the index pointer; compacted during maintenance | Optional; missing, stale, or corrupt records regenerate from originals and never block open |
 | Recovery journals, transaction staging, quarantine and audit | `PortableLibraryPackage` | Package `Recovery/` | Package-local recovery boundary; journals/staging are removed after commit, while quarantine remains until reclaim/restore | Recovery is resolved before open; transient `Recovery/` journals and staging are not required in a copy |
+| Persisted edit intents (accepted but unacknowledged edits) | `EditDocumentStore` + `EditPersistenceCoordinator` | Package `Recovery/EditIntents/<asset-hash>.json` | One checksummed record per asset; written durably before the canonical edit save is attempted, removed on acknowledgement, replay, or explicit discard | Local recovery state only; never required in a copy and excluded from verified transfers like other transient `Recovery/` state |
 | Library query/index projection | `LibraryIndexProjection` | `~/Library/Application Support/Kromora/Indexes/<library-id>/LibraryIndex.store` (legacy Mac path route) or `Indexes/<instance-id>/LibraryIndex.store` (instance route) | Rebuildable projection; never package truth | Optional; rebuilt from membership shards when missing or stale |
 | Local instance registry | `LocalLibraryRegistry` | `~/Library/Application Support/Kromora/LibraryRegistry.json` (the container equivalent on iOS) | Device-local operational record; instance identity, roots, and active selection | Not package data and never transferred inside a package; a restored device registry is validated against each package's logical ID before opening |
 | App-local instance packages | `LocalLibraryRegistry` + `PortableLibraryPackage` | `~/Library/Application Support/Kromora/Libraries/<instance-id>.kromoralibrary` (the container equivalent on iOS) | The writable local copy of a logical library on this device | The package directory itself remains the portable, transferable artifact |
@@ -174,6 +175,37 @@ removes it under ownership) denies the Mac lease rather than being broken or exp
 Journal backup paths are recorded relative to the package root, so a dirty package relocated
 as a unit still recovers at its new location; older journals with absolute in-root backup paths
 remain readable while the package stays at its recorded root.
+
+## Durable edit checkpoints and recovery intents
+
+An accepted edit is in exactly one of three states (KRMA-1320). **Pending** covers a snapshot the
+coordinator has accepted — queued, in flight, retained after a failed save, or persisted as an
+intent — but not yet committed. **Acknowledged** requires the canonical package transaction to
+commit; only then is the intent file removed and the edit reported saved. Queueing an edit, writing
+a staging file, or persisting its intent never acknowledges it.
+
+Before the coordinator attempts the canonical save it durably persists an intent under
+`Recovery/EditIntents/`: the portable asset ID, a stable operation UUID, the expected base revision
+(the asset's current edit revision the proposed document was derived from), the proposed document,
+and a checksum over all of it, published with the same checked-sync primitive as the transaction
+journal. The commit re-validates the expected base inside the package writer lock and stamps the
+operation ID into both the new revision envelope and its history pointer, in the same transaction.
+Coalescing supersedes keep the operation and base but re-persist the newest document before saving,
+so a crash can never replay a superseded value.
+
+Replay runs under the writer lease after journal recovery, before the new session's first save
+(immediately at library bind, and again as a precondition of the first drain). For each intent:
+if its operation ID is already recorded in the asset's history, it was applied before the crash —
+the intent is removed and no second revision is written. If the asset is still at the expected
+base, the intent is applied exactly once through the normal acknowledged-save path (including Look
+pinning) and removed only after that commit. If the base has moved, the asset is missing, the
+schema is unsupported, or the checksum fails, the intent is retained on disk and reported as a
+conflict; the newer acknowledged revision is never overwritten by stale replay. A failed intent
+write (disk full, protection denied) acknowledges nothing and leaves the snapshot pending in
+memory, reported as a failure. Explicitly discarding unsaved edits (Quit Without Saving) removes
+their intent files with them, so a discarded edit cannot resurrect on relaunch. Intents are local
+recovery state inside `Recovery/`; a verified portable copy is taken only from acknowledged package
+state and never carries them.
 
 ## Moving or backing up a library
 

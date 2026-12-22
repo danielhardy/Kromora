@@ -52,6 +52,7 @@ final class EditPackageFixture {
     func store(
         artificialWriteDelay: Duration = .zero,
         failuresBeforeSuccess: Int = 0,
+        intentFailuresBeforeSuccess: Int = 0,
         writeStartSignal: AsyncStream<Void>.Continuation? = nil,
         writeAcknowledgementGate: (@Sendable () async -> Void)? = nil
     ) -> EditDocumentStore {
@@ -59,6 +60,7 @@ final class EditPackageFixture {
             package: package, lease: lease,
             artificialWriteDelay: artificialWriteDelay,
             failuresBeforeSuccess: failuresBeforeSuccess,
+            intentFailuresBeforeSuccess: intentFailuresBeforeSuccess,
             writeStartSignal: writeStartSignal,
             writeAcknowledgementGate: writeAcknowledgementGate
         )

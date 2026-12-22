@@ -136,10 +136,16 @@ actor EditDocumentStore {
 
     enum StoreError: Error, LocalizedError, Equatable {
         case cannotWrite(String)
+        /// The package moved off the revision an intent-carrying save was based on
+        /// (KRMA-1320). The proposed document was not committed; the newer revision stands.
+        case conflictingBase(expected: UInt64, actual: UInt64)
 
         var errorDescription: String? {
             switch self {
             case .cannotWrite(let detail): return detail
+            case .conflictingBase(let expected, let actual):
+                return
+                    "This edit was based on revision \(expected), but the package is at revision \(actual); the newer revision was preserved"
             }
         }
     }
@@ -178,6 +184,8 @@ actor EditDocumentStore {
     private var membershipObserver: (@Sendable (PortablePackageMembershipEntry) -> Void)?
     private var artificialWriteDelay: Duration
     private var failuresRemaining: Int
+    /// Injected intent-persistence failures remaining (disk-full model for KRMA-1320 tests).
+    private var intentFailuresRemaining: Int
     /// Test synchronization point immediately before the atomic package edit transaction.
     private let beforeEditCommitGate: (@Sendable () async -> Void)?
     private let writeAcknowledgementGate: (@Sendable () async -> Void)?
@@ -188,6 +196,7 @@ actor EditDocumentStore {
         packageLease = nil
         artificialWriteDelay = .zero
         failuresRemaining = 0
+        intentFailuresRemaining = 0
         beforeEditCommitGate = nil
         writeStartSignal = nil
         writeAcknowledgementGate = nil
@@ -199,6 +208,7 @@ actor EditDocumentStore {
         lease: PortablePackageLease,
         artificialWriteDelay: Duration = .zero,
         failuresBeforeSuccess: Int = 0,
+        intentFailuresBeforeSuccess: Int = 0,
         beforeEditCommitGate: (@Sendable () async -> Void)? = nil,
         writeStartSignal: AsyncStream<Void>.Continuation? = nil,
         writeAcknowledgementGate: (@Sendable () async -> Void)? = nil
@@ -207,6 +217,7 @@ actor EditDocumentStore {
         packageLease = lease
         self.artificialWriteDelay = artificialWriteDelay
         self.failuresRemaining = max(0, failuresBeforeSuccess)
+        self.intentFailuresRemaining = max(0, intentFailuresBeforeSuccess)
         self.beforeEditCommitGate = beforeEditCommitGate
         self.writeStartSignal = writeStartSignal
         self.writeAcknowledgementGate = writeAcknowledgementGate
@@ -219,6 +230,7 @@ actor EditDocumentStore {
         lease: PortablePackageLease,
         artificialWriteDelay: Duration = .zero,
         failuresBeforeSuccess: Int = 0,
+        intentFailuresBeforeSuccess: Int = 0,
         beforeEditCommitGate: (@Sendable () async -> Void)? = nil,
         writeStartSignal: AsyncStream<Void>.Continuation? = nil,
         writeAcknowledgementGate: (@Sendable () async -> Void)? = nil
@@ -227,6 +239,7 @@ actor EditDocumentStore {
             package: PortableLibraryPackage.openForQuery(at: packageRoot), lease: lease,
             artificialWriteDelay: artificialWriteDelay,
             failuresBeforeSuccess: failuresBeforeSuccess,
+            intentFailuresBeforeSuccess: intentFailuresBeforeSuccess,
             beforeEditCommitGate: beforeEditCommitGate, writeStartSignal: writeStartSignal,
             writeAcknowledgementGate: writeAcknowledgementGate
         )
@@ -437,10 +450,164 @@ actor EditDocumentStore {
         try await save(document, for: copy, snapshotName: nil, copiedFrom: source.portableAssetID)
     }
 
+    /// The acknowledgement-carrying save (KRMA-1320): commits `document` only while the asset
+    /// remains at `expectedBaseRevision`, stamps `operationID` into the committed revision, and
+    /// returns the new current revision. Retrying with the same operation ID after an ambiguous
+    /// failure returns the revision the first attempt applied instead of writing a second one.
+    func saveAcknowledged(
+        _ document: EditDocument, for source: EditSourceReference,
+        expectedBaseRevision: UInt64, operationID: UUID
+    ) async throws -> UInt64 {
+        do {
+            return try await save(
+                document, for: source, snapshotName: nil,
+                expectedBaseRevision: expectedBaseRevision, operationID: operationID)
+        } catch let error as PortablePackageError {
+            if case .conflictingEditBase(_, let expected, let actual) = error {
+                throw StoreError.conflictingBase(expected: expected, actual: actual)
+            }
+            throw error
+        }
+    }
+
+    /// Whether the store is bound to a package (vs. the opening/projection placeholders).
+    /// Recovery waits for a bound store instead of treating "no package yet" as "no intents".
+    var isBoundToPackage: Bool { packageRoot != nil }
+
+    /// Durably persists one accepted edit as a recoverable intent (KRMA-1320) and returns the
+    /// persisted record. The expected base is read from the package here, inside the store
+    /// actor, so it names the revision the document sits on at acceptance time; a caller that
+    /// already resolved a base (superseding its own earlier failed attempt) passes it back and
+    /// a mismatch throws `StoreError.conflictingBase` without touching the file. A store with
+    /// no package (unbound or projection) has no durability authority: the intent is returned
+    /// unresolved and unwritten, and the following save fails exactly as it did before intents.
+    func persistEditIntent(
+        _ document: EditDocument, for source: EditSourceReference,
+        operationID: UUID, expectedBaseRevision: UInt64? = nil
+    ) async throws -> EditPersistenceIntent {
+        guard let packageRoot else {
+            return EditPersistenceIntent(
+                operationID: operationID, assetID: source.portableAssetID,
+                editorAssetID: source.assetID,
+                expectedBaseRevision: expectedBaseRevision ?? 0, document: document)
+        }
+        if intentFailuresRemaining > 0 {
+            intentFailuresRemaining -= 1
+            let failure = StoreError.cannotWrite("injected intent persistence failure")
+            status = .writeFailure(failure.localizedDescription)
+            throw failure
+        }
+        let package = try PortableLibraryPackage.openForQuery(at: packageRoot)
+        let record: PortablePackageAssetRecord
+        do {
+            record = try package.readAssetRecord(for: source.portableAssetID)
+        } catch {
+            let failure = StoreError.cannotWrite(error.localizedDescription)
+            status = .writeFailure(failure.localizedDescription)
+            throw failure
+        }
+        let liveBase = record.editHistory.currentRevision
+        if let expectedBaseRevision, expectedBaseRevision != liveBase {
+            throw StoreError.conflictingBase(expected: expectedBaseRevision, actual: liveBase)
+        }
+        let intent = EditPersistenceIntent(
+            operationID: operationID, assetID: source.portableAssetID,
+            editorAssetID: source.assetID,
+            expectedBaseRevision: expectedBaseRevision ?? liveBase, document: document)
+        do {
+            try EditPersistenceIntents.persist(intent, in: packageRoot)
+        } catch {
+            let failure = StoreError.cannotWrite(error.localizedDescription)
+            status = .writeFailure(failure.localizedDescription)
+            throw failure
+        }
+        return intent
+    }
+
+    /// Durably removes one asset's persisted intent after its operation is acknowledged,
+    /// replayed, proven already applied, or explicitly discarded.
+    func discardEditIntent(for assetID: PortablePhotoAssetID) async throws {
+        guard let packageRoot else { return }
+        try EditPersistenceIntents.remove(for: assetID, in: packageRoot)
+    }
+
+    /// Replays every persisted edit intent against the package (KRMA-1320), after transaction
+    /// recovery and under the writer lease. An intent whose operation already committed is
+    /// acknowledged by removing its file; an intent still sitting on its expected base is
+    /// applied exactly once through the acknowledged-save path (so Look pinning matches a live
+    /// save) and only then removed; anything else — moved base, missing asset, unsupported
+    /// schema, damaged file — is retained and reported as a conflict. Replaying against a
+    /// newer revision never overwrites it.
+    func replayPersistedEditIntents() async -> EditIntentReplayReport {
+        var report = EditIntentReplayReport()
+        guard let packageRoot else { return report }
+        let (intents, malformed) = EditPersistenceIntents.readAll(in: packageRoot)
+        report.conflicts.append(contentsOf: malformed)
+        for intent in intents {
+            func retain(_ reason: EditIntentConflict.Reason) {
+                report.conflicts.append(EditIntentConflict(
+                    operationID: intent.operationID, assetID: intent.assetID,
+                    editorAssetID: intent.editorAssetID, reason: reason))
+            }
+            guard intent.schemaVersion <= EditPersistenceIntent.currentSchemaVersion else {
+                retain(.unsupportedSchema(found: intent.schemaVersion))
+                continue
+            }
+            guard intent.isIntact else {
+                retain(.checksumMismatch)
+                continue
+            }
+            let package: PortableLibraryPackage
+            let record: PortablePackageAssetRecord
+            do {
+                package = try PortableLibraryPackage.openForQuery(at: packageRoot)
+                record = try package.readAssetRecord(for: intent.assetID)
+            } catch {
+                retain(.missingAsset)
+                continue
+            }
+            let applied: UInt64? =
+                (try? package.appliedRevision(
+                    forOperation: intent.operationID, assetID: intent.assetID)) ?? nil
+            if applied != nil {
+                try? EditPersistenceIntents.remove(for: intent.assetID, in: packageRoot)
+                report.alreadyAppliedOperationIDs.append(intent.operationID)
+                continue
+            }
+            guard record.editHistory.currentRevision == intent.expectedBaseRevision else {
+                retain(.conflictingBase(
+                    expected: intent.expectedBaseRevision,
+                    actual: record.editHistory.currentRevision))
+                continue
+            }
+            let reference = EditSourceReference(
+                assetID: intent.editorAssetID, portableIdentity: record.identity)
+            do {
+                _ = try await saveAcknowledged(
+                    intent.document, for: reference,
+                    expectedBaseRevision: intent.expectedBaseRevision,
+                    operationID: intent.operationID)
+                try? EditPersistenceIntents.remove(for: intent.assetID, in: packageRoot)
+                report.replayedOperationIDs.append(intent.operationID)
+            } catch let error as StoreError {
+                if case .conflictingBase(let expected, let actual) = error {
+                    retain(.conflictingBase(expected: expected, actual: actual))
+                } else {
+                    retain(.replayFailed(error.localizedDescription))
+                }
+            } catch {
+                retain(.replayFailed(error.localizedDescription))
+            }
+        }
+        return report
+    }
+
+    @discardableResult
     private func save(
         _ document: EditDocument, for source: EditSourceReference, snapshotName: String?,
-        preservingCurrent: Bool = false, copiedFrom origin: PortablePhotoAssetID? = nil
-    ) async throws {
+        preservingCurrent: Bool = false, copiedFrom origin: PortablePhotoAssetID? = nil,
+        expectedBaseRevision: UInt64? = nil, operationID: UUID? = nil
+    ) async throws -> UInt64 {
         markIO()
         await awaitEmbeddedLooks()
         // Encode before incrementing attempt counters or publishing a Look. An invalid value must
@@ -459,6 +626,24 @@ actor EditDocumentStore {
                 throw StoreError.cannotWrite("injected persistence failure")
             }
             let package = try PortableLibraryPackage.openForQuery(at: packageRoot)
+            // Idempotent retry (KRMA-1320): if this operation already committed — the process
+            // may have died or the acknowledgement been lost after the canonical commit —
+            // acknowledge that revision instead of appending a duplicate.
+            var appliedRevision: UInt64?
+            if let operationID {
+                appliedRevision =
+                    (try? package.appliedRevision(
+                        forOperation: operationID, assetID: source.portableAssetID)) ?? nil
+            }
+            if let appliedRevision {
+                if !preservingCurrent,
+                   let applied = try? package.readEditRevision(
+                       for: source.portableAssetID, revision: appliedRevision) {
+                    publishStoredLook(of: applied, in: package)
+                }
+                status = .ready
+                return appliedRevision
+            }
             await beforeEditCommitGate?()
             let pin = lookPin(
                 for: document, source: source.portableAssetID, copiedFrom: origin, in: package
@@ -467,7 +652,8 @@ actor EditDocumentStore {
                 for: source.portableAssetID, document: document,
                 snapshotName: snapshotName, preservingCurrent: preservingCurrent,
                 lookBytes: pin.bytes, carriedLookReferences: pin.carriedReferences,
-                lease: packageLease
+                lease: packageLease, expectedBaseRevision: expectedBaseRevision,
+                operationID: operationID
             )
             let sidecar = commit.sidecar
             if let membership = commit.membership { membershipObserver?(membership) }
@@ -481,6 +667,7 @@ actor EditDocumentStore {
             writeStartSignal?.yield(())
             await writeAcknowledgementGate?()
             await delayIfNeeded()
+            return commit.sidecar.native.revision
         } catch {
             status = .writeFailure(error.localizedDescription)
             throw error

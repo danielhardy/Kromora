@@ -1427,6 +1427,10 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         applicationShell.bind(packageLease: session.lease)
         let store = editStore
         Task { [weak session] in await session?.mirrorCommittedMemberships(from: store) }
+        // Replay durable edit intents a previous process accepted but never acknowledged
+        // (KRMA-1320) before editing resumes; the coordinator also enforces this before its
+        // first save, so an eagerly missed pass cannot be overtaken by a live edit.
+        Task { [persistence] in await persistence.recoverPersistedIntents() }
         let loader = LibraryMembershipMatcher.loader(for: session.package)
         libraryMediaWorkflow.libraryMatcherLoader = loader
         photosImportReview.libraryMatcherLoader = loader
