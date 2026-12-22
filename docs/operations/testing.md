@@ -327,6 +327,43 @@ scripts/ci-mobile.sh all      # all of the above in one run directory
   `mobile-ci-<run_id>-<attempt>` artifact retained for 30 days. The local `all` subcommand is
   the CI-equivalent execution.
 
+## Portable foundation integration gate (`scripts/ci-foundation.sh`)
+
+`scripts/ci-foundation.sh` is the integrated Mac + mobile gate Phase 2 and later reuse. It only
+orchestrates the existing entry points and stops at the first failing step:
+
+```sh
+scripts/ci-foundation.sh mac      # Mac gates below
+scripts/ci-foundation.sh mobile   # scripts/ci-mobile.sh all
+scripts/ci-foundation.sh all      # mac, then mobile
+```
+
+`mac` runs, in order: `scripts/check-swift-format.sh`, `scripts/ci-tests.sh warning-gate`,
+`scripts/ci-tests.sh warning-gate-selftest`, `scripts/ci-tests.sh verify`,
+`scripts/ci-tests.sh fast`, `scripts/ci-tests.sh serial` (which includes the standing
+`IdentityRegressionGateTests` identity gate), `scripts/app-store-build.sh verify`,
+`scripts/verify-app-icon.sh` and `scripts/verify-app-signature.sh` on
+`.build/xcode/Build/Products/Release/Kromora.app`, and `git diff --check`.
+
+Evidence goes to a fresh `artifacts/foundation-gate/<run>` directory
+(`KROMORA_FOUNDATION_RUN_DIR` overrides; the directory must be fresh or already owned by this
+script): `environment.txt`, one log per Mac step, `steps.jsonl` and `verification.json`.
+The mobile half writes its own evidence under `artifacts/mobile-ci/<run>-mobile/`; its
+destination/timeout environment (`KROMORA_PHONE_SIM_ID`, `KROMORA_MOBILE_RUNTIME_ID`,
+`KROMORA_MOBILE_*_TIMEOUT`, …) passes through unchanged. Exit 0 passed, 1 a step failed,
+2 usage, 3 = the mobile half's incomplete gate. There are no retries.
+
+P1-08 outcome (KRMA-1313, revision `14f37df1`, Xcode 27.2, iOS 26.5 simulators): every step
+above passed, and the mobile half passed in full (generic unsigned device/simulator builds,
+bundle/settings/dependency verification incl. 52 invariant tests, lane audit over 1,876
+portable tests, default plan 1,504 tests on each form factor with 0 failures, smoke 3/3 on
+each) — with one host caveat: the single parallel `fast` execution on the loaded development
+host lost 19 package-lease heartbeats after 307–804 s (load average 20–74, ~4.8 GB swap used);
+all 19 pass on a focused serial rerun (0.6–30 s each). Treat a clean parallel-lane pass as
+hosted-CI (`xcode-27`) evidence, rerun only the failing suites locally, and do not raise lease
+TTLs to make a loaded local run green. Details are recorded in the
+[mobile CI qualification](../research/mobile-ci-qualification.md#p1-08-outcome-krma-1313-22-december-2026).
+
 ## Optional RAW and performance work
 
 Use local RAW fixtures in `realworldtest/` by default, or set `KROMORA_RAW_FIXTURE_DIR` to another

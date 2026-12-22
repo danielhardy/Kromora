@@ -290,6 +290,69 @@ simulator was booted or modified for this ticket. Hosted execution on the `xcode
 not claimed: the first hosted run's inventory (recorded by the job's first step and
 `environment.txt`) is where the runtime pair gets pinned.
 
+### P1-08 outcome (KRMA-1313, 22 December 2026)
+
+Integrated portable-foundation gate on revision `14f37df1` (the `scripts/ci-foundation.sh`
+entry point below, on the landed KRMA-1312 foundation `fd3e73fa`), Xcode 27.2, macOS 27.2.1,
+Swift 6.4.2, unsigned, iOS 26.5 simulators (iPhone 17 Pro + iPad Pro 13-inch (M5),
+auto-selected runtime, disposable simulators deleted after the run — none remain). Evidence in
+`artifacts/foundation-gate/krma-1313-14f37df1/` and
+`artifacts/mobile-ci/krma-1313-14f37df1-mobile/` (`verification.json`, `steps.jsonl`, logs,
+result bundles).
+
+Reusable entry point for Phase 2 and later (new in this gate, orchestrates the existing scripts,
+duplicates none of their logic; `MobileTestPartitionTests/testFoundationGateEntryPointStaysWired`
+keeps it wired):
+
+```sh
+scripts/ci-foundation.sh mac      # Mac development + production gates
+scripts/ci-foundation.sh mobile   # scripts/ci-mobile.sh all
+scripts/ci-foundation.sh all      # mac, then mobile
+```
+
+Exact gate sequence run for this outcome (the wrapper's `mac` steps, then `mobile`; step
+numbers are its steps in order):
+
+```sh
+scripts/check-swift-format.sh                    # 1 changed Swift file, clean
+scripts/ci-tests.sh warning-gate                 # zero-warning build, clean
+scripts/ci-tests.sh warning-gate-selftest        # pass
+scripts/ci-tests.sh verify                       # 3,652 total: 2,644 fast / 893 serial / 115 optional, disjoint
+scripts/ci-tests.sh fast                         # see host-load note below
+scripts/ci-tests.sh serial                       # 893 tests, 1 skipped, 0 failures
+scripts/app-store-build.sh verify                # Release production build + bundle verification, pass
+scripts/verify-app-icon.sh .build/xcode/Build/Products/Release/Kromora.app
+scripts/verify-app-signature.sh .build/xcode/Build/Products/Release/Kromora.app
+git diff --check
+scripts/ci-mobile.sh all                         # via `ci-foundation.sh mobile`
+```
+
+Mobile half (`ci-mobile.sh all`, exit 0): generic Release iOS device + iOS Simulator builds
+passed unsigned with warnings as errors and both bundles verified by `verify-mobile-app.sh`;
+`verify` passed (Swift 6.0/deployment 26.0 settings, no AppKit/Cocoa linked, zero package
+dependencies, 52 host invariant tests incl. the new foundation-gate wiring test); lane audit
+passed (1,876 portable tests enumerated; default plan enables 1,505, render plan 1,789); portable
+default plan executed 1,504 tests on each form factor (0 failed, 2 skipped); shell smoke 3/3 on
+each. Exit 3 was not reported.
+
+Host-load note (fast lane): the single parallel `scripts/ci-tests.sh fast` execution on this
+development host did not complete cleanly — 2,625 of 2,644 tests passed and 19 failed only after
+307–804 s with package-writer lease expiry / heartbeat timeouts (suites in
+`artifacts/foundation-gate/krma-1313-14f37df1/fast-failures.txt`). The host was saturated during
+that run (load average 20–74 on 10 cores, ~4.8 GB swap used, Spotlight/media analysis consuming
+multiple cores); the same 19 methods pass on a focused serial rerun in 0.6–30 s each
+(`test-fast-rerun.log`, exit 0), i.e. every fast-lane test passes on this revision, but not in
+one parallel execution on this loaded host. The clean parallel-lane pass is hosted-CI evidence
+(`xcode-27` fast job) and is not claimed from this local run; no code defect was found and no
+follow-up repair is owed. Do not raise lease TTLs or suppress these failures to make a loaded
+local run green.
+
+Not claimed: hosted `mobile`/`fast` execution (nothing was pushed; git mode is manual),
+the provided-simulator-ID path in `ci-mobile.sh` (disposable simulators were used and deleted),
+or the portable render plan (the gate runs the default plan on both form factors, as P1-12
+defined; the two known simulator render divergences stay recorded under KRMA-1311/P3-01).
+No build defect required a follow-up fix.
+
 ## Build and privacy checks
 
 P1-12 adds bundle/setting verification to the mobile job, preserving the Mac entitlement and
