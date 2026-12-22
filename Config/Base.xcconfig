@@ -7,7 +7,7 @@ PRODUCT_BUNDLE_IDENTIFIER = com.last8.kromora.photo
 // target can inherit; without it a Release build still compiles KromoraKit
 // for x86_64, where Float16 is unavailable.
 MACOSX_DEPLOYMENT_TARGET = 26.0
-IPHONEOS_DEPLOYMENT_TARGET = 26.0
+// iPhone and iPad settings live in MobileBase.xcconfig; none apply to this macOS-only target.
 ARCHS = arm64
 EXCLUDED_ARCHS = x86_64
 

@@ -78,6 +78,9 @@ and [Universal purchase](https://developer.apple.com/help/glossary/universal-pur
 
 ## Native target and build settings (P1-06)
 
+> Implemented by P1-06 (KRMA-1310); the settings in effect, the verifier and the build commands are in
+> [Packaging](../operations/packaging.md#native-iphone-and-ipad-target). The table below is the original proposal.
+
 | Setting / structure | Proposed mobile configuration |
 | --- | --- |
 | Target and shared scheme | `KromoraMobile` in `Kromora.xcodeproj`, one thin SwiftUI native launcher using `KromoraKit`. |

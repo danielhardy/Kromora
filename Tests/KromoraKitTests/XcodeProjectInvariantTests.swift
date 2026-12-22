@@ -72,57 +72,67 @@ final class XcodeProjectInvariantTests: XCTestCase {
         return (process.terminationStatus, String(decoding: data, as: UTF8.self))
     }
 
-    func testSynchronizedKromoraFolderIsTheTargetsOnlySourceOfFiles() throws {
-        guard let project = readText(at: xcodeProjectURL) else { return }
-        guard
-            let nativeTargets = section("PBXNativeTarget", in: project),
-            let targetID = try captures(
-                #"(?m)^\s*([A-F0-9]+)\s+/\* Kromora \*/ = \{"#,
-                in: nativeTargets
-            ).first,
-            let target = try objectBody(targetID, in: nativeTargets, isa: "PBXNativeTarget"),
-            let synchronizedGroups = try firstCapture(
-                #"(?s)fileSystemSynchronizedGroups\s*=\s*\((.*?)\);"#,
-                in: target
-            ),
-            let rootGroups = section("PBXFileSystemSynchronizedRootGroup", in: project)
-        else {
-            XCTFail("\(Self.invariant): the Kromora target must use a file-system synchronized group.")
-            return
-        }
+    /// The two native app targets and the one folder each owns. The Mac target is `Kromora`; the
+    /// iPhone and iPad target is `KromoraMobile`.
+    private static let appTargets: [(target: String, folder: String)] = [
+        ("Kromora", "Kromora"), ("KromoraMobile", "KromoraMobile"),
+    ]
 
-        let groupIDs = try captures(#"\b[A-F0-9]{24}\b"#, in: synchronizedGroups, captureGroup: 0)
-        XCTAssertEqual(groupIDs.count, 1, "\(Self.invariant): the target may own exactly one synchronized group.")
-        for groupID in groupIDs {
-            guard let group = try objectBody(groupID, in: rootGroups, isa: "PBXFileSystemSynchronizedRootGroup") else {
-                XCTFail("\(Self.invariant): the synchronized group must resolve.")
+    func testSynchronizedFolderIsEachTargetsOnlySourceOfFiles() throws {
+        guard let project = readText(at: xcodeProjectURL) else { return }
+        for (targetName, folder) in Self.appTargets {
+            guard
+                let nativeTargets = section("PBXNativeTarget", in: project),
+                let targetID = try captures(
+                    "(?m)^\\s*([A-F0-9]+)\\s+/\\* \(targetName) \\*/ = \\{",
+                    in: nativeTargets
+                ).first,
+                let target = try objectBody(targetID, in: nativeTargets, isa: "PBXNativeTarget"),
+                let synchronizedGroups = try firstCapture(
+                    #"(?s)fileSystemSynchronizedGroups\s*=\s*\((.*?)\);"#,
+                    in: target
+                ),
+                let rootGroups = section("PBXFileSystemSynchronizedRootGroup", in: project)
+            else {
+                XCTFail("\(Self.invariant): the \(targetName) target must use a file-system synchronized group.")
                 continue
             }
+
+            let groupIDs = try captures(#"\b[A-F0-9]{24}\b"#, in: synchronizedGroups, captureGroup: 0)
             XCTAssertEqual(
-                try firstCapture(#"\bpath\s*=\s*"?([^";\n]+)"?;"#, in: group),
-                "Kromora",
-                "\(Self.invariant): the synchronized group must be the Kromora/ folder."
-            )
+                groupIDs.count, 1, "\(Self.invariant): \(targetName) may own exactly one synchronized group.")
+            for groupID in groupIDs {
+                guard let group = try objectBody(groupID, in: rootGroups, isa: "PBXFileSystemSynchronizedRootGroup") else {
+                    XCTFail("\(Self.invariant): the synchronized group must resolve.")
+                    continue
+                }
+                XCTAssertEqual(
+                    try firstCapture(#"\bpath\s*=\s*"?([^";\n]+)"?;"#, in: group),
+                    folder,
+                    "\(Self.invariant): \(targetName)'s synchronized group must be the \(folder)/ folder."
+                )
+            }
         }
 
-        // Hand-added file entries would bypass the folder-content invariant, so only the
+        // Hand-added file entries would bypass the folder-content invariant, so only each target's
         // KromoraKit framework link may appear as a build file, and no phase may list sources.
         let buildFileLines = (section("PBXBuildFile", in: project) ?? "")
             .split(whereSeparator: \.isNewline)
             .filter { $0.contains("isa = PBXBuildFile") }
         XCTAssertEqual(
             buildFileLines.count,
-            1,
-            "\(Self.invariant): project.pbxproj may list only the KromoraKit package product as a build file."
+            Self.appTargets.count,
+            "\(Self.invariant): project.pbxproj may list only each target's KromoraKit package product as a build file."
         )
         XCTAssertTrue(buildFileLines.allSatisfy { $0.contains("productRef") })
         for phase in ["PBXSourcesBuildPhase", "PBXResourcesBuildPhase"] {
             guard let phaseSection = section(phase, in: project) else { continue }
-            let files = try firstCapture(#"(?s)files\s*=\s*\((.*?)\);"#, in: phaseSection) ?? ""
-            XCTAssertTrue(
-                files.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                "\(Self.invariant): \(phase) must stay empty; the synchronized folder supplies files."
-            )
+            for files in try captures(#"(?s)files\s*=\s*\((.*?)\);"#, in: phaseSection) {
+                XCTAssertTrue(
+                    files.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                    "\(Self.invariant): \(phase) must stay empty; the synchronized folders supply files."
+                )
+            }
         }
         let fileReferences = section("PBXFileReference", in: project) ?? ""
         XCTAssertFalse(
@@ -133,46 +143,50 @@ final class XcodeProjectInvariantTests: XCTestCase {
 
     func testXcodeDependsOnlyOnTheKromoraKitPackageProduct() throws {
         guard let project = readText(at: xcodeProjectURL) else { return }
-        guard
-            let nativeTargets = section("PBXNativeTarget", in: project),
-            let targetID = try captures(
-                #"(?m)^\s*([A-F0-9]+)\s+/\* Kromora \*/ = \{"#,
-                in: nativeTargets
-            ).first,
-            let target = try objectBody(targetID, in: nativeTargets, isa: "PBXNativeTarget"),
-            let dependencies = try firstCapture(#"(?s)packageProductDependencies\s*=\s*\((.*?)\);"#, in: target),
-            let productSection = section("XCSwiftPackageProductDependency", in: project)
-        else {
-            XCTFail("\(Self.invariant): could not find the Kromora target's Swift package dependencies.")
-            return
-        }
-
-        let dependencyIDs = try captures(#"\b[A-F0-9]{24}\b"#, in: dependencies, captureGroup: 0)
-        var productNames: [String] = []
-        for dependencyID in dependencyIDs {
+        for (targetName, _) in Self.appTargets {
             guard
-                let dependency = try objectBody(
-                    dependencyID,
-                    in: productSection,
-                    isa: "XCSwiftPackageProductDependency"
-                ),
-                let productName = try firstCapture(#"\bproductName\s*=\s*([^;\s]+)\s*;"#, in: dependency)
+                let nativeTargets = section("PBXNativeTarget", in: project),
+                let targetID = try captures(
+                    "(?m)^\\s*([A-F0-9]+)\\s+/\\* \(targetName) \\*/ = \\{",
+                    in: nativeTargets
+                ).first,
+                let target = try objectBody(targetID, in: nativeTargets, isa: "PBXNativeTarget"),
+                let dependencies = try firstCapture(#"(?s)packageProductDependencies\s*=\s*\((.*?)\);"#, in: target),
+                let productSection = section("XCSwiftPackageProductDependency", in: project)
             else {
-                XCTFail("\(Self.invariant): every package dependency must resolve to a product name.")
+                XCTFail("\(Self.invariant): could not find \(targetName)'s Swift package dependencies.")
                 continue
             }
-            productNames.append(productName)
-        }
 
-        XCTAssertEqual(
-            productNames,
-            ["KromoraKit"],
-            "\(Self.invariant): KromoraKit must be the Xcode target's only Swift package product."
-        )
+            let dependencyIDs = try captures(#"\b[A-F0-9]{24}\b"#, in: dependencies, captureGroup: 0)
+            var productNames: [String] = []
+            for dependencyID in dependencyIDs {
+                guard
+                    let dependency = try objectBody(
+                        dependencyID,
+                        in: productSection,
+                        isa: "XCSwiftPackageProductDependency"
+                    ),
+                    let productName = try firstCapture(#"\bproductName\s*=\s*([^;\s]+)\s*;"#, in: dependency)
+                else {
+                    XCTFail("\(Self.invariant): every package dependency must resolve to a product name.")
+                    continue
+                }
+                productNames.append(productName)
+            }
+
+            XCTAssertEqual(
+                productNames,
+                ["KromoraKit"],
+                "\(Self.invariant): KromoraKit must be \(targetName)'s only Swift package product."
+            )
+        }
     }
 
-    func testBothAppLaunchersRemainThin() throws {
-        for relativePath in ["Sources/Kromora/KromoraApp.swift", "Kromora/KromoraApp.swift"] {
+    func testEveryAppLauncherRemainsThin() throws {
+        for relativePath in [
+            "Sources/Kromora/KromoraApp.swift", "Kromora/KromoraApp.swift", "KromoraMobile/KromoraApp.swift",
+        ] {
             guard let source = readText(at: packageRoot.appendingPathComponent(relativePath)) else { continue }
             let lineCount = source.split(whereSeparator: \.isNewline).count
             XCTAssertLessThanOrEqual(
@@ -183,15 +197,17 @@ final class XcodeProjectInvariantTests: XCTestCase {
         }
     }
 
-    func testAppFolderContainsNoOtherSwiftFiles() throws {
-        let appURL = packageRoot.appendingPathComponent("Kromora", isDirectory: true)
-        guard let appSwiftFiles = swiftFiles(under: appURL) else { return }
+    func testAppFoldersContainNoOtherSwiftFiles() throws {
+        for (_, folder) in Self.appTargets {
+            let appURL = packageRoot.appendingPathComponent(folder, isDirectory: true)
+            guard let appSwiftFiles = swiftFiles(under: appURL) else { continue }
 
-        XCTAssertEqual(
-            appSwiftFiles,
-            ["KromoraApp.swift"],
-            "\(Self.invariant): Kromora/ may contain no Swift source except KromoraApp.swift."
-        )
+            XCTAssertEqual(
+                appSwiftFiles,
+                ["KromoraApp.swift"],
+                "\(Self.invariant): \(folder)/ may contain no Swift source except KromoraApp.swift."
+            )
+        }
     }
 
     func testXcodeConfigurationExistsAndTargetsMacOS26Arm64() throws {
@@ -224,6 +240,163 @@ final class XcodeProjectInvariantTests: XCTestCase {
             ["arm64"],
             "\(Self.invariant): Base.xcconfig must set ARCHS = arm64."
         )
+    }
+
+    // MARK: Native iPhone and iPad target (KromoraMobile)
+
+    /// Every `NAME = value` assignment in an xcconfig, in file order. A `//` that starts a comment is
+    /// stripped from the value; a path such as `$(SRCROOT)/KromoraMobile/Info.plist` is not a comment.
+    private func xcconfigAssignments(_ text: String) -> [(name: String, value: String)] {
+        text.split(whereSeparator: \.isNewline).compactMap { line in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.hasPrefix("//"), !trimmed.hasPrefix("#"), let equals = trimmed.firstIndex(of: "=") else {
+                return nil
+            }
+            let name = trimmed[..<equals].trimmingCharacters(in: .whitespaces)
+            var value = String(trimmed[trimmed.index(after: equals)...])
+            if let comment = value.range(of: " //") { value = String(value[..<comment.lowerBound]) }
+            return (name, value.trimmingCharacters(in: .whitespaces))
+        }
+    }
+
+    private func xcconfigValues(_ name: String, in text: String) -> [String] {
+        xcconfigAssignments(text).filter { $0.name == name }.map(\.value)
+    }
+
+    func testMobileTargetIsNativeIPhoneAndIPadWithTheMacAppsIdentity() throws {
+        let config = packageRoot.appendingPathComponent("Config", isDirectory: true)
+        for name in ["MobileBase.xcconfig", "MobileDebug.xcconfig", "MobileRelease.xcconfig"] {
+            XCTAssertTrue(
+                FileManager.default.fileExists(atPath: config.appendingPathComponent(name).path),
+                "\(Self.invariant): Config/\(name) must exist.")
+        }
+        guard
+            let mobile = readText(at: config.appendingPathComponent("MobileBase.xcconfig")),
+            let mac = readText(at: config.appendingPathComponent("Base.xcconfig"))
+        else { return }
+
+        func single(_ name: String) -> String? {
+            let values = xcconfigValues(name, in: mobile)
+            XCTAssertEqual(values.count, 1, "MobileBase.xcconfig must assign \(name) exactly once.")
+            return values.first
+        }
+        XCTAssertEqual(single("SDKROOT"), "iphoneos")
+        XCTAssertEqual(single("SUPPORTED_PLATFORMS"), "iphoneos iphonesimulator", "No Mac Catalyst, no Mac.")
+        XCTAssertEqual(single("TARGETED_DEVICE_FAMILY"), "1,2", "iPhone and iPad.")
+        XCTAssertEqual(single("IPHONEOS_DEPLOYMENT_TARGET"), "26.0")
+        XCTAssertEqual(single("ARCHS"), "arm64")
+        XCTAssertEqual(single("SWIFT_VERSION"), "6.0")
+        XCTAssertEqual(single("INFOPLIST_FILE"), "$(SRCROOT)/KromoraMobile/Info.plist")
+
+        // Universal purchase needs one bundle identifier across platforms. Versions and builds mirror the
+        // Mac file until the shared allocator (P4-15); only the identifier is an invariant today.
+        XCTAssertEqual(
+            single("PRODUCT_BUNDLE_IDENTIFIER"), xcconfigValues("PRODUCT_BUNDLE_IDENTIFIER", in: mac).first,
+            "The mobile app must carry the Mac app's bundle identifier.")
+
+        // Orientations: iPhone has no upside-down portrait, iPad has all four, and iPad windows resize.
+        let phone = Set((single("INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone") ?? "").split(separator: " "))
+        XCTAssertEqual(
+            phone,
+            ["UIInterfaceOrientationPortrait", "UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"])
+        XCTAssertEqual(
+            (single("INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad") ?? "").split(separator: " ").count, 4)
+        XCTAssertTrue(
+            xcconfigValues("INFOPLIST_KEY_UIRequiresFullScreen", in: mobile).isEmpty,
+            "iPad windows must stay resizable.")
+
+        // Each configuration file includes the mobile base and nothing from the Mac configuration.
+        for name in ["MobileDebug.xcconfig", "MobileRelease.xcconfig"] {
+            guard let text = readText(at: config.appendingPathComponent(name)) else { continue }
+            let includes = text.split(whereSeparator: \.isNewline).filter { $0.hasPrefix("#include") }
+            XCTAssertEqual(includes.map(String.init), ["#include \"MobileBase.xcconfig\""], name)
+        }
+        XCTAssertFalse(mobile.contains("#include"), "MobileBase.xcconfig must not inherit the Mac configuration.")
+    }
+
+    func testMacOnlySettingsStayOutOfTheMobileTargetAndIOSSettingsOutOfTheMacTarget() throws {
+        guard
+            let project = readText(at: xcodeProjectURL),
+            let mobile = readText(at: packageRoot.appendingPathComponent("Config/MobileBase.xcconfig")),
+            let mac = readText(at: packageRoot.appendingPathComponent("Config/Base.xcconfig"))
+        else { return }
+
+        let macOnly = [
+            "MACOSX_DEPLOYMENT_TARGET", "ENABLE_APP_SANDBOX", "ENABLE_HARDENED_RUNTIME", "CODE_SIGN_ENTITLEMENTS",
+            "CODE_SIGN_INJECT_BASE_ENTITLEMENTS", "INFOPLIST_KEY_NSPrincipalClass", "KROMORA_ALLOW_LIBRARY_OVERRIDE",
+        ]
+        let mobileNames = Set(xcconfigAssignments(mobile).map(\.name))
+        XCTAssertEqual(
+            mobileNames.intersection(macOnly), [],
+            "Mac sandbox, entitlement, principal-class and verification-override settings belong only to Base.xcconfig.")
+        XCTAssertTrue(
+            try FileManager.default.contentsOfDirectory(atPath: packageRoot.appendingPathComponent("KromoraMobile").path)
+                .allSatisfy { !$0.hasSuffix(".entitlements") },
+            "The mobile shell needs no entitlements; do not inherit the Mac sandbox set.")
+
+        let iosNames = ["IPHONEOS_DEPLOYMENT_TARGET", "TARGETED_DEVICE_FAMILY", "SUPPORTED_PLATFORMS"]
+        let macNames = Set(xcconfigAssignments(mac).map(\.name))
+        XCTAssertEqual(macNames.intersection(iosNames), [], "Base.xcconfig is the macOS-only configuration.")
+
+        // Platform and device settings come from the configuration files, never the project's own
+        // build settings, except the Mac target's explicit macOS-only pin.
+        XCTAssertFalse(project.contains("iphoneos"), "project.pbxproj must not name an iOS platform.")
+        XCTAssertFalse(project.contains("TARGETED_DEVICE_FAMILY"))
+        XCTAssertEqual(
+            project.components(separatedBy: "SUPPORTED_PLATFORMS = macosx;").count - 1, 2,
+            "The Mac target must be macOS only in both configurations.")
+    }
+
+    func testMobileInfoPlistDeclaresOneSceneAndTheSharedPackageTypes() throws {
+        func plist(_ path: String) throws -> [String: Any] {
+            let data = try Data(contentsOf: packageRoot.appendingPathComponent(path))
+            return try XCTUnwrap(
+                PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any], path)
+        }
+        let mobile = try plist("KromoraMobile/Info.plist")
+        let mac = try plist("Kromora/Info.plist")
+
+        // Xcode's generated scene manifest always allows multiple scenes, so the plist carries it. One
+        // process has one window and one writable workspace.
+        let manifest = try XCTUnwrap(mobile["UIApplicationSceneManifest"] as? [String: Any])
+        XCTAssertEqual(manifest["UIApplicationSupportsMultipleScenes"] as? Bool, false)
+
+        // Same exported package types as the Mac app, so a transferred package opens in either.
+        func identifiers(_ plist: [String: Any]) -> [String] {
+            (plist["UTExportedTypeDeclarations"] as? [[String: Any]] ?? [])
+                .compactMap { $0["UTTypeIdentifier"] as? String }
+        }
+        XCTAssertEqual(identifiers(mobile), identifiers(mac))
+        XCTAssertFalse(identifiers(mobile).isEmpty)
+
+        // The library override exists only in a Mac verification build; a mobile bundle never opts in.
+        XCTAssertNil(mobile["KromoraAllowLibraryOverride"])
+        XCTAssertNil(mobile["NSPrincipalClass"])
+        XCTAssertNil(mobile["NSPhotoLibraryUsageDescription"], "Photos strings are generated from build settings.")
+    }
+
+    func testBothAppSchemesAreSharedAndEachBuildsItsOwnTarget() throws {
+        for (targetName, _) in Self.appTargets {
+            let url = packageRoot.appendingPathComponent(
+                "Kromora.xcodeproj/xcshareddata/xcschemes/\(targetName).xcscheme")
+            guard let scheme = readText(at: url) else { continue }
+            XCTAssertEqual(
+                scheme.components(separatedBy: "BlueprintName = \"\(targetName)\"").count - 1, 3,
+                "\(targetName).xcscheme must build, run and profile its own target.")
+            XCTAssertFalse(
+                scheme.contains("BlueprintName = \"\(targetName == "Kromora" ? "KromoraMobile" : "Kromora")\""),
+                "\(targetName).xcscheme must not reference the other app target.")
+        }
+    }
+
+    func testMobileLauncherNamesOnlyTheSharedPackageEntryPoints() throws {
+        guard let source = readText(at: packageRoot.appendingPathComponent("KromoraMobile/KromoraApp.swift")) else { return }
+        XCTAssertTrue(source.contains("import KromoraKit"))
+        XCTAssertTrue(source.contains("KromoraMobileAppDelegate"))
+        XCTAssertTrue(source.contains("KromoraMobileScene(delegate: appDelegate)"))
+        for forbidden in ["AppKit", "NSApplication", "KromoraAppDelegate", "AppLaunch", "RenderEngine", "PortableLibrary"] {
+            XCTAssertFalse(source.contains(forbidden), "The mobile launcher must not name \(forbidden).")
+        }
     }
 
     func testAppStoreBuildLimitsThePackageTargetToArm64() throws {

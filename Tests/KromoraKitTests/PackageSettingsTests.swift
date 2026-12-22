@@ -192,6 +192,84 @@ final class PackageSettingsTests: XCTestCase {
         )
     }
 
+    /// KRMA-1310: no UIKit import is compiled on macOS, and every file under `Platform/iOS/` is wholly
+    /// inside `#if os(iOS)` (the guard opens the file and closes it). A UIKit import the Mac package
+    /// compiles would stop `swift build`.
+    func testUIKitIsNeverCompiledOnMacOSAndIOSFilesAreWhollyGuarded() throws {
+        var offenders: [String] = []
+        var iosFiles = 0
+        for (path, text) in try Self.kromoraKitSources() {
+            if path.hasPrefix("Platform/iOS/") {
+                iosFiles += 1
+                let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+                    .filter { !$0.isEmpty }
+                if lines.first != "#if os(iOS)" || lines.last != "#endif" {
+                    offenders.append("\(path): not wholly inside #if os(iOS)")
+                }
+            }
+            if Self.macOSCompiledLines(of: text).contains(where: {
+                $0.trimmingCharacters(in: .whitespaces).hasPrefix("import UIKit")
+            }) {
+                offenders.append("\(path): imports UIKit on a branch the Mac compiles")
+            }
+        }
+        XCTAssertGreaterThan(iosFiles, 0, "expected the iOS launcher support under Platform/iOS/")
+        XCTAssertEqual(offenders, [])
+    }
+
+    func testMacOSCompiledLinesReaderExcludesIOSBranchesAndMacElse() {
+        let source = """
+            import Foundation
+            #if os(iOS)
+            import UIKit
+            #else
+            let macOnly = 1
+            #endif
+            #if os(macOS)
+            let mac = 2
+            #else
+            import UIKit
+            #endif
+            let shared = 3
+            """
+        XCTAssertEqual(
+            Self.macOSCompiledLines(of: source).map { $0.trimmingCharacters(in: .whitespaces) },
+            ["import Foundation", "let macOnly = 1", "let mac = 2", "let shared = 3"]
+        )
+    }
+
+    /// The lines the Mac compiles: everything except an `#if os(iOS)` branch and the `#else` of an
+    /// `#if os(macOS)`. Any other condition is treated as compiled, so it cannot hide an import.
+    static func macOSCompiledLines(of text: String) -> [String] {
+        enum Branch { case compiled, notCompiled }
+        var stack: [(condition: String, branch: Branch)] = []
+        var result: [String] = []
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("#if ") {
+                stack.append((trimmed, trimmed == "#if os(iOS)" ? .notCompiled : .compiled))
+                continue
+            }
+            if trimmed.hasPrefix("#else") || trimmed.hasPrefix("#elseif") {
+                if var top = stack.popLast() {
+                    switch top.condition {
+                    case "#if os(iOS)": top.branch = .compiled
+                    case "#if os(macOS)": top.branch = .notCompiled
+                    default: top.branch = .compiled
+                    }
+                    stack.append(top)
+                }
+                continue
+            }
+            if trimmed.hasPrefix("#endif") {
+                _ = stack.popLast()
+                continue
+            }
+            if !stack.contains(where: { $0.branch == .notCompiled }) { result.append(String(line)) }
+        }
+        return result
+    }
+
     /// P1-05: the shared composition root and launch name no Mac service type. Each is built by the
     /// macOS native root and reaches the root as a protocol through `NativeServices`.
     func testSharedCompositionNamesNoMacServiceType() throws {

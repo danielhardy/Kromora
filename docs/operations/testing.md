@@ -160,6 +160,30 @@ Prefer this over a standalone SwiftPM simulator build, which stops at resource-b
 typecheck for both SDKs that fails on any error and, unlike the Xcode build, lists them all at once. It
 substitutes a one-line stand-in for SwiftPM's generated `Bundle.module`.
 
+## iPhone and iPad app build and launch
+
+The `KromoraMobile` scheme builds the native iPhone and iPad app. The unsigned device and simulator build
+commands, and `scripts/verify-mobile-app.sh` for the built bundle, are in
+[Packaging](packaging.md#native-iphone-and-ipad-target). `XcodeProjectInvariantTests` (host `swift test`) keeps both
+targets thin and separate: one launcher file and one synchronized folder per target, `KromoraKit` as the only package
+product, mobile settings and the Mac-only settings in their own files, and a single-scene mobile manifest.
+`PackageSettingsTests` keeps UIKit out of any branch the Mac compiles and wraps every `Platform/iOS/` file whole.
+
+A generic build proves compilation and bundle shape only. To see the shell run, install the simulator build and
+launch it by bundle identifier on the iOS 26 simulators `xcrun simctl list devices available` reports:
+
+```sh
+xcrun simctl boot "$SIM_ID" && xcrun simctl bootstatus "$SIM_ID" -b
+xcrun simctl install "$SIM_ID" .build/mobile-verify/simulator/Build/Products/Release-iphonesimulator/Kromora.app
+xcrun simctl launch "$SIM_ID" com.last8.kromora.photo
+xcrun simctl io "$SIM_ID" screenshot shell.png
+```
+
+`simctl` cannot rotate a headless simulator, and `XCUIScreenshot` returns the framebuffer unrotated in landscape. To
+check rotation, drive the installed app from an XCUITest with `XCUIApplication(bundleIdentifier:)` and
+`XCUIDevice.shared.orientation`, assert on the elements and the window frame, then capture with `simctl io` while the
+device is still rotated. The permanent `KromoraMobileUITests` target and its simulator lanes are P1-07 and P1-12.
+
 ## Optional RAW and performance work
 
 Use local RAW fixtures in `realworldtest/` by default, or set `KROMORA_RAW_FIXTURE_DIR` to another

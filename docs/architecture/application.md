@@ -566,6 +566,26 @@ Ownership is unchanged: one `AppViewModel` per `AppLaunch`, one shell, one rende
 released. Device lifecycle checkpoints (background, suspension, protected data) are P2-13 and consume
 `ApplicationLifecycleEvent`.
 
+### iOS launcher and placeholder shell (P1-06)
+
+The iPhone and iPad launcher is `KromoraMobile/KromoraApp.swift`, a launcher of the same size and shape as the Mac
+one. It adapts two public types from `KromoraKit/Platform/iOS/` (each file is wholly inside `#if os(iOS)`):
+
+- `KromoraMobileAppDelegate` creates the process's one `AppLaunch` in `init`, the counterpart of `KromoraAppDelegate`.
+  `AppLaunch` takes `NativeServices.platform`, which is the fail-closed `unavailable` set on iOS until the native
+  services land.
+- `KromoraMobileScene` is a single `WindowGroup` showing `MobileLibraryShellView`, an adaptive `NavigationSplitView`:
+  a collection list beside the Library on a regular width, a stack on a compact one. Rotation and iPad window
+  resizing change placement only; the navigation state is `LibraryShellState`, which holds no library.
+
+The shell **never calls `AppLaunch.open()`**. Opening resolves a package location and takes the writer lease; the iOS
+container storage, writer-ownership and suspension policy that must govern that belong to the Library (P2), and the
+default package location (`KromoraStorage.defaultPortableLibraryPackageURL`) is Mac storage policy. The shell therefore
+cannot create a library or a writer, whatever the window does, and its one action (Import) is disabled with a stated
+reason. The bundle declares one scene (`UIApplicationSupportsMultipleScenes = false`), so a second iPad window cannot
+start a second writer. P2 mounts the Library by calling `open()` on the same `AppLaunch`; nothing in the launcher
+changes.
+
 New durable model files must not import `AppKit`, `SwiftUI`, or `Combine`. If a value needs a
 platform representation, add a named adapter or presentation bridge at the platform boundary.
 Core Image, Core Graphics, ImageIO, Photos, and Metal remain allowed where they are intentional

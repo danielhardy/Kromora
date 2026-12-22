@@ -14,9 +14,10 @@ Direct-download distribution was retired.
 
 - [`Kromora/`](../../Kromora/) is the app folder, a file-system synchronized group of [`Kromora.xcodeproj`](../../Kromora.xcodeproj). It holds the thin production SwiftUI entry point, `Assets.xcassets`, `Kromora.icon`, `Info.plist`, and `Kromora.entitlements`. `project.pbxproj` does not list its files, and excludes `Info.plist` and the entitlements from the target's resources. Add nothing else to it; anything placed there is bundled.
 - [`Kromora.xcodeproj`](../../Kromora.xcodeproj) sits at the repository root with its shared `Kromora` scheme. Always pass `-project Kromora.xcodeproj` to `xcodebuild`, because `Package.swift` is beside it.
-- [`Config/`](../../Config/) holds the Debug, Release, and base build settings, outside the synchronized folder so they are never bundled.
+- [`KromoraMobile/`](../../KromoraMobile/) is the native iPhone and iPad app folder, a second file-system synchronized group of the same project. It holds the thin SwiftUI launcher, `Assets.xcassets`, `Kromora.icon`, and the mobile `Info.plist`. The same rule applies: add nothing else to it. See [Native iPhone and iPad target](#native-iphone-and-ipad-target).
+- [`Config/`](../../Config/) holds the Debug, Release, and base build settings for the Mac app and the `Mobile*` settings for the iPhone and iPad app, outside the synchronized folders so they are never bundled.
 - [`scripts/fixtures/`](../../scripts/fixtures/) holds the smoke test's input image.
-- [`Sources/Kromora/`](../../Sources/Kromora/) contains the thin SwiftPM development launcher. Application functionality lives in the `KromoraKit` package target.
+- [`Sources/Kromora/`](../../Sources/Kromora/) contains the thin SwiftPM development launcher (macOS only). Application functionality lives in the `KromoraKit` package target.
 
 The packaged Release app is built at `.build/xcode/Build/Products/Release/Kromora.app`. Archive mode writes `.build/xcode/Kromora.xcarchive` for Xcode Organizer. A verification build (`KROMORA_VERIFICATION_BUILD=1`, see [testing](testing.md)) is written to `.build/xcode-verification` instead, so it never replaces the App Store products.
 
@@ -31,6 +32,52 @@ scripts/app-store-build.sh verify
 Use Xcode 27 or newer with the macOS 27 SDK. This builds the Release, arm64 app with a macOS 26 (Tahoe) minimum. Local verification can use an ad-hoc signature; set `DEVELOPMENT_TEAM` in the environment to use Xcode automatic development signing.
 
 [`scripts/verify-xcode-app.sh`](../../scripts/verify-xcode-app.sh) checks the built app's bundle identity and required Info.plist values, including the bundle identifier, name, executable, marketing version and build number (each must equal the `Base.xcconfig` value; a verification build instead carries the throwaway `PRODUCT_BUNDLE_IDENTIFIER` it was built with, and `KromoraAllowLibraryOverride` is `YES` only there, otherwise empty), Photography category, encryption flag, macOS 26 minimum, principal class, high-resolution flag, and the Photos usage string (which must equal the `Base.xcconfig` value). It opens the packaged resource bundle and checks every bundled Look listed by its manifest, then calls the signature and icon verifiers. [`scripts/verify-app-signature.sh`](../../scripts/verify-app-signature.sh) validates the code signature and exact sandbox entitlement set (the allowlist lives in [`check-sandbox-entitlements.py`](../../scripts/check-sandbox-entitlements.py), shared with `verify-library-package-metadata.sh`); [`scripts/verify-app-icon.sh`](../../scripts/verify-app-icon.sh) validates the packaged app icon and required assets.
+
+## Native iPhone and iPad target
+
+`Kromora.xcodeproj` has a second native target, `KromoraMobile`, with its own shared scheme. It is a separate
+app, not a Catalyst or Designed-for-iPad build of the Mac app, and it links the same `KromoraKit` package
+product and nothing else. Its settings are in [`MobileBase.xcconfig`](../../Config/MobileBase.xcconfig),
+[`MobileDebug.xcconfig`](../../Config/MobileDebug.xcconfig) and [`MobileRelease.xcconfig`](../../Config/MobileRelease.xcconfig).
+`MobileBase.xcconfig` does not include `Base.xcconfig`, so no Mac setting reaches the target and no iOS setting
+reaches the Mac target (the Mac target is pinned to `SUPPORTED_PLATFORMS = macosx`).
+
+| Property | Value |
+| --- | --- |
+| Bundle identifier | `com.last8.kromora.photo`, identical to the Mac app for universal purchase. A test keeps the two equal. |
+| Platforms and devices | `iphoneos iphonesimulator`; `TARGETED_DEVICE_FAMILY = 1,2` (iPhone and iPad). |
+| Deployment target and architecture | iOS and iPadOS 26.0; arm64 only. |
+| Orientations | iPhone: portrait and both landscapes. iPad: all four, with resizable windows (no `UIRequiresFullScreen`). |
+| Scenes | One. `KromoraMobile/Info.plist` sets `UIApplicationSupportsMultipleScenes` to `false` because Xcode's generated scene manifest always sets it to `true`, and the product has one writable workspace per process. |
+| Entitlements | None. The App Sandbox, Hardened Runtime, Pictures, bookmark, principal-class and verification-override settings are Mac-only. |
+| Photos | `NSPhotoLibraryUsageDescription` and `NSPhotoLibraryAddUsageDescription` are declared. The placeholder shell requests no authorization; import (P2) and export (P3) ask in context. |
+| Package types | The same two exported UTIs as the Mac app, from the checked-in `Info.plist`. |
+| Version and build | `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` mirror `Base.xcconfig`. A single allocator across both platforms, and archiving the mobile target, are P4-15; `app-store-build.sh` neither reads nor bumps the mobile numbers. |
+
+Not yet present, and owned by later tickets: the privacy manifest and required-reason declarations (P4-15), signed
+builds, provisioning and archives (B5-01, P4-15), and a mobile CI job (P1-12). Library storage, writer ownership and
+lifecycle checkpoints on iOS arrive with P2; until then the shell mounts on the shared `AppLaunch` but never opens a
+library (see [application architecture](../architecture/application.md#ios-launcher-and-placeholder-shell-p1-06)).
+
+Build and check the unsigned products from the repository root (no account, certificate or provisioning profile):
+
+```sh
+for kind in device simulator; do
+  destination='generic/platform=iOS'; [ "$kind" = simulator ] && destination='generic/platform=iOS Simulator'
+  xcodebuild -project Kromora.xcodeproj -scheme KromoraMobile -configuration Release \
+    -destination "$destination" -derivedDataPath ".build/mobile-verify/$kind" \
+    CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES build || break
+done
+scripts/verify-mobile-app.sh .build/mobile-verify/device/Build/Products/Release-iphoneos/Kromora.app
+scripts/verify-mobile-app.sh .build/mobile-verify/simulator/Build/Products/Release-iphonesimulator/Kromora.app
+```
+
+[`scripts/verify-mobile-app.sh`](../../scripts/verify-mobile-app.sh) is the iPhone and iPad counterpart of
+`verify-xcode-app.sh`. It checks the built bundle against `MobileBase.xcconfig`: identity and versions, device
+families, minimum OS, orientations, the single-scene manifest, the absence of every Mac-only Info.plist key, the
+exported UTIs, the executable (arm64 only, the right platform and minimum OS, no AppKit), the SwiftPM resource
+bundle (Starter Looks and this destination's Core Image kernel library) and the compiled icon. It does not inspect
+entitlements or a profile, so it is not the signing check. The Mac build and `scripts/app-store-build.sh` are unchanged.
 
 ## Signing and capabilities
 

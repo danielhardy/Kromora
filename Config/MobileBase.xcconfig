@@ -1,0 +1,53 @@
+// Build settings for the native iPhone and iPad app (the KromoraMobile target). Everything the Mac
+// app needs and iOS does not (App Sandbox, Hardened Runtime, entitlements, principal class, the
+// Pictures and bookmark rights, the verification library override) lives only in Base.xcconfig.
+// Nothing here includes Base.xcconfig, so no Mac setting reaches this target.
+
+// The app shares the Mac app's App Store record (universal purchase), so the bundle identifier is the
+// Mac app's. XcodeProjectInvariantTests keeps the two identifiers equal. Version and build numbers
+// mirror Base.xcconfig for now; one allocator across both platforms is P4-15 (docs/research/
+// mobile-release-preparation.md), so an archive does not touch these yet.
+PRODUCT_NAME = Kromora
+PRODUCT_BUNDLE_IDENTIFIER = com.last8.kromora.photo
+MARKETING_VERSION = 1.1
+CURRENT_PROJECT_VERSION = 6
+
+// iPhone and iPad, device and simulator, on Apple Silicon only. There is no Mac Catalyst and no
+// Designed-for-iPad build: the Mac app is its own native target.
+SDKROOT = iphoneos
+SUPPORTED_PLATFORMS = iphoneos iphonesimulator
+TARGETED_DEVICE_FAMILY = 1,2
+IPHONEOS_DEPLOYMENT_TARGET = 26.0
+ARCHS = arm64
+EXCLUDED_ARCHS = x86_64
+
+// The checked-in plist carries only the keys with no usable build-setting form: the exported package
+// UTIs, the single-scene manifest and the KromoraGitCommit substitution. Everything else is
+// generated from build settings.
+INFOPLIST_FILE = $(SRCROOT)/KromoraMobile/Info.plist
+GENERATE_INFOPLIST_FILE = YES
+KROMORA_GIT_COMMIT =
+
+// App Store metadata that Xcode generates into the merged Info.plist.
+INFOPLIST_KEY_CFBundleDisplayName = Kromora
+ASSETCATALOG_COMPILER_APPICON_NAME = Kromora
+INFOPLIST_KEY_LSApplicationCategoryType = public.app-category.photography
+INFOPLIST_KEY_NSHumanReadableCopyright = Copyright © 2026 Tim; Copyright © 2026 Last8 LLC
+INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO
+
+// Photos strings are declared with the app's PhotoKit use. The placeholder shell requests no
+// authorization; P2 (import) and P3 (export) ask in context, when the user starts the action.
+INFOPLIST_KEY_NSPhotoLibraryUsageDescription = Kromora accesses your Photos library so you can choose photos to import into a Kromora library.
+INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = Kromora saves the images you export to your Photos library.
+
+// iPhone supports portrait and both landscapes; iPad supports all four orientations and resizable
+// windows (no UIRequiresFullScreen). The scene manifest is in KromoraMobile/Info.plist, not generated:
+// Xcode's generated manifest always sets UIApplicationSupportsMultipleScenes to YES, and the product
+// has one writable workspace per process, so a second window must not exist.
+INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES
+INFOPLIST_KEY_UILaunchScreen_Generation = YES
+INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+
+// The app uses Swift 6; package compiler settings remain in Package.swift.
+SWIFT_VERSION = 6.0
