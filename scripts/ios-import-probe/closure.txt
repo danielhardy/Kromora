@@ -126,6 +126,7 @@ Models/ThumbnailFrameStore.swift
 Models/Thumbnails.swift
 Models/ToneCurveFilterCache.swift
 Models/WorkingSpace.swift
+Platform/iOS/UIKitFileDialogAdapter.swift
 Presentation/FileDropActionPolicy.swift
 Support/CIKernelLibrary.swift
 Support/KromoraKitResourceBundle.swift

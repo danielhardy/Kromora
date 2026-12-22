@@ -229,7 +229,7 @@ collection/editor presentation boundaries. Worker cancellation is cooperative an
 and awaits the library progress observer; the package session's shared scheduler continues to bound
 actual I/O admission.
 
-`PackageSourceImportCoordinator` owns the folder, removable-media, and Photos-drop import shape on top of it: start, observe, reload, open the first imported or duplicate asset, and report an `ImportOutcomeSummary` through the narrow `PackageSourceImportDestination` (the root conforms; the coordinator never holds `AppViewModel`). It also owns the drop-promise task and security-scoped access release on no-files paths.
+`PackageSourceImportCoordinator` owns the folder, removable-media, and Photos-drop import shape on top of it: start, observe, reload, open the first imported or duplicate asset, and report an `ImportOutcomeSummary` through the narrow `PackageSourceImportDestination` (the root conforms; the coordinator never holds `AppViewModel`). It also owns the drop-promise task and security-scoped access release on no-files paths. Its file entry points (and `AppViewModel.openImages`/`openImage(url:)`) set `validateFileSources`, so picker, folder, card, and drop files pass `ManagedFileAdmission` before any package copy; the iOS Files picker is `UIKitFileDialog` behind `FileDialogProviding`, with scopes started at pick time and stopped by the import owner.
 
 Multi-photo imports stream into the Library grid while they run. The worker appends each committed
 source's index entry to a lock-backed `PortablePackageCommitBuffer`; the progress observer drains it

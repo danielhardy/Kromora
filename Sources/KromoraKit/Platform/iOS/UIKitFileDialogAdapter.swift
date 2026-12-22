@@ -1,0 +1,127 @@
+#if os(iOS)
+    import UIKit
+    import UniformTypeIdentifiers
+
+    /// Production iOS implementation of ``FileDialogProviding`` (KRMA-1322, P2-07): the native
+    /// Files document picker, in place, so a picked folder or album on a card, USB volume or
+    /// File Provider stays at its scoped URL and the shared managed import copies it under
+    /// scope. Returned URLs have security-scoped access started; the caller owns balancing it
+    /// with `stopAccessingSecurityScopedResource` (the shared import wraps each URL in
+    /// `SecurityScopedResourceAccess.systemGranted`, which stops exactly once). A picked URL
+    /// whose scope cannot be started (detached provider item, revoked grant) is dropped here;
+    /// a volume that detaches later fails per item inside the import instead.
+    @MainActor
+    public final class UIKitFileDialog: FileDialogProviding {
+        private let presenterProvider: (@MainActor () -> UIViewController?)?
+        private var activeDelegate: PickerDelegate?
+
+        public init(
+            presenterProvider: (@MainActor () -> UIViewController?)? = nil
+        ) {
+            self.presenterProvider = presenterProvider
+        }
+
+        public func chooseFiles(
+            title: String,
+            allowedContentTypes: [UTType],
+            allowsMultipleSelection: Bool,
+            startingAt directoryURL: URL?
+        ) async -> [URL]? {
+            let types = allowedContentTypes.isEmpty ? [.image] : allowedContentTypes
+            let picker = UIDocumentPickerViewController(
+                forOpeningContentTypes: types, asCopy: false)
+            picker.allowsMultipleSelection = allowsMultipleSelection
+            if let directoryURL { picker.directoryURL = directoryURL }
+            return await present(picker)
+        }
+
+        public func chooseFolder(
+            title: String,
+            prompt: String,
+            startingAt directoryURL: URL?,
+            canCreateDirectories: Bool
+        ) async -> URL? {
+            // The iOS document picker cannot create directories; `canCreateDirectories` is a
+            // Mac panel capability with no iOS equivalent and is ignored here.
+            let picker = UIDocumentPickerViewController(
+                forOpeningContentTypes: [.folder], asCopy: false)
+            if let directoryURL { picker.directoryURL = directoryURL }
+            return await present(picker)?.first
+        }
+
+        private func present(_ picker: UIDocumentPickerViewController) async -> [URL]? {
+            let provider = presenterProvider ?? UIKitFileDialog.defaultPresenter
+            guard let presenter = provider() else { return nil }
+            // A second request supersedes a picker already on screen: finish it as a
+            // cancellation so its awaiter never hangs.
+            activeDelegate?.finish(nil)
+            return await withCheckedContinuation { continuation in
+                let delegate = PickerDelegate { [weak self] urls in
+                    self?.activeDelegate = nil
+                    continuation.resume(returning: urls)
+                }
+                activeDelegate = delegate
+                picker.delegate = delegate
+                presenter.present(picker, animated: true)
+            }
+        }
+
+        @MainActor
+        static func defaultPresenter() -> UIViewController? {
+            let scenes = UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+            let windows = scenes.flatMap(\.windows)
+            guard let window = windows.first(where: \.isKeyWindow) ?? windows.first
+            else { return nil }
+            var presenter = window.rootViewController
+            while let presented = presenter?.presentedViewController {
+                presenter = presented
+            }
+            return presenter
+        }
+
+        @MainActor
+        private final class PickerDelegate: NSObject, UIDocumentPickerDelegate {
+            private var onFinish: (@MainActor ([URL]?) -> Void)?
+
+            init(onFinish: @escaping @MainActor ([URL]?) -> Void) {
+                self.onFinish = onFinish
+            }
+
+            func finish(_ urls: [URL]?) {
+                guard let onFinish else { return }
+                self.onFinish = nil
+                onFinish(urls)
+            }
+
+            func documentPicker(
+                _ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]
+            ) {
+                // Start each scope once here; the import owner stops it exactly once via
+                // `systemGranted`. URLs the provider has already detached fail to start and
+                // are dropped, not returned as readable-looking paths.
+                let scoped = urls.filter { $0.startAccessingSecurityScopedResource() }
+                finish(scoped)
+            }
+
+            func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+                finish(nil)
+            }
+        }
+    }
+
+    extension NativeServices {
+        /// The iOS native set: the real Files picker, with every other capability still
+        /// unavailable until its owning ticket lands (P2-09/P2-13/P3-15). Fail-closed
+        /// members answer cancellation, so nothing can claim a delivery that did not happen.
+        static func iOS(fileDialog: any FileDialogProviding) -> NativeServices {
+            NativeServices(
+                sheets: UnavailableSheetPresenter(),
+                fileDialog: fileDialog,
+                exportDelivery: UnavailableExportDelivery(),
+                lifecycle: UnavailableApplicationLifecycle(),
+                reviewPresenter: UnavailableReviewPromptPresenter()
+            )
+        }
+    }
+#endif

@@ -1336,13 +1336,15 @@ final class PortableLibrarySession {
     func startImportURLs(
         _ urls: [URL],
         duplicatePolicy: PortablePackageDuplicatePolicy = .skip,
-        access: [SecurityScopedResourceAccess] = []
+        access: [SecurityScopedResourceAccess] = [],
+        validateFileSources: Bool = false
     ) throws -> PortablePackageImportHandle {
         try startImport(
             sources: urls.map { .init(url: $0) },
             duplicatePolicy: duplicatePolicy,
             catalogState: nil,
-            access: access
+            access: access,
+            validateFileSources: validateFileSources
         )
     }
 
@@ -1423,7 +1425,8 @@ final class PortableLibrarySession {
         sources: [PortablePackageImportSource],
         duplicatePolicy: PortablePackageDuplicatePolicy,
         catalogState: ImportCatalogState?,
-        access: [SecurityScopedResourceAccess]
+        access: [SecurityScopedResourceAccess],
+        validateFileSources: Bool = false
     ) throws -> PortablePackageImportHandle {
         var transferredAccess = false
         defer {
@@ -1518,7 +1521,9 @@ final class PortableLibrarySession {
                         result = try await catalogState.importing(
                             with: importer,
                             sources: sources,
-                            options: .init(duplicatePolicy: duplicatePolicy),
+                            options: .init(
+                                duplicatePolicy: duplicatePolicy,
+                                validateFileSources: validateFileSources),
                             isCancelled: { cancellation.isCancelled || Task.isCancelled },
                             progress: { progressSink.yield($0) },
                             now: now
@@ -1526,7 +1531,9 @@ final class PortableLibrarySession {
                     } else {
                         result = try importer.import(
                             sources: sources,
-                            options: .init(duplicatePolicy: duplicatePolicy),
+                            options: .init(
+                                duplicatePolicy: duplicatePolicy,
+                                validateFileSources: validateFileSources),
                             isCancelled: { cancellation.isCancelled || Task.isCancelled },
                             progress: { progressSink.yield($0) },
                             committed: { commitBuffer.append($0) },
@@ -1564,6 +1571,7 @@ final class PortableLibrarySession {
         _ urls: [URL],
         duplicatePolicy: PortablePackageDuplicatePolicy = .skip,
         access: [SecurityScopedResourceAccess] = [],
+        validateFileSources: Bool = false,
         isCancelled: @Sendable () -> Bool = { false },
         progress: @Sendable (PortablePackageImportProgress) -> Void = { _ in }
     ) throws -> PortablePackageImportResult {
@@ -1572,7 +1580,8 @@ final class PortableLibrarySession {
             urls.map { PortablePackageImportSource(url: $0) },
             duplicatePolicy: duplicatePolicy,
             isCancelled: isCancelled,
-            progress: progress
+            progress: progress,
+            validateFileSources: validateFileSources
         )
     }
 
@@ -1581,7 +1590,8 @@ final class PortableLibrarySession {
         _ sources: [PortablePackageImportSource],
         duplicatePolicy: PortablePackageDuplicatePolicy = .skip,
         isCancelled: @Sendable () -> Bool = { false },
-        progress: @Sendable (PortablePackageImportProgress) -> Void = { _ in }
+        progress: @Sendable (PortablePackageImportProgress) -> Void = { _ in },
+        validateFileSources: Bool = false
     ) throws -> PortablePackageImportResult {
         try ensureWritableLease()
         let result: PortablePackageImportResult
@@ -1589,7 +1599,9 @@ final class PortableLibrarySession {
             result = try package.importSources(
                 sources,
                 lease: lease,
-                options: .init(duplicatePolicy: duplicatePolicy),
+                options: .init(
+                    duplicatePolicy: duplicatePolicy,
+                    validateFileSources: validateFileSources),
                 isCancelled: isCancelled,
                 progress: progress,
                 now: clock.now

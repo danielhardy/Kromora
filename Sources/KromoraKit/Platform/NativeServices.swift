@@ -25,6 +25,8 @@ struct NativeServices {
     static var platform: NativeServices {
         #if os(macOS)
             .macOS()
+        #elseif os(iOS)
+            .iOS(fileDialog: UIKitFileDialog())
         #else
             .unavailable
         #endif

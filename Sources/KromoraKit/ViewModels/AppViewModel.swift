@@ -1923,7 +1923,8 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
             // path above handles reopening an already admitted source, while a new URL must remain
             // distinct even when its bytes match another referenced photo.
             let handle = try libraryImportCoordinator.startImportURLs(
-                [url], duplicatePolicy: .importAnyway, access: access.map { [$0] } ?? []
+                [url], duplicatePolicy: .importAnyway, access: access.map { [$0] } ?? [],
+                validateFileSources: true
             )
             transferredAccess = access != nil
             packageSourceImports.observe(
@@ -2715,7 +2716,8 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         let importOpenFence = selectionFence ?? self.importOpenFence()
         let prefix = "Photo import"
         do {
-            let handle = try libraryImportCoordinator.startImportURLs(urls, access: access)
+            let handle = try libraryImportCoordinator.startImportURLs(
+                urls, access: access, validateFileSources: true)
             packageSourceImports.observe(
                 handle, operationID: operationID, total: urls.count, prefix: prefix,
                 onSuccess: { [weak self] result in

@@ -3,7 +3,10 @@ import UniformTypeIdentifiers
 
 /// The application-shell seam for native file dialogs. Feature views and view models can request
 /// a selection without constructing an AppKit panel, which keeps cancel behavior panel-free in
-/// tests.
+/// tests. Returned URLs may carry security-scoped access the system already started (Mac panels,
+/// the iOS document picker); whoever consumes a URL owns balancing that start exactly once, as
+/// the shared import does through `SecurityScopedResourceAccess.systemGranted`. A nil return is
+/// a cancellation.
 @MainActor
 public protocol FileDialogProviding {
     func chooseFiles(

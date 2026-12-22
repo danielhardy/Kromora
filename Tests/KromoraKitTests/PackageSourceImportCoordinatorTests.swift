@@ -124,9 +124,12 @@ final class PackageSourceImportCoordinatorTests: XCTestCase {
     private func makeFolder(in directory: URL, name: String, count: Int) throws -> URL {
         let folder = directory.appendingPathComponent(name, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // Real, distinct JPEGs: the managed-import entry points validate actual bytes before
+        // copying, so synthetic byte stuffing would (correctly) be refused as damaged.
         for index in 0..<count {
-            try Data(repeating: UInt8(index + 1), count: 4096)
-                .write(to: folder.appendingPathComponent("p-\(index).dng"))
+            _ = try Fixtures.writeGradientJPEG(
+                width: 48 + index * 8, height: 32, orientation: 1,
+                named: "p-\(index).jpg", in: folder)
         }
         return folder
     }
@@ -402,6 +405,52 @@ final class PackageSourceImportCoordinatorTests: XCTestCase {
         let summary = try XCTUnwrap(h.destination.outcomes.last?.summary)
         XCTAssertEqual(summary.failed, 1)
         XCTAssertTrue(summary.failureReasons.first?.contains("IMG_1558.DNG") == true)
+    }
+
+    func testFolderImportRefusesMalformedAndMismatchedFilesButImportsValidOnes() async throws {
+        let h = try makeHarness()
+        let folder = h.directory.appendingPathComponent("mixed", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let valid = try Fixtures.writeGradientJPEG(
+            width: 48, height: 32, orientation: 1, named: "valid.jpg", in: folder)
+        let garbage = folder.appendingPathComponent("garbage.jpg")
+        try Data(repeating: 0xA5, count: 2048).write(to: garbage)
+        let fakeRAW = folder.appendingPathComponent("IMG_0002.dng")
+        try Data(contentsOf: valid).write(to: fakeRAW)
+        let link = folder.appendingPathComponent("link.jpg")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: valid)
+        let validBefore = try Data(contentsOf: valid)
+
+        await awaitTerminal(h.destination) { h.coordinator.openSourceFolder(url: folder) }
+
+        let summary = try XCTUnwrap(h.destination.outcomes.first?.summary)
+        XCTAssertEqual(summary.imported, 1)
+        XCTAssertEqual(summary.failed, 2)
+        XCTAssertEqual(summary.total, 3)
+        XCTAssertEqual(h.destination.opened.count, 1)
+        // Sources are never modified, including refused ones.
+        XCTAssertEqual(try Data(contentsOf: valid), validBefore)
+        XCTAssertEqual(try Data(contentsOf: garbage), Data(repeating: 0xA5, count: 2048))
+    }
+
+    func testFolderImportReleasesAccessExactlyOnceWhenEveryFileIsRefused() async throws {
+        let h = try makeHarness()
+        let folder = h.directory.appendingPathComponent("refused", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(repeating: 0xA5, count: 2048)
+            .write(to: folder.appendingPathComponent("only.jpg"))
+        let stops = OSAllocatedUnfairLock(initialState: 0)
+        let access = SecurityScopedResourceAccess.systemGranted(for: folder) { _ in
+            stops.withLock { $0 += 1 }
+        }
+
+        await awaitTerminal(h.destination) {
+            h.coordinator.openSourceFolder(url: folder, access: access)
+        }
+
+        XCTAssertEqual(stops.withLock { $0 }, 1)
+        XCTAssertEqual(h.destination.outcomes.first?.summary.failed, 1)
+        XCTAssertTrue(h.destination.opened.isEmpty)
     }
 
     private static func supported(in folder: URL) -> [URL] {

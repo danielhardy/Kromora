@@ -94,11 +94,14 @@ struct MountedMediaVolumeProvider: MediaVolumeProviding {
 
     private static func containsSupportedFile(in url: URL) -> Bool {
         guard let enumerator = FileManager.default.enumerator(
-            at: url, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]
+            at: url,
+            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
+            options: [.skipsHiddenFiles]
         ) else { return false }
         while let candidate = enumerator.nextObject() as? URL {
-            guard let values = try? candidate.resourceValues(forKeys: [.isRegularFileKey]),
-                  values.isRegularFile == true else { continue }
+            guard let values = try? candidate.resourceValues(
+                    forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                  values.isRegularFile == true, values.isSymbolicLink != true else { continue }
             if supports(candidate) && FileManager.default.isReadableFile(atPath: candidate.path) {
                 return true
             }
@@ -121,7 +124,9 @@ struct MountedMediaVolumeProvider: MediaVolumeProviding {
         }
         defer { if hasScope { accessURL.stopAccessingSecurityScopedResource() } }
         guard let enumerator = FileManager.default.enumerator(
-            at: accessURL, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]
+            at: accessURL,
+            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
+            options: [.skipsHiddenFiles]
         ) else {
             throw MediaVolumeError.unreadable(volume.name)
         }
@@ -148,8 +153,10 @@ struct MountedMediaVolumeProvider: MediaVolumeProviding {
         while let candidate = enumerator.nextObject() as? URL {
             guard !Task.isCancelled else { break }
             flush(force: false)
-            guard let values = try? candidate.resourceValues(forKeys: [.isRegularFileKey]),
-                  values.isRegularFile == true, supports(candidate) else { continue }
+            guard let values = try? candidate.resourceValues(
+                    forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                  values.isRegularFile == true, values.isSymbolicLink != true,
+                  supports(candidate) else { continue }
             guard FileManager.default.isReadableFile(atPath: candidate.path) else {
                 warnings.append("Skipped unreadable image “\(candidate.lastPathComponent)”.")
                 continue

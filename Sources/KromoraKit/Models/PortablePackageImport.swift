@@ -32,18 +32,45 @@ struct PortablePackageImportOptions: Sendable {
     var duplicatePolicy: PortablePackageDuplicatePolicy
     var chunkSize: Int
     var copyMode: PortablePackageFileCopyMode
+    /// When true, file-backed sources pass `ManagedFileAdmission` before any package copy;
+    /// an inadmissible source is a per-item failure and stages nothing. Inline-data sources
+    /// (Photos) keep their provider-side checks and are exempt. The managed file entry
+    /// points (folder, removable media, picker, drop) enable this; internal callers that
+    /// already own validated bytes leave it off.
+    var validateFileSources: Bool
+    /// Injectable available-capacity probe for the disk-space preflight, keyed by the package
+    /// root. Nil reads the package volume directly. A nil return skips the preflight.
+    var availableCapacityProvider: (@Sendable (URL) -> UInt64?)?
     var timingObserver: (@Sendable (PortablePackageImportPhase, Duration) -> Void)?
 
     init(
         duplicatePolicy: PortablePackageDuplicatePolicy = .skip,
         chunkSize: Int = 1 << 20,
         copyMode: PortablePackageFileCopyMode = .automatic,
+        validateFileSources: Bool = false,
+        availableCapacityProvider: (@Sendable (URL) -> UInt64?)? = nil,
         timingObserver: (@Sendable (PortablePackageImportPhase, Duration) -> Void)? = nil
     ) {
         self.duplicatePolicy = duplicatePolicy
         self.chunkSize = max(1, chunkSize)
         self.copyMode = copyMode
+        self.validateFileSources = validateFileSources
+        self.availableCapacityProvider = availableCapacityProvider
         self.timingObserver = timingObserver
+    }
+}
+
+enum PortablePackageImportError: Error, Equatable, LocalizedError {
+    /// The batch's sources cannot fit on the package volume. Thrown before any transaction
+    /// begins, so a refused import publishes nothing.
+    case insufficientSpace(requiredBytes: UInt64, availableBytes: UInt64)
+
+    var errorDescription: String? {
+        switch self {
+        case .insufficientSpace(let required, let available):
+            return "Not enough free space to import: this batch needs about "
+                + "\(required / 1_000_000) MB and only \(available / 1_000_000) MB is available."
+        }
     }
 }
 
@@ -375,6 +402,7 @@ struct PortablePackageImporter: Sendable {
         catalog: PortablePackageImportCatalog,
         now: @escaping @Sendable () -> Date = { Date() }
     ) throws -> PortablePackageImportResult {
+        try preflightAvailableSpace(for: sources, options: options)
         var progressValue = PortablePackageImportProgress(
             total: sources.count,
             processed: 0,
@@ -410,6 +438,19 @@ struct PortablePackageImporter: Sendable {
                 progressValue.currentName = source.name
                 progressValue.phase = .staging
                 progress(progressValue)
+
+                // Validate the source's actual bytes/type before any package copy begins, so a
+                // malformed, mismatched, detached or unreadable file stages nothing and joins
+                // no transaction. The staged copy's SHA-256 (computed during staging and
+                // verified at commit) remains the published identity.
+                if options.validateFileSources, source.inlineData == nil,
+                   let reason = ManagedFileAdmission.failureReason(forFileAt: source.url) {
+                    failures.append(.init(source: source, reason: reason))
+                    progressValue.processed += 1
+                    progressValue.failed += 1
+                    progress(progressValue)
+                    return .next
+                }
 
                 let assetID = PortablePhotoAssetID()
                 let shardName = PortableLibraryPackage.shard(for: assetID)
@@ -621,6 +662,29 @@ struct PortablePackageImporter: Sendable {
         try await importAsync(
             sources: sources, options: options, progress: progress, faultInjector: faultInjector
         )
+    }
+
+    /// Refuses the whole batch before any transaction when the package volume cannot hold
+    /// every source. Peak cost assumes no clonefile benefit (one staged copy per source), so
+    /// the check stays conservative on copy-on-write volumes. A source whose size cannot be
+    /// read skips the preflight; its per-item admission/staging failure reports it instead.
+    private func preflightAvailableSpace(
+        for sources: [PortablePackageImportSource],
+        options: PortablePackageImportOptions
+    ) throws {
+        guard let required = Self.totalBytes(for: sources), required > 0 else { return }
+        let available = options.availableCapacityProvider?(package.rootURL)
+            ?? Self.systemAvailableCapacity(at: package.rootURL)
+        guard let available, required > available else { return }
+        throw PortablePackageImportError.insufficientSpace(
+            requiredBytes: required, availableBytes: available)
+    }
+
+    private static func systemAvailableCapacity(at url: URL) -> UInt64? {
+        guard let values = try? url.resourceValues(
+            forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
+            let capacity = values.volumeAvailableCapacityForImportantUsage else { return nil }
+        return capacity > 0 ? UInt64(capacity) : nil
     }
 
     private enum SourceFlow { case next, stop }

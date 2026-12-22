@@ -128,7 +128,8 @@ final class PackageSourceImportCoordinator {
         }
         let selectionFence = destination.selectionFence()
         do {
-            let handle = try imports.startImportURLs(files, access: access.map { [$0] } ?? [])
+            let handle = try imports.startImportURLs(
+                files, access: access.map { [$0] } ?? [], validateFileSources: true)
             transferredAccess = access != nil
             observe(
                 handle, operationID: operationID, total: files.count, prefix: "Folder import",
@@ -167,21 +168,39 @@ final class PackageSourceImportCoordinator {
         }
     }
 
+    /// Upper bound on one folder enumeration, so a pathological tree (or a provider that
+    /// materializes entries without limit) cannot grow the import list without bound.
+    static let maximumFolderImportFiles = 100_000
+
+    /// Recursively lists the folder's importable files in display order. Symbolic links and
+    /// file packages (including other Kromora libraries) are never descended into or returned:
+    /// a link could point outside the folder scope the user granted, and a package is not a
+    /// sack of loose originals. Bounded by `maximumFolderImportFiles`.
     static func supportedImageURLs(in folder: URL) -> [URL] {
         guard
             let enumerator = FileManager.default.enumerator(
-                at: folder, includingPropertiesForKeys: [.isRegularFileKey],
+                at: folder,
+                includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .isPackageKey],
                 options: [.skipsHiddenFiles]
             )
         else { return [] }
-        return enumerator.compactMap { value in
+        var urls: [URL] = []
+        while let value = enumerator.nextObject(), urls.count < maximumFolderImportFiles {
             guard let url = value as? URL,
-                  (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+                  let values = try? url.resourceValues(
+                    forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .isPackageKey])
+            else { continue }
+            if values.isSymbolicLink == true || values.isPackage == true {
+                enumerator.skipDescendants()
+                continue
+            }
+            guard values.isRegularFile == true,
                   ImageDecoder.supportedExtensions.contains(url.pathExtension.lowercased()),
-                FileManager.default.isReadableFile(atPath: url.path)
-            else { return nil }
-            return url
-        }.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+                  FileManager.default.isReadableFile(atPath: url.path)
+            else { continue }
+            urls.append(url)
+        }
+        return urls.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
     }
 
     // MARK: Removable media
@@ -205,7 +224,8 @@ final class PackageSourceImportCoordinator {
         }
         do {
             let handle = try imports.startImportURLs(
-                files.map(\.url), access: request.access.map { [$0] } ?? []
+                files.map(\.url), access: request.access.map { [$0] } ?? [],
+                validateFileSources: true
             )
             observe(
                 handle, operationID: operationID, total: files.count,

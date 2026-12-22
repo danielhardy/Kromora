@@ -40,20 +40,24 @@ final class LibraryImportCoordinator {
     func importURLs(
         _ urls: [URL],
         duplicatePolicy: PortablePackageDuplicatePolicy = .skip,
-        access: [SecurityScopedResourceAccess] = []
+        access: [SecurityScopedResourceAccess] = [],
+        validateFileSources: Bool = false
     ) throws -> PortablePackageImportResult {
         try requirePackage().importURLs(
-            urls, duplicatePolicy: duplicatePolicy, access: access
+            urls, duplicatePolicy: duplicatePolicy, access: access,
+            validateFileSources: validateFileSources
         )
     }
 
     func startImportURLs(
         _ urls: [URL],
         duplicatePolicy: PortablePackageDuplicatePolicy = .skip,
-        access: [SecurityScopedResourceAccess] = []
+        access: [SecurityScopedResourceAccess] = [],
+        validateFileSources: Bool = false
     ) throws -> PortablePackageImportHandle {
         try requirePackage().startImportURLs(
-            urls, duplicatePolicy: duplicatePolicy, access: access
+            urls, duplicatePolicy: duplicatePolicy, access: access,
+            validateFileSources: validateFileSources
         )
     }
 

@@ -308,3 +308,24 @@ check can be re-imported from Photos; originals are not rewritten automatically.
 `PortableLibraryPackage.scanOriginalFileTypes()` is the read-only diagnostic for them: it reads each
 embedded original's leading bytes (the whole file only for a RAW-named TIFF header), and lists the
 affected asset, the detected format, and re-import guidance. It never hashes, rewrites, or deletes.
+
+## Managed file imports (Files, folders, cards)
+
+File-backed imports — the native picker, folder import, removable-media selection, and redeemed
+drops — validate each source before any package copy (`ManagedFileAdmission`, run by
+`PortablePackageImporter` when the entry point sets `validateFileSources`): the file must be a
+readable, non-empty regular file (symbolic links are refused), its extension must agree with its
+magic bytes (`OriginalFileTypeCheck`), ImageIO must report a supported type with valid geometry,
+standard stills must pass a bounded thumbnail decode probe, and a RAW name must carry RAW identity
+(a RAW UTI or DNG metadata) with a decoder graph. A refused file is a per-item failure that stages
+nothing; the staged copy's SHA-256 remains the published identity. Folder enumeration likewise
+skips symbolic links and file packages (including other libraries), never descends through them,
+and is bounded (`PackageSourceImportCoordinator.maximumFolderImportFiles`).
+
+Before a batch starts, the importer preflights free space on the package volume against the
+batch's total source bytes (assuming no clonefile benefit); an insufficient batch is refused whole
+with `PortablePackageImportError.insufficientSpace` before any transaction begins. A disk-full
+failure during staging instead fails only that item. Security-scoped access is owned by the import
+operation until its terminal outcome and released exactly once on every path; the iOS Files picker
+(`UIKitFileDialog`) starts each picked URL's scope and drops URLs whose scope no longer starts.
+Actual File Provider, cloud-placeholder, and card behavior on hardware remains B5-04 qualification.

@@ -397,7 +397,7 @@ final class MobileLibraryTransferPrototypeTests: TempDirectoryTestCase {
     }
 
     func testSnapshotRejectsWriterDirtyStateLinksAndUnsupportedManifest() throws {
-        var (source, _, _) = try fixture()
+        let (source, _, _) = try fixture()
         let archive = tempDirectory.appendingPathComponent("transfer")
         let lease = try PortablePackageLease.acquire(at: source.rootURL)
         XCTAssertThrowsError(try TransferProbe.pack(source.rootURL, to: archive))
