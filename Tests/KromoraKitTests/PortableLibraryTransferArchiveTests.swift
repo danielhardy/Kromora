@@ -1,0 +1,284 @@
+import CryptoKit
+import Foundation
+import XCTest
+import os
+
+@testable import KromoraKit
+
+final class PortableLibraryTransferArchiveTests: TempDirectoryTestCase {
+    private func package() throws -> PortableLibraryPackage {
+        let root = tempDirectory.appendingPathComponent("library.kromoralibrary")
+        let package = try PortableLibraryPackage.create(at: root)
+        let lease = try PortablePackageLease.acquire(at: root)
+        defer { try? lease.release() }
+        let original = tempDirectory.appendingPathComponent("original.jpg")
+        try Data(repeating: 0x5a, count: 200_000).write(to: original)
+        _ = try package.importSources([PortablePackageImportSource(url: original)], lease: lease)
+        return package
+    }
+
+    func testArchiveRoundTripPreservesVerifiedCheckpointAndOmitsDerivedData() throws {
+        let source = try package()
+        let archive = tempDirectory.appendingPathComponent("library.kromoratransfer")
+        let before = try PortableLibraryBackup.identity(at: source.rootURL)
+        XCTAssertEqual(
+            try PortableLibraryTransferArchive.export(snapshotAt: source.rootURL, to: archive),
+            before)
+        let unpacked = tempDirectory.appendingPathComponent("unpacked.kromoralibrary")
+        let result = try PortableLibraryTransferArchive.importArchive(at: archive, to: unpacked)
+        XCTAssertEqual(try PortableLibraryBackup.identity(at: unpacked), before)
+        XCTAssertEqual(result.libraryID, source.manifest.libraryID)
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: unpacked.appendingPathComponent("Derived").path))
+    }
+
+    func testRejectsCorruptionTrailingBytesAndInsufficientSpaceWithoutPublication() throws {
+        let source = try package()
+        let archive = tempDirectory.appendingPathComponent("library.kromoratransfer")
+        _ = try PortableLibraryTransferArchive.export(snapshotAt: source.rootURL, to: archive)
+        let candidate = tempDirectory.appendingPathComponent("candidate.kromoralibrary")
+        XCTAssertThrowsError(
+            try PortableLibraryTransferArchive.importArchive(
+                at: archive, to: candidate, availableBytes: 1))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: candidate.path))
+        let bytes = try Data(contentsOf: archive)
+        try (bytes + Data([0])).write(to: archive)
+        XCTAssertThrowsError(
+            try PortableLibraryTransferArchive.importArchive(at: archive, to: candidate))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: candidate.path))
+    }
+
+    func testCancellationCleansStagingAndExistingDestinationIsNeverReplaced() throws {
+        let source = try package()
+        let archive = tempDirectory.appendingPathComponent("library.kromoratransfer")
+        _ = try PortableLibraryTransferArchive.export(snapshotAt: source.rootURL, to: archive)
+        let destination = tempDirectory.appendingPathComponent("candidate.kromoralibrary")
+        XCTAssertThrowsError(
+            try PortableLibraryTransferArchive.importArchive(
+                at: archive, to: destination, isCancelled: { true }))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+        XCTAssertThrowsError(
+            try PortableLibraryTransferArchive.importArchive(at: archive, to: destination))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: destination.path))
+        let siblings = try FileManager.default.contentsOfDirectory(atPath: tempDirectory.path)
+        XCTAssertFalse(siblings.contains { $0.hasSuffix(".staging") })
+    }
+
+    // MARK: - Hostile and failure-path archives
+
+    private typealias Entry = PortableLibraryTransferArchive.Inventory.Entry
+
+    private func sha(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Hand-assembles an archive so hostile headers can be exercised without the exporter.
+    private func craft(
+        entries: [(path: String, data: Data)], declaredHeaderLength: Int? = nil,
+        payloadOverride: Data? = nil
+    ) throws -> URL {
+        let inventory = PortableLibraryTransferArchive.Inventory(
+            libraryID: UUID(),
+            entries: entries.map {
+                Entry(path: $0.path, size: UInt64($0.data.count), sha256: sha($0.data))
+            })
+        let header = try JSONEncoder().encode(inventory)
+        var bytes = PortableLibraryTransferArchive.magic
+        bytes.append(
+            Data(String(format: "%08x", declaredHeaderLength ?? header.count).utf8))
+        bytes.append(Data(sha(header).utf8))
+        bytes.append(header)
+        bytes.append(payloadOverride ?? entries.reduce(into: Data()) { $0.append($1.data) })
+        let url = tempDirectory.appendingPathComponent(
+            "crafted-\(UUID().uuidString).kromoratransfer")
+        try bytes.write(to: url)
+        return url
+    }
+
+    private func assertRejected(
+        _ archive: URL, _ expected: PortableLibraryTransferArchive.Failure? = nil,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let destination = tempDirectory.appendingPathComponent("out-\(UUID().uuidString)")
+        XCTAssertThrowsError(
+            try PortableLibraryTransferArchive.importArchive(at: archive, to: destination),
+            file: file, line: line
+        ) { error in
+            if let expected {
+                XCTAssertEqual(
+                    error as? PortableLibraryTransferArchive.Failure, expected, file: file,
+                    line: line)
+            }
+        }
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: destination.path), file: file, line: line)
+        let siblings =
+            (try? FileManager.default.contentsOfDirectory(atPath: tempDirectory.path)) ?? []
+        XCTAssertFalse(siblings.contains { $0.hasSuffix(".staging") }, file: file, line: line)
+    }
+
+    func testRejectsTraversalAbsoluteAndUnexpectedPaths() throws {
+        let manifest = ("manifest.json", Data("{}".utf8))
+        for path in [
+            "../escape", "Assets/../../escape", "/etc/passwd", "Assets//x", "Assets/./x",
+            "Assets\\x", "Derived/cache", "Other/file",
+        ] {
+            assertRejected(try craft(entries: [manifest, (path, Data([1]))]), .invalid)
+        }
+        XCTAssertFalse(
+            FileManager.default.fileExists(
+                atPath: tempDirectory.deletingLastPathComponent().appendingPathComponent("escape")
+                    .path))
+    }
+
+    func testRejectsDuplicateCollidingAndFileDirectoryConflictingEntries() throws {
+        let manifest = ("manifest.json", Data("{}".utf8))
+        assertRejected(
+            try craft(entries: [manifest, ("Assets/a", Data([1])), ("Assets/a", Data([2]))]),
+            .invalid)
+        assertRejected(
+            try craft(entries: [manifest, ("Assets/A", Data([1])), ("Assets/a", Data([2]))]),
+            .invalid)
+        assertRejected(
+            try craft(entries: [manifest, ("Assets/a", Data([1])), ("Assets/a/b", Data([2]))]),
+            .invalid)
+        assertRejected(try craft(entries: [("Assets/a", Data([1]))]), .invalid)
+        assertRejected(try craft(entries: []), .invalid)
+    }
+
+    func testRejectsMalformedHeadersAndTruncatedOrTamperedPayloads() throws {
+        let manifest = ("manifest.json", Data("{}".utf8))
+        // Oversize and zero declared header lengths are refused before any allocation or write.
+        assertRejected(try craft(entries: [manifest], declaredHeaderLength: 0x7fff_ffff), .invalid)
+        assertRejected(try craft(entries: [manifest], declaredHeaderLength: 0), .invalid)
+        // The header digest binds the declared inventory.
+        let good = try craft(entries: [manifest])
+        var bytes = try Data(contentsOf: good)
+        bytes[PortableLibraryTransferArchive.magic.count + 8 + 64 + 2] ^= 0xff
+        let tamperedHeader = tempDirectory.appendingPathComponent("tampered-header")
+        try bytes.write(to: tamperedHeader)
+        assertRejected(tamperedHeader)
+        // Bad magic.
+        var magic = try Data(contentsOf: good)
+        magic[0] ^= 0xff
+        let badMagic = tempDirectory.appendingPathComponent("bad-magic")
+        try magic.write(to: badMagic)
+        assertRejected(badMagic, .invalid)
+        // Truncated payload (missing content) and flipped payload byte (corrupt content).
+        let full = try Data(contentsOf: good)
+        let truncated = tempDirectory.appendingPathComponent("truncated")
+        try full.dropLast().write(to: truncated)
+        assertRejected(truncated, .integrity)
+        var flipped = full
+        flipped[flipped.count - 1] ^= 0xff
+        let corrupt = tempDirectory.appendingPathComponent("corrupt")
+        try flipped.write(to: corrupt)
+        assertRejected(corrupt, .integrity)
+        // An empty file and a missing file never publish anything.
+        let empty = tempDirectory.appendingPathComponent("empty")
+        try Data().write(to: empty)
+        assertRejected(empty, .integrity)
+        assertRejected(tempDirectory.appendingPathComponent("does-not-exist"))
+    }
+
+    func testRejectsEntryClaimingMoreBytesThanTheLimit() throws {
+        let inventory = PortableLibraryTransferArchive.Inventory(
+            libraryID: UUID(),
+            entries: [
+                Entry(
+                    path: "manifest.json", size: UInt64.max,
+                    sha256: String(repeating: "0", count: 64)),
+                Entry(path: "Assets/a", size: 2, sha256: String(repeating: "0", count: 64)),
+            ])
+        let header = try JSONEncoder().encode(inventory)
+        var bytes = PortableLibraryTransferArchive.magic
+        bytes.append(Data(String(format: "%08x", header.count).utf8))
+        bytes.append(Data(sha(header).utf8))
+        bytes.append(header)
+        let url = tempDirectory.appendingPathComponent("oversize")
+        try bytes.write(to: url)
+        assertRejected(url, .invalid)
+    }
+
+    func testStructurallyValidArchiveOfNonPackageContentFailsSemanticVerification() throws {
+        // Hashes and paths are internally consistent, but the bytes are not a canonical package.
+        let archive = try craft(entries: [
+            ("manifest.json", Data("{}".utf8)), ("Assets/a", Data([1, 2, 3])),
+        ])
+        assertRejected(archive)
+    }
+
+    func testExportRefusesExistingDestinationAndCleansUpOnCancellation() throws {
+        let source = try package()
+        let destination = tempDirectory.appendingPathComponent("export.kromoratransfer")
+        XCTAssertThrowsError(
+            try PortableLibraryTransferArchive.export(
+                snapshotAt: source.rootURL, to: destination, isCancelled: { true })
+        )
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        XCTAssertFalse(
+            try FileManager.default.contentsOfDirectory(atPath: tempDirectory.path)
+                .contains { $0.hasPrefix(".kromora-transfer-") })
+
+        let sentinel = Data("keep".utf8)
+        try sentinel.write(to: destination)
+        XCTAssertThrowsError(
+            try PortableLibraryTransferArchive.export(snapshotAt: source.rootURL, to: destination)
+        ) { XCTAssertEqual($0 as? PortableLibraryTransferArchive.Failure, .destinationExists) }
+        XCTAssertEqual(try Data(contentsOf: destination), sentinel)
+    }
+
+    func testExportRefusesSnapshotWithUnsafeLinkAndPublishesNothing() throws {
+        let source = try package()
+        let outside = tempDirectory.appendingPathComponent("outside.bin")
+        try Data([9]).write(to: outside)
+        try FileManager.default.createSymbolicLink(
+            at: source.rootURL.appendingPathComponent("Assets/link"), withDestinationURL: outside)
+        let destination = tempDirectory.appendingPathComponent("export.kromoratransfer")
+        XCTAssertThrowsError(
+            try PortableLibraryTransferArchive.export(snapshotAt: source.rootURL, to: destination))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        XCTAssertFalse(
+            try FileManager.default.contentsOfDirectory(atPath: tempDirectory.path)
+                .contains { $0.hasSuffix(".staging") })
+    }
+
+    func testFailedPublicationLeavesNoStagingAndCancellationAfterVerificationDoesNotPublish() throws
+    {
+        let source = try package()
+        let archive = tempDirectory.appendingPathComponent("library.kromoratransfer")
+        _ = try PortableLibraryTransferArchive.export(snapshotAt: source.rootURL, to: archive)
+        // Destination parent is a regular file, so staging cannot be created: nothing published.
+        let blocker = tempDirectory.appendingPathComponent("blocker")
+        try Data([1]).write(to: blocker)
+        XCTAssertThrowsError(
+            try PortableLibraryTransferArchive.importArchive(
+                at: archive, to: blocker.appendingPathComponent("candidate")))
+        XCTAssertTrue(
+            try FileManager.default.contentsOfDirectory(atPath: tempDirectory.path)
+                .filter { $0.hasSuffix(".staging") }.isEmpty)
+        // Cancellation requested only after N polls (mid-unpack) leaves no partial directory.
+        for threshold in [2, 5, 20] {
+            let polls = ManagedPollCounter()
+            let destination = tempDirectory.appendingPathComponent("late-\(threshold)")
+            XCTAssertThrowsError(
+                try PortableLibraryTransferArchive.importArchive(
+                    at: archive, to: destination, isCancelled: { polls.next() >= threshold }))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        }
+        XCTAssertTrue(
+            try FileManager.default.contentsOfDirectory(atPath: tempDirectory.path)
+                .filter { $0.hasSuffix(".staging") }.isEmpty)
+    }
+}
+
+private final class ManagedPollCounter: Sendable {
+    private let count = OSAllocatedUnfairLock(initialState: 0)
+    func next() -> Int {
+        count.withLock {
+            $0 += 1
+            return $0
+        }
+    }
+}

@@ -1,0 +1,218 @@
+import CryptoKit
+import Darwin
+import Foundation
+
+/// A bounded, store-only transport for a verified canonical package snapshot. The active library
+/// remains a directory; this file is only an interchange representation.
+struct PortableLibraryTransferArchive {
+    static let magic = Data("KRMA-X01".utf8)
+    static let maximumHeaderBytes = 16 * 1024 * 1024
+    static let maximumEntryCount = 100_000
+    static let maximumPayloadBytes: UInt64 = 1 << 40
+    static let chunkSize = 64 * 1024
+
+    struct Inventory: Codable, Equatable, Sendable {
+        struct Entry: Codable, Equatable, Sendable {
+            let path: String
+            let size: UInt64
+            let sha256: String
+        }
+        let libraryID: UUID
+        let entries: [Entry]
+
+        var snapshotFiles: [PortableLibrarySnapshotFile] {
+            entries.map { .init(relativePath: $0.path, byteCount: $0.size, checksum: $0.sha256) }
+        }
+    }
+
+    enum Failure: Error, Equatable {
+        case invalid, integrity, insufficientSpace, destinationExists, cancelled
+    }
+
+    /// Writes a verified snapshot to a new archive using a sibling temporary file and atomic
+    /// publication. Existing destinations are never replaced.
+    @discardableResult
+    static func export(
+        snapshotAt root: URL, to destination: URL,
+        isCancelled: @Sendable () -> Bool = { false }
+    ) throws -> PortableLibrarySnapshotIdentity {
+        let source = try PortableLibraryBackup.verifiedInventory(at: root, isCancelled: isCancelled)
+        let inventory = Inventory(
+            libraryID: source.identity.libraryID,
+            entries: source.files.map {
+                .init(path: $0.relativePath, size: $0.byteCount, sha256: $0.checksum)
+            })
+        _ = try validate(inventory)
+        let fm = FileManager.default
+        guard !fm.fileExists(atPath: destination.path) else { throw Failure.destinationExists }
+        try fm.createDirectory(
+            at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let staging = destination.deletingLastPathComponent().appendingPathComponent(
+            ".kromora-transfer-\(UUID().uuidString).staging")
+        guard fm.createFile(atPath: staging.path, contents: nil) else { throw Failure.invalid }
+        defer { try? fm.removeItem(at: staging) }
+        let output = try FileHandle(forWritingTo: staging)
+        defer { try? output.close() }
+        let header = try encoded(inventory)
+        try output.write(contentsOf: magic)
+        try output.write(contentsOf: Data(String(format: "%08x", header.count).utf8))
+        try output.write(contentsOf: Data(hash(header).utf8))
+        try output.write(contentsOf: header)
+        for entry in inventory.entries {
+            try checkCancellation(isCancelled)
+            let input = try FileHandle(forReadingFrom: PackagePath(entry.path).url(in: root))
+            defer { try? input.close() }
+            guard
+                try copy(input, to: output, size: entry.size, isCancelled: isCancelled)
+                    == entry.sha256,
+                try input.read(upToCount: 1)?.isEmpty != false
+            else { throw Failure.integrity }
+        }
+        try output.synchronize()
+        try output.close()
+        guard rename(staging.path, destination.path) == 0 else { throw Failure.destinationExists }
+        return source.identity
+    }
+
+    /// Verifies and unpacks into a new directory. The caller can then pass that directory to
+    /// PortableLibraryRestore, which performs semantic validation, instance allocation and registry publication.
+    @discardableResult
+    static func importArchive(
+        at archive: URL, to snapshotDirectory: URL,
+        availableBytes: UInt64 = maximumPayloadBytes,
+        isCancelled: @Sendable () -> Bool = { false }
+    ) throws -> Inventory {
+        let input = try FileHandle(forReadingFrom: archive)
+        defer { try? input.close() }
+        guard try read(input, count: magic.count) == magic,
+            let headerLength = Int(
+                String(decoding: try read(input, count: 8), as: UTF8.self), radix: 16),
+            headerLength > 0, headerLength <= maximumHeaderBytes
+        else { throw Failure.invalid }
+        let headerDigest = String(decoding: try read(input, count: 64), as: UTF8.self)
+        let header = try read(input, count: headerLength)
+        guard hash(header) == headerDigest else { throw Failure.integrity }
+        let inventory = try JSONDecoder().decode(Inventory.self, from: header)
+        let total = try validate(inventory)
+        guard total <= availableBytes else { throw Failure.insufficientSpace }
+        let payloadOffset = try input.offset()
+        guard try input.seekToEnd() == payloadOffset + total else { throw Failure.integrity }
+        try input.seek(toOffset: payloadOffset)
+        let fm = FileManager.default
+        guard !fm.fileExists(atPath: snapshotDirectory.path) else {
+            throw Failure.destinationExists
+        }
+        let staging = snapshotDirectory.deletingLastPathComponent().appendingPathComponent(
+            ".kromora-unpack-\(UUID().uuidString).staging")
+        try fm.createDirectory(at: staging, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: staging) }
+        for entry in inventory.entries {
+            try checkCancellation(isCancelled)
+            let url = try PackagePath(entry.path).url(in: staging)
+            try fm.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            guard fm.createFile(atPath: url.path, contents: nil) else { throw Failure.invalid }
+            let output = try FileHandle(forWritingTo: url)
+            defer { try? output.close() }
+            guard
+                try copy(input, to: output, size: entry.size, isCancelled: isCancelled)
+                    == entry.sha256
+            else {
+                throw Failure.integrity
+            }
+            try output.synchronize()
+        }
+        let actual = try PortableLibraryBackup.verifiedInventory(
+            at: staging, isCancelled: isCancelled)
+        guard actual.identity.libraryID == inventory.libraryID,
+            actual.files == inventory.snapshotFiles
+        else {
+            throw Failure.integrity
+        }
+        try checkCancellation(isCancelled)
+        guard rename(staging.path, snapshotDirectory.path) == 0 else {
+            throw Failure.destinationExists
+        }
+        return inventory
+    }
+
+    private static func validate(_ inventory: Inventory) throws -> UInt64 {
+        guard !inventory.entries.isEmpty, inventory.entries.count <= maximumEntryCount else {
+            throw Failure.invalid
+        }
+        var seen = Set<String>()
+        var spellings: [String: String] = [:]
+        var directories = Set<String>()
+        var total: UInt64 = 0
+        for entry in inventory.entries {
+            let path = entry.path
+            let allowed =
+                path == "manifest.json" || path.hasPrefix("Catalog/Membership/")
+                || path.hasPrefix("Assets/") || path.hasPrefix("Looks/")
+                || path.hasPrefix("Recovery/Quarantine/")
+            guard allowed, PackagePath.isLexicallySafe(path), path.utf8.count <= 1024,
+                entry.sha256.utf8.count == 64,
+                entry.sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+                seen.insert(path).inserted
+            else { throw Failure.invalid }
+            var prefix = ""
+            for component in path.split(separator: "/") {
+                guard component.utf8.count <= 255 else { throw Failure.invalid }
+                prefix += (prefix.isEmpty ? "" : "/") + component
+                let key = prefix.precomposedStringWithCanonicalMapping.lowercased()
+                if let prior = spellings[key], !prior.utf8.elementsEqual(prefix.utf8) {
+                    throw Failure.invalid
+                }
+                spellings[key] = prefix
+                if prefix != path { directories.insert(prefix) }
+            }
+            let (next, overflow) = total.addingReportingOverflow(entry.size)
+            guard !overflow, next <= maximumPayloadBytes else { throw Failure.invalid }
+            total = next
+        }
+        guard seen.contains("manifest.json"), seen.isDisjoint(with: directories) else {
+            throw Failure.invalid
+        }
+        return total
+    }
+
+    private static func encoded(_ inventory: Inventory) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let data = try encoder.encode(inventory)
+        guard data.count <= maximumHeaderBytes else { throw Failure.invalid }
+        return data
+    }
+    private static func hash(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+    private static func read(_ handle: FileHandle, count: Int) throws -> Data {
+        var data = Data()
+        while data.count < count {
+            guard let part = try handle.read(upToCount: count - data.count), !part.isEmpty else {
+                throw Failure.integrity
+            }
+            data.append(part)
+        }
+        return data
+    }
+    private static func checkCancellation(_ cancelled: @Sendable () -> Bool) throws {
+        if cancelled() { throw Failure.cancelled }
+    }
+    private static func copy(
+        _ input: FileHandle, to output: FileHandle, size: UInt64,
+        isCancelled: @Sendable () -> Bool
+    ) throws -> String {
+        var remaining = size
+        var digest = SHA256()
+        while remaining > 0 {
+            try checkCancellation(isCancelled)
+            let amount = Int(min(UInt64(chunkSize), remaining))
+            let bytes = try read(input, count: amount)
+            digest.update(data: bytes)
+            try output.write(contentsOf: bytes)
+            remaining -= UInt64(bytes.count)
+        }
+        return digest.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+}
