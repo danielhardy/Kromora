@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 @testable import KromoraKit
 
@@ -6,7 +7,7 @@ import XCTest
 final class LibraryCellClickTests: TempDirectoryTestCase {
     func testNativeDoubleClickUsesEventCountAfterCallbackReplacement() throws {
         let view = LibraryCellClickNSView(frame: NSRect(x: 0, y: 0, width: 220, height: 250))
-        var selections: [NSEvent.ModifierFlags] = []
+        var selections: [EventModifiers] = []
         var opens = 0
         view.onSelect = { selections.append($0) }
         view.onOpen = { XCTFail("the obsolete callback must be replaced") }
@@ -79,9 +80,9 @@ final class LibraryCellClickTests: TempDirectoryTestCase {
 
     // MARK: Drag gesture (KRMA-1260)
 
-    private func dragCell(selected: Bool) -> (LibraryCellClickNSView, () -> [NSEvent.ModifierFlags]) {
+    private func dragCell(selected: Bool) -> (LibraryCellClickNSView, () -> [EventModifiers]) {
         let view = LibraryCellClickNSView(frame: NSRect(x: 0, y: 0, width: 220, height: 250))
-        var selections: [NSEvent.ModifierFlags] = []
+        var selections: [EventModifiers] = []
         view.onSelect = { selections.append($0) }
         view.isSelected = selected
         view.makeDrag = { LibraryPhotoDrag(providers: [], preview: nil) }

@@ -217,6 +217,102 @@ final class PackageSettingsTests: XCTestCase {
         XCTAssertEqual(offenders, [])
     }
 
+    /// KRMA-1325 (P2-06): every file under `Views/` that is Mac-only as a whole — the
+    /// `#if os(macOS)` fence opens the file and closes it, with no iOS branch — is
+    /// listed here with the reason it cannot compile for iOS yet. The check runs both
+    /// directions: a new whole-file fence fails until it is unfenced (the point of the
+    /// mobile tickets) or recorded, and a stale entry fails once a file is unfenced.
+    /// Later tickets shorten this list as surfaces land on iOS.
+    func testMacOnlyViewFilesMatchTheRecordedInventory() throws {
+        let macOnlyViews: [String: String] = [
+            "AnalysisDebugPanel.swift": "Mac analysis panel over the AppKit preview",
+            "AppearanceModePicker.swift": "Bound to NSApplication appearance",
+            "ColorInspectorView.swift": "Mac Color panel; mobile panels in P3",
+            "ContentView.swift": "Mac window shell; iOS shell is the mobile scene",
+            "CropInspectorView.swift": "Mac Crop panel; mobile crop in P3-07",
+            "CropOverlayView.swift": "Mac canvas overlay; mobile crop in P3-07",
+            "DevelopInspectorView.swift": "Mac Develop panel; mobile panels in P3",
+            "EffectsInspectorView.swift": "Mac Effects panel; mobile panels in P3",
+            "FeatureSheetHosts.swift": "Mac AppKit sheet hosts; mobile sheets follow features",
+            "FilmstripView.swift": "Mac filmstrip click/drag; mobile review in P3-05",
+            "ImageDropDelegate.swift": "AppKit drag destination; mobile import in P2-09",
+            "InfoInspectorView.swift": "Mac Info panel; mobile info in P4",
+            "InspectorDisclosure.swift": "Desktop inspector chrome; mobile panels in P3",
+            "InspectorSectionResetButton.swift": "Desktop inspector chrome; mobile panels in P3",
+            "KeyboardSurface.swift": "NSWindow key routing; iPad keys in P4-10",
+            "KromoraAboutView.swift": "NSApplication about window; no iOS surface yet",
+            "KromoraSettingsView.swift": "Mac Settings window; mobile settings in P4-13",
+            "LibraryCellClickSurface.swift": "NSView click/drag; iOS uses taps/selection mode",
+            "LightInspectorView.swift": "Mac Light panel and curve editor; mobile in P3",
+            "LookInspectorView.swift": "Mac Looks panel; mobile Looks in P3-14",
+            "LookSaveSheet.swift": "Mac save-Look sheet; custom Looks in P4-08",
+            "MaskDiscoveryOverlay.swift": "Mac MTKView overlay; mobile masks in P4",
+            "MaskPointerSurface.swift": "NSEvent pointer surface; touch sampling in P4-05",
+            "MaskingPanel.swift": "Mac masking panel; mobile masks in P4",
+            "MaskingWorkspace.swift": "Mac masking workspace; mobile masks in P4",
+            "MenuCommands.swift": "NSMenu commands; iPad commands in P4-10",
+            "NeutralOriginSlider.swift": "NSSlider representable; iOS controls in P3-06",
+            "OnboardingViews.swift": "Mac welcome/tour windows; mobile in P4-13",
+            "PhotosImportReviewView.swift": "Mac Photos review; mobile import in P2-09",
+            "PreviewSurfaceView.swift": "Mac NSView Metal surface; mobile canvas in P3-03",
+            "PreviewView.swift": "Mac preview surface; mobile canvas in P3-03",
+            "RecipeExtractorSheet.swift": "Mac extraction sheet; no mobile surface yet",
+            "RemovableMediaSelectorView.swift": "Mac volume panel; mobile providers in P2-09",
+            "ResetIconButton.swift": "Desktop inspector chrome; mobile panels in P3",
+            "ResettableAdjustmentLabel.swift": "Mac label reset gesture; mobile in P3",
+            "RetouchCanvasOverlay.swift": "Mac canvas overlay; mobile retouch in P4-07",
+            "RetouchInspectorView.swift": "Mac Retouch panel; mobile retouch in P4-07",
+            "ShareAnchorView.swift": "AppKit share anchor; iOS delivery in P3-15",
+            "SliderValueField.swift": "AppKit value field; iOS input in P3-06",
+            "SourceBrowserView.swift": "Mac source browser; mobile shell navigates itself",
+            "StatusBar.swift": "Mac status bar; mobile status with editor tickets",
+            "TemperatureSlider.swift": "Mac slider over AppKit slider; iOS in P3-06",
+        ]
+        XCTAssertTrue(
+            macOnlyViews.values.allSatisfy { !$0.trimmingCharacters(in: .whitespaces).isEmpty },
+            "Every Mac-only view file needs a recorded reason.")
+
+        let viewsRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/KromoraKit/Views", isDirectory: true)
+        let enumerator = try XCTUnwrap(
+            FileManager.default.enumerator(at: viewsRoot, includingPropertiesForKeys: nil))
+        var wholeFileMacOnly: Set<String> = []
+        while let url = enumerator.nextObject() as? URL {
+            guard url.pathExtension == "swift" else { continue }
+            let path = String(url.path.dropFirst(viewsRoot.path.count + 1))
+            let lines = try String(contentsOf: url, encoding: .utf8)
+                .split(separator: "\n")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            // Wholly Mac-only means the opening fence has no iOS branch: an `#elseif` /
+            // `#else` at the outer depth (the theme's shared-color file) is shared code.
+            var depth = 0
+            var hasOuterBranch = false
+            for line in lines {
+                if line.hasPrefix("#if ") {
+                    depth += 1
+                } else if (line.hasPrefix("#elseif") || line.hasPrefix("#else")), depth == 1 {
+                    hasOuterBranch = true
+                } else if line.hasPrefix("#endif") {
+                    depth -= 1
+                }
+            }
+            if lines.first == "#if os(macOS)", lines.last == "#endif", !hasOuterBranch {
+                wholeFileMacOnly.insert(path)
+            }
+        }
+        let recorded = Set(macOnlyViews.keys)
+        XCTAssertEqual(
+            wholeFileMacOnly.subtracting(recorded), [],
+            """
+            New whole-file Mac-only views under Views/. Unfence the file (keep only the             AppKit pieces Mac-only) or record it above with a reason.
+            """)
+        XCTAssertEqual(
+            recorded.subtracting(wholeFileMacOnly), [],
+            "Recorded Mac-only views no longer wholly fenced; remove the stale entries.")
+    }
+
     func testMacOSCompiledLinesReaderExcludesIOSBranchesAndMacElse() {
         let source = """
             import Foundation

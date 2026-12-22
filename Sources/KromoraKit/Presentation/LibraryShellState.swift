@@ -1,20 +1,23 @@
 import Observation
 import SwiftUI
 
-/// Navigation state of the iPhone and iPad placeholder Library shell.
+/// Navigation state of the iPhone and iPad Library shell (P2-06).
 ///
-/// Only layout and navigation live here: which collection is selected and which column a compact
-/// width shows. The shell reads no library and holds no writer, so rotating the device or resizing an
-/// iPad window changes this value's presentation but never the composition behind it. Durable
-/// selection restoration is scoped to an opened package and arrives with the Library (P2).
+/// Layout and touch-selection state live here; the library, its query, and its selection
+/// authority stay in `AppViewModel`/`ImageCollection`. The sidebar collections are quick
+/// flag filters over the same `LibraryFilter` the grid header edits, so the sidebar and
+/// the header can never disagree about which photos are shown. Rotation and iPad window
+/// resizing change only `compactColumn`'s presentation: the selection, the query, and
+/// the scroll anchor (in the grid, by stable asset ID) are untouched by the shell.
 @MainActor
 @Observable
 final class LibraryShellState {
-    /// The facets the sidebar lists. They name the places the Library will show; none has content yet.
+    /// The sidebar quick filters. Each maps to one `LibraryFlagFilter` value; the rating,
+    /// facet, search, and sort dimensions of the query are not the sidebar's to reset.
     enum Collection: String, CaseIterable, Identifiable {
         case allPhotos
         case picks
-        case edited
+        case rejected
 
         var id: Self { self }
 
@@ -22,7 +25,7 @@ final class LibraryShellState {
             switch self {
             case .allPhotos: "All Photos"
             case .picks: "Picks"
-            case .edited: "Edited"
+            case .rejected: "Rejected"
             }
         }
 
@@ -30,8 +33,36 @@ final class LibraryShellState {
             switch self {
             case .allPhotos: "photo.on.rectangle"
             case .picks: "flag"
-            case .edited: "slider.horizontal.3"
+            case .rejected: "xmark.circle"
             }
+        }
+
+        var flagFilter: LibraryFlagFilter {
+            switch self {
+            case .allPhotos: .all
+            case .picks: .picks
+            case .rejected: .rejected
+            }
+        }
+
+        /// The collection a flag filter came from, or `nil` when the filter is one the
+        /// sidebar does not list (Unflagged): the sidebar then shows no selection rather
+        /// than claiming a collection the grid is not showing.
+        init?(flagFilter: LibraryFlagFilter) {
+            switch flagFilter {
+            case .all: self = .allPhotos
+            case .picks: self = .picks
+            case .rejected: self = .rejected
+            case .unflagged: return nil
+            }
+        }
+
+        /// `filter` with only its flag dimension replaced by this collection's. Rating,
+        /// and (at the query level) facets, search, and sort, carry over untouched.
+        func applying(to filter: LibraryFilter) -> LibraryFilter {
+            var next = filter
+            next.flag = flagFilter
+            return next
         }
     }
 
@@ -40,12 +71,32 @@ final class LibraryShellState {
     /// itself; the collection list is one Back away.
     var compactColumn: NavigationSplitViewColumn = .detail
 
-    /// What the Library detail says while no library can be opened on this platform yet. It is shown
-    /// instead of an empty grid so nothing reads as an empty-but-working library.
-    static let unavailableTitle = "Library Not Available Yet"
-    static let unavailableDetail =
-        "Storing, importing and editing photos on iPhone and iPad arrives in a later release. This shell shows the app layout only; it opens no library and changes nothing."
+    /// The selection active when touch selection mode was entered, held so Cancel can
+    /// put it back by stable asset ID. `nil` outside selection mode.
+    private(set) var selectionSnapshot: LibrarySelectionModel?
 
-    /// The label VoiceOver gives the disabled Import control, which states why it does nothing.
-    static let importUnavailableHint = "Importing photos is not available yet."
+    /// Whether the grid is in touch selection mode: taps toggle photos into the
+    /// selection. Entering snapshots the current selection; confirming keeps the new
+    /// one; cancelling restores the snapshot.
+    var isSelectionMode: Bool { selectionSnapshot != nil }
+
+    /// Enters selection mode, remembering the selection to restore on cancel. A second
+    /// enter while already in the mode keeps the original snapshot.
+    func beginSelectionMode(current: LibrarySelectionModel) {
+        guard selectionSnapshot == nil else { return }
+        selectionSnapshot = current
+    }
+
+    /// Leaves selection mode and returns the snapshot to restore. The caller applies it
+    /// through the selection authority (`AppViewModel.restoreLibrarySelection`) so the
+    /// portable package and the visible window stay mirrored.
+    func cancelSelectionMode() -> LibrarySelectionModel? {
+        defer { selectionSnapshot = nil }
+        return selectionSnapshot
+    }
+
+    /// Leaves selection mode keeping the selection as it now stands.
+    func endSelectionMode() {
+        selectionSnapshot = nil
+    }
 }

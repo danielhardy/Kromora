@@ -1,24 +1,28 @@
 import UIKit
 import XCTest
 
-/// Native launch smoke for the iPhone and iPad shell (P1-07, KRMA-1311).
+/// Native launch smoke for the iPhone and iPad Library shell (P1-07, KRMA-1311; the
+/// Library itself landed in P2-06, KRMA-1325).
 ///
-/// The suite launches the real `KromoraMobile` app on whichever simulator the destination names and
-/// asserts observable shell state: the placeholder Library and its disabled Import control, the
-/// collection list, and the layout through rotation. It runs on a phone and on an iPad with the same
-/// code, so each assertion states what is true on both and branches only where the layout is meant
-/// to differ (a compact width is a navigation stack, a regular width shows the sidebar beside the
-/// detail).
-///
-/// The shell opens no library and has no writer (see `KromoraMobileAppDelegate`), so the test needs no
-/// fixture, no launch argument and no permission. It reads and writes nothing outside the app's own
-/// container. Workflow smoke (import, edit, export) belongs to the features that add those flows.
+/// The suite launches the real `KromoraMobile` app on whichever simulator the destination
+/// names and asserts observable shell state: the shared Library grid opens the default
+/// library behind the window (an empty library shows the grid's empty state, not a
+/// placeholder), the collection list drives the flag filter, selection mode can be
+/// entered and cancelled, and rotation/resizing only rearranges the split. It runs on a
+/// phone and on an iPad with the same code, branching only where the layout differs (a
+/// compact width is a navigation stack, a regular width shows the sidebar beside the
+/// detail). The simulator container starts with no library, which is the point: opening
+/// creates the default package there and nothing outside the container is touched.
 @MainActor
 final class KromoraMobileShellSmokeTests: XCTestCase {
     private enum Shell {
-        static let unavailableTitle = "Library Not Available Yet"
-        static let importButton = "Import"
-        static let collections = ["All Photos", "Picks", "Edited"]
+        static let emptyStateTitle = "No photos in this library"
+        static let importButton = "Import photos…"
+        static let collections = ["All Photos", "Picks", "Rejected"]
+        static let selectButton = "Select photos"
+        static let cancelSelectionButton = "Cancel selection"
+        static let doneSelectionButton = "Done selecting"
+        static let sortButton = "Sort order"
     }
 
     private let app = XCUIApplication()
@@ -37,20 +41,20 @@ final class KromoraMobileShellSmokeTests: XCTestCase {
         try await super.tearDown()
     }
 
-    func testLaunchShowsThePlaceholderLibraryAndADisabledImport() throws {
+    func testLaunchOpensTheLibraryGridWithItsEmptyState() throws {
         XCTAssertEqual(app.state, .runningForeground)
         XCTAssertTrue(
-            app.staticTexts[Shell.unavailableTitle].waitForExistence(timeout: 20),
-            "The shell must say the Library is not available, not show an empty-but-working grid.")
+            app.staticTexts[Shell.emptyStateTitle].waitForExistence(timeout: 30),
+            "The shell must open the default library into the shared grid; an empty library shows the grid's empty state."
+        )
 
         let importButton = app.buttons[Shell.importButton]
-        XCTAssertTrue(importButton.waitForExistence(timeout: 5))
-        XCTAssertFalse(importButton.isEnabled, "No library can be opened on this platform yet.")
-        attachScreenshot(named: "shell-portrait-\(formFactor)")
+        XCTAssertTrue(importButton.waitForExistence(timeout: 10))
+        attachScreenshot(named: "library-empty-\(formFactor)")
     }
 
-    func testCollectionsAreReachableAtThisWidth() throws {
-        XCTAssertTrue(app.staticTexts[Shell.unavailableTitle].waitForExistence(timeout: 20))
+    func testCollectionsDriveTheGridFilterAtThisWidth() throws {
+        XCTAssertTrue(app.staticTexts[Shell.emptyStateTitle].waitForExistence(timeout: 30))
 
         if isPad {
             // A regular width lists the collections beside the detail.
@@ -74,39 +78,64 @@ final class KromoraMobileShellSmokeTests: XCTestCase {
             attachScreenshot(named: "collections-\(formFactor)")
         }
 
-        // Selecting a collection changes the detail's title and nothing else: the placeholder, and a
-        // disabled Import, remain.
+        // Selecting a collection retitles the detail: it is a real flag filter now.
         app.staticTexts["Picks"].tap()
         XCTAssertTrue(app.navigationBars["Picks"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts[Shell.unavailableTitle].exists)
-        XCTAssertFalse(app.buttons[Shell.importButton].isEnabled)
+        XCTAssertTrue(
+            app.staticTexts[Shell.emptyStateTitle].exists,
+            "The empty library stays empty under the Picks filter.")
         attachScreenshot(named: "picks-\(formFactor)")
     }
 
-    func testRotationChangesLayoutButNeverTheProcessOrTheShell() throws {
-        XCTAssertTrue(app.staticTexts[Shell.unavailableTitle].waitForExistence(timeout: 20))
+    func testSelectionModeCanBeEnteredAndCancelled() throws {
+        XCTAssertTrue(app.staticTexts[Shell.emptyStateTitle].waitForExistence(timeout: 30))
+
+        let select = app.buttons[Shell.selectButton]
+        XCTAssertTrue(select.waitForExistence(timeout: 10), "The shell must offer selection mode.")
+        select.tap()
+
+        let cancel = app.buttons[Shell.cancelSelectionButton]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5), "Selection mode must offer Cancel.")
+        XCTAssertTrue(app.buttons[Shell.doneSelectionButton].exists)
+        attachScreenshot(named: "selection-mode-\(formFactor)")
+
+        cancel.tap()
+        XCTAssertTrue(
+            app.buttons[Shell.selectButton].waitForExistence(timeout: 5),
+            "Cancelling selection mode returns to the ordinary toolbar.")
+        XCTAssertFalse(app.buttons[Shell.cancelSelectionButton].exists)
+    }
+
+    func testSortMenuIsOffered() throws {
+        XCTAssertTrue(app.staticTexts[Shell.emptyStateTitle].waitForExistence(timeout: 30))
+        XCTAssertTrue(
+            app.buttons[Shell.sortButton].waitForExistence(timeout: 10),
+            "The detail toolbar must offer the sort/order menu.")
+    }
+
+    func testRotationChangesLayoutButNeverTheProcessOrTheLibrary() throws {
+        XCTAssertTrue(app.staticTexts[Shell.emptyStateTitle].waitForExistence(timeout: 30))
         let portrait = app.windows.firstMatch.frame
         XCTAssertGreaterThan(portrait.height, portrait.width)
 
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertTrue(
-            app.staticTexts[Shell.unavailableTitle].waitForExistence(timeout: 10),
-            "Rotating must keep the shell on screen.")
+            app.staticTexts[Shell.emptyStateTitle].waitForExistence(timeout: 10),
+            "Rotating must keep the Library on screen.")
         let landscape = app.windows.firstMatch.frame
         XCTAssertGreaterThan(
             landscape.width, landscape.height, "The window must follow the device orientation.")
         XCTAssertEqual(
             app.state, .runningForeground, "Rotation must not relaunch or suspend the app.")
-        XCTAssertFalse(app.buttons[Shell.importButton].isEnabled)
         // `XCUIScreenshot` is not rotated in landscape, so this attachment records the state, not the pixels.
-        attachScreenshot(named: "shell-landscape-\(formFactor)")
+        attachScreenshot(named: "library-landscape-\(formFactor)")
 
         XCUIDevice.shared.orientation = .portrait
-        XCTAssertTrue(app.staticTexts[Shell.unavailableTitle].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts[Shell.emptyStateTitle].waitForExistence(timeout: 10))
         XCTAssertEqual(app.windows.count, 1, "One process has one window.")
     }
 
-    private var formFactor: String { isPad ? "ipad" : "iphone" }
+    private var formFactor: String { isPad ? "ipad" : "phone" }
 
     private func attachScreenshot(named name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())

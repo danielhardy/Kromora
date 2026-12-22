@@ -1,4 +1,3 @@
-#if os(macOS)
 import SwiftUI
 
 /// The always-visible culling surface shared by Library and Edit.
@@ -244,4 +243,3 @@ struct LibraryFilterControls: View {
         )
     }
 }
-#endif

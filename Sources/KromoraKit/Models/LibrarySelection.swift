@@ -190,6 +190,15 @@ struct LibraryGridLayout: Sendable, Equatable {
         metrics.cellEdge + Self.captionBlock
     }
 
+    /// The row containing an item index. The grid anchors its scroll position to a stable
+    /// asset ID and resolves that ID to this row at the current column count, so a width
+    /// change (rotation, an iPad resize) keeps the same photo at the top of the viewport
+    /// instead of the same row number.
+    func row(containingItemIndex index: Int, columns: Int) -> Int {
+        guard columns > 0 else { return 0 }
+        return max(0, index) / columns
+    }
+
     func rowCount(itemCount: Int, columns: Int) -> Int {
         guard itemCount > 0 else { return 0 }
         return (itemCount + columns - 1) / columns

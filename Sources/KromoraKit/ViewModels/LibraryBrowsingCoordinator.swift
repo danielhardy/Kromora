@@ -801,6 +801,23 @@ final class LibraryBrowsingCoordinator {
         syncPortableSelection()
     }
 
+    /// Puts a snapshotted selection back, through the same single authority ordinary
+    /// selection uses. The portable library owns the full ID set (loaded rows or not), so
+    /// the snapshot is stored there and mirrored into the visible window; a collection
+    /// without a bound library restores locally. This backs selection-mode cancellation
+    /// on mobile: leaving the mode without confirming returns the user to the selection
+    /// they had when they entered it, by stable asset ID.
+    func restoreSelection(_ snapshot: LibrarySelectionModel) {
+        guard collection.isPortableWindowed, let library else {
+            collection.restoreSelection(snapshot)
+            return
+        }
+        library.setPortableSelection(
+            snapshot.selectedIDs.compactMap(Self.portableID(for:)),
+            activeID: snapshot.activeID.flatMap(Self.portableID(for:)))
+        syncPortableSelection()
+    }
+
     private static func milliseconds(_ duration: Duration) -> Int {
         let parts = duration.components
         return Int(parts.seconds * 1000 + parts.attoseconds / 1_000_000_000_000_000)

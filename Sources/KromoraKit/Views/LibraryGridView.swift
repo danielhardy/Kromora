@@ -1,6 +1,8 @@
-#if os(macOS)
-import AppKit
 import SwiftUI
+
+#if os(macOS)
+    import AppKit
+#endif
 
 /// The grid-first browsing surface for a source collection.
 ///
@@ -16,13 +18,23 @@ struct LibraryGridView: View {
     @Bindable var collection: ImageCollection
     let viewModel: AppViewModel
     let onOpen: (PhotoAssetID) -> Void
+    /// Touch selection mode (iOS): taps toggle photos into the selection instead of
+    /// replacing it. The Mac grid never sets this — its Command/Shift clicks carry the
+    /// modifiers directly — so the flag defaults off and Mac interaction is unchanged.
+    var isSelectionMode = false
 
     private let layout = LibraryGridLayout()
     private let contentPadding: Double = 16
     @SceneStorage("libraryFacetSidebarPresented") private var isFacetSidebarPresented = false
-    /// Coarse scroll position: the first row intersecting the viewport. Only changes when the
-    /// viewport crosses a row boundary, so scrolling inside a row never re-runs this body.
-    @State private var firstVisibleRow = 0
+    /// Scroll anchor: the stable ID of the first photo in the topmost visible row. Only
+    /// changes when the viewport crosses a row boundary, so scrolling inside a row never
+    /// re-runs this body. Anchoring by ID (persisted in scene storage) rather than by row
+    /// number means rotation, a window resize, or remounting the grid restores the same
+    /// photo to the top of the viewport at the new column count.
+    @State private var anchoredAssetID: PhotoAssetID?
+    /// The anchor's scene-storage mirror: the reactive `@State` above drives the body,
+    /// this persists the same ID across scene restoration (rotation rebuilds, relaunch).
+    @SceneStorage("libraryGridAnchorAssetID") private var persistedAnchorAssetIDRaw = ""
     @State private var admittedThumbnailIDs: [PhotoAssetID] = []
 
     var body: some View {
@@ -31,9 +43,17 @@ struct LibraryGridView: View {
 
         return VStack(spacing: 0) {
             HStack(spacing: 0) {
-                CullingBarView(viewModel: viewModel, collection: collection)
-                Divider()
-                    .frame(height: 28)
+                #if os(macOS)
+                    CullingBarView(viewModel: viewModel, collection: collection)
+                    Divider()
+                        .frame(height: 28)
+                #else
+                    // iOS shows the filter controls without the culling actions: rating
+                    // and flag mutations arrive with P2-17, filters are this ticket.
+                    LibraryFilterControls(collection: collection, viewModel: viewModel, isCompact: false)
+                    Divider()
+                        .frame(height: 28)
+                #endif
                 if collection.isPortableWindowed {
                     LibraryFacetToolbarControls(
                         viewModel: viewModel, isSidebarPresented: $isFacetSidebarPresented)
@@ -77,8 +97,10 @@ struct LibraryGridView: View {
                         entries: entries,
                         width: contentWidth,
                         viewportHeight: geometry.size.height,
-                        pitch: pitch
+                        pitch: pitch,
+                        columns: metrics.columns
                     )
+                    ScrollViewReader { proxy in
                     ScrollView {
                         // Every row is declared; LazyVStack realizes only those near the viewport.
                         // Swapping rows for gap spacers as the scroll position changed made the
@@ -97,6 +119,7 @@ struct LibraryGridView: View {
                                     admittedThumbnailIDs: admittedThumbnailIDs,
                                     onSelect: select(id:flags:),
                                     onOpen: onOpen,
+                                    isSelectionMode: isSelectionMode,
                                     viewModel: viewModel,
                                     onAppearIndex: { viewModel.loadMorePortableIfNeeded(currentIndex: $0) }
                                 )
@@ -119,25 +142,46 @@ struct LibraryGridView: View {
                             admitVisibleThumbnails(ids)
                         }
                     }
-                    .onScrollGeometryChange(for: Int.self) { scroll in
+                    .onScrollGeometryChange(for: PhotoAssetID?.self) { scroll in
                         // Reduce the continuous offset to a row index so the action fires only
-                        // when the viewport crosses a row boundary.
+                        // when the viewport crosses a row boundary, then anchor by the stable
+                        // ID of that row's first photo. The ID survives column-count changes
+                        // that a row number would not.
                         let top = max(0, scroll.contentOffset.y + scroll.contentInsets.top - contentPadding)
-                        return Int(top / pitch)
-                    } action: { _, row in
-                        firstVisibleRow = row
+                        let row = Int(top / pitch)
+                        let index = min(entries.count - 1, max(0, row * metrics.columns))
+                        return entries.isEmpty ? nil : entries[index].id
+                    } action: { _, id in
+                        anchoredAssetID = id
+                        if let id { persistedAnchorAssetIDRaw = id.raw }
+                    }
+                    .onChange(of: metrics.columns) { _, columns in
+                        // A resize re-packs the rows; scroll the anchored photo's row back to
+                        // the top so the viewport follows the photo, not the offset.
+                        guard let anchoredAssetID,
+                            let anchorIndex = entries.firstIndex(where: { $0.id == anchoredAssetID }),
+                            columns > 0
+                        else { return }
+                        let rowStart = layout.row(containingItemIndex: anchorIndex, columns: columns) * columns
+                        guard entries.indices.contains(rowStart) else { return }
+                        proxy.scrollTo(
+                            LibraryGridRowModel.ID(firstAsset: entries[rowStart].id, columns: columns),
+                            anchor: .top)
+                    }
                     }
                     .accessibilityLabel("\(collection.portableTotalCount ?? collection.items.count) photos")
                     .background(KromoraTheme.windowBackground)
                 }
             }
-            if isFacetSidebarPresented, collection.isPortableWindowed {
-                HStack(spacing: 0) {
-                    Divider()
-                    LibraryFacetSidebar(viewModel: viewModel)
+            #if os(macOS)
+                if isFacetSidebarPresented, collection.isPortableWindowed {
+                    HStack(spacing: 0) {
+                        Divider()
+                        LibraryFacetSidebar(viewModel: viewModel)
+                    }
+                    .transition(accessibilityReduceMotion ? .opacity : .move(edge: .trailing))
                 }
-                .transition(accessibilityReduceMotion ? .opacity : .move(edge: .trailing))
-            }
+            #endif
             }
             .clipped()
             .animation(
@@ -146,8 +190,20 @@ struct LibraryGridView: View {
             )
         }
         .background(KromoraTheme.windowBackground)
+        #if os(iOS)
+            // A trailing column would squeeze the grid to nothing at a compact width, so
+            // iOS presents the same sidebar as a sheet; the Mac column above is unchanged.
+            .sheet(isPresented: $isFacetSidebarPresented) {
+                if collection.isPortableWindowed {
+                    LibraryFacetSidebar(viewModel: viewModel)
+                }
+            }
+        #endif
         .onAppear {
             RenderDiagnostics.noteGridMount()
+            if anchoredAssetID == nil, !persistedAnchorAssetIDRaw.isEmpty {
+                anchoredAssetID = PhotoAssetID(rawValue: persistedAnchorAssetIDRaw)
+            }
             collection.beginThumbnailDemand()
         }
         .onDisappear { RenderDiagnostics.noteGridUnmount() }
@@ -168,14 +224,20 @@ struct LibraryGridView: View {
         entries: [ImageCollection.ThumbnailEntry],
         width: Double,
         viewportHeight: Double,
-        pitch: Double
+        pitch: Double,
+        columns: Int
     ) -> [PhotoAssetID] {
-        layout.visibleIndices(
+        // Resolve the anchored photo to its row at the current column count, so the
+        // admitted window follows the anchor across a resize instead of a row number.
+        let anchorRow = anchoredAssetID
+            .flatMap { id in entries.firstIndex(where: { $0.id == id }) }
+            .map { layout.row(containingItemIndex: $0, columns: columns) } ?? 0
+        return layout.visibleIndices(
             itemCount: entries.count,
             width: width,
             viewportHeight: viewportHeight,
             // Half a row past the boundary keeps the floor() in the layout stable.
-            scrollOffset: contentPadding + (Double(firstVisibleRow) + 0.5) * pitch,
+            scrollOffset: contentPadding + (Double(anchorRow) + 0.5) * pitch,
             contentOrigin: contentPadding
         ).map { entries[$0].id }
     }
@@ -191,8 +253,8 @@ struct LibraryGridView: View {
         }
     }
 
-    private func select(id: PhotoAssetID, flags: NSEvent.ModifierFlags) {
-        // Resolve at delivery time: an import can replace the browsing window between clicks.
+    private func select(id: PhotoAssetID, flags: EventModifiers) {
+        // Resolve at delivery time: an import can replace the browsing window between taps.
         guard let index = collection.items.firstIndex(where: { $0.id == id }) else { return }
         var modifiers: LibrarySelectionModel.Modifiers = []
         if flags.contains(.command) { modifiers.insert(.command) }
@@ -285,8 +347,9 @@ private struct LibraryGridRow: View {
     let rowHeight: CGFloat
     let spacing: Double
     let admittedThumbnailIDs: [PhotoAssetID]
-    let onSelect: (PhotoAssetID, NSEvent.ModifierFlags) -> Void
+    let onSelect: (PhotoAssetID, EventModifiers) -> Void
     let onOpen: (PhotoAssetID) -> Void
+    var isSelectionMode = false
     let viewModel: AppViewModel
     var onAppearIndex: ((Int) -> Void)? = nil
 
@@ -317,6 +380,7 @@ private struct LibraryGridRow: View {
                         guard !admittedThumbnailIDs.contains(item.id) else { return }
                         collection.releaseThumbnail(for: item.id)
                     }
+                    #if os(macOS)
                     .overlay {
                         LibraryCellClickSurface(
                             onSelect: { onSelect(item.id, $0) },
@@ -336,6 +400,7 @@ private struct LibraryGridRow: View {
                         )
                         .accessibilityHidden(true)
                     }
+                    #endif
                     .background {
                         // Only the return target reports its frame, so scrolling stays free.
                         if viewModel.libraryHandoff.returnTargetID == item.id {
@@ -347,18 +412,44 @@ private struct LibraryGridRow: View {
                             }
                         }
                     }
+                    #if os(macOS)
                     .overlay {
                         LibraryContextClickRetarget {
                             viewModel.retargetLibrarySelection(toContext: item.id)
                         }
                         .accessibilityHidden(true)
                     }
+                    #endif
+                    #if os(iOS)
+                        // Touch uses taps and the selection mode instead of the Mac click
+                        // surface: a tap selects (or toggles, in selection mode, using the
+                        // same Command semantics the Mac toggle carries), a double-tap
+                        // opens. The ordinary tap before a double-tap selects the same
+                        // photo the open targets, so nothing is lost to the gesture pair.
+                        .onTapGesture {
+                            onSelect(item.id, isSelectionMode ? [.command] : [])
+                        }
+                        .onTapGesture(count: 2) {
+                            if !isSelectionMode { onOpen(item.id) }
+                        }
+                    #endif
                     .contextMenu { LibraryContextMenuItems(viewModel: viewModel, photoID: item.id) }
                     .accessibilityAction { onOpen(item.id) }
                     .accessibilityAddTraits(
                         collection.selection.selectedIDs.contains(item.id) ? .isSelected : []
                     )
-                    .accessibilityHint("Double-click to edit")
+                    #if os(macOS)
+                        .accessibilityHint("Double-click to edit")
+                    #else
+                        .accessibilityHint(isSelectionMode ? "Tap to toggle selection" : "Double-tap to edit")
+                        .accessibilityLabel(LibraryGridCell.accessibilityLabel(
+                            displayName: item.displayName,
+                            rating: item.asset.rating,
+                            flag: item.asset.flag,
+                            isSelected: collection.selection.selectedIDs.contains(item.id),
+                            isActive: collection.selection.activeID == item.id,
+                            isSelectionMode: isSelectionMode))
+                    #endif
                 }
             }
         }
@@ -405,12 +496,41 @@ private struct LibraryEmptyState: View {
     }
 }
 
-private struct LibraryGridCell: View {
+struct LibraryGridCell: View {
     @Bindable var item: ImageCollection.Item
     let settings: KromoraSettings
     let isSelected: Bool
     let isActive: Bool
     let edge: Double
+
+    /// The VoiceOver label for a touch cell: the photo's name plus the state the badges
+    /// show visually, so rating and flag are spoken with the photo they belong to rather
+    /// than as loose elements. Pure so the simulator tests can pin the wording.
+    static func accessibilityLabel(
+        displayName: String,
+        rating: Int,
+        flag: PhotoFlag,
+        isSelected: Bool,
+        isActive: Bool,
+        isSelectionMode: Bool
+    ) -> String {
+        var parts = [displayName]
+        if rating > 0 { parts.append("rated \(rating) of 5") }
+        switch flag {
+        case .pick: parts.append("picked")
+        case .reject: parts.append("rejected")
+        case .none: break
+        }
+        if isActive {
+            parts.append("current photo")
+        } else if isSelected {
+            parts.append("selected")
+        }
+        if isSelectionMode {
+            parts.append(isSelected ? "tap to deselect" : "tap to select")
+        }
+        return parts.joined(separator: ", ")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -514,4 +634,3 @@ private struct LibraryGridCell: View {
         .frame(minWidth: 14)
     }
 }
-#endif

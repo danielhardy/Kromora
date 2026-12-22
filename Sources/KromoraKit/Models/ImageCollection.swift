@@ -1001,6 +1001,20 @@ final class ImageCollectionPresentationModel {
     }
 
     func select(at index: Int) { select(at: index, modifiers: []) }
+
+    /// Restores a whole selection value, reconciled against the currently filtered items so
+    /// a restored snapshot can never select a photo the view no longer shows. This is the
+    /// non-windowed half of selection cancellation (the mobile selection mode); the
+    /// portable authority restores through the library session instead.
+    func restoreSelection(_ snapshot: LibrarySelectionModel) {
+        guard isActive else { return }
+        var next = snapshot
+        next.reconcile(with: filteredItems.map(\.id))
+        selection = next
+        syncSelectedIndex()
+        prepareAdjacentThumbnails(around: selectedIndex)
+        reprioritizeThumbnails()
+    }
     func focus(id: PhotoAssetID) {
         guard isActive, items.contains(where: { $0.id == id }) else { return }
         var next = selection

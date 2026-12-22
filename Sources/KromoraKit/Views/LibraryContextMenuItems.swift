@@ -1,6 +1,8 @@
-#if os(macOS)
-import AppKit
 import SwiftUI
+
+#if os(macOS)
+    import AppKit
+#endif
 
 /// The context menu for a photo thumbnail in the Library grid and the Edit filmstrip. Enablement
 /// comes from `LibraryContextMenuState`; every action is delivered through
@@ -74,6 +76,7 @@ struct LibraryContextMenuItems: View {
     }
 }
 
+#if os(macOS)
 /// Reports a right-click (or Control-click) on a thumbnail before the context menu opens, then
 /// lets the click continue to the menu. It only claims hit-testing for those events, so ordinary
 /// clicks, double-clicks, and drags reach the thumbnail unchanged.

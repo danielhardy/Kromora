@@ -577,7 +577,7 @@ declares one scene, so the two coincide, and the notification stream reaches the
 macOS activation does. Lease suspension/reacquisition semantics per policy live in
 [`storage.md`](storage.md); physical suspension and protected-data behaviour remain B5-03.
 
-### iOS launcher and placeholder shell (P1-06)
+### iOS launcher and Library shell (P1-06, P2-06)
 
 The iPhone and iPad launcher is `KromoraMobile/KromoraApp.swift`, a launcher of the same size and shape as the Mac
 one. It adapts two public types from `KromoraKit/Platform/iOS/` (each file is wholly inside `#if os(iOS)`):
@@ -586,16 +586,21 @@ one. It adapts two public types from `KromoraKit/Platform/iOS/` (each file is wh
   `AppLaunch` takes `NativeServices.platform`: on iOS the Files picker and the `UIApplication` lifecycle
   (P2-13) are real, while sheets, export delivery and review prompts stay fail-closed until their tickets land.
 - `KromoraMobileScene` is a single `WindowGroup` showing `MobileLibraryShellView`, an adaptive `NavigationSplitView`:
-  a collection list beside the Library on a regular width, a stack on a compact one. Rotation and iPad window
-  resizing change placement only; the navigation state is `LibraryShellState`, which holds no library.
+  a collection list beside the Library on a regular width, a stack on a compact one. The shell calls
+  `AppLaunch.open()` on mount, so the default package opens behind the first window exactly as on the Mac.
 
-The shell **never calls `AppLaunch.open()`**. Opening resolves a package location and takes the writer lease; the iOS
-container storage, writer-ownership and suspension policy that must govern that belong to the Library (P2), and the
-default package location (`KromoraStorage.defaultPortableLibraryPackageURL`) is Mac storage policy. The shell therefore
-cannot create a library or a writer, whatever the window does, and its one action (Import) is disabled with a stated
-reason. The bundle declares one scene (`UIApplicationSupportsMultipleScenes = false`), so a second iPad window cannot
-start a second writer. P2 mounts the Library by calling `open()` on the same `AppLaunch`; nothing in the launcher
-changes.
+The detail is the shared Mac Library, not a mobile copy: `LibraryGridView` (grid, rows, cells, empty state,
+import progress), `LibraryFacetSidebar` (a trailing column on the Mac, a sheet at a compact width), the
+`LibraryFilterControls` from `CullingBarView.swift`, and `LibraryContextMenuItems` all compile for both
+platforms with only their AppKit pieces fenced — the click/drag surface and context-click retarget stay
+Mac-only in their own files, and iOS cells use taps plus a selection mode whose Cancel restores the entry
+selection by stable asset ID (`AppViewModel.restoreLibrarySelection`). Grid selection crosses the boundary
+as `EventModifiers`. Culling *mutations* are not in the iOS header (P2-17); filters, facets, search, and
+sort are. The grid anchors its scroll position to a stable asset ID persisted in scene storage, so
+rotation, resizing, and remounting restore the same photo to the top of the viewport. The bundle declares
+one scene (`UIApplicationSupportsMultipleScenes = false`), so a second iPad window cannot start a second
+writer. `PackageSettingsTests.testMacOnlyViewFilesMatchTheRecordedInventory` lists every `Views/` file
+that is still Mac-only as a whole, with its reason, checked in both directions.
 
 New durable model files must not import `AppKit`, `SwiftUI`, or `Combine`. If a value needs a
 platform representation, add a named adapter or presentation bridge at the platform boundary.

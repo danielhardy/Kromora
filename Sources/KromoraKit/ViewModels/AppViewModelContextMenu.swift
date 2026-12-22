@@ -58,6 +58,13 @@ extension AppViewModel {
         }
     }
 
+    /// Restores a snapshotted Library selection by stable asset ID. Used when a selection
+    /// interaction is cancelled (the mobile selection mode): the user returns to exactly
+    /// the selection they had before entering it.
+    func restoreLibrarySelection(_ snapshot: LibrarySelectionModel) {
+        libraryBrowsingCoordinator.restoreSelection(snapshot)
+    }
+
     /// Runs a context-menu action on the photo it was opened for. The target is resolved here, at
     /// delivery time, so an action never lands on a different photo than the one the menu named.
     func performLibraryContextAction(_ action: LibraryContextAction, on id: PhotoAssetID) {

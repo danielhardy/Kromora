@@ -12,7 +12,8 @@ struct LibraryPhotoDrag {
 /// AppKit counts physical clicks before main-actor delivery. A thumbnail publication or slow
 /// selection callback must not reset a SwiftUI double-tap recognizer between the two clicks.
 struct LibraryCellClickSurface: NSViewRepresentable {
-    let onSelect: (NSEvent.ModifierFlags) -> Void
+    /// Shared `EventModifiers` delivery; the NSView translates flags at the press.
+    let onSelect: (EventModifiers) -> Void
     let onOpen: () -> Void
     /// Receives the cell's thumbnail-square origin and size in SwiftUI window coordinates just
     /// before `onOpen`, so the Edit handoff can start from the clicked cell.
@@ -40,7 +41,7 @@ struct LibraryCellClickSurface: NSViewRepresentable {
 }
 
 final class LibraryCellClickNSView: NSView {
-    var onSelect: ((NSEvent.ModifierFlags) -> Void)?
+    var onSelect: ((EventModifiers) -> Void)?
     var onOpen: (() -> Void)?
     var onOpenFrame: ((CGRect?) -> Void)?
     var isSelected = false
@@ -72,7 +73,7 @@ final class LibraryCellClickNSView: NSView {
             if isSelected, makeDrag != nil, modifiers.intersection([.command, .shift]).isEmpty {
                 deferredSelectionModifiers = modifiers
             } else {
-                onSelect?(modifiers)
+                onSelect?(EventModifiers(modifiers))
             }
         }
     }
@@ -103,7 +104,7 @@ final class LibraryCellClickNSView: NSView {
         pressOrigin = nil
         deferredSelectionModifiers = nil
         guard !dragged, let modifiers else { return }
-        onSelect?(modifiers)
+        onSelect?(EventModifiers(modifiers))
     }
 
     /// Whether a press has moved far enough, from `origin` to `point`, to be a drag.

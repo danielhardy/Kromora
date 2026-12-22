@@ -1,40 +1,6 @@
 #if os(macOS)
 import SwiftUI
 
-enum StarterSampleLibrary {
-    static var urls: [URL] {
-        ["DSC01979", "DSC03161", "DSC06905"].compactMap { name in
-            KromoraKitResourceBundle.bundle.url(
-                forResource: name, withExtension: "jpg", subdirectory: "KromoraResources/SamplePhotos")
-        }
-    }
-
-    @MainActor
-    static func openForEditing(
-        viewModel: AppViewModel, completion: (@MainActor (ImportOutcomeSummary?) -> Void)? = nil
-    ) {
-        viewModel.inspectorState.isPresented = true
-        viewModel.openImages(urls: urls, completion: completion)
-    }
-
-    @MainActor
-    static func prepareTour(viewModel: AppViewModel, completion: @escaping @MainActor (Bool) -> Void) {
-        if let library = viewModel.portableLibrary, library.assetCount > 0 {
-            completion(true)
-            return
-        }
-        let sampleURLs = urls
-        guard !sampleURLs.isEmpty else {
-            viewModel.presentError("The included sample photos could not be found.")
-            completion(false)
-            return
-        }
-        viewModel.openImages(urls: sampleURLs) { outcome in
-            completion((outcome?.imported ?? 0) + (outcome?.duplicates ?? 0) > 0)
-        }
-    }
-}
-
 struct WelcomeView: View {
     let canImportIntoLibrary: Bool
     let onImport: () -> Void

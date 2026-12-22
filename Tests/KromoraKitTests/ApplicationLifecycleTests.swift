@@ -261,7 +261,7 @@ final class ApplicationLifecycleTests: TempDirectoryTestCase {
             store: container.store(), waitForCheckpoint: {})
         let coordinator = LibraryLifecycleCoordinator(persistence: persistence)
         coordinator.flushPendingWrites = { await persistence.flush() }
-        var verified = false
+        let verified = false
         coordinator.verifyLeaseForForeground = { verified }
         var pauseSurfaced = false
         coordinator.onWritePause = { pauseSurfaced = true }
@@ -276,7 +276,9 @@ final class ApplicationLifecycleTests: TempDirectoryTestCase {
         XCTAssertTrue(persistence.isMutationAdmissionSuspended)
         XCTAssertEqual(persistence.state(for: reference.assetID), .pending)
 
-        verified = true
+        // Reassign rather than mutate the captured `verified`: the iOS build rejects
+        // mutating a variable the stored verification closure captured.
+        coordinator.verifyLeaseForForeground = { true }
         let reopened = await coordinator.enterForeground()
         XCTAssertTrue(reopened)
         XCTAssertFalse(persistence.isMutationAdmissionSuspended)

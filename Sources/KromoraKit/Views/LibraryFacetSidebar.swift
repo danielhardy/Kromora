@@ -1,4 +1,3 @@
-#if os(macOS)
 import SwiftUI
 
 /// The optional advanced filter sidebar beside the Library grid.
@@ -112,7 +111,7 @@ private struct FacetSection: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                .toggleStyle(.checkbox)
+                .facetToggleStyle()
                 .accessibilityLabel("\(entry.value), \(entry.count) photos")
             }
         }
@@ -267,19 +266,33 @@ private struct RangeSlider: View {
     let format: (Double) -> String
     let onCommit: () -> Void
 
-    /// The hit target and travel inset match AppKit's native knob, as in `NeutralOriginSlider`;
-    /// the drawn disc is the same fraction of it, so this slider reads as the same control.
+    /// The hit target and travel inset match the platform's native knob, as in
+    /// `NeutralOriginSlider` on the Mac; the drawn disc is the same fraction of it, so
+    /// this slider reads as the same control on both platforms. The Mac width is probed
+    /// from a live `NSSlider` cell; iOS has no knob to probe, so the hit target is the
+    /// standard 28pt touch size and the disc keeps the Mac's 0.6 visual scale.
     private let thumbSize: CGFloat = {
-        let width = (NSSlider().cell as? NSSliderCell)?.knobRect(flipped: false).width ?? 0
-        return width > 0 ? width : 20
+        #if os(macOS)
+            let width = (NSSlider().cell as? NSSliderCell)?.knobRect(flipped: false).width ?? 0
+            return width > 0 ? width : 20
+        #else
+            return 28
+        #endif
     }()
     private let trackHeight: CGFloat = 4
 
-    private var visualThumbSize: CGFloat { thumbSize * NeutralOriginSliderCell.knobVisualScale }
-    private var thumbRim: Color {
-        Color(nsColor: KromoraTheme.primaryAccentNSColor
-            .blended(withFraction: 0.45, of: .black) ?? KromoraTheme.primaryAccentNSColor)
-    }
+    #if os(macOS)
+        private var visualThumbSize: CGFloat { thumbSize * NeutralOriginSliderCell.knobVisualScale }
+        private var thumbRim: Color {
+            Color(nsColor: KromoraTheme.primaryAccentNSColor
+                .blended(withFraction: 0.45, of: .black) ?? KromoraTheme.primaryAccentNSColor)
+        }
+        private var trackColor: Color { Color(nsColor: .tertiaryLabelColor) }
+    #else
+        private var visualThumbSize: CGFloat { thumbSize * 0.6 }
+        private var thumbRim: Color { KromoraTheme.primaryAccent.opacity(0.55) }
+        private var trackColor: Color { Color(uiColor: .tertiaryLabel) }
+    #endif
 
     var body: some View {
         GeometryReader { geometry in
@@ -289,7 +302,7 @@ private struct RangeSlider: View {
             let high = min(max(upper, low), bounds.upperBound)
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(Color(nsColor: .tertiaryLabelColor))
+                    .fill(trackColor)
                     .frame(height: trackHeight)
                     .padding(.horizontal, thumbSize / 2)
                 Capsule()
@@ -349,4 +362,3 @@ private struct RangeSlider: View {
             }
     }
 }
-#endif

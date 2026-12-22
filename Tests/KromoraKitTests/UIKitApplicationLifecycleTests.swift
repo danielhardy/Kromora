@@ -10,6 +10,13 @@
     /// shared shell behaviour is covered by `ApplicationLifecycleTests`.
     @MainActor
     final class UIKitApplicationLifecycleTests: XCTestCase {
+        @MainActor
+        private final class MutableApplicationState {
+            var value: UIApplication.State
+
+            init(_ value: UIApplication.State) { self.value = value }
+        }
+
         private func waitUntil(
             _ description: String,
             timeout: Duration = .seconds(5),
@@ -27,10 +34,12 @@
 
         func testNotificationsMapToLifecycleEventsInOrderAndCancelStopsDelivery() async throws {
             let center = NotificationCenter()
-            var state = UIApplication.State.active
+            // A reference box, not a captured var: the iOS build rejects mutating a
+            // variable the stored state closure captured.
+            let state = MutableApplicationState(.active)
             let lifecycle = UIKitApplicationLifecycle(
                 notificationCenter: center,
-                applicationState: { state }
+                applicationState: { state.value }
             )
             var events: [ApplicationLifecycleEvent] = []
             let subscription = lifecycle.observe { events.append($0) }
@@ -47,7 +56,7 @@
                     .didResignActive, .didEnterBackground, .willEnterForeground, .didBecomeActive,
                 ])
 
-            state = .background
+            state.value = .background
             XCTAssertFalse(lifecycle.isApplicationActive)
 
             subscription.cancel()

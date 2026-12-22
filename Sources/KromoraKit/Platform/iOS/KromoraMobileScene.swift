@@ -18,16 +18,22 @@
         }
     }
 
-    /// The adaptive placeholder Library. `NavigationSplitView` presents the collection list beside
-    /// the Library on a regular width and as a navigation stack on a compact one, so rotation and
-    /// iPad window resizing only change placement. Nothing here is a feature: the detail says so, and
-    /// the one action it offers is disabled with a stated reason.
+    /// The adaptive Library (P2-06): the shared Mac grid, facet sidebar, and filter
+    /// controls in a `NavigationSplitView` — a collection list beside the grid on a
+    /// regular width, a navigation stack on a compact one. This view is layout and
+    /// touch glue only: the grid, query, selection, and deletion owners are the shared
+    /// ones, and the mobile editor surface that an open hands off to arrives in P3.
+    ///
+    /// Opening the library is this shell's job now: mounting it calls `AppLaunch.open()`
+    /// once, which builds the one composition root and starts the package open behind
+    /// the window, exactly as the Mac root does. Rotating or resizing only rearranges
+    /// the split; the grid stays mounted, so its scroll anchor and selection survive.
     @MainActor
     struct MobileLibraryShellView: View {
-        /// The process-wide composition root, held so the shell and the later Library share one owner.
-        /// The shell never opens it (see ``KromoraMobileAppDelegate``).
+        /// The process-wide composition root, held so the shell and the grid share one owner.
         let launch: AppLaunch
         @State private var state = LibraryShellState()
+        @State private var searchText = ""
 
         var body: some View {
             @Bindable var state = state
@@ -40,29 +46,158 @@
                 }
                 .navigationTitle("Library")
             } detail: {
-                LibraryPlaceholderView(collection: state.selection ?? .allPhotos)
+                if let viewModel = launch.viewModel {
+                    libraryDetail(viewModel: viewModel)
+                } else {
+                    ProgressView("Opening library…")
+                        .task { launch.open() }
+                }
             }
         }
-    }
 
-    @MainActor
-    private struct LibraryPlaceholderView: View {
-        let collection: LibraryShellState.Collection
-
-        var body: some View {
-            ContentUnavailableView {
-                Label(LibraryShellState.unavailableTitle, systemImage: collection.symbol)
-            } description: {
-                Text(LibraryShellState.unavailableDetail)
-            }
-            .navigationTitle(collection.title)
+        @ViewBuilder
+        private func libraryDetail(viewModel: AppViewModel) -> some View {
+            @Bindable var state = state
+            LibraryGridView(
+                collection: viewModel.collection,
+                viewModel: viewModel,
+                onOpen: { viewModel.openLibraryImageForEditing(assetID: $0) },
+                isSelectionMode: state.isSelectionMode
+            )
+            .navigationTitle((state.selection ?? .allPhotos).title)
             .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $searchText, prompt: "Search photos")
+            .onChange(of: searchText) { _, newText in
+                viewModel.setPortableSearch(newText)
+            }
+            .onChange(of: state.selection) { _, newSelection in
+                guard let newSelection else { return }
+                applyCollection(newSelection, viewModel: viewModel)
+            }
+            .onChange(of: viewModel.libraryPresentation.query.filter.flag) { _, flag in
+                // The header's flag picker and the sidebar are two views of one filter.
+                state.selection = LibraryShellState.Collection(flagFilter: flag)
+            }
             .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Import", systemImage: "square.and.arrow.down") {}
-                        .disabled(true)
-                        .accessibilityHint(LibraryShellState.importUnavailableHint)
+                selectionModeToolbar(viewModel: viewModel)
+                sortToolbar(viewModel: viewModel)
+            }
+            .alert(
+                "Something went wrong",
+                isPresented: Binding(
+                    get: { viewModel.status.errorMessage != nil },
+                    set: { if !$0 { viewModel.status.errorMessage = nil } }
+                ),
+                presenting: viewModel.status.errorMessage
+            ) { _ in
+                Button("OK", role: .cancel) { viewModel.status.errorMessage = nil }
+            } message: { message in
+                Text(message)
+            }
+            .confirmationDialog(
+                viewModel.libraryPresentation.deletionConfirmation?.title
+                    ?? "Remove selected photo(s) from Library?",
+                isPresented: Binding(
+                    get: { viewModel.libraryPresentation.deletionConfirmation != nil },
+                    set: { if !$0 { viewModel.libraryPresentation.deletionConfirmation = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                if let confirmation = viewModel.libraryPresentation.deletionConfirmation {
+                    let actionTitle =
+                        confirmation.count == 1
+                        ? "Delete Photo" : "Delete \(confirmation.count) Photos"
+                    Button(actionTitle, role: .destructive) {
+                        viewModel.confirmDeleteSelectedLibraryItems()
+                    }
                 }
+                Button("Cancel", role: .cancel) {
+                    viewModel.libraryPresentation.deletionConfirmation = nil
+                }
+            } message: {
+                Text(viewModel.libraryPresentation.deletionConfirmation?.message ?? "")
+            }
+        }
+
+        /// The sidebar collections are quick flag filters over the portable query; without
+        /// a bound package they set the collection's own filter, as the header does.
+        private func applyCollection(
+            _ collection: LibraryShellState.Collection, viewModel: AppViewModel
+        ) {
+            let collectionModel = viewModel.collection
+            if collectionModel.isPortableWindowed {
+                viewModel.setPortableFilter(
+                    collection.applying(to: viewModel.libraryPresentation.query.filter))
+            } else {
+                collectionModel.setFilter(collection.applying(to: collectionModel.filter))
+            }
+        }
+
+        @ToolbarContentBuilder
+        private func selectionModeToolbar(viewModel: AppViewModel) -> some ToolbarContent {
+            if state.isSelectionMode {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", role: .destructive) {
+                        if let snapshot = state.cancelSelectionMode() {
+                            viewModel.restoreLibrarySelection(snapshot)
+                        }
+                    }
+                    .accessibilityLabel("Cancel selection")
+                    .accessibilityHint("Leave selection mode and restore the previous selection")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { state.endSelectionMode() }
+                        .accessibilityLabel("Done selecting")
+                }
+            } else {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Select") {
+                        state.beginSelectionMode(current: viewModel.collection.selection)
+                    }
+                    .accessibilityLabel("Select photos")
+                    .accessibilityHint("Show selection controls: tap photos to add or remove them")
+                }
+            }
+        }
+
+        @ToolbarContentBuilder
+        private func sortToolbar(viewModel: AppViewModel) -> some ToolbarContent {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    sortOption(
+                        "Name", sort: .displayNameAscending, viewModel: viewModel)
+                    sortOption(
+                        "Newest Capture", sort: .captureDateDescending, viewModel: viewModel)
+                    sortOption(
+                        "Highest Rated", sort: .ratingDescending, viewModel: viewModel)
+                } label: {
+                    Label("Sort", systemImage: "arrow.up.arrow.down")
+                }
+                .accessibilityLabel("Sort order")
+                .accessibilityValue(sortDescription(viewModel.libraryPresentation.query.sort))
+            }
+        }
+
+        @ViewBuilder
+        private func sortOption(
+            _ title: String, sort: LibraryQuerySort, viewModel: AppViewModel
+        ) -> some View {
+            let isCurrent = viewModel.libraryPresentation.query.sort == sort
+            Button {
+                viewModel.setPortableSort(sort)
+            } label: {
+                Label(title, systemImage: isCurrent ? "checkmark" : "")
+            }
+            .accessibilityLabel(title)
+            .accessibilityValue(isCurrent ? "Selected" : "Not selected")
+        }
+
+        private func sortDescription(_ sort: LibraryQuerySort) -> String {
+            switch sort {
+            case .displayNameAscending: "Name"
+            case .captureDateDescending: "Newest Capture"
+            case .ratingDescending: "Highest Rated"
+            default: "\(sort.key.rawValue), \(sort.direction.rawValue)"
             }
         }
     }

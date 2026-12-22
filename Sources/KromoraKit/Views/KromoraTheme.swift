@@ -1,6 +1,6 @@
-#if os(macOS)
-import AppKit
 import SwiftUI
+#if os(macOS)
+    import AppKit
 
 /// Appearance-aware surfaces shared by the app shell.
 ///
@@ -255,4 +255,86 @@ enum KromoraTheme {
         })
     }
 }
+#elseif os(iOS)
+    import UIKit
+
+    /// Appearance-aware surfaces shared by the app shell, iOS edition.
+    ///
+    /// The values mirror the Mac branch: each dynamic color switches between the same
+    /// light and dark tones, resolving against the current trait collection.
+    enum KromoraTheme {
+        private static func dynamic(
+            light: UIColor, dark: UIColor
+        ) -> Color {
+            Color(
+                uiColor: UIColor(dynamicProvider: { traits in
+                    traits.userInterfaceStyle == .dark ? dark : light
+                }))
+        }
+
+        private static func srgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> UIColor {
+            UIColor(red: r / 255, green: g / 255, blue: b / 255, alpha: 1)
+        }
+
+        static var windowBackground: Color { Color(uiColor: .systemBackground) }
+
+        static var toolbarChrome: Color {
+            dynamic(light: srgb(249, 249, 249), dark: srgb(50, 50, 50))
+        }
+
+        static var primaryAccent: Color {
+            dynamic(light: srgb(184, 99, 58), dark: srgb(206, 134, 92))
+        }
+
+        static var secondaryChrome: Color {
+            dynamic(light: srgb(242, 239, 234), dark: srgb(34, 34, 34))
+        }
+
+        static var inspectorChrome: Color {
+            dynamic(light: srgb(249, 249, 249), dark: srgb(42, 42, 42))
+        }
+
+        static var canvasBackground: Color {
+            dynamic(light: srgb(238, 238, 238), dark: srgb(20, 20, 20))
+        }
+
+        static var adjustmentLabel: Color {
+            Color(
+                uiColor: UIColor(dynamicProvider: { traits in
+                    traits.userInterfaceStyle == .dark
+                        ? UIColor.secondaryLabel : srgb(60, 60, 60)
+                }))
+        }
+
+        static var controlBackground: Color { Color(uiColor: .secondarySystemBackground) }
+
+        static var analysisBackground: Color {
+            Color(
+                uiColor: UIColor(dynamicProvider: { traits in
+                    UIColor.black.withAlphaComponent(
+                        traits.userInterfaceStyle == .dark ? 0.25 : 0.16)
+                }))
+        }
+
+        static let analysisBorder = analysisLine(darkAlpha: 0.08, lightAlpha: 0.14)
+        static let analysisGrid = analysisLine(darkAlpha: 0.10, lightAlpha: 0.16)
+        static let analysisReference = analysisLine(darkAlpha: 0.25, lightAlpha: 0.38)
+
+        static var advancedBand: Color {
+            Color(
+                uiColor: UIColor(dynamicProvider: { traits in
+                    UIColor.black.withAlphaComponent(
+                        traits.userInterfaceStyle == .dark ? 0.22 : 0.035)
+                }))
+        }
+
+        private static func analysisLine(darkAlpha: CGFloat, lightAlpha: CGFloat) -> Color {
+            Color(
+                uiColor: UIColor(dynamicProvider: { traits in
+                    let base: UIColor = traits.userInterfaceStyle == .dark ? .white : .black
+                    return base.withAlphaComponent(
+                        traits.userInterfaceStyle == .dark ? darkAlpha : lightAlpha)
+                }))
+        }
+    }
 #endif
