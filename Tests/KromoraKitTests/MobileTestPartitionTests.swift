@@ -352,6 +352,31 @@ final class MobileTestPartitionTests: XCTestCase {
         }
     }
 
+    func testFoundationGateEntryPointStaysWired() throws {
+        // KRMA-1313: scripts/ci-foundation.sh is the one integrated Mac + mobile gate entry
+        // point Phase 2 reuses. It must orchestrate the existing entry points (never a copy
+        // of their logic), keep the mobile half unsigned, and record evidence under
+        // artifacts/foundation-gate/ with the mobile run in artifacts/mobile-ci/.
+        let script = try read("scripts/ci-foundation.sh")
+        for needle in [
+            "scripts/check-swift-format.sh", "scripts/ci-tests.sh warning-gate",
+            "scripts/ci-tests.sh warning-gate-selftest", "scripts/ci-tests.sh verify",
+            "scripts/ci-tests.sh fast", "scripts/ci-tests.sh serial",
+            "scripts/app-store-build.sh verify", "scripts/verify-app-icon.sh",
+            "scripts/verify-app-signature.sh", "scripts/ci-mobile.sh all",
+            "KROMORA_FOUNDATION_RUN_DIR", "artifacts/foundation-gate",
+            "artifacts/mobile-ci",
+        ] {
+            XCTAssertTrue(script.contains(needle), "ci-foundation.sh must contain \(needle)")
+        }
+        XCTAssertFalse(
+            script.contains("-allowProvisioningUpdates"),
+            "The foundation gate must never provision a signing profile.")
+        XCTAssertFalse(
+            script.contains("CODE_SIGNING_ALLOWED=YES"),
+            "The foundation gate must never re-enable signing.")
+    }
+
     func testUITestBundleHoldsOnlyTestCodeAndNeverLinksTheKit() throws {
         let folder = packageRoot.appendingPathComponent(Self.uiBundleName, isDirectory: true)
         let files = try FileManager.default.contentsOfDirectory(atPath: folder.path)
