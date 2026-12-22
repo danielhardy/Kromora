@@ -9,6 +9,19 @@ struct PortablePackageManifest: Codable, Equatable, Sendable {
     static let currentFormatVersion = 1
     static let currentShardCount = 256
     static let currentShardPrefixLength = 2
+    /// The dotted-numeric reader version this build satisfies. A package whose
+    /// `minimumReaderVersion` is numerically greater is refused before any shard is read, any
+    /// journal is replayed or any lease is taken (P2-03 admission, contract rules 1-2).
+    static let currentReaderVersion = "1.0"
+    /// The newest `Recovery/` journal layout this build can replay. A newer layout is refused
+    /// before recovery runs, because replaying an unknown journal could corrupt the package.
+    static let supportedRecoveryFormatVersion = 1
+    /// Feature flags set `true` that this build understands well enough to open. Empty today:
+    /// no required feature has shipped, so every `true` flag is an unknown required feature and
+    /// the package is refused. A flag set `false` or absent means unused and is always ignored.
+    /// Shipping a required feature means adding it here in the same change that teaches this
+    /// build to read it; removing an entry that has shipped is forbidden.
+    static let requiredFeatureAllowlist: Set<String> = []
 
     var formatVersion: Int
     var libraryID: UUID
@@ -30,8 +43,8 @@ struct PortablePackageManifest: Codable, Equatable, Sendable {
         libraryID: UUID = UUID(),
         createdAt: Date = Date(),
         createdBy: String = "Kromora",
-        writerVersion: String = "1.0",
-        minimumReaderVersion: String = "1.0",
+        writerVersion: String = PortablePackageManifest.currentReaderVersion,
+        minimumReaderVersion: String = PortablePackageManifest.currentReaderVersion,
         membershipShardCount: Int = Self.currentShardCount,
         membershipShardPrefixLength: Int = Self.currentShardPrefixLength,
         featureFlags: [String: Bool] = [:],
@@ -81,6 +94,74 @@ struct PortablePackageManifest: Codable, Equatable, Sendable {
         try c.encode(featureFlags, forKey: .featureFlags)
         try c.encode(recoveryFormatVersion, forKey: .recoveryFormatVersion)
     }
+
+    /// Numeric, component-wise comparison of dotted versions (`"1.10"` is greater than
+    /// `"1.9"`, which a lexical comparison gets wrong). Missing components count as zero.
+    /// Returns nil when either version is not dot-separated non-negative integers.
+    static func versionComparison(_ lhs: String, _ rhs: String) -> ComparisonResult? {
+        func components(_ version: String) -> [Int]? {
+            guard !version.isEmpty else { return nil }
+            var values: [Int] = []
+            for part in version.split(separator: ".", omittingEmptySubsequences: false) {
+                guard !part.isEmpty, part.allSatisfy({ $0.isNumber && $0.isASCII }),
+                    let value = Int(part)
+                else { return nil }
+                values.append(value)
+            }
+            return values
+        }
+        guard let left = components(lhs), let right = components(rhs) else { return nil }
+        for index in 0..<max(left.count, right.count) {
+            let a = index < left.count ? left[index] : 0
+            let b = index < right.count ? right[index] : 0
+            if a != b { return a < b ? .orderedAscending : .orderedDescending }
+        }
+        return .orderedSame
+    }
+
+    /// Admission (contract rules 1-2): this build opens the package only when its format and
+    /// recovery layouts are no newer than supported, its minimum reader version is no greater
+    /// than this build's reader version, and every required feature flag is understood. Throws
+    /// a typed `incompatiblePackage` before the caller reads a shard, replays a journal or
+    /// takes a lease, so an incompatible package is never mutated by being opened.
+    func evaluateCompatibility() throws {
+        // Positivity here as well as in `validateManifest`: transaction recovery evaluates
+        // admission without the structural checks, and a non-positive version is never a
+        // format this build (or any build) wrote.
+        guard formatVersion > 0 else {
+            throw PortablePackageError.invalidManifest("formatVersion must be positive")
+        }
+        guard recoveryFormatVersion > 0 else {
+            throw PortablePackageError.invalidManifest("recoveryFormatVersion must be positive")
+        }
+        guard formatVersion <= Self.currentFormatVersion else {
+            throw PortablePackageError.incompatiblePackage(
+                .unsupportedFormatVersion(
+                    found: formatVersion, supported: Self.currentFormatVersion))
+        }
+        guard recoveryFormatVersion <= Self.supportedRecoveryFormatVersion else {
+            throw PortablePackageError.incompatiblePackage(
+                .unsupportedRecoveryFormatVersion(
+                    found: recoveryFormatVersion,
+                    supported: Self.supportedRecoveryFormatVersion))
+        }
+        guard
+            let comparison = Self.versionComparison(
+                minimumReaderVersion, Self.currentReaderVersion)
+        else {
+            throw PortablePackageError.invalidManifest(
+                "minimumReaderVersion '\(minimumReaderVersion)' is not a dotted numeric version")
+        }
+        guard comparison != .orderedDescending else {
+            throw PortablePackageError.incompatiblePackage(
+                .minimumReaderVersion(
+                    required: minimumReaderVersion, supported: Self.currentReaderVersion))
+        }
+        for key in featureFlags.keys.sorted()
+        where featureFlags[key] == true && !Self.requiredFeatureAllowlist.contains(key) {
+            throw PortablePackageError.incompatiblePackage(.unsupportedRequiredFeature(key))
+        }
+    }
 }
 
 /// Numeric capture settings denormalized for Library range filters. A nil field means the
@@ -92,11 +173,50 @@ struct PortablePackageCaptureSettings: Codable, Equatable, Hashable, Sendable {
     var iso: Int?
     /// Aperture as an f-number.
     var aperture: Double?
+    /// Members written by a newer producer, retained so a rewrite by this build does not
+    /// delete them (P2-03). Excluded from equality and hashing: identity is the known
+    /// capture values, not uninterpreted additive data.
+    var unknownJSONValues: [String: PortablePackageRawJSONValue] = [:]
 
-    init(focalLength: Double? = nil, iso: Int? = nil, aperture: Double? = nil) {
+    init(
+        focalLength: Double? = nil, iso: Int? = nil, aperture: Double? = nil,
+        unknownJSONValues: [String: PortablePackageRawJSONValue] = [:]
+    ) {
         self.focalLength = focalLength
         self.iso = iso
         self.aperture = aperture
+        self.unknownJSONValues = unknownJSONValues
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.focalLength == rhs.focalLength && lhs.iso == rhs.iso
+            && lhs.aperture == rhs.aperture
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(focalLength)
+        hasher.combine(iso)
+        hasher.combine(aperture)
+    }
+
+    private enum KnownKeys {
+        static let all: Set<String> = ["focalLength", "iso", "aperture"]
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: PortablePackageDynamicKey.self)
+        focalLength = try c.decodeIfPresent(Double.self, forKey: "focalLength")
+        iso = try c.decodeIfPresent(Int.self, forKey: "iso")
+        aperture = try c.decodeIfPresent(Double.self, forKey: "aperture")
+        unknownJSONValues = try c.decodeUnknownJSONValues(excludingKnownKeys: KnownKeys.all)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: PortablePackageDynamicKey.self)
+        try c.encodeIfPresent(focalLength, forKey: "focalLength")
+        try c.encodeIfPresent(iso, forKey: "iso")
+        try c.encodeIfPresent(aperture, forKey: "aperture")
+        try c.encodeUnknownJSONValues(unknownJSONValues)
     }
 
     init(_ metadata: ImageMetadata) {
@@ -144,6 +264,9 @@ struct PortablePackageAssetSummary: Codable, Equatable, Hashable, Sendable {
     var sourceFingerprint: PortablePhotoSourceFingerprint?
     var displayName: String
     var assetRevision: UInt64
+    /// Members written by a newer producer, retained on rewrite (P2-03). Excluded from
+    /// equality and hashing for the same reason as in `PortablePackageCaptureSettings`.
+    var unknownJSONValues: [String: PortablePackageRawJSONValue] = [:]
 
     init(
         captureDate: String? = nil,
@@ -161,7 +284,8 @@ struct PortablePackageAssetSummary: Codable, Equatable, Hashable, Sendable {
         presentedAspectRatio: Double? = nil,
         sourceFingerprint: PortablePhotoSourceFingerprint? = nil,
         displayName: String,
-        assetRevision: UInt64 = 0
+        assetRevision: UInt64 = 0,
+        unknownJSONValues: [String: PortablePackageRawJSONValue] = [:]
     ) {
         self.captureDate = captureDate
         self.captureDateISO = captureDateISO
@@ -179,6 +303,92 @@ struct PortablePackageAssetSummary: Codable, Equatable, Hashable, Sendable {
         self.sourceFingerprint = sourceFingerprint
         self.displayName = displayName
         self.assetRevision = assetRevision
+        self.unknownJSONValues = unknownJSONValues
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.captureDate == rhs.captureDate && lhs.captureDateISO == rhs.captureDateISO
+            && lhs.rating == rhs.rating && lhs.flag == rhs.flag && lhs.label == rhs.label
+            && lhs.cameraMake == rhs.cameraMake && lhs.cameraModel == rhs.cameraModel
+            && lhs.lens == rhs.lens && lhs.coarseLocation == rhs.coarseLocation
+            && lhs.captureSettings == rhs.captureSettings
+            && lhs.dimensions == rhs.dimensions && lhs.aspectRatio == rhs.aspectRatio
+            && lhs.presentedAspectRatio == rhs.presentedAspectRatio
+            && lhs.sourceFingerprint == rhs.sourceFingerprint
+            && lhs.displayName == rhs.displayName && lhs.assetRevision == rhs.assetRevision
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(captureDate)
+        hasher.combine(captureDateISO)
+        hasher.combine(rating)
+        hasher.combine(flag)
+        hasher.combine(label)
+        hasher.combine(cameraMake)
+        hasher.combine(cameraModel)
+        hasher.combine(lens)
+        hasher.combine(coarseLocation)
+        hasher.combine(captureSettings)
+        hasher.combine(dimensions)
+        hasher.combine(aspectRatio)
+        hasher.combine(presentedAspectRatio)
+        hasher.combine(sourceFingerprint)
+        hasher.combine(displayName)
+        hasher.combine(assetRevision)
+    }
+
+    private enum KnownKeys {
+        static let all: Set<String> = [
+            "captureDate", "captureDateISO", "rating", "flag", "label", "cameraMake",
+            "cameraModel", "lens", "coarseLocation", "captureSettings", "dimensions",
+            "aspectRatio", "presentedAspectRatio", "sourceFingerprint", "displayName",
+            "assetRevision",
+        ]
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: PortablePackageDynamicKey.self)
+        captureDate = try c.decodeIfPresent(String.self, forKey: "captureDate")
+        captureDateISO = try c.decodeIfPresent(String.self, forKey: "captureDateISO")
+        rating = try c.decodeIfPresent(Int.self, forKey: "rating")
+        flag = try c.decodeIfPresent(String.self, forKey: "flag")
+        label = try c.decodeIfPresent(String.self, forKey: "label")
+        cameraMake = try c.decodeIfPresent(String.self, forKey: "cameraMake")
+        cameraModel = try c.decodeIfPresent(String.self, forKey: "cameraModel")
+        lens = try c.decodeIfPresent(String.self, forKey: "lens")
+        coarseLocation = try c.decodeIfPresent(String.self, forKey: "coarseLocation")
+        captureSettings = try c.decodeIfPresent(
+            PortablePackageCaptureSettings.self, forKey: "captureSettings")
+        dimensions = try c.decodeIfPresent(PhotoPixelDimensions.self, forKey: "dimensions")
+        aspectRatio = try c.decodeIfPresent(Double.self, forKey: "aspectRatio")
+        presentedAspectRatio = try c.decodeIfPresent(
+            Double.self, forKey: "presentedAspectRatio")
+        sourceFingerprint = try c.decodeIfPresent(
+            PortablePhotoSourceFingerprint.self, forKey: "sourceFingerprint")
+        displayName = try c.decode(String.self, forKey: "displayName")
+        assetRevision = try c.decode(UInt64.self, forKey: "assetRevision")
+        unknownJSONValues = try c.decodeUnknownJSONValues(excludingKnownKeys: KnownKeys.all)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: PortablePackageDynamicKey.self)
+        try c.encodeIfPresent(captureDate, forKey: "captureDate")
+        try c.encodeIfPresent(captureDateISO, forKey: "captureDateISO")
+        try c.encodeIfPresent(rating, forKey: "rating")
+        try c.encodeIfPresent(flag, forKey: "flag")
+        try c.encodeIfPresent(label, forKey: "label")
+        try c.encodeIfPresent(cameraMake, forKey: "cameraMake")
+        try c.encodeIfPresent(cameraModel, forKey: "cameraModel")
+        try c.encodeIfPresent(lens, forKey: "lens")
+        try c.encodeIfPresent(coarseLocation, forKey: "coarseLocation")
+        try c.encodeIfPresent(captureSettings, forKey: "captureSettings")
+        try c.encodeIfPresent(dimensions, forKey: "dimensions")
+        try c.encodeIfPresent(aspectRatio, forKey: "aspectRatio")
+        try c.encodeIfPresent(presentedAspectRatio, forKey: "presentedAspectRatio")
+        try c.encodeIfPresent(sourceFingerprint, forKey: "sourceFingerprint")
+        try c.encode(displayName, forKey: "displayName")
+        try c.encode(assetRevision, forKey: "assetRevision")
+        try c.encodeUnknownJSONValues(unknownJSONValues)
     }
 
     /// The source aspect ratio the summary knows about. Pixel dimensions win because the library
@@ -204,6 +414,9 @@ struct PortablePackageMembershipEntry: Codable, Equatable, Sendable {
     var deletedRevision: UInt64?
     var isTombstone: Bool
     var summary: PortablePackageAssetSummary
+    /// Members written by a newer producer, retained on rewrite (P2-03). Excluded from
+    /// equality for the same reason as in `PortablePackageCaptureSettings`.
+    var unknownJSONValues: [String: PortablePackageRawJSONValue] = [:]
 
     init(
         assetID: PortablePhotoAssetID,
@@ -211,7 +424,8 @@ struct PortablePackageMembershipEntry: Codable, Equatable, Sendable {
         addedRevision: UInt64 = 0,
         deletedRevision: UInt64? = nil,
         isTombstone: Bool = false,
-        summary: PortablePackageAssetSummary
+        summary: PortablePackageAssetSummary,
+        unknownJSONValues: [String: PortablePackageRawJSONValue] = [:]
     ) {
         self.assetID = assetID
         self.recordPath = recordPath
@@ -219,6 +433,43 @@ struct PortablePackageMembershipEntry: Codable, Equatable, Sendable {
         self.deletedRevision = deletedRevision
         self.isTombstone = isTombstone
         self.summary = summary
+        self.unknownJSONValues = unknownJSONValues
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.assetID == rhs.assetID && lhs.recordPath == rhs.recordPath
+            && lhs.addedRevision == rhs.addedRevision
+            && lhs.deletedRevision == rhs.deletedRevision
+            && lhs.isTombstone == rhs.isTombstone && lhs.summary == rhs.summary
+    }
+
+    private enum KnownKeys {
+        static let all: Set<String> = [
+            "assetID", "recordPath", "addedRevision", "deletedRevision", "isTombstone",
+            "summary",
+        ]
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: PortablePackageDynamicKey.self)
+        assetID = try c.decode(PortablePhotoAssetID.self, forKey: "assetID")
+        recordPath = try c.decode(String.self, forKey: "recordPath")
+        addedRevision = try c.decode(UInt64.self, forKey: "addedRevision")
+        deletedRevision = try c.decodeIfPresent(UInt64.self, forKey: "deletedRevision")
+        isTombstone = try c.decode(Bool.self, forKey: "isTombstone")
+        summary = try c.decode(PortablePackageAssetSummary.self, forKey: "summary")
+        unknownJSONValues = try c.decodeUnknownJSONValues(excludingKnownKeys: KnownKeys.all)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: PortablePackageDynamicKey.self)
+        try c.encode(assetID, forKey: "assetID")
+        try c.encode(recordPath, forKey: "recordPath")
+        try c.encode(addedRevision, forKey: "addedRevision")
+        try c.encodeIfPresent(deletedRevision, forKey: "deletedRevision")
+        try c.encode(isTombstone, forKey: "isTombstone")
+        try c.encode(summary, forKey: "summary")
+        try c.encodeUnknownJSONValues(unknownJSONValues)
     }
 }
 
@@ -265,6 +516,26 @@ struct PortablePackageSourceReference: Codable, Equatable, Sendable {
     var storage: Storage
     var relativePath: String?
     var securityScopedBookmark: Data?
+    /// Members written by a newer producer, retained on rewrite (P2-03). Excluded from
+    /// equality for the same reason as in `PortablePackageCaptureSettings`.
+    var unknownJSONValues: [String: PortablePackageRawJSONValue] = [:]
+
+    init(
+        storage: Storage,
+        relativePath: String?,
+        securityScopedBookmark: Data?,
+        unknownJSONValues: [String: PortablePackageRawJSONValue] = [:]
+    ) {
+        self.storage = storage
+        self.relativePath = relativePath
+        self.securityScopedBookmark = securityScopedBookmark
+        self.unknownJSONValues = unknownJSONValues
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.storage == rhs.storage && lhs.relativePath == rhs.relativePath
+            && lhs.securityScopedBookmark == rhs.securityScopedBookmark
+    }
 
     static func embedded(relativePath: String) -> Self {
         Self(storage: .embedded, relativePath: relativePath, securityScopedBookmark: nil)
@@ -272,6 +543,26 @@ struct PortablePackageSourceReference: Codable, Equatable, Sendable {
 
     static func referenced(bookmark: Data? = nil) -> Self {
         Self(storage: .referenced, relativePath: nil, securityScopedBookmark: bookmark)
+    }
+
+    private enum KnownKeys {
+        static let all: Set<String> = ["storage", "relativePath", "securityScopedBookmark"]
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: PortablePackageDynamicKey.self)
+        storage = try c.decode(Storage.self, forKey: "storage")
+        relativePath = try c.decodeIfPresent(String.self, forKey: "relativePath")
+        securityScopedBookmark = try c.decodeIfPresent(Data.self, forKey: "securityScopedBookmark")
+        unknownJSONValues = try c.decodeUnknownJSONValues(excludingKnownKeys: KnownKeys.all)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: PortablePackageDynamicKey.self)
+        try c.encode(storage, forKey: "storage")
+        try c.encodeIfPresent(relativePath, forKey: "relativePath")
+        try c.encodeIfPresent(securityScopedBookmark, forKey: "securityScopedBookmark")
+        try c.encodeUnknownJSONValues(unknownJSONValues)
     }
 }
 
@@ -284,40 +575,53 @@ struct PortablePackageEditPointer: Codable, Equatable, Sendable {
     /// Whether this revision is a named snapshot. Nil identifies pointers written before this
     /// metadata was added, so maintenance can preserve their historical sidecar-based behavior.
     var isNamedSnapshot: Bool?
+    /// Members written by a newer producer, retained on rewrite (P2-03). Excluded from
+    /// equality for the same reason as in `PortablePackageCaptureSettings`.
+    var unknownJSONValues: [String: PortablePackageRawJSONValue] = [:]
 
     init(
         revision: UInt64,
         relativePath: String,
         xmpRelativePath: String? = nil,
-        isNamedSnapshot: Bool? = false
+        isNamedSnapshot: Bool? = false,
+        unknownJSONValues: [String: PortablePackageRawJSONValue] = [:]
     ) {
         self.revision = revision
         self.relativePath = relativePath
         self.xmpRelativePath = xmpRelativePath
         self.isNamedSnapshot = isNamedSnapshot
+        self.unknownJSONValues = unknownJSONValues
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case revision
-        case relativePath
-        case xmpRelativePath
-        case isNamedSnapshot
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.revision == rhs.revision && lhs.relativePath == rhs.relativePath
+            && lhs.xmpRelativePath == rhs.xmpRelativePath
+            && lhs.isNamedSnapshot == rhs.isNamedSnapshot
+    }
+
+    private enum KnownKeys {
+        static let all: Set<String> = [
+            "revision", "relativePath", "xmpRelativePath", "isNamedSnapshot",
+        ]
     }
 
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        revision = try container.decode(UInt64.self, forKey: .revision)
-        relativePath = try container.decode(String.self, forKey: .relativePath)
-        xmpRelativePath = try container.decodeIfPresent(String.self, forKey: .xmpRelativePath)
-        isNamedSnapshot = try container.decodeIfPresent(Bool.self, forKey: .isNamedSnapshot)
+        let container = try decoder.container(keyedBy: PortablePackageDynamicKey.self)
+        revision = try container.decode(UInt64.self, forKey: "revision")
+        relativePath = try container.decode(String.self, forKey: "relativePath")
+        xmpRelativePath = try container.decodeIfPresent(String.self, forKey: "xmpRelativePath")
+        isNamedSnapshot = try container.decodeIfPresent(Bool.self, forKey: "isNamedSnapshot")
+        unknownJSONValues = try container.decodeUnknownJSONValues(
+            excludingKnownKeys: KnownKeys.all)
     }
 
     func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(revision, forKey: .revision)
-        try container.encode(relativePath, forKey: .relativePath)
-        try container.encodeIfPresent(xmpRelativePath, forKey: .xmpRelativePath)
-        try container.encodeIfPresent(isNamedSnapshot, forKey: .isNamedSnapshot)
+        var container = encoder.container(keyedBy: PortablePackageDynamicKey.self)
+        try container.encode(revision, forKey: "revision")
+        try container.encode(relativePath, forKey: "relativePath")
+        try container.encodeIfPresent(xmpRelativePath, forKey: "xmpRelativePath")
+        try container.encodeIfPresent(isNamedSnapshot, forKey: "isNamedSnapshot")
+        try container.encodeUnknownJSONValues(unknownJSONValues)
     }
 }
 
@@ -325,10 +629,39 @@ struct PortablePackageEditPointer: Codable, Equatable, Sendable {
 struct PortablePackageEditHistoryPointers: Codable, Equatable, Sendable {
     var currentRevision: UInt64
     var edits: [PortablePackageEditPointer]
+    /// Members written by a newer producer, retained on rewrite (P2-03). Excluded from
+    /// equality for the same reason as in `PortablePackageCaptureSettings`.
+    var unknownJSONValues: [String: PortablePackageRawJSONValue] = [:]
 
-    init(currentRevision: UInt64 = 0, edits: [PortablePackageEditPointer] = []) {
+    init(
+        currentRevision: UInt64 = 0, edits: [PortablePackageEditPointer] = [],
+        unknownJSONValues: [String: PortablePackageRawJSONValue] = [:]
+    ) {
         self.currentRevision = currentRevision
         self.edits = edits
+        self.unknownJSONValues = unknownJSONValues
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.currentRevision == rhs.currentRevision && lhs.edits == rhs.edits
+    }
+
+    private enum KnownKeys {
+        static let all: Set<String> = ["currentRevision", "edits"]
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: PortablePackageDynamicKey.self)
+        currentRevision = try c.decode(UInt64.self, forKey: "currentRevision")
+        edits = try c.decode([PortablePackageEditPointer].self, forKey: "edits")
+        unknownJSONValues = try c.decodeUnknownJSONValues(excludingKnownKeys: KnownKeys.all)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: PortablePackageDynamicKey.self)
+        try c.encode(currentRevision, forKey: "currentRevision")
+        try c.encode(edits, forKey: "edits")
+        try c.encodeUnknownJSONValues(unknownJSONValues)
     }
 }
 
@@ -397,9 +730,21 @@ struct PortablePackageAssetRecord: Codable, Equatable, Sendable {
     }
 }
 
+/// Why a package (or one of its records) is newer than this build can correctly open.
+/// Admission failures are typed so callers can tell the user which newer app is required
+/// instead of surfacing a generic decode failure.
+enum PortablePackageIncompatibility: Equatable, Sendable {
+    case unsupportedFormatVersion(found: Int, supported: Int)
+    case unsupportedRecoveryFormatVersion(found: Int, supported: Int)
+    case minimumReaderVersion(required: String, supported: String)
+    case unsupportedRequiredFeature(String)
+    case unsupportedRevisionSchemaVersion(found: Int, supported: Int)
+}
+
 enum PortablePackageError: Error, Equatable, CustomStringConvertible, LocalizedError {
     case invalidPackageRoot
     case invalidManifest(String)
+    case incompatiblePackage(PortablePackageIncompatibility)
     case invalidShard(String)
     case missingShard(String)
     case invalidRelativePath(String)
@@ -418,6 +763,24 @@ enum PortablePackageError: Error, Equatable, CustomStringConvertible, LocalizedE
         switch self {
         case .invalidPackageRoot: return "The package root is not a directory"
         case .invalidManifest(let message): return "Invalid package manifest: \(message)"
+        case .incompatiblePackage(let reason):
+            switch reason {
+            case .unsupportedFormatVersion(let found, let supported):
+                return
+                    "This library uses package format \(found), newer than the format \(supported) this app can open. Update Kromora to open it."
+            case .unsupportedRecoveryFormatVersion(let found, let supported):
+                return
+                    "This library uses recovery format \(found), newer than the recovery format \(supported) this app can open. Update Kromora to open it."
+            case .minimumReaderVersion(let required, let supported):
+                return
+                    "This library requires Kromora reader version \(required) or newer; this app provides reader version \(supported). Update Kromora to open it."
+            case .unsupportedRequiredFeature(let feature):
+                return
+                    "This library requires the feature '\(feature)', which this app does not support. Update Kromora to open it."
+            case .unsupportedRevisionSchemaVersion(let found, let supported):
+                return
+                    "An edit revision uses schema \(found), newer than schema \(supported) this app can read. Update Kromora to open it."
+            }
         case .invalidShard(let shard): return "Invalid membership shard '\(shard)'"
         case .missingShard(let shard): return "Missing membership shard '\(shard)'"
         case .invalidRelativePath(let path): return "Unsafe package-relative path '\(path)'"
@@ -666,15 +1029,36 @@ struct PortableLibraryPackage: Sendable {
         return record
     }
 
-    private func validateManifest(_ manifest: PortablePackageManifest) throws {
-        guard manifest.formatVersion > 0 else { throw PortablePackageError.invalidManifest("formatVersion must be positive") }
+    // Internal (not private): the manifest-migration primitive in
+    // PortablePackageMigration.swift validates its staged manifest through the same gate.
+    func validateManifest(_ manifest: PortablePackageManifest) throws {
+        guard manifest.formatVersion > 0 else {
+            throw PortablePackageError.invalidManifest("formatVersion must be positive")
+        }
+        guard manifest.recoveryFormatVersion > 0 else {
+            throw PortablePackageError.invalidManifest("recoveryFormatVersion must be positive")
+        }
         guard manifest.membershipShardCount == PortablePackageManifest.currentShardCount,
-              manifest.membershipShardPrefixLength == PortablePackageManifest.currentShardPrefixLength else {
-            throw PortablePackageError.invalidManifest("this build requires 256 two-character hexadecimal shards")
+            manifest.membershipShardPrefixLength == PortablePackageManifest.currentShardPrefixLength
+        else {
+            throw PortablePackageError.invalidManifest(
+                "this build requires 256 two-character hexadecimal shards")
         }
         guard !manifest.writerVersion.isEmpty, !manifest.minimumReaderVersion.isEmpty else {
             throw PortablePackageError.invalidManifest("compatibility versions must not be empty")
         }
+        // Admission runs last, after structural checks, and before the caller does anything
+        // with the package (open reads shards next; session open takes the lease next;
+        // transaction recovery checks the same gate before replaying a journal).
+        try manifest.evaluateCompatibility()
+    }
+
+    /// Encodes a manifest using the package writer, including retained future fields.
+    /// Migration stages this encoding so a format migration cannot discard fields written by
+    /// a newer producer.
+    func encodedManifest(_ manifest: PortablePackageManifest) throws -> Data {
+        try validateManifest(manifest)
+        return try PortablePackageJSON.encoded(manifest)
     }
 
     private func validate(_ shard: PortablePackageMembershipShard) throws {

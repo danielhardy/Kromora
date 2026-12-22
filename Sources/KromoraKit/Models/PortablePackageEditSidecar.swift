@@ -23,6 +23,10 @@ struct PortablePackageEditRevision: Codable, Equatable, Sendable {
     let lookReferences: [PortablePackageLookReference]
     /// User-authored snapshot label. Nil for ordinary edit commits.
     var snapshotName: String? = nil
+    /// Envelope members written by a newer producer, retained when this value is re-encoded
+    /// (P2-03). Revisions are immutable on disk, so this only matters if a future copy,
+    /// migration or repair re-encodes one. Excluded from equality.
+    var unknownJSONValues: [String: PortablePackageRawJSONValue] = [:]
 
     init(
         assetID: PortablePhotoAssetID,
@@ -30,7 +34,8 @@ struct PortablePackageEditRevision: Codable, Equatable, Sendable {
         createdAt: Date = Date(),
         document: EditDocument,
         lookReferences: [PortablePackageLookReference] = [],
-        snapshotName: String? = nil
+        snapshotName: String? = nil,
+        unknownJSONValues: [String: PortablePackageRawJSONValue] = [:]
     ) {
         self.schemaVersion = Self.currentSchemaVersion
         self.assetID = assetID
@@ -39,6 +44,46 @@ struct PortablePackageEditRevision: Codable, Equatable, Sendable {
         self.document = document
         self.lookReferences = lookReferences
         self.snapshotName = snapshotName
+        self.unknownJSONValues = unknownJSONValues
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.schemaVersion == rhs.schemaVersion && lhs.assetID == rhs.assetID
+            && lhs.revision == rhs.revision && lhs.createdAt == rhs.createdAt
+            && lhs.document == rhs.document && lhs.lookReferences == rhs.lookReferences
+            && lhs.snapshotName == rhs.snapshotName
+    }
+
+    private enum KnownKeys {
+        static let all: Set<String> = [
+            "schemaVersion", "assetID", "revision", "createdAt", "document",
+            "lookReferences", "snapshotName",
+        ]
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: PortablePackageDynamicKey.self)
+        schemaVersion = try c.decode(Int.self, forKey: "schemaVersion")
+        assetID = try c.decode(PortablePhotoAssetID.self, forKey: "assetID")
+        revision = try c.decode(UInt64.self, forKey: "revision")
+        createdAt = try c.decode(Date.self, forKey: "createdAt")
+        document = try c.decode(EditDocument.self, forKey: "document")
+        lookReferences = try c.decode(
+            [PortablePackageLookReference].self, forKey: "lookReferences")
+        snapshotName = try c.decodeIfPresent(String.self, forKey: "snapshotName")
+        unknownJSONValues = try c.decodeUnknownJSONValues(excludingKnownKeys: KnownKeys.all)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: PortablePackageDynamicKey.self)
+        try c.encode(schemaVersion, forKey: "schemaVersion")
+        try c.encode(assetID, forKey: "assetID")
+        try c.encode(revision, forKey: "revision")
+        try c.encode(createdAt, forKey: "createdAt")
+        try c.encode(document, forKey: "document")
+        try c.encode(lookReferences, forKey: "lookReferences")
+        try c.encodeIfPresent(snapshotName, forKey: "snapshotName")
+        try c.encodeUnknownJSONValues(unknownJSONValues)
     }
 }
 
@@ -51,11 +96,49 @@ struct PortablePackageLookReference: Codable, Equatable, Sendable, Hashable {
     let contentHash: String
     let relativePath: String
     let byteCount: UInt64
+    /// Members written by a newer producer, retained on rewrite (P2-03). Excluded from
+    /// equality and hashing: the reference identity is the content hash addressing the blob.
+    var unknownJSONValues: [String: PortablePackageRawJSONValue] = [:]
 
-    init(contentHash: String, relativePath: String, byteCount: UInt64) {
+    init(
+        contentHash: String, relativePath: String, byteCount: UInt64,
+        unknownJSONValues: [String: PortablePackageRawJSONValue] = [:]
+    ) {
         self.contentHash = contentHash
         self.relativePath = relativePath
         self.byteCount = byteCount
+        self.unknownJSONValues = unknownJSONValues
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.contentHash == rhs.contentHash && lhs.relativePath == rhs.relativePath
+            && lhs.byteCount == rhs.byteCount
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(contentHash)
+        hasher.combine(relativePath)
+        hasher.combine(byteCount)
+    }
+
+    private enum KnownKeys {
+        static let all: Set<String> = ["contentHash", "relativePath", "byteCount"]
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: PortablePackageDynamicKey.self)
+        contentHash = try c.decode(String.self, forKey: "contentHash")
+        relativePath = try c.decode(String.self, forKey: "relativePath")
+        byteCount = try c.decode(UInt64.self, forKey: "byteCount")
+        unknownJSONValues = try c.decodeUnknownJSONValues(excludingKnownKeys: KnownKeys.all)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: PortablePackageDynamicKey.self)
+        try c.encode(contentHash, forKey: "contentHash")
+        try c.encode(relativePath, forKey: "relativePath")
+        try c.encode(byteCount, forKey: "byteCount")
+        try c.encodeUnknownJSONValues(unknownJSONValues)
     }
 
     init(data: Data) {
@@ -887,6 +970,19 @@ extension PortableLibraryPackage {
         let pointer = try editPointer(for: assetID, revision: requestedRevision, record: record)
         let data = try Data(contentsOf: packageURL(for: pointer.relativePath))
         let revision = try PackageJSONCoder.decode(PortablePackageEditRevision.self, from: data)
+        // The envelope schema is enforced on read (P2-03, contract rule 6): a newer envelope
+        // may carry members this build would misread, so it is refused typed and its bytes are
+        // left untouched rather than narrowed. Older-than-current envelopes never shipped.
+        guard revision.schemaVersion >= 1 else {
+            throw PortablePackageError.invalidEditRevision(
+                "envelope schemaVersion \(revision.schemaVersion) is not positive")
+        }
+        guard revision.schemaVersion <= PortablePackageEditRevision.currentSchemaVersion else {
+            throw PortablePackageError.incompatiblePackage(
+                .unsupportedRevisionSchemaVersion(
+                    found: revision.schemaVersion,
+                    supported: PortablePackageEditRevision.currentSchemaVersion))
+        }
         guard revision.assetID == assetID, revision.revision == pointer.revision else {
             throw PortablePackageError.invalidEditRevision(pointer.relativePath)
         }

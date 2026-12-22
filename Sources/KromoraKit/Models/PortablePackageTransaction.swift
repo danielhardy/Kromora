@@ -1648,6 +1648,17 @@ struct PortablePackageTransaction {
         at packageRoot: URL, rollbackHook: PortablePackageRollbackHook? = nil
     ) throws -> PortablePackageRecoveryReport {
         let fm = FileManager.default
+        // Admission before recovery (contract rule 1): a package this build cannot open must
+        // not have its journals replayed either, because replaying an unknown recovery layout
+        // or a newer format could corrupt it. A missing or undecodable manifest does not stop
+        // here; per-journal validation below verifies identity against journal candidates
+        // (the rename gap) and session open re-validates admission after any restore.
+        if let data = try? Data(contentsOf: packageRoot.appendingPathComponent("manifest.json")),
+            let manifest = try? PackageJSONCoder.decode(
+                PortablePackageManifest.self, from: data)
+        {
+            try manifest.evaluateCompatibility()
+        }
         try validateRecoveryRoots(packageRoot: packageRoot)
         let transactionsURL = try packageURL("Recovery/Transactions", in: packageRoot)
         let stagingRoot = try packageURL("Recovery/Staging", in: packageRoot)
@@ -1944,6 +1955,89 @@ struct PortablePackageTransaction {
         }
     }
 
+    /// Verifies a journal belongs to this package before recovery interprets it.
+    ///
+    /// Publication replaces a file with two renames (current file to its journal backup, then
+    /// the staged replacement to canonical), so a crash can leave canonical `manifest.json`
+    /// absent. In that rename gap the journal's backup (the pre-transaction manifest) and its
+    /// staged replacement are the only identity evidence, both inside the validated
+    /// transaction directory. Either candidate naming this package verifies the journal and
+    /// the ordinary rollback then restores the backup; a valid canonical manifest naming a
+    /// different package is always a stop, and no candidate match is a stop. The verifying
+    /// candidate must also pass admission, so an incompatible newer package is refused
+    /// before any journal is replayed.
+    private static func verifyJournalIdentity(
+        _ journal: PortablePackageTransactionJournal, packageID: UUID,
+        unsafe: (String) -> PortablePackageTransactionError, packageRoot: URL
+    ) throws {
+        let canonicalURL = packageRoot.appendingPathComponent("manifest.json")
+        let canonical = (try? Data(contentsOf: canonicalURL)).flatMap {
+            try? PackageJSONCoder.decode(PortablePackageManifest.self, from: $0)
+        }
+        if let canonical {
+            guard canonical.libraryID == packageID else {
+                throw unsafe("journal belongs to a different package")
+            }
+            return
+        }
+        func candidate(at url: URL?) -> PortablePackageManifest? {
+            guard let url, let data = try? Data(contentsOf: url) else { return nil }
+            return try? PackageJSONCoder.decode(PortablePackageManifest.self, from: data)
+        }
+        guard let file = journal.files.first(where: { $0.relativePath == "manifest.json" }) else {
+            throw unsafe("cannot verify journal package identity from manifest.json")
+        }
+        let backup = candidate(
+            at: (try? backupURL(
+                file.backupPath, journal: journal, packageRoot: packageRoot)) ?? nil)
+        let staged = candidate(
+            at: (try? packageURL(file.stagingPath, in: packageRoot)) ?? nil)
+        for manifest in [backup, staged].compactMap({ $0 })
+        where manifest.libraryID == packageID {
+            try manifest.evaluateCompatibility()
+            return
+        }
+        throw unsafe("cannot verify journal package identity from manifest.json")
+    }
+
+    /// Read-only admission for the rename gap, run before a lease is taken there.
+    ///
+    /// Session open must take the writer lease before replaying a journal whose canonical
+    /// manifest is absent, but admission (contract rule 1) precedes the lease: an
+    /// incompatible package must not gain even a transient witness. For each journal whose
+    /// manifest backup or staged replacement names the journal's package, that candidate
+    /// must pass admission here. Every other failure (undecodable journal, no matching
+    /// candidate, unsafe paths) is deliberately not decided here; the ordinary recovery
+    /// validation below remains the authority and reports it after the lease, exactly as
+    /// before. This check only ever adds an early typed `incompatiblePackage` refusal.
+    static func evaluateRenameGapCompatibility(at packageRoot: URL) throws {
+        let transactionsURL = packageRoot.appendingPathComponent("Recovery/Transactions")
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: transactionsURL.path)
+        else { return }
+        func candidate(at url: URL?) -> PortablePackageManifest? {
+            guard let url, let data = try? Data(contentsOf: url) else { return nil }
+            return try? PackageJSONCoder.decode(PortablePackageManifest.self, from: data)
+        }
+        for name in names where name.hasSuffix(".json") {
+            guard
+                let data = try? Data(
+                    contentsOf: transactionsURL.appendingPathComponent(name)),
+                let journal = try? decodeJournal(from: data),
+                let packageID = journal.packageID,
+                let file = journal.files.first(where: { $0.relativePath == "manifest.json" })
+            else { continue }
+            let backup = candidate(
+                at: (try? backupURL(
+                    file.backupPath, journal: journal, packageRoot: packageRoot)) ?? nil)
+            let staged = candidate(
+                at: (try? packageURL(file.stagingPath, in: packageRoot)) ?? nil)
+            for manifest in [backup, staged].compactMap({ $0 })
+            where manifest.libraryID == packageID {
+                try manifest.evaluateCompatibility()
+            }
+        }
+    }
+
     /// Checks every path a journal can direct recovery to touch, before recovery touches any.
     private static func validate(
         _ journal: PortablePackageTransactionJournal, fileName: String, packageRoot: URL
@@ -1959,16 +2053,8 @@ struct PortablePackageTransaction {
         }
         try requireNotSymbolicLink(expectedStaging, packageRoot: packageRoot)
         if let packageID = journal.packageID {
-            let manifest: PortablePackageManifest
-            do {
-                let data = try Data(contentsOf: packageRoot.appendingPathComponent("manifest.json"))
-                manifest = try PackageJSONCoder.decode(PortablePackageManifest.self, from: data)
-            } catch {
-                throw unsafe("cannot verify journal package identity from manifest.json")
-            }
-            guard manifest.libraryID == packageID else {
-                throw unsafe("journal belongs to a different package")
-            }
+            try verifyJournalIdentity(
+                journal, packageID: packageID, unsafe: unsafe, packageRoot: packageRoot)
         }
         func requireCanonicalOrQuarantine(_ path: String) throws {
             guard !Self.isForbiddenRecoveryPath(path) else {

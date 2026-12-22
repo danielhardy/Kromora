@@ -5,8 +5,10 @@ import XCTest
 
 /// P0-10 (KRMA-1301) characterization of the compatibility behavior the shipped reader has today.
 /// Every assertion records an *observed* property that `docs/research/mobile-format-compatibility.md`
-/// cites. The "gap" tests pin behavior the contract says must change before a format or schema bump;
-/// when P2-03 lands an admission gate they are expected to flip, and that flip is the review signal.
+/// cites. The former "gap" tests pinned behavior the contract said must change; KRMA-1319 (P2-03)
+/// flipped them deliberately in the same change that landed admission, nested unknown-member
+/// retention and the enforced revision envelope. The remaining pins (EditDocument version gate,
+/// unknown-key producer rule, unknown-node decode failure) still describe current behavior.
 final class FormatCompatibilityContractTests: TempDirectoryTestCase {
     private let assetID = PortablePhotoAssetID(uuid: UUID(uuidString: "ab000000-0000-4000-8000-0000000000c1")!)
 
@@ -31,21 +33,36 @@ final class FormatCompatibilityContractTests: TempDirectoryTestCase {
 
     // MARK: Manifest admission
 
-    /// GAP: the shipped reader admits any positive format, any minimum-reader string, unknown
-    /// required feature flags and any recovery version. Old Macs cannot be gated by manifest fields.
-    func testCurrentReaderAdmitsNewerFormatMinimumReaderRequiredFeatureAndRecoveryVersion() throws {
-        let (_, url) = try makePackage(named: "Newer")
-        try mutateJSON(at: url.appendingPathComponent("manifest.json")) {
-            $0["formatVersion"] = 99
-            $0["minimumReaderVersion"] = "99.0"
-            $0["recoveryFormatVersion"] = 99
-            $0["featureFlags"] = ["krmaRequiredFutureStage": true]
+    /// KRMA-1319 flip: admission now refuses each newer axis typed, before any shard is read.
+    /// (The shipped reader admitted all of these; see the P0-10 audit.)
+    func testCurrentReaderRefusesNewerFormatMinimumReaderRequiredFeatureAndRecoveryVersion() throws
+    {
+        let cases: [(String, (inout [String: Any]) -> Void, PortablePackageIncompatibility)] = [
+            (
+                "FormatVersion", { $0["formatVersion"] = 99 },
+                .unsupportedFormatVersion(found: 99, supported: 1)
+            ),
+            (
+                "MinimumReader", { $0["minimumReaderVersion"] = "99.0" },
+                .minimumReaderVersion(required: "99.0", supported: "1.0")
+            ),
+            (
+                "RecoveryVersion", { $0["recoveryFormatVersion"] = 99 },
+                .unsupportedRecoveryFormatVersion(found: 99, supported: 1)
+            ),
+            (
+                "RequiredFeature", { $0["featureFlags"] = ["krmaRequiredFutureStage": true] },
+                .unsupportedRequiredFeature("krmaRequiredFutureStage")
+            ),
+        ]
+        for (name, mutate, expected) in cases {
+            let (_, url) = try makePackage(named: "Newer-\(name)")
+            try mutateJSON(at: url.appendingPathComponent("manifest.json"), mutate)
+            XCTAssertThrowsError(try PortableLibraryPackage.open(at: url), name) { error in
+                XCTAssertEqual(
+                    error as? PortablePackageError, .incompatiblePackage(expected), name)
+            }
         }
-        let reopened = try PortableLibraryPackage.open(at: url)
-        XCTAssertEqual(reopened.manifest.formatVersion, 99)
-        XCTAssertEqual(reopened.manifest.minimumReaderVersion, "99.0")
-        XCTAssertEqual(reopened.manifest.recoveryFormatVersion, 99)
-        XCTAssertEqual(reopened.manifest.featureFlags["krmaRequiredFutureStage"], true)
     }
 
     func testCurrentReaderRejectsOnlyNonPositiveFormatEmptyVersionsAndShardGeometry() throws {
@@ -67,7 +84,7 @@ final class FormatCompatibilityContractTests: TempDirectoryTestCase {
 
     // MARK: Unknown-field round trips
 
-    func testUnknownManifestShardAndRecordMembersRoundTripButNestedMembersDoNot() throws {
+    func testUnknownManifestShardAndRecordMembersRoundTripAtEveryLevel() throws {
         let (package, url) = try makePackage(named: "Nested")
         let entry = PortablePackageMembershipEntry(
             assetID: assetID, recordPath: "Assets/ab/\(assetID.raw)/asset.json",
@@ -91,12 +108,12 @@ final class FormatCompatibilityContractTests: TempDirectoryTestCase {
         try package.writeMembershipShard(read)
         let text = try String(contentsOf: shardURL, encoding: .utf8)
         XCTAssertTrue(text.contains("futureShard"), "top-level shard members round-trip")
-        // GAP: nested members are dropped by the typed rewrite. A required nested field would be lost.
-        XCTAssertFalse(text.contains("futureEntry"))
-        XCTAssertFalse(text.contains("futureSummary"))
+        // KRMA-1319 flip: nested members are retained by the typed rewrite at every level.
+        XCTAssertTrue(text.contains("futureEntry"))
+        XCTAssertTrue(text.contains("futureSummary"))
     }
 
-    func testUnknownMemberInAssetEditPointerIsDroppedOnRecordRewrite() throws {
+    func testUnknownMemberInAssetEditPointerIsPreservedOnRecordRewrite() throws {
         let (package, url) = try makePackage(named: "Pointer")
         let recordURL = url.appendingPathComponent("Assets/ab/\(assetID.raw)/asset.json")
         try mutateJSON(at: recordURL) { object in
@@ -105,11 +122,11 @@ final class FormatCompatibilityContractTests: TempDirectoryTestCase {
             object["editHistory"] = history
         }
         try package.writeAssetRecord(try package.readAssetRecord(for: assetID))
-        // GAP: only top-level record members survive.
-        XCTAssertFalse(try String(contentsOf: recordURL, encoding: .utf8).contains("futureHistory"))
+        // KRMA-1319 flip: nested history members survive the record rewrite.
+        XCTAssertTrue(try String(contentsOf: recordURL, encoding: .utf8).contains("futureHistory"))
     }
 
-    func testUnknownMembersInEditRevisionJSONAreNotPreservedByTypedRewrite() throws {
+    func testUnknownMembersInEditRevisionJSONArePreservedByTypedRewrite() throws {
         let (package, url) = try makePackage(named: "Revision")
         let lease = try PortablePackageLease.acquire(at: url, deviceName: "t", processID: 1)
         defer { try? lease.release() }
@@ -119,9 +136,8 @@ final class FormatCompatibilityContractTests: TempDirectoryTestCase {
 
         let decoded = try package.readEditRevision(for: assetID, revision: 1)
         let reencoded = try PackageJSONCoder.encode(decoded)
-        // GAP: revision documents have no raw-member retention, so any writer that re-serializes
-        // a newer revision destroys it. Revisions are immutable today only because nothing rewrites them.
-        XCTAssertFalse(String(decoding: reencoded, as: UTF8.self).contains("futureRevisionMember"))
+        // KRMA-1319 flip: envelope members are retained, so a re-serialize cannot destroy them.
+        XCTAssertTrue(String(decoding: reencoded, as: UTF8.self).contains("futureRevisionMember"))
         // The immutable on-disk bytes are still intact until some writer re-encodes them.
         XCTAssertTrue(try String(contentsOf: revisionURL, encoding: .utf8).contains("futureRevisionMember"))
     }
@@ -164,7 +180,7 @@ final class FormatCompatibilityContractTests: TempDirectoryTestCase {
         XCTAssertThrowsError(try PackageJSONCoder.decode(EditDocument.self, from: data))
     }
 
-    func testNewerEditRevisionEnvelopeSchemaIsNotChecked() throws {
+    func testNewerEditRevisionEnvelopeSchemaIsRejected() throws {
         let (package, url) = try makePackage(named: "Envelope")
         let lease = try PortablePackageLease.acquire(at: url, deviceName: "t", processID: 1)
         defer { try? lease.release() }
@@ -172,7 +188,11 @@ final class FormatCompatibilityContractTests: TempDirectoryTestCase {
         try mutateJSON(at: url.appendingPathComponent("Assets/ab/\(assetID.raw)/Edits/1.json")) {
             $0["schemaVersion"] = 99
         }
-        // GAP: the revision envelope's own schemaVersion is written but never enforced.
-        XCTAssertEqual(try package.readEditRevision(for: assetID, revision: 1).schemaVersion, 99)
+        // KRMA-1319 flip: the envelope schemaVersion is enforced on read, typed.
+        XCTAssertThrowsError(try package.readEditRevision(for: assetID, revision: 1)) { error in
+            XCTAssertEqual(
+                error as? PortablePackageError,
+                .incompatiblePackage(.unsupportedRevisionSchemaVersion(found: 99, supported: 1)))
+        }
     }
 }

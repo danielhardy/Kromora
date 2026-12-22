@@ -56,7 +56,15 @@ private enum TransferProbe {
                 throw TransferFailure.dirty
             }
         }
-        let package = try PortableLibraryPackage.open(at: root)
+        let package: PortableLibraryPackage
+        do {
+            package = try PortableLibraryPackage.open(at: root)
+        } catch let error as PortablePackageError {
+            // KRMA-1319: package admission refuses typed at open; the transfer gate maps it
+            // to the same incompatible outcome its own check below produces.
+            if case .incompatiblePackage = error { throw TransferFailure.incompatible }
+            throw error
+        }
         try compatibility(package)
         let report = try PortableLibraryValidation.run(at: root, options: .criticalOnly)
         guard report.isValid else { throw TransferFailure.integrity }
@@ -408,11 +416,21 @@ final class MobileLibraryTransferPrototypeTests: TempDirectoryTestCase {
         try FileManager.default.linkItem(at: source.rootURL.appendingPathComponent("manifest.json"), to: hardlink)
         XCTAssertThrowsError(try TransferProbe.pack(source.rootURL, to: archive))
         try FileManager.default.removeItem(at: hardlink)
-        var manifest = source.manifest
-        manifest.minimumReaderVersion = "99.0"
-        try source.rewriteManifest(manifest)
-        // Current normal open accepts this; the proposed transfer gate must fail closed.
-        XCTAssertNoThrow(try PortableLibraryPackage.open(at: source.rootURL))
+        // Mutate the file directly: rewriteManifest now refuses to publish a manifest this
+        // build cannot itself open (KRMA-1319 admission), which is the point of the fixture.
+        let manifestURL = source.rootURL.appendingPathComponent("manifest.json")
+        var manifestObject =
+            try JSONSerialization.jsonObject(
+                with: Data(contentsOf: manifestURL)) as! [String: Any]
+        manifestObject["minimumReaderVersion"] = "99.0"
+        try JSONSerialization.data(withJSONObject: manifestObject, options: [.sortedKeys])
+            .write(to: manifestURL)
+        // KRMA-1319: normal open now refuses this typed; the transfer gate fails closed too.
+        XCTAssertThrowsError(try PortableLibraryPackage.open(at: source.rootURL)) { error in
+            XCTAssertEqual(
+                error as? PortablePackageError,
+                .incompatiblePackage(.minimumReaderVersion(required: "99.0", supported: "1.0")))
+        }
         XCTAssertThrowsError(try TransferProbe.pack(source.rootURL, to: archive)) {
             XCTAssertEqual($0 as? TransferFailure, .incompatible)
         }

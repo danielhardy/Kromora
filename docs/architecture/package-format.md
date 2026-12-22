@@ -23,9 +23,14 @@ the storage and architecture guides.
   Derived/Previews/, Derived/Thumbnails/     # optional, rebuildable caches (storage.md)
 ```
 
-All JSON objects are UTF-8. Writers emit sorted known keys. Unknown top-level members are retained
-as their original JSON member bytes when a record is read and rewritten; this permits additive
-schema evolution without silently deleting fields from a newer producer.
+All JSON objects are UTF-8. Writers emit sorted known keys. Unknown members are retained when a
+record is read and rewritten — at the top level as their original JSON member bytes (manifest,
+membership shard, asset record), and in nested package records (membership entry and summary,
+identity and source fingerprint, source reference, edit pointers and history, capture settings,
+pixel dimensions, change signature, Look references, and the edit-revision envelope) as retained
+raw JSON values. This permits additive schema evolution without silently deleting fields from a
+newer producer. `EditDocument` is the exception by design: a render-affecting key must bump its
+schema version, and a newer version is refused rather than narrowed (see Compatibility below).
 
 `manifest.json` contains:
 
@@ -34,10 +39,31 @@ schema evolution without silently deleting fields from a newer producer.
 | `formatVersion` | integer | Package format version. |
 | `libraryID` | UUID string | Opaque package identity. |
 | `createdAt`, `createdBy` | ISO-8601 string | Creation information. |
-| `writerVersion`, `minimumReaderVersion` | string | Compatibility markers. |
+| `writerVersion`, `minimumReaderVersion` | string | Dotted-numeric compatibility versions, compared component-wise (`1.10` > `1.9`), never lexically. |
 | `membershipShardCount`, `membershipShardPrefixLength` | integers | `256` shards selected by two lowercase hex UUID characters. |
-| `featureFlags` | string → boolean | Additive capabilities. |
+| `featureFlags` | string → boolean | Additive capabilities. A flag set `true` is a required feature; `false` or absent means unused. |
 | `recoveryFormatVersion` | integer | Version of the `Recovery/` journal layout (currently 1). |
+
+**Compatibility admission (P2-03).** Every open evaluates the manifest before reading a shard,
+replaying a journal, or taking a writer lease, and refuses a typed `incompatiblePackage` —
+without writing any file — when `formatVersion` or `recoveryFormatVersion` exceeds this build's
+supported version, when `minimumReaderVersion` is numerically greater than this build's reader
+version (`"1.0"`), or when a `true` feature flag is outside the required-feature allowlist (empty
+today: no required feature has shipped, so any `true` flag refuses). The same gate runs before
+transaction recovery replays a journal, including the rename gap where canonical `manifest.json`
+is absent and identity comes from the journal's backup or staged candidate. The edit-revision
+envelope `schemaVersion` is likewise enforced on read. The full contract, feature classes and
+release sequencing live in [`mobile-format-compatibility.md`](../research/mobile-format-compatibility.md).
+
+**Manifest migration.** `PortableLibraryPackage.migrateManifest` is the only sanctioned in-place
+format upgrade: under the writer lease it preserves the logical `libraryID`, verifies a
+byte-identical pre-migration copy of the current manifest beside the package before staging,
+validates the transformed manifest against the same admission gate (a build cannot publish a
+format it cannot itself read), and publishes it as one package transaction. A failed or
+interrupted migration rolls back to the pre-migration bytes from the journal and leaves the
+verified copy for the caller to keep until the migrated package has been reopened and validated.
+Downgrade is never an in-place rewrite; it goes through a verified compatible copy (the transfer
+work), per contract rule 8.
 
 Each membership shard has `shard` and `entries`. An entry contains `assetID`, the package-relative
 `recordPath`, `addedRevision`, optional `deletedRevision`, `isTombstone`, and a `summary`. The summary

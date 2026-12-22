@@ -193,17 +193,51 @@ final class PortableLibrarySession {
         // A missing path is the only create case. An existing placeholder, file, or malformed
         // package is opened and rejected; it is never replaced with an empty library.
         var package: PortableLibraryPackage
+        var prefetchedLease: PortablePackageLease?
         if FileManager.default.fileExists(atPath: normalizedRoot.path) {
-            package = try openExistingPackage(
-                at: normalizedRoot, asynchronousIndexLoading: asynchronousIndexLoading
-            )
+            let manifestURL = normalizedRoot.appendingPathComponent("manifest.json")
+            if FileManager.default.fileExists(atPath: manifestURL.path)
+                || !hasTransactionJournals(at: normalizedRoot) {
+                package = try openExistingPackage(
+                    at: normalizedRoot, asynchronousIndexLoading: asynchronousIndexLoading
+                )
+            } else {
+                // Rename gap (P2-03): an interrupted transaction replaced manifest.json with
+                // two renames and stopped between them, so the canonical manifest is absent
+                // while its journal and backup survive. Opening first would fail on the
+                // missing manifest and recovery would never run, so take the lease and replay
+                // the journal first; recovery restores the pre-transaction manifest from the
+                // journal backup, and the open below re-validates admission on the result.
+                // Admission still comes first (rule 1): a journal candidate this build cannot
+                // open is refused read-only, before the lease writes any witness.
+                try PortablePackageTransaction.evaluateRenameGapCompatibility(
+                    at: normalizedRoot)
+                let acquired = try acquireWriterLease(
+                    at: normalizedRoot, now: now, duration: leaseDuration,
+                    recoverExpired: recoverExpiredLease, leasePolicy: resolvedLeasePolicy
+                )
+                prefetchedLease = acquired
+                do {
+                    _ = try PortablePackageTransaction.recover(at: normalizedRoot)
+                    package = try openExistingPackage(
+                        at: normalizedRoot, asynchronousIndexLoading: asynchronousIndexLoading
+                    )
+                } catch {
+                    try? acquired.release()
+                    throw error
+                }
+            }
         } else {
             package = try PortableLibraryPackage.create(at: normalizedRoot)
         }
-        let lease = try acquireWriterLease(
-            at: normalizedRoot, now: now, duration: leaseDuration,
-            recoverExpired: recoverExpiredLease, leasePolicy: resolvedLeasePolicy
-        )
+        let lease: PortablePackageLease =
+            if let prefetchedLease {
+                prefetchedLease
+            } else {
+                try acquireWriterLease(
+                    at: normalizedRoot, now: now, duration: leaseDuration,
+                    recoverExpired: recoverExpiredLease, leasePolicy: resolvedLeasePolicy)
+            }
         do {
             // Holding the lease exclusively, this session is the only writer, so every journal on disk
             // belongs to a transaction nothing can still finish. Replay them before the session trusts
@@ -258,6 +292,15 @@ final class PortableLibrarySession {
             opened: opened, indexURL: registry.indexURL(forInstanceID: instanceID),
             pageSize: pageSize, clock: clock, scheduler: scheduler,
             asynchronousIndexLoading: asynchronousIndexLoading)
+    }
+
+    /// Whether the package carries any transaction journal awaiting recovery. Only then is a
+    /// missing canonical manifest treated as the rename gap instead of a plain failed open.
+    nonisolated private static func hasTransactionJournals(at rootURL: URL) -> Bool {
+        let transactionsURL = rootURL.appendingPathComponent("Recovery/Transactions")
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: transactionsURL.path)
+        else { return false }
+        return names.contains { $0.hasSuffix(".json") }
     }
 
     nonisolated private static func openExistingPackage(

@@ -104,6 +104,61 @@ struct PhotoSourceFingerprint: Codable, Hashable, Sendable, Equatable {
     let modificationDate: Date?
     let resourceIdentifier: String?
     let sampleDigest: String?
+    /// Members written by a newer package producer, retained on rewrite (P2-03). Excluded
+    /// from equality and hashing: identity is the known fingerprint components, which is
+    /// also what `matches(_:)` compares.
+    var unknownJSONValues: [String: PortablePackageRawJSONValue] = [:]
+
+    init(
+        byteCount: Int64?,
+        modificationDate: Date?,
+        resourceIdentifier: String?,
+        sampleDigest: String?,
+        unknownJSONValues: [String: PortablePackageRawJSONValue] = [:]
+    ) {
+        self.byteCount = byteCount
+        self.modificationDate = modificationDate
+        self.resourceIdentifier = resourceIdentifier
+        self.sampleDigest = sampleDigest
+        self.unknownJSONValues = unknownJSONValues
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.byteCount == rhs.byteCount && lhs.modificationDate == rhs.modificationDate
+            && lhs.resourceIdentifier == rhs.resourceIdentifier
+            && lhs.sampleDigest == rhs.sampleDigest
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(byteCount)
+        hasher.combine(modificationDate)
+        hasher.combine(resourceIdentifier)
+        hasher.combine(sampleDigest)
+    }
+
+    private enum KnownKeys {
+        static let all: Set<String> = [
+            "byteCount", "modificationDate", "resourceIdentifier", "sampleDigest",
+        ]
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: PortablePackageDynamicKey.self)
+        byteCount = try c.decodeIfPresent(Int64.self, forKey: "byteCount")
+        modificationDate = try c.decodeIfPresent(Date.self, forKey: "modificationDate")
+        resourceIdentifier = try c.decodeIfPresent(String.self, forKey: "resourceIdentifier")
+        sampleDigest = try c.decodeIfPresent(String.self, forKey: "sampleDigest")
+        unknownJSONValues = try c.decodeUnknownJSONValues(excludingKnownKeys: KnownKeys.all)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: PortablePackageDynamicKey.self)
+        try c.encodeIfPresent(byteCount, forKey: "byteCount")
+        try c.encodeIfPresent(modificationDate, forKey: "modificationDate")
+        try c.encodeIfPresent(resourceIdentifier, forKey: "resourceIdentifier")
+        try c.encodeIfPresent(sampleDigest, forKey: "sampleDigest")
+        try c.encodeUnknownJSONValues(unknownJSONValues)
+    }
 
     static func file(at url: URL) -> PhotoSourceFingerprint {
         let values = try? url.resourceValues(forKeys: [
@@ -422,10 +477,41 @@ struct PhotoAssetSource: Codable, Hashable, Sendable, Equatable {
 struct PhotoPixelDimensions: Codable, Hashable, Sendable, Equatable {
     let width: Int
     let height: Int
+    /// Members written by a newer package producer, retained on rewrite (P2-03). Excluded
+    /// from equality and hashing: identity is the known pixel geometry.
+    var unknownJSONValues: [String: PortablePackageRawJSONValue] = [:]
 
-    init(width: Int, height: Int) {
+    init(width: Int, height: Int, unknownJSONValues: [String: PortablePackageRawJSONValue] = [:]) {
         self.width = width
         self.height = height
+        self.unknownJSONValues = unknownJSONValues
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.width == rhs.width && lhs.height == rhs.height
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(width)
+        hasher.combine(height)
+    }
+
+    private enum KnownKeys {
+        static let all: Set<String> = ["width", "height"]
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: PortablePackageDynamicKey.self)
+        width = try c.decode(Int.self, forKey: "width")
+        height = try c.decode(Int.self, forKey: "height")
+        unknownJSONValues = try c.decodeUnknownJSONValues(excludingKnownKeys: KnownKeys.all)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: PortablePackageDynamicKey.self)
+        try c.encode(width, forKey: "width")
+        try c.encode(height, forKey: "height")
+        try c.encodeUnknownJSONValues(unknownJSONValues)
     }
 }
 

@@ -30,17 +30,58 @@ struct PortablePhotoSourceFingerprint: Codable, Hashable, Sendable, Equatable {
     let sourceRevision: UInt64
     let decoderVersion: String
     let geometry: PhotoPixelDimensions?
+    /// Members written by a newer producer, retained on rewrite (P2-03). Excluded from
+    /// equality and hashing: source identity is the known fingerprint fields.
+    var unknownJSONValues: [String: PortablePackageRawJSONValue] = [:]
 
     init(
         contentHash: String,
         sourceRevision: UInt64 = 0,
         decoderVersion: String,
-        geometry: PhotoPixelDimensions? = nil
+        geometry: PhotoPixelDimensions? = nil,
+        unknownJSONValues: [String: PortablePackageRawJSONValue] = [:]
     ) {
         self.contentHash = contentHash
         self.sourceRevision = sourceRevision
         self.decoderVersion = decoderVersion
         self.geometry = geometry
+        self.unknownJSONValues = unknownJSONValues
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.contentHash == rhs.contentHash && lhs.sourceRevision == rhs.sourceRevision
+            && lhs.decoderVersion == rhs.decoderVersion && lhs.geometry == rhs.geometry
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(contentHash)
+        hasher.combine(sourceRevision)
+        hasher.combine(decoderVersion)
+        hasher.combine(geometry)
+    }
+
+    private enum KnownKeys {
+        static let all: Set<String> = [
+            "contentHash", "sourceRevision", "decoderVersion", "geometry",
+        ]
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: PortablePackageDynamicKey.self)
+        contentHash = try c.decode(String.self, forKey: "contentHash")
+        sourceRevision = try c.decode(UInt64.self, forKey: "sourceRevision")
+        decoderVersion = try c.decode(String.self, forKey: "decoderVersion")
+        geometry = try c.decodeIfPresent(PhotoPixelDimensions.self, forKey: "geometry")
+        unknownJSONValues = try c.decodeUnknownJSONValues(excludingKnownKeys: KnownKeys.all)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: PortablePackageDynamicKey.self)
+        try c.encode(contentHash, forKey: "contentHash")
+        try c.encode(sourceRevision, forKey: "sourceRevision")
+        try c.encode(decoderVersion, forKey: "decoderVersion")
+        try c.encodeIfPresent(geometry, forKey: "geometry")
+        try c.encodeUnknownJSONValues(unknownJSONValues)
     }
 
     /// Build a fingerprint from bytes that are already available to the caller.
@@ -116,7 +157,8 @@ struct PortablePhotoSourceFingerprint: Codable, Hashable, Sendable, Equatable {
             contentHash: contentHash,
             sourceRevision: sourceRevision,
             decoderVersion: decoderVersion,
-            geometry: geometry
+            geometry: geometry,
+            unknownJSONValues: unknownJSONValues
         )
     }
 
@@ -173,13 +215,46 @@ struct PortablePhotoSourceFingerprint: Codable, Hashable, Sendable, Equatable {
 struct PortablePhotoIdentity: Codable, Hashable, Sendable, Equatable {
     let assetID: PortablePhotoAssetID
     let sourceFingerprint: PortablePhotoSourceFingerprint
+    /// Members written by a newer producer, retained on rewrite (P2-03). Excluded from
+    /// equality and hashing: identity is the asset UUID and its source fingerprint.
+    var unknownJSONValues: [String: PortablePackageRawJSONValue] = [:]
 
     init(
         assetID: PortablePhotoAssetID,
-        sourceFingerprint: PortablePhotoSourceFingerprint
+        sourceFingerprint: PortablePhotoSourceFingerprint,
+        unknownJSONValues: [String: PortablePackageRawJSONValue] = [:]
     ) {
         self.assetID = assetID
         self.sourceFingerprint = sourceFingerprint
+        self.unknownJSONValues = unknownJSONValues
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.assetID == rhs.assetID && lhs.sourceFingerprint == rhs.sourceFingerprint
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(assetID)
+        hasher.combine(sourceFingerprint)
+    }
+
+    private enum KnownKeys {
+        static let all: Set<String> = ["assetID", "sourceFingerprint"]
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: PortablePackageDynamicKey.self)
+        assetID = try c.decode(PortablePhotoAssetID.self, forKey: "assetID")
+        sourceFingerprint = try c.decode(
+            PortablePhotoSourceFingerprint.self, forKey: "sourceFingerprint")
+        unknownJSONValues = try c.decodeUnknownJSONValues(excludingKnownKeys: KnownKeys.all)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: PortablePackageDynamicKey.self)
+        try c.encode(assetID, forKey: "assetID")
+        try c.encode(sourceFingerprint, forKey: "sourceFingerprint")
+        try c.encodeUnknownJSONValues(unknownJSONValues)
     }
 
     var cacheKey: String {
@@ -195,7 +270,8 @@ struct PortablePhotoIdentity: Codable, Hashable, Sendable, Equatable {
     func with(geometry: PhotoPixelDimensions?) -> Self {
         Self(
             assetID: assetID,
-            sourceFingerprint: sourceFingerprint.with(geometry: geometry)
+            sourceFingerprint: sourceFingerprint.with(geometry: geometry),
+            unknownJSONValues: unknownJSONValues
         )
     }
 
