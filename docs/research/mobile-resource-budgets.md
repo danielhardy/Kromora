@@ -73,6 +73,14 @@ re-decide), memory warning (evict everything reclaimable), and thermal ≥ serio
 speculative classes). Eviction is clean: caches are projections that can always be rebuilt from
 the package, so eviction never needs a checkpoint.
 
+Production status (P2-05 / KRMA-1317): the thumbnail class of this policy is implemented in
+`ThumbnailStorageBudget`. On iOS it selects the tier below by physical RAM and caps the
+in-memory thumbnail cache plus the live packed-frame index (entries and addressed bytes);
+`ThumbnailFrameStore` evicts least-recently-used live records after each append and on
+`trimCleanCache()`. macOS keeps its pre-existing 256-entry / 32 MiB memory cache and unbounded
+packed store. The remaining classes (analysis, render intermediates) and the memory-warning /
+thermal triggers stay with their owning tickets (P3-02 owns process-wide admission).
+
 ## Dirty-session checkpoints
 
 Reuses the P0-05 policy. The runner calls `SessionCheckpointing.checkpoint` **before** a job is

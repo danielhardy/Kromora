@@ -114,6 +114,17 @@ oldest records are discarded first and regenerate from package originals when ne
 limits apply through shutdown, which makes one explicit attempt. These frames remain disposable cache
 data and can always be regenerated from package originals.
 
+Retention on disk is bounded by `ThumbnailStorageBudget` (KRMA-1317). macOS keeps the pre-existing
+behavior — the in-memory thumbnail cache holds 256 entries / 32 MiB and the packed store is
+unbounded. On iOS the budget is selected from the P0-09 device RAM tiers and caps both the
+in-memory cache and the live packed index (entries and addressed bytes); after each successful
+append, and whenever `trimCleanCache()` is called, least-recently-used live records (by session
+write/read order) are evicted until the caps hold. Evicted frames are clean cache misses that
+regenerate from package originals; their pack bytes become reclaimable space for the maintenance
+compaction above. Records still pending a write are never trimmed — they are bounded by the
+128-record / 8 MiB pending limits instead. The iOS numbers are provisional P0-09 hypotheses inside
+the per-tier total cache ceilings and are revised only with B5-02 device evidence.
+
 Packed thumbnail keys embed the raster long edge (`<asset hash>-o1200` / `-e1200`). The Library
 grid's square `.fill` cells of up to 300 pt need 600 px on the short side at 2×; supporting a 2:1
 frame therefore requires a 1200 px long edge. This retains the whole frame for fitted/editor first

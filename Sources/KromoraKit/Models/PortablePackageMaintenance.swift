@@ -283,6 +283,12 @@ final class PortablePackagePackedThumbnailStore {
 
     var keys: [String] { Array(entries.keys) }
 
+    /// Live payload length per key, so a retention budget can choose victims by bytes without
+    /// reading any pack data.
+    var liveEntryByteCounts: [String: UInt64] {
+        entries.mapValues(\.length)
+    }
+
     var physicalByteCount: UInt64 {
         regularFileBytes { _ in true }
     }

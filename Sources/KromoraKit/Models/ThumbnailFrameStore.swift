@@ -156,6 +156,13 @@ actor ThumbnailFrameStore {
     private let directory: URL
     private let workScheduler: ImageWorkScheduler?
     private let flushTimer: ThumbnailFrameStoreFlushTimer
+    /// Retention caps for the on-disk packed cache. The platform default is unbounded on macOS
+    /// (the pre-P2-05 behavior) and tier-bounded on iOS; see `ThumbnailStorageBudget`.
+    private var storageBudget: ThumbnailStorageBudget
+    /// Last-use order of live packed keys within this session, for budget eviction. A write or a
+    /// successful read counts as use; keys never touched this session sort oldest.
+    private var accessSequenceByKey: [String: UInt64] = [:]
+    private var nextAccessSequence: UInt64 = 0
     private let placeholderSweepJobID = ImageWorkScheduler.JobID(
         "placeholder-thumbnail-sweep-\(UUID().uuidString)"
     )
@@ -191,13 +198,16 @@ actor ThumbnailFrameStore {
     private(set) var countTriggeredFlushCount = 0
     private(set) var failedFlushCount = 0
     private(set) var evictedPendingCount = 0
+    private(set) var budgetEvictedCount = 0
 
     init(
         directory: URL, workScheduler: ImageWorkScheduler? = nil,
+        storageBudget: ThumbnailStorageBudget = .platform,
         flushTimer: ThumbnailFrameStoreFlushTimer = .init()
     ) {
         self.directory = directory
         self.workScheduler = workScheduler
+        self.storageBudget = storageBudget
         self.flushTimer = flushTimer
     }
 
@@ -231,6 +241,7 @@ actor ThumbnailFrameStore {
             guard let image = try? PresentationFrameEnvelope.decodeRaster(of: frame) else {
                 return (nil, true)
             }
+            recordAccess(forKey: key)
             return (Hit(frame: frame, image: image), false)
         }
         guard openStoreIfNeeded() else { return (nil, false) }
@@ -258,6 +269,7 @@ actor ThumbnailFrameStore {
                     }
                     guard frame.kind == kind.presentationKind else { throw PresentationFrameEnvelope.DecodeError.identityMismatch }
                     let image = try PresentationFrameEnvelope.decodeRaster(of: frame)
+                    recordAccess(forKey: key)
                     return (Hit(frame: frame, image: image), false)
                 } catch {
                     foundDamagedRecord = true
@@ -282,6 +294,7 @@ actor ThumbnailFrameStore {
         if let frame = pending[key]?.frame {
             guard frame.kind == kind.presentationKind,
                   !Self.hasPlaceholderIdentity(frame) else { return nil }
+            recordAccess(forKey: key)
             return frame.metadata
         }
         guard openStoreIfNeeded() else { return nil }
@@ -307,6 +320,7 @@ actor ThumbnailFrameStore {
                     removeIfSameRecord(key: key, data: data)
                     return nil
                 }
+                recordAccess(forKey: key)
                 return frame.metadata
             }
         }
@@ -336,6 +350,7 @@ actor ThumbnailFrameStore {
               let key = Self.key(kind, for: frame.identity.assetID) else { return }
         if pendingBatchID == nil { beginPendingBatch() }
         guard let batchID = pendingBatchID else { return }
+        recordAccess(forKey: key)
         admitPending(frame, key: key)
         guard !pending.isEmpty else {
             // Only a single record larger than the byte limit leaves nothing queued.
@@ -362,6 +377,7 @@ actor ThumbnailFrameStore {
     /// original. The pointer is removed from the index; compaction reclaims the bytes.
     func remove(_ kind: ThumbnailFrameKind, for assetID: PortablePhotoAssetID) {
         guard let key = Self.key(kind, for: assetID) else { return }
+        accessSequenceByKey.removeValue(forKey: key)
         removePending(forKey: key)
         clearBatchIfEmpty()
         guard openStoreIfNeeded() else { return }
@@ -374,7 +390,10 @@ actor ThumbnailFrameStore {
         let keys = assetIDs.flatMap { id in
             ThumbnailFrameKind.allCases.compactMap { Self.key($0, for: id) }
         }
-        for key in keys { removePending(forKey: key) }
+        for key in keys {
+            accessSequenceByKey.removeValue(forKey: key)
+            removePending(forKey: key)
+        }
         clearBatchIfEmpty()
         guard openStoreIfNeeded() else { return }
         refreshIfExternallyReplaced()
@@ -399,6 +418,38 @@ actor ThumbnailFrameStore {
     var liveEntryCount: Int {
         _ = openStoreIfNeeded()
         return store?.liveEntryCount ?? 0
+    }
+
+    /// Bytes the live packed index addresses. Pack files can hold more (superseded or
+    /// budget-evicted records) until maintenance compaction rewrites them.
+    var livePackedByteCount: UInt64 {
+        _ = openStoreIfNeeded()
+        return store?.spaceAccounting.liveBytes ?? 0
+    }
+
+    /// What one clean-cache trim removed and what remains live afterwards.
+    struct CleanCacheTrimReport: Sendable, Equatable {
+        let evictedEntries: Int
+        let liveEntriesAfter: Int
+        let liveBytesAfter: UInt64
+    }
+
+    /// Adopt a new retention budget, for example when the device tier or a pressure response
+    /// tightens it mid-session. Takes effect at the next trim; call `trimCleanCache()` to apply
+    /// it immediately.
+    func updateStorageBudget(_ budget: ThumbnailStorageBudget) {
+        storageBudget = budget
+    }
+
+    /// Evict least-recently-used live packed records until `storageBudget` holds. Records are
+    /// clean projections: an evicted frame is a plain cache miss and regenerates from its
+    /// package original when next requested, so trimming never touches package truth. Records
+    /// still pending a write are exempt (they are bounded separately) and are trimmed by the
+    /// post-append pass once they land. The freed pack bytes are physical reclaimable space;
+    /// maintenance compaction rewrites the packs when its threshold admits them.
+    @discardableResult
+    func trimCleanCache() -> CleanCacheTrimReport {
+        trimPackedStoreToBudget()
     }
 
     var physicalByteCount: UInt64 {
@@ -470,6 +521,76 @@ actor ThumbnailFrameStore {
     private func removePending(forKey key: String) {
         guard let removed = pending.removeValue(forKey: key) else { return }
         pendingRasterBytes -= removed.rasterByteCount
+    }
+
+    private func recordAccess(forKey key: String) {
+        nextAccessSequence &+= 1
+        accessSequenceByKey[key] = nextAccessSequence
+    }
+
+    /// Oldest-use-first eviction until the live index fits `storageBudget`. Deterministic:
+    /// never-touched keys come first (sequence zero, key order breaking ties), then the least
+    /// recently written or read. Pending writes are exempt so a trim cannot drop a record that
+    /// has not landed yet.
+    private func trimPackedStoreToBudget() -> CleanCacheTrimReport {
+        guard storageBudget.hasPackedCap else {
+            return CleanCacheTrimReport(
+                evictedEntries: 0, liveEntriesAfter: store?.liveEntryCount ?? 0,
+                liveBytesAfter: store?.spaceAccounting.liveBytes ?? 0
+            )
+        }
+        guard openStoreIfNeeded(), let store else {
+            return CleanCacheTrimReport(evictedEntries: 0, liveEntriesAfter: 0, liveBytesAfter: 0)
+        }
+        refreshIfExternallyReplaced()
+        let byteCounts = store.liveEntryByteCounts
+        var liveEntries = byteCounts.count
+        var liveBytes = byteCounts.values.reduce(UInt64(0), &+)
+        guard storageBudget.exceedsPackedCap(liveEntries: liveEntries, liveBytes: liveBytes)
+        else {
+            return CleanCacheTrimReport(
+                evictedEntries: 0, liveEntriesAfter: liveEntries, liveBytesAfter: liveBytes
+            )
+        }
+        let candidates = byteCounts.keys
+            .filter { pending[$0] == nil }
+            .sorted { lhs, rhs in
+                let left = accessSequenceByKey[lhs] ?? 0
+                let right = accessSequenceByKey[rhs] ?? 0
+                return left != right ? left < right : lhs < rhs
+            }
+        var victims: [String] = []
+        for key in candidates {
+            guard storageBudget.exceedsPackedCap(liveEntries: liveEntries, liveBytes: liveBytes)
+            else { break }
+            victims.append(key)
+            liveEntries -= 1
+            liveBytes -= byteCounts[key] ?? 0
+        }
+        guard !victims.isEmpty else {
+            return CleanCacheTrimReport(
+                evictedEntries: 0, liveEntriesAfter: liveEntries, liveBytesAfter: liveBytes
+            )
+        }
+        do {
+            try store.remove(keys: victims)
+        } catch {
+            return CleanCacheTrimReport(
+                evictedEntries: 0, liveEntriesAfter: store.liveEntryCount,
+                liveBytesAfter: store.spaceAccounting.liveBytes
+            )
+        }
+        budgetEvictedCount += victims.count
+        for key in victims { accessSequenceByKey.removeValue(forKey: key) }
+        // Forget keys another instance removed from the index since they were last touched here.
+        accessSequenceByKey = accessSequenceByKey.filter {
+            byteCounts[$0.key] != nil || pending[$0.key] != nil
+        }
+        return CleanCacheTrimReport(
+            evictedEntries: victims.count,
+            liveEntriesAfter: store.liveEntryCount,
+            liveBytesAfter: store.spaceAccounting.liveBytes
+        )
     }
 
     private func nextTimerID() -> UInt64 {
@@ -611,6 +732,7 @@ actor ThumbnailFrameStore {
         }
         guard !didAppend else {
             consecutiveFlushFailures = 0
+            _ = trimPackedStoreToBudget()
             return
         }
 

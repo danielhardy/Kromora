@@ -49,8 +49,13 @@ enum PlatformThumbnailProvider {
 
     /// Thumbnails are small, but a long folder navigation session can otherwise retain one image per
     /// file forever. The cache stores the decoded `CGImage` behind its lock, so a cache hit returns
-    /// the retained bitmap instead of encoding and decoding a PNG.
-    private static let cache = ThumbnailImageCache(maxEntries: 256, maxCostBytes: 32 * 1024 * 1024)
+    /// the retained bitmap instead of encoding and decoding a PNG. Its entry and byte caps come
+    /// from `ThumbnailStorageBudget` (the pre-P2-05 256 / 32 MiB values on macOS, a smaller
+    /// device-tier allowance on iOS).
+    private static let cache = ThumbnailImageCache(
+        maxEntries: ThumbnailStorageBudget.platform.memoryCacheMaxEntries,
+        maxCostBytes: ThumbnailStorageBudget.platform.memoryCacheMaxCostBytes
+    )
 
     static func cacheStatistics() -> CacheStatistics { cache.statistics }
 
