@@ -1,0 +1,25 @@
+// Build settings for the two iOS XCTest bundles: KromoraPortableTests (the common, simulator-run
+// subset of Tests/KromoraKitTests) and KromoraMobileUITests (the native shell smoke, hosted by the
+// KromoraMobile app). Like MobileBase.xcconfig this file does not include Base.xcconfig, so no Mac
+// setting reaches an iOS test bundle.
+
+// Test bundles are not products: they carry their own identifiers, never the app's, and they are built
+// for the simulator only. No test lane needs a signed device build through the unsigned beta, so the
+// device platform is deliberately not listed. Every command passes CODE_SIGNING_ALLOWED=NO.
+PRODUCT_NAME = $(TARGET_NAME)
+PRODUCT_BUNDLE_IDENTIFIER = com.last8.kromora.tests.$(PRODUCT_NAME:rfc1034identifier)
+SDKROOT = iphoneos
+SUPPORTED_PLATFORMS = iphonesimulator
+TARGETED_DEVICE_FAMILY = 1,2
+IPHONEOS_DEPLOYMENT_TARGET = 26.0
+ARCHS = arm64
+EXCLUDED_ARCHS = x86_64
+SWIFT_VERSION = 6.0
+GENERATE_INFOPLIST_FILE = YES
+MARKETING_VERSION = 1.0
+CURRENT_PROJECT_VERSION = 1
+
+// Test code is always unoptimized and testable: the portable bundle uses `@testable import KromoraKit`.
+SWIFT_OPTIMIZATION_LEVEL = -Onone
+DEBUG_INFORMATION_FORMAT = dwarf
+ENABLE_TESTABILITY = YES

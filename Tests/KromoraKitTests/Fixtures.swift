@@ -786,6 +786,10 @@ class TempDirectoryTestCase: XCTestCase {
         )
     }
 
+    // KRMA-1311: the Mac composition (AppKit panels, workspace, application lifecycle) exists only on
+    // macOS. The iOS composition arrives with the mobile Library (P2); until then suites that build an
+    // `AppViewModel` stay out of the portable test bundle.
+    #if os(macOS)
     @MainActor
     func makeAppViewModel(
         engine: any RenderEngining = FakeRenderEngine(),
@@ -875,6 +879,7 @@ class TempDirectoryTestCase: XCTestCase {
         appViewModels.append(viewModel)
         return viewModel
     }
+    #endif
 
     override func setUpWithError() throws {
         try super.setUpWithError()

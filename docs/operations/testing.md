@@ -181,8 +181,99 @@ xcrun simctl io "$SIM_ID" screenshot shell.png
 
 `simctl` cannot rotate a headless simulator, and `XCUIScreenshot` returns the framebuffer unrotated in landscape. To
 check rotation, drive the installed app from an XCUITest with `XCUIApplication(bundleIdentifier:)` and
-`XCUIDevice.shared.orientation`, assert on the elements and the window frame, then capture with `simctl io` while the
-device is still rotated. The permanent `KromoraMobileUITests` target and its simulator lanes are P1-07 and P1-12.
+`XCUIDevice.shared.orientation`, assert on the elements and the window frame. The permanent `KromoraMobileUITests`
+bundle does exactly that; see the next section. The script and hosted-CI wiring around these commands is P1-12.
+
+## Portable iOS tests and the mobile shell smoke
+
+`Tests/KromoraKitTests` is still one SwiftPM test target, so `swift test`, `scripts/test-affected.sh` and the
+`scripts/ci-tests.sh` lanes discover every suite and method on the Mac exactly as before (3,638 identifiers before
+this work, the same 3,638 plus the new `MobileTestPartitionTests` after). The Xcode project compiles the same folder a
+second time as `KromoraPortableTests`, a hostless, simulator-only unit-test bundle, and leaves out what cannot run
+there. The partition is a recorded exclusion list and two test plans, not a copy of any test:
+
+- **Files** (`membershipExceptions` of the `KromoraPortableTests` synchronized group in `Kromora.xcodeproj`): 160 of
+  370 Swift files, plus the 24 files under `Resources/` and `PerformanceBaselines/` that only SwiftPM's
+  `Bundle.module` resolves. A file is excluded when the iOS compiler rejects it or it only makes sense on the Mac: it
+  imports AppKit (55 files), builds the Mac composition through `makeAppViewModel`, `FakeSheets` or an AppKit
+  adapter, names a Mac-only view, event or security-scope API, launches a host process, is wholly a structural scan of
+  the source tree, or is a benchmark or performance harness. Every other file is portable by default, so a new test
+  file joins the iOS bundle unless it is excluded.
+- **Methods** (`Config/KromoraPortableTests.xctestplan` and `Config/KromoraPortableRender.xctestplan`, `skippedTests`).
+  The default plan, `KromoraPortableTests`, is the value, codec and model lane: it skips the optional lane named in
+  `scripts/ci-tests.sh` (real RAW fixtures and benchmarks stay opt-in) and the serial lane (real Core Image and
+  render-engine suites). The `KromoraPortableRender` plan adds the serial lane back. Both skip the same recorded
+  methods, each for one of these reasons:
+  - *Mac process identity.* Three `PortablePackageTransactionTests` methods classify a local writer through
+    `kern.uuid` and `proc_pidinfo`, which iOS reports as unknown, so every iOS lease is `.remoteOrUnknown`. The mobile
+    lease policy is P2-02.
+  - *Source-tree scans.* Methods that read `Sources/`, `scripts/` or the starter-Look sources through `#filePath`
+    (for example `RAWDevelopSettingsTests/testEveryGatedAdjustmentIsAppliedOnlyBehindItsOwnSupportedFlag`) are host
+    checks. They would pass on a simulator only because it shares the host file system.
+  - *Simulator render divergence* (open findings, not fixed here): `ToneCurveEngineContextTests` renders pure white
+    through the table-lookup tone-curve Core Image kernel on the iOS 26.5 simulator where the Mac renders the curve
+    value, and `VisionSemanticMaskProviderTests` fails with "Could not create inference context" in the render plan.
+    Whether either also happens on a device is unknown until B5; the owner is P1-09 and P3-01.
+  - *Simulator time.* `SlideLookGeneratorTests/testMalformedEncodingHeaderCannotFallBackToSRGBTransfer` took 560 s on
+    the simulator and 1.1 s on the Mac host. Test timeouts do not interrupt that synchronous stall.
+  - *A test-side race.* `VirtualCopyMetadataCoordinatorTests/testNoSourceClearsAndShutdownRejectsLatePublication`
+    hung twice in sequence on the simulator and passes alone. `ReadGate.waitUntilStarted` is already satisfied by the
+    cancelled first read, so `release` can run before the second read registers its continuation, and `shutdown`
+    then waits forever. The Mac mostly wins that race.
+- **Shared fixtures** keep one owner. `Fixtures.swift` compiles for both destinations; only `makeAppViewModel`, the Mac
+  composition, sits in `#if os(macOS)` until the mobile Library (P2) supplies its own services. A second SwiftPM test
+  target was not adopted: the two targets could not share `Fixtures.swift` without a support library that
+  `@testable import`s `KromoraKit`, which `swift build -c release` cannot compile, and moving the files would put each
+  one through the changed-files format gate (313 of 369 test files already fail it).
+
+`MobileTestPartitionTests` (a host `swift test` suite, itself on the exclusion list) keeps the partition honest: every
+excluded path exists, every unguarded file that imports AppKit or launches a host process is excluded, every
+unexcluded file that scans the source tree is skipped by method in both plans, the render plan only skips less than the
+default plan, the roadmap's first common suites and a floor of portable files stay in, and the host-only invariant suites
+stay out.
+
+Build and run the portable bundle on a simulator you select. Never erase a simulator that is not yours; create a
+disposable one with `xcrun simctl create`. The commands are unsigned and serial:
+
+```sh
+SIM_ID=…   # iPhone or iPad simulator on iOS 26
+xcodebuild -project Kromora.xcodeproj -scheme KromoraPortableTests -testPlan KromoraPortableTests \
+  -configuration Debug -destination "platform=iOS Simulator,id=$SIM_ID" \
+  -derivedDataPath artifacts/mobile-ci/<run> -resultBundlePath artifacts/mobile-ci/<run>/portable.xcresult \
+  -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES test
+xcodebuild -project Kromora.xcodeproj -scheme KromoraMobile -configuration Debug \
+  -destination "platform=iOS Simulator,id=$SIM_ID" -derivedDataPath artifacts/mobile-ci/<run> \
+  -resultBundlePath artifacts/mobile-ci/<run>/smoke.xcresult -parallel-testing-enabled NO \
+  -only-testing:KromoraMobileUITests CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES test
+```
+
+Use `-testPlan KromoraPortableRender` for the real-engine lane, and add `-only-testing:@<file>` with one
+`KromoraPortableTests/<Suite>` per line to split a long run: a foreground tool call and a hung simulator test are the
+two reasons to. Add `-enumerate-tests -test-enumeration-style flat -test-enumeration-format json
+-test-enumeration-output-path <file>` to `test-without-building` to list what a plan would run.
+`xcrun xcresulttool get test-results summary --path <result.xcresult>` reports counts, failures and skips; do not
+infer coverage from a successful build.
+
+`KromoraMobileUITests` launches the real unsigned app, asserts the placeholder Library, its disabled Import control,
+the collection list (a navigation stack on a phone, a sidebar on an iPad) and that rotation changes layout without
+relaunching or opening a second window, and attaches a screenshot per state. It needs no fixture, permission or launch
+argument, and it holds no production code. Physical devices, VoiceOver, accessories and narrow Stage Manager windows
+remain B5-05.
+
+Observed at the KRMA-1311 revision on iOS 26.5 simulators (iPhone 17 Pro and iPad Pro 13-inch M5, Xcode 27.2, a
+heavily loaded host): the default plan ran 1,504 tests on each, 1,502 passed, 0 failed and 2 skipped (the retired
+folder scanner's `XCTSkip`), in about eight minutes; the shell smoke passed all three tests on each; the render plan's
+additional 364 tests ran on the iPhone only (361 passed, 3 skipped). The simulator renders on its own Metal stack, so a
+render test that passes here is not a device budget.
+
+The first common value and codec suites run here: `EditDocumentTests`, `EditDocumentIdentityTests`,
+`PackagePathTests`, `RAWDevelopSettingsTests` (minus its source scan) and the portable package, library-session,
+history, mask and identity suites.
+
+Mixed suites that are excluded whole today although only one or two methods need the Mac (`CropTests`,
+`HistogramTests`, `ImageLoadingTests`, `LocalMaskRenderingTests`, `RenderEngineTests`, `LatestPreviewFrameStoreTests`,
+`KeyboardShortcutCatalogTests`, `WorkingSpaceTests`) are KRMA-1381; guard the Mac methods rather than the file when a
+feature needs that coverage on mobile.
 
 ## Optional RAW and performance work
 

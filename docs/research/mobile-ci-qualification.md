@@ -212,6 +212,37 @@ and results verify actual execution. Extend the manifest/launcher/Swift 6/no con
 hatch checks in `PackageSettingsTests` and `XcodeProjectInvariantTests`, resource/kernel checks
 and coordinator ownership gates as outlined in the shared architecture note.
 
+### P1-07 outcome (KRMA-1311, 22 December 2026)
+
+Implemented as the `KromoraPortableTests` and `KromoraMobileUITests` bundles in `Kromora.xcodeproj`; the commands,
+exclusion rules and skip reasons are in [Testing](../operations/testing.md#portable-ios-tests-and-the-mobile-shell-smoke).
+What differs from the proposal above, and what P1-12 inherits:
+
+- **One SwiftPM test target, not two.** `KromoraMacTests` was not created. `Tests/KromoraKitTests` stays whole, so
+  Mac discovery is identical (3,638 identifiers before; the same plus the 12 methods of `MobileTestPartitionTests`
+  after; no duplicates; `scripts/ci-tests.sh verify` still partitions into disjoint lanes). The iOS side compiles the
+  same folder minus a recorded exclusion list. A second SwiftPM target cannot share `Fixtures.swift` without a
+  support library that `@testable import`s the module, which a release build cannot compile, and moving files would
+  put each through the changed-files format gate. `scripts/test-affected.sh` therefore needed no change.
+- **The package scheme was not usable.** A package's test targets are absent from the PIF graph when the package is a
+  dependency of the project, so a project scheme cannot run them and `xcodebuild -scheme KromoraKit` produces an empty
+  `xctestrun`. The Xcode unit-test bundle is the working route; its scheme and the two plans are shared.
+- **Two plans.** `KromoraPortableTests` (default) is the value, codec and model lane, about eight minutes per form
+  factor on a loaded host. `KromoraPortableRender` adds the real-engine serial lane. A required CI lane should run the
+  default plan on both form factors and decide separately whether to run the render plan on a schedule.
+- **Observed**, iOS 26.5, iPhone 17 Pro and iPad Pro 13-inch (M5): default plan 1,504 tests per form factor (1,502 passed,
+  2 retired-scanner skips, 0 failed); shell smoke 3 of 3 on each; render plan's extra 364 tests on the iPhone only
+  (361 passed, 3 skipped). Unsigned Release device and simulator builds and `scripts/verify-mobile-app.sh` still pass,
+  as does `scripts/app-store-build.sh verify`.
+- **For P1-12.** (1) The skip lists were generated once from the `serial_filter` and `optional_filter` expressions in
+  `scripts/ci-tests.sh`; the lane audit should enumerate each plan (`test-without-building -enumerate-tests`) and fail
+  when an optional-lane test is enabled or the plan names a test that no longer exists. (2) A simulator test can stall
+  synchronously, and test timeouts do not interrupt that; run with a wall-clock limit around `xcodebuild` and treat an
+  expired limit as an incomplete gate. (3) Never rerun a hung test silently: one race (`VirtualCopyMetadataCoordinatorTests`)
+  and one 560 s stall are recorded as skips with reasons instead.
+- **Open findings** for P1-09 and P3-01, with no device evidence yet: the tone-curve table-lookup kernel renders white
+  and Vision cannot create an inference context on the simulator.
+
 ## Build and privacy checks
 
 P1-12 adds bundle/setting verification to the mobile job, preserving the Mac entitlement and

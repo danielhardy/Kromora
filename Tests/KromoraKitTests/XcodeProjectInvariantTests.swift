@@ -114,14 +114,15 @@ final class XcodeProjectInvariantTests: XCTestCase {
             }
         }
 
-        // Hand-added file entries would bypass the folder-content invariant, so only each target's
-        // KromoraKit framework link may appear as a build file, and no phase may list sources.
+        // Hand-added file entries would bypass the folder-content invariant, so only each app target's
+        // KromoraKit framework link, plus the one link of the portable iOS test bundle (KRMA-1311), may
+        // appear as a build file, and no phase may list sources.
         let buildFileLines = (section("PBXBuildFile", in: project) ?? "")
             .split(whereSeparator: \.isNewline)
             .filter { $0.contains("isa = PBXBuildFile") }
         XCTAssertEqual(
             buildFileLines.count,
-            Self.appTargets.count,
+            Self.appTargets.count + 1,
             "\(Self.invariant): project.pbxproj may list only each target's KromoraKit package product as a build file."
         )
         XCTAssertTrue(buildFileLines.allSatisfy { $0.contains("productRef") })
