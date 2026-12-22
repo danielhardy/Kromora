@@ -323,6 +323,35 @@ final class MobileTestPartitionTests: XCTestCase {
         XCTAssertFalse(mac.contains("Tests\""), "The Mac scheme runs no iOS test bundle.")
     }
 
+    func testMobileCIEntryPointAndHostedJobStayWired() throws {
+        // KRMA-1312: scripts/ci-mobile.sh is the one local/hosted mobile entry point, and the
+        // hosted `mobile` job runs it with explicit models and a retained evidence artifact.
+        // The generic destinations must stay signing-disabled; a signed or device-install path
+        // would add an account prerequisite to a lane that needs none.
+        let script = try read("scripts/ci-mobile.sh")
+        for needle in [
+            "generic/platform=iOS'", "generic/platform=iOS Simulator",
+            "CODE_SIGNING_ALLOWED=NO", "SWIFT_TREAT_WARNINGS_AS_ERRORS=YES",
+            "KROMORA_PHONE_SIM_ID", "KROMORA_PAD_SIM_ID", "KROMORA_MOBILE_RUN_DIR",
+            "KROMORA_MOBILE_RUNTIME_ID", "wall-clock", "verify-mobile-app.sh",
+        ] {
+            XCTAssertTrue(script.contains(needle), "ci-mobile.sh must contain \(needle)")
+        }
+        XCTAssertFalse(
+            script.contains("-allowProvisioningUpdates"),
+            "The unsigned lane must never provision.")
+        let workflow = try read(".github/workflows/ci.yml")
+        XCTAssertTrue(workflow.contains("\n  mobile:\n"), "ci.yml must define the mobile job.")
+        for needle in [
+            "scripts/ci-mobile.sh build", "scripts/ci-mobile.sh verify",
+            "scripts/ci-mobile.sh audit", "scripts/ci-mobile.sh test",
+            "scripts/ci-mobile.sh smoke", "KROMORA_PHONE_MODEL", "KROMORA_PAD_MODEL",
+            "retention-days: 30", "upload-artifact",
+        ] {
+            XCTAssertTrue(workflow.contains(needle), "ci.yml mobile job must contain \(needle)")
+        }
+    }
+
     func testUITestBundleHoldsOnlyTestCodeAndNeverLinksTheKit() throws {
         let folder = packageRoot.appendingPathComponent(Self.uiBundleName, isDirectory: true)
         let files = try FileManager.default.contentsOfDirectory(atPath: folder.path)

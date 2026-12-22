@@ -115,6 +115,62 @@ jobs:
             exit 1
           fi
 
+  # Unsigned mobile gate (KRMA-1312): generic iOS builds, bundle verification, the portable
+  # plan lane audit, portable simulator tests and the shell smoke on phone and iPad
+  # destinations. No signing identity, account or physical device is involved; the script
+  # provisions disposable simulators and deletes only those. The explicit model pair below is
+  # the hosted pair; KROMORA_MOBILE_RUNTIME_ID stays unset until a hosted inventory run pins
+  # one, so the newest runtime >= 26.0 offering both models is selected and recorded in the
+  # run's environment.txt/verification.json. A missing destination or timeout is an incomplete
+  # gate (script exit 3), not a pass. Evidence is retained for 30 days.
+  mobile:
+    name: Mobile unsigned build and simulator tests
+    runs-on: xcode-27
+    timeout-minutes: 180
+    env:
+      KROMORA_MOBILE_RUN_DIR: artifacts/mobile-ci/${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+      KROMORA_PHONE_MODEL: iPhone 17 Pro
+      KROMORA_PAD_MODEL: iPad Pro 13-inch (M5)
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Show toolchain and simulator inventory
+        run: |
+          swift --version
+          xcodebuild -version
+          xcrun simctl list runtimes
+          xcrun simctl list devicetypes | head -n 5
+
+      - name: Unsigned generic iOS builds
+        run: scripts/ci-mobile.sh build
+
+      - name: Verify bundles, settings and invariants
+        run: scripts/ci-mobile.sh verify
+
+      - name: Audit portable plan lanes
+        run: scripts/ci-mobile.sh audit
+
+      - name: Portable simulator tests (phone and iPad)
+        env:
+          KROMORA_MOBILE_SKIP_AUDIT: "1"
+        run: scripts/ci-mobile.sh test
+
+      - name: Mobile shell smoke (phone and iPad)
+        run: scripts/ci-mobile.sh smoke
+
+      - name: Retain mobile evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-ci-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 30
+          if-no-files-found: warn
+          path: |
+            artifacts/mobile-ci/**/*.log
+            artifacts/mobile-ci/**/*.json
+            artifacts/mobile-ci/**/*.txt
+            artifacts/mobile-ci/**/*.xcresult
+
   # Manual gate: run from the Actions tab (workflow_dispatch) before a release. It is not part of
   # the per-push or per-PR checks; see docs/research/ci-job-review-2026-12.md.
   smoke:

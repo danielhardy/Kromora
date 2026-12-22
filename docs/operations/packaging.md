@@ -54,12 +54,16 @@ reaches the Mac target (the Mac target is pinned to `SUPPORTED_PLATFORMS = macos
 | Package types | The same two exported UTIs as the Mac app, from the checked-in `Info.plist`. |
 | Version and build | `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` mirror `Base.xcconfig`. A single allocator across both platforms, and archiving the mobile target, are P4-15; `app-store-build.sh` neither reads nor bumps the mobile numbers. |
 
-Not yet present, and owned by later tickets: the privacy manifest and required-reason declarations (P4-15), signed
-builds, provisioning and archives (B5-01, P4-15), and a mobile CI job (P1-12). Library storage, writer ownership and
+Not yet present, and owned by later tickets: the privacy manifest and required-reason declarations (P4-15) and signed
+builds, provisioning and archives (B5-01, P4-15). The unsigned mobile CI job is present (P1-12): the `mobile` job in
+`.github/workflows/ci.yml` runs `scripts/ci-mobile.sh build|verify|audit|test|smoke`, whose `build` subcommand is
+the scripted form of the commands below with per-run artifact paths under `artifacts/mobile-ci/`. Library storage, writer ownership and
 lifecycle checkpoints on iOS arrive with P2; until then the shell mounts on the shared `AppLaunch` but never opens a
 library (see [application architecture](../architecture/application.md#ios-launcher-and-placeholder-shell-p1-06)).
 
-Build and check the unsigned products from the repository root (no account, certificate or provisioning profile):
+Build and check the unsigned products from the repository root (no account, certificate or provisioning profile).
+`scripts/ci-mobile.sh build` runs exactly these builds into a fresh `artifacts/mobile-ci/<run>` directory and
+verifies each bundle; the direct commands remain the debugging form:
 
 ```sh
 for kind in device simulator; do

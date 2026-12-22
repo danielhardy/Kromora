@@ -82,7 +82,6 @@
         "RenderEngineInteractivePrecisionTests",
         "RenderEngineProcessingPrefixAcceptanceTests",
         "RenderRequestTests",
-        "RenderStackTests",
         "RetouchCameraScaleDiagnosticsTests",
         "RetouchQualityEvaluationTests",
         "SlideLookGeneratorTests/testBundledAmberPrintMatchesTheGenerator()",

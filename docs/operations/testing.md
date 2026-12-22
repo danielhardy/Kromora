@@ -182,7 +182,9 @@ xcrun simctl io "$SIM_ID" screenshot shell.png
 `simctl` cannot rotate a headless simulator, and `XCUIScreenshot` returns the framebuffer unrotated in landscape. To
 check rotation, drive the installed app from an XCUITest with `XCUIApplication(bundleIdentifier:)` and
 `XCUIDevice.shared.orientation`, assert on the elements and the window frame. The permanent `KromoraMobileUITests`
-bundle does exactly that; see the next section. The script and hosted-CI wiring around these commands is P1-12.
+bundle does exactly that; see the next section. `scripts/ci-mobile.sh` wraps these commands,
+the portable tests and the plan audit in one local/hosted entry point; see
+[Mobile CI commands](#mobile-ci-commands-scriptsci-mobilesh) below.
 
 ## Portable iOS tests and the mobile shell smoke
 
@@ -274,6 +276,56 @@ Mixed suites that are excluded whole today although only one or two methods need
 `HistogramTests`, `ImageLoadingTests`, `LocalMaskRenderingTests`, `RenderEngineTests`, `LatestPreviewFrameStoreTests`,
 `KeyboardShortcutCatalogTests`, `WorkingSpaceTests`) are KRMA-1381; guard the Mac methods rather than the file when a
 feature needs that coverage on mobile.
+
+## Mobile CI commands (`scripts/ci-mobile.sh`)
+
+`scripts/ci-mobile.sh` is the single unsigned entry point for the mobile lanes, locally and in
+the hosted `mobile` job in `.github/workflows/ci.yml`. It changes no Mac gate:
+`scripts/ci-tests.sh` lanes, `scripts/app-store-build.sh` and `scripts/test-affected.sh` behave
+exactly as before. Run it from the repository root:
+
+```sh
+scripts/ci-mobile.sh build    # Release generic iOS + generic iOS Simulator builds, signing disabled
+scripts/ci-mobile.sh verify   # bundles, Swift 6/deployment settings, package deps, invariant suites
+scripts/ci-mobile.sh audit    # portable plan lane audit (below)
+scripts/ci-mobile.sh test     # portable default-plan tests on the phone and iPad destinations
+scripts/ci-mobile.sh smoke    # KromoraMobileUITests on both destinations
+scripts/ci-mobile.sh all      # all of the above in one run directory
+```
+
+- **Artifacts.** Every run writes to a fresh `artifacts/mobile-ci/<run>` directory
+  (`KROMORA_MOBILE_RUN_DIR` overrides; the directory must be fresh or already owned by this
+  script). It holds `environment.txt` (toolchain, revision, host, simulator inventory),
+  per-command logs, `build-settings-<kind>.txt`, `inventory-<plan>.json`, result bundles,
+  `steps.jsonl` and `verification.json` (revision, selected simulators, per-step status and
+  test counts). Paths recorded there are relative to the repository root.
+- **Destinations.** `KROMORA_PHONE_SIM_ID` / `KROMORA_PAD_SIM_ID` select existing simulators;
+  they are validated against `simctl` and the schemes' destinations, booted, and never erased.
+  Without them the script provisions disposable `KromoraCI-<form>-<pid>` simulators from
+  `KROMORA_PHONE_MODEL` / `KROMORA_PAD_MODEL` on `KROMORA_MOBILE_RUNTIME_ID` when set, otherwise
+  the newest runtime >= 26.0 offering both models, and deletes only the simulators it created.
+  The workflow pins the model pair (iPhone 17 Pro, iPad Pro 13-inch (M5)) and leaves the runtime
+  to that selection until a hosted inventory run pins one; the chosen pair is recorded in the
+  run's `environment.txt`/`verification.json` either way.
+- **Lane audit.** `audit` builds the portable bundle for testing, enumerates the full inventory
+  and each plan (`-enumerate-tests`, flat JSON), and fails when a plan's `skippedTests` names a
+  test that no longer exists, when the default plan enables a serial- or optional-lane test
+  (the `serial_filter`/`optional_filter` expressions in `scripts/ci-tests.sh`), when the render
+  plan enables an optional-lane test, or when the roadmap's common suites leave the default
+  plan. `test` runs the audit first unless `KROMORA_MOBILE_SKIP_AUDIT=1`.
+- **Limits and exit codes.** Each `xcodebuild` runs under a wall clock
+  (`KROMORA_MOBILE_BUILD_TIMEOUT` 1800 s, `KROMORA_MOBILE_TEST_TIMEOUT` 2400 s,
+  `KROMORA_MOBILE_SMOKE_TIMEOUT` 1200 s, `KROMORA_MOBILE_AUDIT_TIMEOUT` 1800 s) because a
+  synchronous simulator stall is not interrupted by test timeouts (KRMA-1311); there is no
+  automatic retry. Exit 0 is a pass, 1 a failed build/test/check, 2 usage, and 3 an incomplete
+  gate (missing destination/runtime/model, timeout, zero executed tests, or a missing result
+  bundle) — reported distinctly in `verification.json`, never as a pass. Simulator runs are
+  serial, one derived-data directory and result bundle per destination, and a Swift-warning
+  scan backstops `SWIFT_TREAT_WARNINGS_AS_ERRORS=YES`.
+- **Hosted job.** The `mobile` job runs build, verify, audit, test and smoke on the `xcode-27`
+  image and uploads the run directory's logs, JSON/text records and `.xcresult` bundles as a
+  `mobile-ci-<run_id>-<attempt>` artifact retained for 30 days. The local `all` subcommand is
+  the CI-equivalent execution.
 
 ## Optional RAW and performance work
 

@@ -243,6 +243,53 @@ What differs from the proposal above, and what P1-12 inherits:
 - **Open findings** for P1-09 and P3-01, with no device evidence yet: the tone-curve table-lookup kernel renders white
   and Vision cannot create an inference context on the simulator.
 
+### P1-12 outcome (KRMA-1312, 22 December 2026)
+
+Implemented `scripts/ci-mobile.sh` as the single local/hosted entry point
+(`build|verify|audit|test|smoke|all`) and the hosted `mobile` job in `.github/workflows/ci.yml`.
+The Mac gates and `scripts/test-affected.sh` are unchanged. What P1-12 adds over the proposal
+and the P1-07 inheritance:
+
+- **Reproducible artifact paths.** Each run uses a fresh `artifacts/mobile-ci/<run>` directory
+  (`KROMORA_MOBILE_RUN_DIR` in CI is `<sha>-<run_id>-<attempt>`), holding `environment.txt`,
+  per-command logs, build settings, enumeration inventories, result bundles, `steps.jsonl` and
+  `verification.json` with repository-relative paths. The hosted job uploads that allowlist
+  (logs, JSON/text records, `.xcresult`) retained for 30 days.
+- **Destination contract.** Provided `KROMORA_PHONE_SIM_ID`/`KROMORA_PAD_SIM_ID` simulators are
+  validated and booted, never erased. Otherwise disposable simulators are provisioned from the
+  pinned model pair on `KROMORA_MOBILE_RUNTIME_ID` when set, else the newest runtime >= 26.0
+  offering both models; the workflow pins the models and records the selected pair in the run
+  evidence. Only simulators the run created are deleted.
+- **Lane audit.** `ci-mobile.sh audit` enumerates the full portable inventory and both plans and
+  fails on stale `skippedTests` entries, serial-lane tests enabled in the default plan,
+  optional-lane tests enabled in either plan, or loss of the roadmap common suites, comparing
+  against the live `serial_filter`/`optional_filter` in `scripts/ci-tests.sh`.
+- **Incomplete is not pass.** Every `xcodebuild` runs under a wall clock (the KRMA-1311 stall);
+  expiry, a missing/ineligible destination, zero executed tests or a missing result bundle exit
+  3 and are recorded as `incomplete` in `verification.json`. There is no automatic retry.
+- **Verification breadth.** `build` runs the generic Release device/simulator builds unsigned
+  with warnings as errors, a Swift-warning scan, resolved-settings checks (Swift 6.0,
+  deployment 26.0) and `verify-mobile-app.sh` per bundle; `verify` re-checks the bundles and
+  their linked libraries (no AppKit/Cocoa), the zero-dependency package manifest, and the host
+  `MobileTestPartitionTests`/`XcodeProjectInvariantTests`/`PackageSettingsTests` suites.
+
+Local CI-equivalent evidence (KRMA-1312, `scripts/ci-mobile.sh all` plus a test/smoke rerun in
+the same owned run directory after the destination-cache fix, iOS 26.5, iPhone 17 Pro + iPad
+Pro 13-inch (M5), unsigned, Xcode 27.2): generic device and simulator Release builds passed and
+both bundles verified; host invariant suites passed (51 tests); the lane audit passed (1,876
+portable tests enumerated; default plan enables 1,505, render plan 1,789) after it caught and
+KRMA-1312 removed one stale skip (`RenderStackTests` in the default plan, whose file is
+membership-excluded from the bundle); the portable default plan executed 1,504 tests on each
+form factor (0 failed, 2 skipped, the retired scanner's `XCTSkip`); shell smoke passed 3 of 3
+on each. Evidence under `artifacts/mobile-ci/krma-1312-local3/` (`verification.json`,
+`steps.jsonl`, inventories, logs, result bundles); disposable simulators were deleted by the
+script. The runtime-unset auto-selection path (the hosted default) was validated against the
+captured simulator inventory and a live smoke run. The provided-simulator-ID path shares the
+same ensure/validate/boot code as provisioning and was not separately executed; no existing
+simulator was booted or modified for this ticket. Hosted execution on the `xcode-27` image is
+not claimed: the first hosted run's inventory (recorded by the job's first step and
+`environment.txt`) is where the runtime pair gets pinned.
+
 ## Build and privacy checks
 
 P1-12 adds bundle/setting verification to the mobile job, preserving the Mac entitlement and
