@@ -229,6 +229,12 @@ final class PortableLibrarySession {
             at: resolved.url, now: clock.now(),
             asynchronousIndexLoading: asynchronousIndexLoading, instanceID: instanceID)
         opened.libraryAccess = resolved.access
+        // Mirror PackageOpening.open(instanceID:): a root swapped between resolution and the
+        // lease must not be bound as this instance.
+        guard opened.package.manifest.libraryID == resolved.logicalLibraryID else {
+            opened.releaseUnbound()
+            throw LocalLibraryRegistryError.displacedPackage(instanceID: instanceID)
+        }
         try self.init(
             opened: opened, indexURL: registry.indexURL(forInstanceID: instanceID),
             pageSize: pageSize, clock: clock, scheduler: scheduler,
