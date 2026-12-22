@@ -22,6 +22,15 @@ final class PortablePackageTransactionTests_RollbackRetry: TempDirectoryTestCase
         try? String(contentsOf: package.appendingPathComponent(path), encoding: .utf8)
     }
 
+    /// Journals record backup paths relative to the package root (absolute in journals
+    /// written by older builds); resolve either form against this package.
+    private func journalBackupURL(_ package: URL, _ backupPath: String) -> URL {
+        if backupPath.hasPrefix("/") {
+            return URL(fileURLWithPath: backupPath)
+        }
+        return package.appendingPathComponent(backupPath)
+    }
+
     private func journalURLs(_ package: URL) -> [URL] {
         let directory = package.appendingPathComponent("Recovery/Transactions")
         return ((try? FileManager.default.contentsOfDirectory(
@@ -99,7 +108,8 @@ final class PortablePackageTransactionTests_RollbackRetry: TempDirectoryTestCase
             PortablePackageTransactionJournal.self, from: Data(contentsOf: journal))
         let backup = try XCTUnwrap(decoded.files.first?.backupPath)
         try FileManager.default.removeItem(at: stateURL)
-        try FileManager.default.moveItem(at: URL(fileURLWithPath: backup), to: stateURL)
+        try FileManager.default.moveItem(
+            at: journalBackupURL(package, backup), to: stateURL)
 
         _ = try PortablePackageTransaction.recover(at: package)
         XCTAssertEqual(read(package, "State/value.txt"), "old")
@@ -153,7 +163,8 @@ final class PortablePackageTransactionTests_RollbackRetry: TempDirectoryTestCase
             PortablePackageTransactionJournal.self, from: Data(contentsOf: journal))
         let backup = try XCTUnwrap(decoded.files.first?.backupPath)
         try FileManager.default.removeItem(at: stateURL)
-        try FileManager.default.moveItem(at: URL(fileURLWithPath: backup), to: stateURL)
+        try FileManager.default.moveItem(
+            at: journalBackupURL(package, backup), to: stateURL)
 
         _ = try PortablePackageTransaction.recover(at: package)
         XCTAssertEqual(read(package, "State/value.txt"), "same")
@@ -180,7 +191,7 @@ final class PortablePackageTransactionTests_RollbackRetry: TempDirectoryTestCase
         try PackageJSONCoder.encode(decoded).write(to: journal)
         let backup = try XCTUnwrap(decoded.files.first?.backupPath)
         try FileManager.default.removeItem(at: stateURL)
-        try FileManager.default.removeItem(at: URL(fileURLWithPath: backup))
+        try FileManager.default.removeItem(at: journalBackupURL(package, backup))
 
         XCTAssertThrowsError(try PortablePackageTransaction.recover(at: package))
         XCTAssertEqual(journalURLs(package).count, 1)

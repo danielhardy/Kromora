@@ -98,6 +98,46 @@ final class PortablePackageFaultInjector: Sendable {
     }
 }
 
+/// How a writer lease proves ownership for as long as it is held. The two policies never
+/// take over each other's lock files (see `PortablePackageLease`): a package carrying one
+/// policy's lock is a recovery stop for the other, never a takeover candidate.
+enum PortablePackageLeasePolicy: Sendable {
+    /// The established Mac lease: a `manifest.lock` info file with a 180-second heartbeat
+    /// expiry. A conclusively dead same-host writer is recoverable early; an expired lease
+    /// under a live or unverifiable writer needs explicit confirmation before takeover.
+    case expiringHeartbeat
+    /// The app-local session lease (P2-02): an exclusive non-blocking `flock` on the open
+    /// package directory held for the whole session, a process-local registry keyed by the
+    /// directory inode, and a fresh owner token recorded in the `manifest.lock` witness.
+    /// Elapsed time never revokes this ownership — a suspended holder is still the owner —
+    /// so heartbeat renewal is diagnostic only. If ownership cannot be established
+    /// conclusively, acquisition fails and no writer starts.
+    case sessionLifetimeOSLock(
+        instanceID: UUID, isAvailable: @Sendable () -> Bool)
+
+    static func sessionLifetime(
+        instanceID: UUID, isAvailable: @escaping @Sendable () -> Bool = { true }
+    ) -> PortablePackageLeasePolicy {
+        .sessionLifetimeOSLock(instanceID: instanceID, isAvailable: isAvailable)
+    }
+
+    /// The policy a newly opened session uses unless a caller overrides it. On iOS, an
+    /// app-local registered instance opens with the session-lifetime OS lock; on macOS the
+    /// established heartbeat lease is preserved for every route, as is every iOS legacy
+    /// path-based or external route. Tests pass an explicit policy to exercise the
+    /// session-lifetime ownership rules deterministically on any host.
+    static func defaultForOpen(
+        instanceID: UUID?, kind: LocalLibraryInstanceEntry.Kind?
+    ) -> PortablePackageLeasePolicy {
+        #if os(iOS)
+            if let instanceID, kind == .appLocal {
+                return .sessionLifetime(instanceID: instanceID)
+            }
+        #endif
+        return .expiringHeartbeat
+    }
+}
+
 struct PortablePackageLeaseInfo: Codable, Equatable, Sendable {
     let ownerID: UUID
     let deviceName: String
@@ -166,9 +206,37 @@ struct PortablePackageLeaseInfo: Codable, Equatable, Sendable {
     }
 }
 
+/// The on-disk witness a session-lifetime lease leaves in `manifest.lock`. It proves only
+/// which instance and owner token last held the directory lock; the kernel `flock` held for
+/// the session is the authority, and a copied witness never proves local provenance. The
+/// file is transient recovery state: clean release removes it under ownership, a crash leaves
+/// it for the next owner to reclaim under the lock, and verified copies exclude it either way.
+struct PortablePackageSessionWitness: Codable, Equatable, Sendable {
+    static let currentVersion = 1
+
+    let version: Int
+    let instanceID: UUID
+    let ownerID: UUID
+    /// Diagnostic only: when this session took ownership. Never an expiry or takeover input.
+    let acquiredAt: Date
+
+    func matches(instanceID expectedInstanceID: UUID, ownerID expectedOwnerID: UUID) -> Bool {
+        version == Self.currentVersion
+            && instanceID == expectedInstanceID
+            && ownerID == expectedOwnerID
+    }
+}
+
 enum PortablePackageLeaseError: Error, Equatable, LocalizedError, CustomStringConvertible {
     case contended(PortablePackageLeaseInfo)
     case expired(PortablePackageLeaseInfo)
+    /// Another session holds the session-lifetime OS lock for this package. Elapsed time
+    /// never releases it; only that session ending (or its process dying) does.
+    case sessionLockHeld
+    /// Ownership could not be established conclusively (an unreadable or foreign lock
+    /// witness, a legacy Mac lock under the session policy, a replaced/symlinked root, or
+    /// unavailable storage). Writes halt rather than guess.
+    case ownershipUncertain
     /// The lock was acquired by this process/session, but ownership could not be retained.
     /// This is intentionally distinct from `expired`, which describes a stale previous session
     /// during acquisition and is the only state eligible for explicit recovery.
@@ -189,6 +257,10 @@ enum PortablePackageLeaseError: Error, Equatable, LocalizedError, CustomStringCo
             }
         case .expired(let info):
             return "The previous session on \(info.deviceName) (pid \(info.processID)) did not close cleanly, so the package writer lease has expired"
+        case .sessionLockHeld:
+            return "This library is already being written by another Kromora session. Close it there before opening it here."
+        case .ownershipUncertain:
+            return "Kromora cannot verify who owns this library's writer lock, so writes are stopped. Reopen the library to retry; if this keeps happening, the library needs recovery before it can be edited."
         case .lostDuringSession:
             return "The package writer lease was lost during this editing session. Writes are paused; keep unsaved edits and reopen the library to continue."
         case .notOwner: return "This session does not own the package writer lease"
@@ -213,7 +285,27 @@ final class PortablePackageLease: Sendable {
         var info: PortablePackageLeaseInfo
         var released = false
         var lostDuringSession = false
+        /// Session-lifetime ownership; nil for expiring-heartbeat leases.
+        var sessionOwnership: SessionOwnership?
     }
+
+    private struct SessionOwnership: Sendable {
+        /// The open package-directory descriptor carrying the lifetime `flock`.
+        var descriptor: Int32
+        /// `st_dev:st_ino` of the directory at acquisition; root replacement changes it.
+        let inodeKey: String
+        let instanceID: UUID
+        let ownerID: UUID
+        /// Storage-availability probe (protected data on iOS). False halts ownership
+        /// validation without latching loss, so validation can pass again once storage is
+        /// available while this session still provably holds the lock.
+        let isAvailable: @Sendable () -> Bool
+    }
+
+    /// Directories (by inode) this process already holds a session-lifetime lock for.
+    /// Separate opens contend on `flock` even inside one process; the registry makes a
+    /// same-process second writer fail before it touches the witness.
+    private static let sessionLockRegistry = OSAllocatedUnfairLock(initialState: Set<String>())
 
     let packageRoot: URL
     let ownerID: UUID
@@ -222,11 +314,26 @@ final class PortablePackageLease: Sendable {
     /// Serializes this lease's own fence holds (renew, release) so two threads sharing the lease
     /// never contend with each other for the package fence and mistake it for a takeover.
     private let fenceGate = NSLock()
+    /// Serializes session-lifetime ownership validation against release. Recursive because
+    /// validation runs inside the gate it also reads under (`withOwnershipFence`).
+    private let sessionGate = NSRecursiveLock()
     private let writerMutationQueue = DispatchQueue(
         label: "com.kromora.package-writer-mutation", qos: .utility
     )
 
     var info: PortablePackageLeaseInfo { state.withLock { $0.info } }
+
+    /// The ownership policy this lease was acquired under.
+    var leasePolicy: PortablePackageLeasePolicy {
+        state.withLock { state in
+            guard let ownership = state.sessionOwnership else { return .expiringHeartbeat }
+            return .sessionLifetime(
+                instanceID: ownership.instanceID, isAvailable: ownership.isAvailable)
+        }
+    }
+
+    /// Whether this lease holds the session-lifetime OS lock.
+    var isSessionLifetime: Bool { state.withLock { $0.sessionOwnership != nil } }
 
     /// Serializes same-session package mutations that must read a current value and publish a
     /// related transaction without a concurrent edit slipping between those steps.
@@ -252,11 +359,15 @@ final class PortablePackageLease: Sendable {
         try writerMutationQueue.sync(execute: body)
     }
 
-    private init(packageRoot: URL, info: PortablePackageLeaseInfo, duration: TimeInterval) {
+    private init(
+        packageRoot: URL, info: PortablePackageLeaseInfo, duration: TimeInterval,
+        sessionOwnership: SessionOwnership? = nil
+    ) {
         self.packageRoot = packageRoot
         ownerID = info.ownerID
         self.duration = duration
-        state = OSAllocatedUnfairLock(initialState: State(info: info))
+        state = OSAllocatedUnfairLock(
+            initialState: State(info: info, sessionOwnership: sessionOwnership))
     }
 
     deinit {
@@ -316,8 +427,14 @@ final class PortablePackageLease: Sendable {
         writerHostID: String? = nil,
         processStartedAt: String? = nil,
         now: Date = Date(),
-        duration: TimeInterval = PortablePackageLease.defaultDuration
+        duration: TimeInterval = PortablePackageLease.defaultDuration,
+        leasePolicy: PortablePackageLeasePolicy = .expiringHeartbeat
     ) throws -> Self {
+        if case .sessionLifetimeOSLock(let instanceID, let isAvailable) = leasePolicy {
+            return try acquireSessionLifetime(
+                at: packageRoot, instanceID: instanceID, ownerID: ownerID, now: now,
+                isAvailable: isAvailable)
+        }
         let fm = FileManager.default
         try fm.createDirectory(at: packageRoot, withIntermediateDirectories: true)
         let lockURL = packageRoot.appendingPathComponent("manifest.lock")
@@ -335,6 +452,11 @@ final class PortablePackageLease: Sendable {
         // writer from starting while an interrupted journal is pending.
         if fm.fileExists(atPath: lockURL.path) {
             guard let existing = try? Self.readInfo(at: lockURL) else {
+                // A session-lifetime witness is a live ownership claim this policy cannot
+                // interpret as a heartbeat lease; deny as held, never as takeable.
+                if Self.sessionWitness(at: lockURL) != nil {
+                    throw PortablePackageLeaseError.sessionLockHeld
+                }
                 throw PortablePackageLeaseError.invalid
             }
             throw rejection(for: existing)
@@ -344,6 +466,9 @@ final class PortablePackageLease: Sendable {
             guard descriptor >= 0 else {
                 if errno != EEXIST { throw PortablePackageLeaseError.invalid }
                 guard let existing = try? Self.readInfo(at: lockURL) else {
+                    if Self.sessionWitness(at: lockURL) != nil {
+                        throw PortablePackageLeaseError.sessionLockHeld
+                    }
                     throw PortablePackageLeaseError.invalid
                 }
                 throw rejection(for: existing)
@@ -357,6 +482,103 @@ final class PortablePackageLease: Sendable {
             }
             return Self(packageRoot: packageRoot, info: info, duration: duration)
         }
+    }
+
+    /// Acquires the session-lifetime OS lock for a registered app-local instance.
+    ///
+    /// Order matters: reserve the directory in the process-local registry, take the kernel
+    /// lock without blocking, verify any previous witness under that lock, recover journals
+    /// under ownership, then publish this session's witness. Holding the exclusive lock is
+    /// what makes a previous witness reclaimable; a live holder (same process, another
+    /// process, or a suspended one) never reaches the witness check. Every failure releases
+    /// the descriptor and the registry reservation and leaves package bytes untouched.
+    private static func acquireSessionLifetime(
+        at packageRoot: URL, instanceID: UUID, ownerID: UUID, now: Date,
+        isAvailable: @escaping @Sendable () -> Bool
+    ) throws -> Self {
+        guard isAvailable() else { throw PortablePackageLeaseError.ownershipUncertain }
+        // O_NOFOLLOW refuses a symlinked root outright: ownership is of this directory
+        // inode at this location, for the whole session.
+        let descriptor = open(
+            packageRoot.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+        guard descriptor >= 0 else { throw PortablePackageLeaseError.ownershipUncertain }
+        var statInfo = stat()
+        guard fstat(descriptor, &statInfo) == 0 else {
+            close(descriptor)
+            throw PortablePackageLeaseError.ownershipUncertain
+        }
+        let inodeKey = "\(statInfo.st_dev):\(statInfo.st_ino)"
+        guard sessionLockRegistry.withLock({ $0.insert(inodeKey).inserted }) else {
+            close(descriptor)
+            throw PortablePackageLeaseError.sessionLockHeld
+        }
+        do {
+            while flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
+                if errno == EINTR { continue }
+                throw errno == EWOULDBLOCK
+                    ? PortablePackageLeaseError.sessionLockHeld
+                    : PortablePackageLeaseError.ownershipUncertain
+            }
+            try validateExistingSessionWitness(at: packageRoot, instanceID: instanceID)
+            guard isAvailable() else { throw PortablePackageLeaseError.ownershipUncertain }
+            _ = try PortablePackageTransaction.recover(at: packageRoot)
+            let witness = PortablePackageSessionWitness(
+                version: PortablePackageSessionWitness.currentVersion,
+                instanceID: instanceID, ownerID: ownerID, acquiredAt: now)
+            do {
+                try writeDurably(PackageJSONCoder.encode(witness), to: lockURL(at: packageRoot))
+            } catch {
+                throw PortablePackageLeaseError.ownershipUncertain
+            }
+            let currentIdentity = PortablePackageLeaseInfo.currentProcessIdentity
+            let leaseInfo = PortablePackageLeaseInfo(
+                ownerID: ownerID, deviceName: DeviceName.current(),
+                processID: ProcessInfo.processInfo.processIdentifier,
+                hostID: currentIdentity.hostID, processStartedAt: currentIdentity.startedAt,
+                acquiredAt: now, heartbeatAt: now, expiresAt: .distantFuture)
+            return Self(
+                packageRoot: packageRoot, info: leaseInfo, duration: 0,
+                sessionOwnership: SessionOwnership(
+                    descriptor: descriptor, inodeKey: inodeKey, instanceID: instanceID,
+                    ownerID: ownerID, isAvailable: isAvailable))
+        } catch {
+            close(descriptor)
+            sessionLockRegistry.withLock { _ = $0.remove(inodeKey) }
+            throw error
+        }
+    }
+
+    /// Decides whether a `manifest.lock` left by a previous session may be reclaimed now
+    /// that this process holds the directory lock. Absent is valid for a proven local
+    /// instance; a matching-instance witness is reclaimable; anything else — a different
+    /// instance, a legacy Mac heartbeat lock, or malformed bytes — is a recovery stop.
+    private static func validateExistingSessionWitness(
+        at packageRoot: URL, instanceID: UUID
+    ) throws {
+        let data: Data
+        do {
+            data = try Data(contentsOf: lockURL(at: packageRoot))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return
+        } catch {
+            throw PortablePackageLeaseError.ownershipUncertain
+        }
+        guard let witness = try? PackageJSONCoder.decode(
+            PortablePackageSessionWitness.self, from: data),
+            witness.version == PortablePackageSessionWitness.currentVersion,
+            witness.instanceID == instanceID
+        else {
+            throw PortablePackageLeaseError.ownershipUncertain
+        }
+    }
+
+    private static func sessionWitness(at url: URL) -> PortablePackageSessionWitness? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? PackageJSONCoder.decode(PortablePackageSessionWitness.self, from: data)
+    }
+
+    private static func lockURL(at packageRoot: URL) -> URL {
+        packageRoot.appendingPathComponent("manifest.lock")
     }
 
     static func breakExpired(at packageRoot: URL, now: Date = Date()) throws {
@@ -459,7 +681,15 @@ final class PortablePackageLease: Sendable {
 
     var isExpired: Bool { isExpired(at: Date()) }
 
-    func isExpired(at date: Date) -> Bool { info.expiresAt <= date }
+    func isExpired(at date: Date) -> Bool {
+        // Session-lifetime ownership has no expiry: elapsed time — however long the holder
+        // was suspended — never makes it expired or takeable. A released or lost session
+        // lease is unusable, which is the same halted state expiry reports here.
+        if isSessionLifetime {
+            return state.withLock { $0.released || $0.lostDuringSession }
+        }
+        return info.expiresAt <= date
+    }
 
     /// Renews the lease. The ownership check and the lock publication run inside one hold of the
     /// ownership fence, so recovery cannot install its lease between them and have it overwritten.
@@ -471,6 +701,16 @@ final class PortablePackageLease: Sendable {
         afterOwnershipCheck: @Sendable () throws -> Void = {}
     ) throws {
         try faultInjector?.check(.leaseRenewal)
+        if isSessionLifetime {
+            // Heartbeat renewal is diagnostic only: validate ownership (the date cannot
+            // revoke it) and record activity in memory. Nothing is rewritten, so a renewal
+            // can never fail on witness I/O while ownership itself is intact.
+            try sessionGate.withLock {
+                try assertSessionOwnership()
+                state.withLock { $0.info.heartbeatAt = now }
+            }
+            return
+        }
         try fenceGate.withLock {
             do {
                 try Self.withFence(at: packageRoot, blocking: false) {
@@ -503,7 +743,17 @@ final class PortablePackageLease: Sendable {
         afterOwnershipCheck: @Sendable () throws -> Void = {},
         _ body: () throws -> T
     ) throws -> T {
-        try fenceGate.withLock {
+        if isSessionLifetime {
+            // The lifetime flock is already held, so the fence is local serialization plus
+            // the ownership revalidation (identity, inode, witness, availability). Re-
+            // flocking the directory here would contend with this session's own descriptor.
+            return try sessionGate.withLock {
+                try assertOwnership(at: date, faultInjector: faultInjector)
+                try afterOwnershipCheck()
+                return try body()
+            }
+        }
+        return try fenceGate.withLock {
             try Self.withFence(at: packageRoot, blocking: true) {
                 try assertOwnership(at: date, faultInjector: faultInjector)
                 try afterOwnershipCheck()
@@ -517,6 +767,10 @@ final class PortablePackageLease: Sendable {
         faultInjector: PortablePackageFaultInjector? = nil
     ) throws {
         try faultInjector?.check(.leaseLoss)
+        if isSessionLifetime {
+            try assertSessionOwnership()
+            return
+        }
         guard !state.withLock({ $0.released }) else { throw PortablePackageLeaseError.notOwner }
         guard !state.withLock({ $0.lostDuringSession }) else {
             throw PortablePackageLeaseError.lostDuringSession
@@ -537,7 +791,60 @@ final class PortablePackageLease: Sendable {
         }
     }
 
+    /// Ownership validation for session-lifetime leases. The date is deliberately not an
+    /// input: expiry cannot revoke this ownership. Identity failures (released, lost,
+    /// replaced root, foreign witness) latch `lostDuringSession`; storage unavailability
+    /// throws `ownershipUncertain` without latching, because the lock may be intact and
+    /// merely unreachable for now.
+    private func assertSessionOwnership() throws {
+        let snapshot = state.withLock { ($0.released, $0.lostDuringSession, $0.sessionOwnership) }
+        guard let ownership = snapshot.2 else {
+            preconditionFailure("session ownership assertion on a heartbeat lease")
+        }
+        guard !snapshot.0 else { throw PortablePackageLeaseError.notOwner }
+        guard !snapshot.1 else { throw PortablePackageLeaseError.lostDuringSession }
+        guard ownership.isAvailable() else {
+            throw PortablePackageLeaseError.ownershipUncertain
+        }
+        var current = stat()
+        guard lstat(packageRoot.path, &current) == 0,
+            "\(current.st_dev):\(current.st_ino)" == ownership.inodeKey
+        else {
+            state.withLock { $0.lostDuringSession = true }
+            throw PortablePackageLeaseError.lostDuringSession
+        }
+        guard let witness = Self.sessionWitness(at: lockURL),
+            witness.matches(instanceID: ownership.instanceID, ownerID: ownership.ownerID)
+        else {
+            state.withLock { $0.lostDuringSession = true }
+            throw PortablePackageLeaseError.lostDuringSession
+        }
+    }
+
+    /// Fences transaction staging, which runs outside the commit fences: a stale lease
+    /// (released, lost, or superseded) must not stage new bytes into the package. Expiry is
+    /// intentionally not consulted — it is fenced at commit, and staging callers may hold a
+    /// test clock. Session leases validate fully; the date has no meaning for them.
+    func assertOwnershipForStaging() throws {
+        if isSessionLifetime {
+            try assertSessionOwnership()
+            return
+        }
+        guard !state.withLock({ $0.released }) else { throw PortablePackageLeaseError.notOwner }
+        guard !state.withLock({ $0.lostDuringSession }) else {
+            throw PortablePackageLeaseError.lostDuringSession
+        }
+        guard let current = try? Self.readInfo(at: lockURL), current.ownerID == ownerID else {
+            state.withLock { $0.lostDuringSession = true }
+            throw PortablePackageLeaseError.lostDuringSession
+        }
+    }
+
     func release() throws {
+        if isSessionLifetime {
+            try releaseSessionOwnership()
+            return
+        }
         try release(at: lockURL)
     }
 
@@ -547,7 +854,38 @@ final class PortablePackageLease: Sendable {
     /// releasing via the original `packageRoot` would silently no-op against a path that no longer
     /// exists and leak the lock at its new location.
     func release(movedTo newRoot: URL) throws {
+        if isSessionLifetime {
+            // The descriptor follows the inode across a rename, and the witness moves with
+            // the directory; releasing is still just closing out this session's ownership.
+            try releaseSessionOwnership()
+            return
+        }
         try release(at: newRoot.appendingPathComponent("manifest.lock"))
+    }
+
+    /// Ends session-lifetime ownership: token invalidated first, this session's witness
+    /// removed durably while still holding the lock, descriptor closed (which releases the
+    /// kernel lock), then the process-local registry reservation dropped. Callers must have
+    /// drained or durably checkpointed every accepted mutation before releasing. A crash
+    /// instead leaves the witness behind, which the next owner reclaims under the lock;
+    /// clean removal is what lets a later Mac heartbeat open of the same directory proceed.
+    private func releaseSessionOwnership() throws {
+        sessionGate.withLock {
+            let ownership = state.withLock { state -> SessionOwnership? in
+                guard !state.released, let ownership = state.sessionOwnership else { return nil }
+                state.released = true
+                return ownership
+            }
+            guard let ownership else { return }
+            if let witness = Self.sessionWitness(at: lockURL),
+                witness.matches(instanceID: ownership.instanceID, ownerID: ownership.ownerID)
+            {
+                try? FileManager.default.removeItem(at: lockURL)
+                try? fullSyncDirectory(packageRoot)
+            }
+            close(ownership.descriptor)
+            Self.sessionLockRegistry.withLock { _ = $0.remove(ownership.inodeKey) }
+        }
     }
 
     private func release(at lockURL: URL) throws {
@@ -854,6 +1192,7 @@ struct PortablePackageTransaction {
         isCancelled: @Sendable () -> Bool = { false },
         checksum: String? = nil
     ) throws -> PortablePackageStagedFile {
+        try lease.assertOwnershipForStaging()
         try validateRelativePath(relativePath)
         guard !journal.files.contains(where: { $0.relativePath == relativePath }) else {
             throw PortablePackageTransactionError.duplicateStagedPath(relativePath)
@@ -906,6 +1245,7 @@ struct PortablePackageTransaction {
     /// Journals a same-volume move. Unlike a copy, this preserves the package's single original
     /// and can be reversed by recovery if publication stops between the two directory entries.
     mutating func stageMove(from sourcePath: String, to targetPath: String) throws {
+        try lease.assertOwnershipForStaging()
         try validateMovePath(sourcePath)
         try validateMovePath(targetPath)
         guard !journal.moves.contains(where: {
@@ -932,6 +1272,7 @@ struct PortablePackageTransaction {
     /// Stages the only destructive primitive exposed by the transaction layer. The quarantined
     /// directory is first moved into journal staging; commit cleanup is what finally destroys it.
     mutating func stageRemoval(at relativePath: String) throws {
+        try lease.assertOwnershipForStaging()
         guard relativePath.hasPrefix("Recovery/Quarantine/") else {
             throw PortablePackageTransactionError.invalidRemovalPath(relativePath)
         }
@@ -965,6 +1306,7 @@ struct PortablePackageTransaction {
         timingObserver: (@Sendable (PortablePackageImportPhase, Duration) -> Void)? = nil,
         bytesReadObserver: (UInt64) -> Void = { _ in }
     ) throws -> PortablePackageStagedFile {
+        try lease.assertOwnershipForStaging()
         try validateRelativePath(relativePath)
         let chunkSize = max(1, chunkSize)
         guard !journal.files.contains(where: { $0.relativePath == relativePath }) else {
@@ -1057,6 +1399,7 @@ struct PortablePackageTransaction {
         isCancelled: @Sendable () -> Bool = { false },
         body: (FileHandle) throws -> Void
     ) throws -> PortablePackageStagedFile {
+        try lease.assertOwnershipForStaging()
         try validateRelativePath(relativePath)
         guard !journal.files.contains(where: { $0.relativePath == relativePath }) else {
             throw PortablePackageTransactionError.duplicateStagedPath(relativePath)
@@ -1160,19 +1503,19 @@ struct PortablePackageTransaction {
                     "Backups/\(journal.files.firstIndex(of: file) ?? 0)/\(target.lastPathComponent)"
                 )
                 backup = backup.standardizedFileURL
-                prepared.backupPath =
-                    packageRoot.standardizedFileURL
-                    .appendingPathComponent(Self.relativePath(from: packageRoot, to: backup)).path
+                // Recorded relative to the package root, so a dirty package relocated as a
+                // unit (app-container move, restore) still recovers at its new location.
+                // Journals written by older builds recorded absolute in-root paths, which
+                // recovery continues to accept (see `backupURL`).
+                prepared.backupPath = Self.relativePath(from: packageRoot, to: backup)
             }
             return prepared
         }
         journal.removals = journal.removals.enumerated().map { index, removal in
             var prepared = removal
-            prepared.backupPath = packageRoot.standardizedFileURL
-                .appendingPathComponent(Self.relativePath(
-                    from: packageRoot,
-                    to: stagingURL.appendingPathComponent("Backups/Removals/\(index)")
-                )).path
+            prepared.backupPath = Self.relativePath(
+                from: packageRoot,
+                to: stagingURL.appendingPathComponent("Backups/Removals/\(index)"))
             return prepared
         }
         try lease.withOwnershipFence(at: now, afterOwnershipCheck: afterOwnershipCheck) {
@@ -1188,7 +1531,8 @@ struct PortablePackageTransaction {
             journal.removals[index].publicationState = .started
             try persistJournal()
             let target = try packageURL(for: journal.removals[index].relativePath)
-            let backup = URL(fileURLWithPath: journal.removals[index].backupPath!)
+            let backup = try Self.backupURL(
+                journal.removals[index].backupPath, journal: journal, packageRoot: packageRoot)!
             try FileManager.default.createDirectory(
                 at: backup.deletingLastPathComponent(), withIntermediateDirectories: true)
             guard FileManager.default.fileExists(atPath: target.path) else {
@@ -1251,7 +1595,8 @@ struct PortablePackageTransaction {
             try persistJournal()
             let target = try packageURL(for: item.relativePath)
             if let backupPath = journal.files[currentIndex].backupPath {
-                let backup = URL(fileURLWithPath: backupPath)
+                let backup = try Self.backupURL(
+                    backupPath, journal: journal, packageRoot: packageRoot)!
                 try FileManager.default.createDirectory(
                     at: backup.deletingLastPathComponent(), withIntermediateDirectories: true)
                 if FileManager.default.fileExists(atPath: target.path) {
@@ -1272,8 +1617,8 @@ struct PortablePackageTransaction {
                 try FileManager.default.createDirectory(
                     at: backup.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try FileManager.default.moveItem(at: target, to: backup)
-                journal.files[currentIndex].backupPath = packageRoot.standardizedFileURL
-                    .appendingPathComponent(Self.relativePath(from: packageRoot, to: backup)).path
+                journal.files[currentIndex].backupPath = Self.relativePath(
+                    from: packageRoot, to: backup)
                 try fullSyncDirectory(target.deletingLastPathComponent())
                 try persistJournal()
             }
@@ -1522,9 +1867,11 @@ struct PortablePackageTransaction {
         try hook?(.afterRestoreDirectorySync(entry: entry, directory: directory, path: path))
     }
 
-    /// Resolves a journalled backup location. The current writer records some backups as absolute
-    /// paths under the package root, so those remain valid; every backup must still sit below its
-    /// own transaction's `Backups` directory.
+    /// Resolves a journalled backup location. The current writer records backups as paths
+    /// relative to the package root, so a relocated dirty package still resolves them at its new
+    /// location; journals written by older builds recorded absolute in-root paths, which remain
+    /// valid only while the recorded root is still this package's root. Every backup must sit
+    /// below its own transaction's `Backups` directory either way.
     private static func backupURL(
         _ backupPath: String?, journal: PortablePackageTransactionJournal, packageRoot: URL
     ) throws -> URL? {

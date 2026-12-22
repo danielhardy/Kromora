@@ -34,6 +34,9 @@ protocol PackageOpening: Sendable {
 }
 
 extension PackageOpening {
+    /// Default instance route for conformers that only implement the path-based open.
+    /// `PortablePackageOpener` overrides this with the policy-aware route below, which is
+    /// what selects the session-lifetime OS lock for app-local instances on iOS.
     func open(
         instanceID: UUID, in registry: LocalLibraryRegistry, allowsExpiredLeaseTakeover: Bool
     ) async throws -> OpenedPackage {
@@ -53,6 +56,31 @@ extension PackageOpening {
 }
 
 struct PortablePackageOpener: PackageOpening {
+    /// Instance route: resolves through the registry, then opens with the resolved entry's
+    /// lease policy (session-lifetime OS lock for app-local instances on iOS, the Mac
+    /// heartbeat lease otherwise). Mirrors the protocol default's stamping and displaced-
+    /// root re-check after the lease is held.
+    @concurrent
+    func open(
+        instanceID: UUID, in registry: LocalLibraryRegistry, allowsExpiredLeaseTakeover: Bool
+    ) async throws -> OpenedPackage {
+        let resolved = try registry.resolve(instanceID)
+        var opened = try Self.openBlocking(
+            at: resolved.url, asynchronousIndexLoading: true,
+            leasePolicy: PortablePackageLeasePolicy.defaultForOpen(
+                instanceID: instanceID, kind: resolved.entry.kind)
+        ) { _ in
+            allowsExpiredLeaseTakeover
+        }
+        opened.instanceID = instanceID
+        opened.libraryAccess = resolved.access
+        guard opened.package.manifest.libraryID == resolved.logicalLibraryID else {
+            opened.releaseUnbound()
+            throw LocalLibraryRegistryError.displacedPackage(instanceID: instanceID)
+        }
+        return opened
+    }
+
     @concurrent
     func open(at url: URL, allowsExpiredLeaseTakeover: Bool) async throws -> OpenedPackage {
         try Task.checkCancellation()
@@ -68,12 +96,13 @@ struct PortablePackageOpener: PackageOpening {
     nonisolated static func openBlocking(
         at url: URL,
         asynchronousIndexLoading: Bool,
+        leasePolicy: PortablePackageLeasePolicy? = nil,
         confirmTakeover: (PortablePackageLeaseInfo) -> Bool
     ) throws -> OpenedPackage {
         func acquire(recoverExpiredLease: Bool = false) throws -> OpenedPackage {
             try PortableLibrarySession.acquire(
                 at: url, now: Date(), recoverExpiredLease: recoverExpiredLease,
-                asynchronousIndexLoading: asynchronousIndexLoading)
+                asynchronousIndexLoading: asynchronousIndexLoading, leasePolicy: leasePolicy)
         }
         do {
             return try acquire()

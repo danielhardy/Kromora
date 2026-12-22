@@ -145,6 +145,25 @@ open seeds its index from the legacy logical-ID index without deleting it; membe
 reconciliation still decides every entry, and a missing, foreign, or corrupt instance index is
 rebuilt from the membership shards.
 
+Writer ownership has two policies, selected by opening route. The established Mac lease keeps
+its `manifest.lock` heartbeat info file (180-second expiry; a conclusively dead same-host
+writer is recoverable early, an expired lease under a live or unverifiable writer only after
+explicit confirmation). App-local instances opened on iOS instead take the session-lifetime
+OS lock (KRMA-1316): an exclusive non-blocking `flock` on the open package directory held for
+the whole writable session, a process-local registry keyed by the directory inode, and a fresh
+owner token in the `manifest.lock` witness. Elapsed time never revokes that ownership — a
+suspended holder is still the owner — journals recover under the lock before the session loads
+canonical state, and every transaction step (including staging) revalidates the token, instance,
+root inode, and witness before touching package bytes. If ownership cannot be established
+conclusively — a busy lock, a malformed or foreign witness, a legacy Mac lock, a replaced or
+symlinked root, unavailable storage — opening or writing stops instead of guessing. The two
+policies are fail-closed toward each other: a Mac heartbeat lock is a recovery stop for the
+session policy at any age, and a session witness (left only by a crash, since clean release
+removes it under ownership) denies the Mac lease rather than being broken or expired away.
+Journal backup paths are recorded relative to the package root, so a dirty package relocated
+as a unit still recovers at its new location; older journals with absolute in-root backup paths
+remain readable while the package stays at its recorded root.
+
 ## Moving or backing up a library
 
 Verified backup/restore is post-MVP (ADR-936). The supported path is manual:

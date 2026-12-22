@@ -146,12 +146,14 @@ final class PortableLibrarySession {
         scheduler: ImageWorkScheduler? = nil,
         asynchronousIndexLoading: Bool = false,
         presentedAspectRatioRepairLockHook: (@Sendable () -> Void)? = nil,
-        instanceID: UUID? = nil
+        instanceID: UUID? = nil,
+        leasePolicy: PortablePackageLeasePolicy? = nil
     ) throws {
         let opened = try Self.acquire(
             at: rootURL, now: now ?? clock.now(), leaseDuration: leaseDuration,
             recoverExpiredLease: recoverExpiredLease,
-            asynchronousIndexLoading: asynchronousIndexLoading, instanceID: instanceID
+            asynchronousIndexLoading: asynchronousIndexLoading, instanceID: instanceID,
+            leasePolicy: leasePolicy
         )
         try self.init(
             opened: opened, indexURL: indexURL, projectionRoot: projectionRoot,
@@ -170,8 +172,17 @@ final class PortableLibrarySession {
         leaseDuration: TimeInterval = PortablePackageLease.defaultDuration,
         recoverExpiredLease: Bool = false,
         asynchronousIndexLoading: Bool = false,
-        instanceID: UUID? = nil
+        instanceID: UUID? = nil,
+        leasePolicy: PortablePackageLeasePolicy? = nil
     ) throws -> OpenedPackage {
+        // Nil means the route's default policy (iOS app-local instances take the
+        // session-lifetime OS lock; everything else keeps the Mac heartbeat lease).
+        // Registry routes pass the resolved entry's exact policy; a direct instance-ID
+        // acquire is the app-local session route, so it resolves as `.appLocal`.
+        let resolvedLeasePolicy =
+            leasePolicy
+            ?? PortablePackageLeasePolicy.defaultForOpen(
+                instanceID: instanceID, kind: instanceID == nil ? nil : .appLocal)
         let normalizedRoot = rootURL.standardizedFileURL
         // Instance opens never create: a registered instance whose root is missing fails here
         // instead of acquiring a lease over a silently substituted empty library. The legacy
@@ -191,7 +202,7 @@ final class PortableLibrarySession {
         }
         let lease = try acquireWriterLease(
             at: normalizedRoot, now: now, duration: leaseDuration,
-            recoverExpired: recoverExpiredLease
+            recoverExpired: recoverExpiredLease, leasePolicy: resolvedLeasePolicy
         )
         do {
             // Holding the lease exclusively, this session is the only writer, so every journal on disk
@@ -199,8 +210,12 @@ final class PortableLibrarySession {
             // the package. A previous session can leave one behind when its rollback failed after its
             // lock was released, and no takeover would ever see it.
             let report = try PortablePackageTransaction.recover(at: normalizedRoot)
+            // A session-lifetime lease has already recovered under its OS lock, before the
+            // package above was read, so its report here is empty even when recovery rewrote
+            // files; always re-read for that policy.
             if !report.recoveredTransactionIDs.isEmpty
-                || !report.removedOrphanedStagingDirectories.isEmpty {
+                || !report.removedOrphanedStagingDirectories.isEmpty
+                || lease.isSessionLifetime {
                 // Replay rewrote files that the package read above may have cached, so read again.
                 package = try openExistingPackage(
                     at: normalizedRoot, asynchronousIndexLoading: asynchronousIndexLoading
@@ -222,12 +237,16 @@ final class PortableLibrarySession {
         pageSize: Int = 500,
         clock: PortableLibrarySessionClock = .init(),
         scheduler: ImageWorkScheduler? = nil,
-        asynchronousIndexLoading: Bool = false
+        asynchronousIndexLoading: Bool = false,
+        leasePolicy: PortablePackageLeasePolicy? = nil
     ) throws {
         let resolved = try registry.resolve(instanceID)
         var opened = try Self.acquire(
             at: resolved.url, now: clock.now(),
-            asynchronousIndexLoading: asynchronousIndexLoading, instanceID: instanceID)
+            asynchronousIndexLoading: asynchronousIndexLoading, instanceID: instanceID,
+            leasePolicy: leasePolicy
+                ?? PortablePackageLeasePolicy.defaultForOpen(
+                    instanceID: instanceID, kind: resolved.entry.kind))
         opened.libraryAccess = resolved.access
         // Mirror PackageOpening.open(instanceID:): a root swapped between resolution and the
         // lease must not be bound as this instance.
@@ -364,11 +383,12 @@ final class PortableLibrarySession {
     }
 
     nonisolated private static func acquireWriterLease(
-        at packageRoot: URL, now: Date, duration: TimeInterval, recoverExpired: Bool
+        at packageRoot: URL, now: Date, duration: TimeInterval, recoverExpired: Bool,
+        leasePolicy: PortablePackageLeasePolicy
     ) throws -> PortablePackageLease {
         do {
             return try PortablePackageLease.acquire(
-                at: packageRoot, now: now, duration: duration
+                at: packageRoot, now: now, duration: duration, leasePolicy: leasePolicy
             )
         } catch let error as PortablePackageLeaseError {
             guard recoverExpired, case .expired = error else { throw error }
