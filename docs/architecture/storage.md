@@ -176,6 +176,26 @@ Journal backup paths are recorded relative to the package root, so a dirty packa
 as a unit still recovers at its new location; older journals with absolute in-root backup paths
 remain readable while the package stays at its recorded root.
 
+### Background suspension and foreground revalidation (KRMA-1324)
+
+Suspension is not death, and elapsed time alone never transfers ownership. On backgrounding,
+foreground admission closes first; accepted edits and culling state then drain (the checkpoint
+below), and only a drained checkpoint suspends the lease: a heartbeat lease is released after
+renewal stops, while a session-lifetime lock stays held for the whole session — its kernel lock
+is precisely how a suspended holder differs from a dead one. Writes attempted while suspended
+fail with `suspendedForBackground`, a distinct error that latches nothing: queued culling
+changes stay dirty and retry after revalidation.
+
+On foregrounding, ownership is verified before admission reopens. A held lease renews; a
+suspended session-lifetime lease revalidates identity, inode, witness and storage availability
+(unavailable storage — the protected-data analogue — pauses writes without latching loss); a
+released heartbeat lease reacquires, recovering our own expired lock (same owner token, same
+process) when a long suspension outlived it. A conflicting writer's lease is never taken back:
+admission stays paused with acknowledged data untouched until a later foreground return
+reacquires successfully. Edit snapshots accepted while admission is suspended are retained
+pending without persisting intents or attempting saves, and drain on reopening. Actual
+suspension, termination and lock-screen behaviour on hardware remains the B5-03 qualification.
+
 ## Durable edit checkpoints and recovery intents
 
 An accepted edit is in exactly one of three states (KRMA-1320). **Pending** covers a snapshot the

@@ -111,15 +111,16 @@
     }
 
     extension NativeServices {
-        /// The iOS native set: the real Files picker, with every other capability still
-        /// unavailable until its owning ticket lands (P2-09/P2-13/P3-15). Fail-closed
-        /// members answer cancellation, so nothing can claim a delivery that did not happen.
+        /// The iOS native set: the real Files picker and the `UIApplication` lifecycle
+        /// (KRMA-1324), with presentation and delivery still unavailable until their owning
+        /// tickets land. Fail-closed members answer cancellation, so nothing can claim a
+        /// delivery that did not happen.
         static func iOS(fileDialog: any FileDialogProviding) -> NativeServices {
             NativeServices(
                 sheets: UnavailableSheetPresenter(),
                 fileDialog: fileDialog,
                 exportDelivery: UnavailableExportDelivery(),
-                lifecycle: UnavailableApplicationLifecycle(),
+                lifecycle: UIKitApplicationLifecycle(),
                 reviewPresenter: UnavailableReviewPromptPresenter()
             )
         }

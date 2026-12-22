@@ -54,7 +54,10 @@ struct SourceFingerprintBackfillRetryGate {
 @MainActor
 final class PortableLibrarySession {
     let package: PortableLibraryPackage
-    let lease: PortablePackageLease
+    /// The current writer lease. Foreground reacquisition after a background suspension
+    /// replaces an expiring-heartbeat lease; a session-lifetime lease is never replaced
+    /// (it is held through suspension, so there is nothing to reacquire).
+    private(set) var lease: PortablePackageLease
     let rootURL: URL
     let indexURL: URL
     /// The local instance this session was opened as, or nil on the legacy path-based route.
@@ -133,6 +136,15 @@ final class PortableLibrarySession {
     private var libraryStateIdleWaiters: [CheckedContinuation<Void, Never>] = []
     private var libraryStateFailureHandler: (@MainActor (Error) -> Void)?
     private var lostDuringSession = false
+    /// Writer ownership is deliberately suspended for backgrounding (KRMA-1324): the
+    /// heartbeat lease is released after the checkpoint drain, the session-lifetime lock
+    /// stays held. Writes are paused while suspended and resume only when a foreground
+    /// verification (`verifyLeaseForForeground`) succeeds — never on elapsed time alone.
+    private var isSuspendedForBackground = false
+
+    /// Whether package writes are currently paused: suspended for backgrounding, or the
+    /// lease was lost. Acknowledged package data is unaffected either way.
+    var isWriteAdmissionPaused: Bool { isSuspendedForBackground || lostDuringSession }
 
     convenience init(
         at rootURL: URL,
@@ -847,8 +859,119 @@ final class PortableLibrarySession {
     /// normal heartbeat will retry; rejection is an ordinary dependency/contended-lane condition,
     /// not permission to steal or break a lock.
     func renewAfterWake() {
-        guard !isShuttingDown, !lostDuringSession else { return }
+        guard !isShuttingDown, !lostDuringSession, !isSuspendedForBackground else { return }
         enqueueLeaseRenewal()
+    }
+
+    /// Suspends writer ownership for backgrounding (KRMA-1324). The caller checkpoints first
+    /// (`flushPendingWrites`); this method only settles the lease, in policy order:
+    /// - expiring heartbeat: stop renewal, wait out any renewal already inside the lease
+    ///   fence, then release the lock file. A suspended process cannot heartbeat, and an
+    ///   expired-but-unreleased lock invites a takeover this session cannot distinguish
+    ///   from a conflicting writer on return.
+    /// - session-lifetime OS lock: keep holding the kernel lock. Elapsed suspension is
+    ///   exactly what it proves — the holder is suspended, not dead — so ownership needs
+    ///   no release and no reacquisition; writes merely pause (see the admission latch).
+    ///
+    /// Idempotent, and a no-op once shutdown or lease loss has begun. After suspension,
+    /// every write path refuses (`ensureWritableLease`) until `verifyLeaseForForeground`
+    /// succeeds; acknowledged package bytes are never touched by suspending.
+    func suspendLeaseForBackground() async {
+        guard !isShuttingDown, !lostDuringSession, !isSuspendedForBackground else { return }
+        isSuspendedForBackground = true
+        heartbeatTask?.cancel()
+        heartbeatTask = nil
+        await scheduler?.cancelAndWait(id: heartbeatJobID)
+        guard !lease.isSessionLifetime else { return }
+        try? lease.release()
+    }
+
+    /// Verifies or reacquires writer ownership on a foreground return (KRMA-1324). Returns
+    /// whether writes may resume; `false` keeps admission paused and the caller surfaces it.
+    ///
+    /// - Never suspended: a plain renewal (the Mac wake path). A renewal failure first tries
+    ///   recovering this session's own expired lease — a Mac that slept past expiry with no
+    ///   other writer is the same suspension a phone backgrounding is — and latches lease
+    ///   loss only when that also fails. Storage unavailability (`ownershipUncertain`)
+    ///   stays retryable on the next foreground return.
+    /// - Suspended session-lifetime lease: ownership revalidation (identity, inode, witness,
+    ///   availability). Unavailable storage again fails without latching.
+    /// - Suspended heartbeat lease: first try reacquiring. Our own expired lock (nobody took
+    ///   it while suspended) is recovered and reacquired under the existing recovery rules;
+    ///   a lock now held by a conflicting writer, or an fsync/journal state recovery cannot
+    ///   settle, returns `false` and stays suspended — the next foreground return retries,
+    ///   and nothing was overwritten in the attempt.
+    @discardableResult
+    func verifyLeaseForForeground() async -> Bool {
+        guard !isShuttingDown, !lostDuringSession else { return false }
+        let wasSuspended = isSuspendedForBackground
+        let currentLease = lease
+        let renewal = await Self.renewLeaseOffMain(currentLease, now: clock.now)
+        switch renewal {
+        case .success:
+            isSuspendedForBackground = false
+            if wasSuspended, scheduler != nil { startLeaseHeartbeat() }
+            resumeLibraryStateDrainIfNeeded()
+            return true
+        case .failure(.ownershipUncertain):
+            return false
+        case .failure:
+            guard !currentLease.isSessionLifetime else {
+                lostDuringSession = true
+                return false
+            }
+            if !wasSuspended {
+                // Stop renewal before touching ownership again, so no in-flight heartbeat
+                // can renew (or fail against) the lease this verification replaces.
+                heartbeatTask?.cancel()
+                heartbeatTask = nil
+                await scheduler?.cancelAndWait(id: heartbeatJobID)
+            }
+            let reacquired = await reacquireSuspendedLease(previousLease: currentLease)
+            if !reacquired, !wasSuspended { lostDuringSession = true }
+            return reacquired
+        }
+    }
+
+    /// Reacquires a released heartbeat lease after backgrounding. Succeeds only when the lock
+    /// is free or still carries this session's own expired ownership; a conflicting writer's
+    /// live lease is a hard `false`. Journal recovery runs under the new lease exactly as at
+    /// open, and a recovery that rewrote transactions keeps admission paused for the next
+    /// foreground return rather than trusting a package this session already read.
+    private func reacquireSuspendedLease(previousLease: PortablePackageLease) async -> Bool {
+        let acquired = await Self.reacquireLeaseOffMain(
+            rootURL: rootURL, previousOwnerID: previousLease.ownerID,
+            duration: leaseDuration, now: clock.now)
+        guard let acquired else { return false }
+        do {
+            let report = try PortablePackageTransaction.recover(at: rootURL)
+            guard report.recoveredTransactionIDs.isEmpty,
+                report.removedOrphanedStagingDirectories.isEmpty
+            else {
+                // Recovery rewrote package files this session has already read. Release and
+                // stay suspended; the next foreground return reacquires against the settled
+                // package instead of writing from a stale projection.
+                try? acquired.release()
+                return false
+            }
+        } catch {
+            try? acquired.release()
+            return false
+        }
+        lease = acquired
+        isSuspendedForBackground = false
+        if scheduler != nil { startLeaseHeartbeat() }
+        resumeLibraryStateDrainIfNeeded()
+        return true
+    }
+
+    /// Restarts a culling drain held dirty across background suspension. Changes enqueued
+    /// while suspended accumulate in the pending/failed sets, so this is their retry.
+    private func resumeLibraryStateDrainIfNeeded() {
+        guard !isDrainingLibraryState,
+            !pendingLibraryStateUpdates.isEmpty || !failedLibraryStateUpdates.isEmpty
+        else { return }
+        startLibraryStateDrain()
     }
 
     private func enqueueLeaseRenewal() {
@@ -952,6 +1075,9 @@ final class PortableLibrarySession {
 
     private func ensureWritableLease() throws {
         guard !isShuttingDown else { throw PortablePackageLeaseError.notOwner }
+        guard !isSuspendedForBackground else {
+            throw PortablePackageLeaseError.suspendedForBackground
+        }
         guard !lostDuringSession else { throw PortablePackageLeaseError.lostDuringSession }
         do {
             try lease.renew(now: clock.now())
@@ -965,6 +1091,9 @@ final class PortableLibrarySession {
     /// mutation renews and verifies the lease itself (`renewLeaseForWrite`).
     private func ensureWritableState() throws {
         guard !isShuttingDown else { throw PortablePackageLeaseError.notOwner }
+        guard !isSuspendedForBackground else {
+            throw PortablePackageLeaseError.suspendedForBackground
+        }
         guard !lostDuringSession else { throw PortablePackageLeaseError.lostDuringSession }
     }
 
@@ -976,8 +1105,64 @@ final class PortableLibrarySession {
     }
 
     private func ensureLeaseError(_ error: Error) -> Error {
+        // Background suspension is not loss: pass it through unchanged so callers keep the
+        // edit/culling change dirty and retry after foreground revalidation instead of
+        // latching this session read-only.
+        if (error as? PortablePackageLeaseError) == .suspendedForBackground { return error }
         if error is PortablePackageLeaseError { return PortablePackageLeaseError.lostDuringSession }
         return error
+    }
+
+    /// Whether a lease error is real ownership loss. Suspension is excluded: latching it
+    /// would make a routine background/foreground cycle end the session as a writer.
+    private func isLeaseLoss(_ error: Error) -> Bool {
+        error is PortablePackageLeaseError && (error as? PortablePackageLeaseError) != .suspendedForBackground
+    }
+
+    /// Foreground-verification renewal off the main actor (KRMA-1324): the lease fence and
+    /// lock-file publication are blocking file I/O, and the classification (unavailable
+    /// storage vs loss) must survive the hop to drive the session latch.
+    @concurrent private static func renewLeaseOffMain(
+        _ lease: PortablePackageLease, now: @Sendable () -> Date
+    ) async -> Result<Void, PortablePackageLeaseError> {
+        do {
+            try lease.renew(now: now())
+            return .success(())
+        } catch let error as PortablePackageLeaseError {
+            return .failure(error)
+        } catch {
+            return .failure(.invalid)
+        }
+    }
+
+    /// Foreground reacquisition off the main actor (KRMA-1324). A free lock is acquired; our
+    /// own expired lock (this process slept past expiry — the live-writer refusal in
+    /// `recoverExpiredWriter` does not apply to ourselves) is reacquired whole; a dead
+    /// writer's expired lock goes through the ordinary recovery. A conflicting writer's
+    /// lease, or any uncertainty, answers `nil` and leaves the package untouched.
+    @concurrent private static func reacquireLeaseOffMain(
+        rootURL: URL, previousOwnerID: UUID, duration: TimeInterval,
+        now: @Sendable () -> Date
+    ) async -> PortablePackageLease? {
+        do {
+            return try PortablePackageLease.acquire(at: rootURL, now: now(), duration: duration)
+        } catch PortablePackageLeaseError.expired(let info)
+        where info.ownerID == previousOwnerID {
+            if let own = try? PortablePackageLease.reacquireOwnExpiredLease(
+                at: rootURL, previousOwnerID: previousOwnerID, now: now(), duration: duration)
+            {
+                return own
+            }
+            do {
+                try PortablePackageLease.recoverExpiredWriter(at: rootURL, now: now())
+                return try PortablePackageLease.acquire(
+                    at: rootURL, now: now(), duration: duration)
+            } catch {
+                return nil
+            }
+        } catch {
+            return nil
+        }
     }
 
     /// Thread-safe result handoff from the detached package-I/O operation to the main-actor
@@ -1433,6 +1618,9 @@ final class PortableLibrarySession {
             if !transferredAccess { access.forEach { $0.release() } }
         }
         guard !isShuttingDown else { throw PortablePackageLeaseError.notOwner }
+        guard !isSuspendedForBackground else {
+            throw PortablePackageLeaseError.suspendedForBackground
+        }
         guard !lostDuringSession else { throw PortablePackageLeaseError.lostDuringSession }
         guard let scheduler else { throw PortablePackageImportWorkerError.schedulerUnavailable }
 
@@ -1640,7 +1828,7 @@ final class PortableLibrarySession {
         do {
             result = try await writeVirtualCopyOffMain(of: sourceID, package: package, lease: lease, now: now)
         } catch {
-            if error is PortablePackageLeaseError { lostDuringSession = true }
+            if isLeaseLoss(error) { lostDuringSession = true }
             throw error
         }
         if !isShuttingDown { _ = try applyIndexDelta(result.indexDelta) }
@@ -2205,7 +2393,7 @@ final class PortableLibrarySession {
             throw PortablePackageTrashError.alreadyRemoved(removedID)
         case .failure(let error):
             let mapped = ensureLeaseError(error)
-            if mapped is PortablePackageLeaseError { lostDuringSession = true }
+            if isLeaseLoss(mapped) { lostDuringSession = true }
             throw mapped
         }
     }
@@ -2302,6 +2490,13 @@ final class PortableLibrarySession {
     /// durable; a failure means some changes are still dirty, so the caller can offer a retry.
     @discardableResult
     func flushPendingLibraryState() async -> PersistenceFlushResult {
+        // While suspended the drain cannot run; report dirty instead of waiting for a
+        // completion only foreground revalidation can produce.
+        guard !isSuspendedForBackground else {
+            let unsaved = failedLibraryStateUpdates.count + pendingLibraryStateUpdates.count
+            let noun = unsaved == 1 ? "photo's rating or flag" : "photos' ratings or flags"
+            return .failure("Kromora could not save \(unsaved) \(noun) to the library.")
+        }
         if !isDrainingLibraryState, !failedLibraryStateUpdates.isEmpty {
             startLibraryStateDrain()
         }
@@ -2325,6 +2520,9 @@ final class PortableLibrarySession {
     }
 
     private func startLibraryStateDrain() {
+        // Background suspension holds queued culling changes dirty rather than writing
+        // against a suspended lease; foreground verification restarts the drain.
+        guard !isSuspendedForBackground else { return }
         // Retry earlier failures with this drain; anything newer already in the queue wins.
         for (assetID, update) in failedLibraryStateUpdates
         where pendingLibraryStateUpdates[assetID] == nil {
@@ -2416,7 +2614,7 @@ final class PortableLibrarySession {
             }
             if let error = outcome.error {
                 let mapped = ensureLeaseError(error)
-                if mapped is PortablePackageLeaseError { lostDuringSession = true }
+                if isLeaseLoss(mapped) { lostDuringSession = true }
                 libraryStateFailureHandler?(mapped)
             }
         }

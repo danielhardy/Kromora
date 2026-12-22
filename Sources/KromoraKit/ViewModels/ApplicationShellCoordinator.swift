@@ -7,8 +7,19 @@ enum ApplicationLifecycleEvent: Sendable, Equatable {
     case mediaVolumesChanged
     /// The application became the one the user is working in.
     case didBecomeActive
-    /// The user moved to something else.
+    /// The user moved to something else: a transient interruption (a call, the app switcher)
+    /// on iOS, losing activation on macOS. Speculative work pauses; mutation admission stays
+    /// open because the app may return in seconds.
     case didResignActive
+    /// The application entered the background (iOS `didEnterBackground`; macOS has no
+    /// suspension and never sends this — its quit path checkpoints instead). Foreground work
+    /// admission closes at once, accepted mutations checkpoint under the hook below, and the
+    /// writer lease suspends only after that checkpoint succeeds.
+    case didEnterBackground
+    /// The application is returning to the foreground (iOS `willEnterForeground`, which
+    /// precedes `didBecomeActive`). Writer ownership is verified or reacquired before
+    /// mutation admission reopens; a failure keeps writes paused with ownership uncertain.
+    case willEnterForeground
 }
 
 /// The platform's side of the application lifecycle. A platform root supplies one implementation;
@@ -45,11 +56,38 @@ final class ApplicationShellCoordinator {
     private var subscription: (any ApplicationLifecycleSubscription)?
     private var mediaRefreshTask: Task<Void, Never>?
     private var maintenanceTriggerTask: Task<Void, Never>?
+    private var backgroundTask: Task<Void, Never>?
+    private var foregroundTask: Task<Void, Never>?
+    /// Bumped when a background or foreground sequence starts, so a sequence superseded by a
+    /// newer lifecycle event cannot reopen admission the newer event closed (or vice versa).
+    private var phaseGeneration = 0
     private var isShuttingDown = false
+
+    /// The app is backgrounded: foreground admission is closed and stays closed until a
+    /// foreground return verifies writer ownership.
+    private(set) var isBackgrounded = false
+    /// The last foreground ownership verification failed (lease lost, taken by a conflicting
+    /// writer, or storage unavailable). Writes stay paused — acknowledged data is untouched —
+    /// until a later foreground return verifies ownership again.
+    private(set) var isWriteAdmissionPausedForUncertainOwnership = false
+
+    /// Whether new foreground mutation work may be admitted. The synchronous checkpoint drain
+    /// that runs while backgrounding is not admission: the background hook owns that ordering.
+    var isMutationAdmissionOpen: Bool {
+        !isBackgrounded && !isWriteAdmissionPausedForUncertainOwnership && !isShuttingDown
+    }
 
     var onMediaChanged: (@MainActor () -> Void)?
     var onApplicationActivated: (@MainActor () -> Void)?
     var onApplicationDeactivated: (@MainActor () -> Void)?
+    /// Runs after admission closes on backgrounding: checkpoint accepted mutations (and
+    /// navigation hints), then suspend the writer lease. Returns whether the checkpoint
+    /// drained; `false` leaves the lease held so the foreground return only has to renew it.
+    var onCheckpointForBackground: (@MainActor () async -> Bool)?
+    /// Runs on every foreground return, before admission reopens: verify or reacquire writer
+    /// ownership. `false` keeps writes paused for uncertain ownership. A missing library
+    /// (nothing to own) answers `true`.
+    var onEnteringForeground: (@MainActor () async -> Bool)?
 
     init(
         lifecycle: any ApplicationLifecycleObserving,
@@ -84,11 +122,67 @@ final class ApplicationShellCoordinator {
             scheduleMediaRefresh()
         case .didBecomeActive:
             scheduleMediaRefresh()
+            // Foreground verification runs before the maintenance trigger below can admit
+            // work against an unverified lease; `scheduleMaintenance` re-checks admission.
+            beginForegroundVerification()
             scheduleMaintenance()
             onApplicationActivated?()
         case .didResignActive:
             guard !isShuttingDown else { return }
             onApplicationDeactivated?()
+        case .didEnterBackground:
+            beginBackgroundCheckpoint()
+        case .willEnterForeground:
+            beginForegroundVerification()
+        }
+    }
+
+    /// Closes admission, cancels speculative triggers, and checkpoints accepted work. The
+    /// lease suspend inside the hook runs only after the checkpoint drains, so no accepted
+    /// mutation is ever in flight against a released lease.
+    private func beginBackgroundCheckpoint() {
+        guard !isShuttingDown else { return }
+        // Admission closes synchronously even when a checkpoint from an earlier backgrounding
+        // is still draining; that drain checkpoints the same accepted work.
+        let alreadyDraining = backgroundTask != nil
+        isBackgrounded = true
+        guard !alreadyDraining else { return }
+        // Supersedes any in-flight foreground verification: its result must not reopen
+        // admission this backgrounding just closed.
+        phaseGeneration &+= 1
+        mediaRefreshTask?.cancel()
+        mediaRefreshTask = nil
+        maintenanceTriggerTask?.cancel()
+        maintenanceTriggerTask = nil
+        backgroundTask = Task { [weak self] in
+            guard let self else { return }
+            _ = await self.onCheckpointForBackground?() ?? true
+            // A foreground return during the checkpoint owns the phase now; its verification
+            // awaited this task, so the lease state it checks is already settled.
+            self.backgroundTask = nil
+        }
+    }
+
+    /// Verifies writer ownership on a foreground return. Admission stays closed while the
+    /// check runs and reopens only on success; on failure it stays closed with writes
+    /// paused, and the next foreground event retries. Concurrent foreground events
+    /// (`willEnterForeground`, then `didBecomeActive`) share the one running check.
+    private func beginForegroundVerification() {
+        guard !isShuttingDown, foregroundTask == nil else { return }
+        isBackgrounded = false
+        isWriteAdmissionPausedForUncertainOwnership = true
+        phaseGeneration &+= 1
+        let generation = phaseGeneration
+        foregroundTask = Task { [weak self] in
+            guard let self else { return }
+            // A background checkpoint still draining owns the lease transition: let it settle
+            // (checkpoint, then suspend) before verifying, never against a half-suspended lease.
+            await self.backgroundTask?.value
+            let verified = await self.onEnteringForeground?() ?? true
+            self.foregroundTask = nil
+            guard !self.isShuttingDown, self.phaseGeneration == generation else { return }
+            self.isWriteAdmissionPausedForUncertainOwnership = !verified
+            if verified { self.scheduleMaintenance() }
         }
     }
 
@@ -103,7 +197,7 @@ final class ApplicationShellCoordinator {
     }
 
     func scheduleMaintenance() {
-        guard !isShuttingDown,
+        guard isMutationAdmissionOpen,
             let packageURL,
             FileManager.default.fileExists(
                 atPath: packageURL.appendingPathComponent("manifest.json").path
@@ -136,5 +230,12 @@ final class ApplicationShellCoordinator {
         subscription = nil
         maintenance.shutdown()
         for task in tasks { await task?.value }
+        // A lifecycle sequence already running (a background checkpoint or a foreground
+        // verification) finishes before the shell reports itself down: its flush is the
+        // bounded drain that makes the following lease release safe.
+        await backgroundTask?.value
+        backgroundTask = nil
+        await foregroundTask?.value
+        foregroundTask = nil
     }
 }

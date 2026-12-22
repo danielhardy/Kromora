@@ -79,6 +79,13 @@ final class EditPersistenceCoordinator {
     /// Recovery conflicts retained from the last replay pass, by editor asset ID where known.
     private var retainedConflicts: [EditIntentConflict] = []
 
+    /// Lifecycle admission (KRMA-1324): while the app is backgrounded or writer ownership
+    /// is unverified, accepted snapshots are still recorded by `enqueue` — an accepted edit
+    /// is never dropped — but the worker does not persist intents, replay recovery, or
+    /// attempt canonical saves. The background checkpoint clears the queue before this is
+    /// set; clearing it on foreground return reopens the drain and retries retained work.
+    var isMutationAdmissionSuspended = false
+
     /// Called on the main actor when a user-facing store error changes.
     var onStatusChange: ((String?) -> Void)?
     var onDurableWrite: ((EditSourceReference) -> Void)?
@@ -253,6 +260,13 @@ final class EditPersistenceCoordinator {
             if generation == workerGeneration { task = nil }
         }
 
+        // Suspended admission neither replays intents nor saves: both write canonical
+        // revisions, and ownership is exactly what a backgrounding or unverified foreground
+        // return has not yet established. Snapshots stay pending and retry on reopening.
+        guard !isMutationAdmissionSuspended else {
+            return .failure(lastFailureMessage ?? "Saving is paused until the library writer is verified.")
+        }
+
         // Replay precedes every save this process attempts, so a stale intent can never be
         // applied after (or instead of) a newer live edit, and a live edit's base is resolved
         // against the replayed package state.
@@ -346,7 +360,7 @@ final class EditPersistenceCoordinator {
         // no persisted intent is stranded. With nothing pending this still runs recovery (when
         // bound) but does not turn a retained recovery conflict into a quit failure — the
         // intent stays on disk, recoverable, and the conflict is reported through status.
-        if pending.isEmpty { _ = await recoverPersistedIntents() }
+        if pending.isEmpty, !isMutationAdmissionSuspended { _ = await recoverPersistedIntents() }
         requestFlush()
         while let current = task {
             let result = await current.value

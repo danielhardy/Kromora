@@ -172,7 +172,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
 
     /// The status-bar text last published by a failed edit write. A later successful write clears
     /// the bar only when that text is still showing, so an unrelated status is left alone.
-    private var persistenceFailureMessage: String?
+    var persistenceFailureMessage: String?
 
     /// Compatibility diagnostics for the application boundary. Persistence accounting is owned by
     /// `EditPersistenceCoordinator`; these accessors keep existing integrations and tests stable.
@@ -704,6 +704,9 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     /// Coalesced durable edit snapshots. The application model routes persistence policy here;
     /// file I/O remains inside `EditDocumentStore`.
     let persistence: EditPersistenceCoordinator
+    /// Background/foreground checkpoint and lease sequences (KRMA-1324), wired below to the shell.
+    @ObservationIgnored lazy var libraryLifecycle = LibraryLifecycleCoordinator(
+        persistence: persistence)
     /// The production library boundary. Package membership and originals are canonical; the
     /// collection is only the bounded presentation bridge.
     /// Not `@Published`: it changes only in `bindPortableLibrary`, and the open flow that follows
@@ -732,7 +735,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         scheduler: workScheduler, frameStore: thumbnailFrameStore,
         hintsStore: LaunchHintsStore(url: KromoraStorage.launchHintsURL(in: projectionRoot))
     )
-    private let applicationShell: ApplicationShellCoordinator
+    let applicationShell: ApplicationShellCoordinator
     /// Compatibility façade for diagnostics and package-maintenance tests. Lifecycle ownership
     /// remains in `ApplicationShellCoordinator`.
     var portablePackageMaintenance: PortablePackageMaintenance { applicationShell.maintenance }
@@ -1258,13 +1261,14 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
             self?.libraryMediaWorkflow.refreshRemovableMedia()
         }
         applicationShell.onApplicationActivated = { [weak self] in
-            self?.portableLibrary?.renewAfterWake()
             self?.scheduleIdlePreviewBuild()
         }
         applicationShell.onApplicationDeactivated = { [weak self] in
             self?.cancelIdlePreviewBuild()
             self?.requestBestEffortFrameStoreFlush()
         }
+        // KRMA-1324 background/foreground wiring lives in `wireLibraryLifecycle()`
+        // (AppViewModel+Lifecycle.swift), called from `wireCoordinators()` below.
         applicationShell.start()
 
         // A missing value is the first-launch state: single-photo editing is the primary surface.
@@ -1468,6 +1472,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     /// owns the status bar and the alert. They report *what* happened; deciding
     /// how to show it stays here.
     private func wireCoordinators() {
+        wireLibraryLifecycle()
         // Export resolves each selected asset's durable document on demand. The LUT table is not
         // part of that Codable record, so resolve its stable ID against the current Look library
         // only after the store has supplied the per-photo document.
@@ -4389,6 +4394,8 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         applicationShell.onMediaChanged = nil
         applicationShell.onApplicationActivated = nil
         applicationShell.onApplicationDeactivated = nil
+        applicationShell.onCheckpointForBackground = nil
+        applicationShell.onEnteringForeground = nil
         await applicationShell.shutdown()
 
         await libraryBrowsingCoordinator.shutdown()

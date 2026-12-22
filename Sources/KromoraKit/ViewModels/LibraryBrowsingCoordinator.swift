@@ -546,12 +546,20 @@ final class LibraryBrowsingCoordinator {
         selectAllTask = nil
         pendingIndexUpdate = nil
         cancelNextPageDemand()
+        await flushLaunchHints()
+        await hintsStore?.shutdown()
+    }
+
+    /// Writes debounced launch hints now instead of at the next viewport publish or shutdown
+    /// (KRMA-1324 background checkpoint). Hints are device-local navigation state resolved
+    /// against stable IDs at open; they flush independently of durable edits, so a failed
+    /// edit checkpoint never strands the last library/asset/selection position.
+    func flushLaunchHints() async {
         launchHintsWriteTask?.cancel()
         if let launchHintsWriteTask { await launchHintsWriteTask.value }
         launchHintsWriteTask = nil
         if let pendingLaunchHintsWrite { await hintsStoreWrite(pendingLaunchHintsWrite) }
         pendingLaunchHintsWrite = nil
-        await hintsStore?.shutdown()
     }
 
 

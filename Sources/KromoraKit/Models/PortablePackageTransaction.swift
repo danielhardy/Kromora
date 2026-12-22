@@ -241,6 +241,11 @@ enum PortablePackageLeaseError: Error, Equatable, LocalizedError, CustomStringCo
     /// This is intentionally distinct from `expired`, which describes a stale previous session
     /// during acquisition and is the only state eligible for explicit recovery.
     case lostDuringSession
+    /// Writes are paused because this session deliberately suspended writer ownership for
+    /// backgrounding (KRMA-1324). Distinct from `lostDuringSession`: nothing was taken,
+    /// the suspension is reversible by foreground revalidation, and retrying after it
+    /// succeeds is the normal path — callers must not latch it as lease loss.
+    case suspendedForBackground
     case notOwner
     case missing
     case invalid
@@ -263,6 +268,9 @@ enum PortablePackageLeaseError: Error, Equatable, LocalizedError, CustomStringCo
             return "Kromora cannot verify who owns this library's writer lock, so writes are stopped. Reopen the library to retry; if this keeps happening, the library needs recovery before it can be edited."
         case .lostDuringSession:
             return "The package writer lease was lost during this editing session. Writes are paused; keep unsaved edits and reopen the library to continue."
+        case .suspendedForBackground:
+            return "Package writes are paused while Kromora is in the background."
+
         case .notOwner: return "This session does not own the package writer lease"
         case .missing: return "The package writer lease is missing"
         case .invalid: return "The package writer lease is invalid"
@@ -651,6 +659,44 @@ final class PortablePackageLease: Sendable {
             }
         } catch is FenceBusy {
             throw contention(at: packageRoot)
+        }
+    }
+
+    /// Reacquires this process's own expired lease after a long suspension (KRMA-1324).
+    /// `recoverExpiredWriter` refuses a live local writer, which is exactly what a Mac that
+    /// slept past expiry — or a phone suspended past the heartbeat — looks like from inside
+    /// the owning process. Ownership here is proven by the expired lock carrying this
+    /// session's own unguessable owner token, this process's ID, and (where the platform
+    /// records it) this process's start time: the file can only be this session's leftover.
+    /// The whole check-and-replace runs inside the ownership fence and publishes a fresh
+    /// lease; any other writer's lock, live or expired, is reported contended untouched.
+    static func reacquireOwnExpiredLease(
+        at packageRoot: URL, previousOwnerID: UUID, now: Date = Date(),
+        duration: TimeInterval = defaultDuration
+    ) throws -> PortablePackageLease {
+        let lockURL = packageRoot.appendingPathComponent("manifest.lock")
+        do {
+            return try withFence(at: packageRoot, blocking: false) {
+                guard let existing = try? Self.readInfo(at: lockURL) else {
+                    throw PortablePackageLeaseError.invalid
+                }
+                let currentIdentity = PortablePackageLeaseInfo.currentProcessIdentity
+                let isOwnProcess =
+                    existing.processID == ProcessInfo.processInfo.processIdentifier
+                    && (existing.processStartedAt == nil || currentIdentity.startedAt == nil
+                        || existing.processStartedAt == currentIdentity.startedAt)
+                guard existing.expiresAt <= now, existing.ownerID == previousOwnerID,
+                    isOwnProcess
+                else { throw PortablePackageLeaseError.contended(existing) }
+                let info = makeInfo(
+                    ownerID: UUID(), deviceName: DeviceName.current(),
+                    processID: ProcessInfo.processInfo.processIdentifier,
+                    writerHostID: nil, processStartedAt: nil, now: now, duration: duration)
+                try writeDurably(try Self.encode(info), to: lockURL)
+                return Self(packageRoot: packageRoot, info: info, duration: duration)
+            }
+        } catch is FenceBusy {
+            throw Self.contention(at: packageRoot)
         }
     }
 

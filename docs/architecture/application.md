@@ -543,11 +543,11 @@ to `AppLaunch` and `AppViewModel`:
 | `sheets` | `SheetPresenting`: `chooseSaveURL(_: SaveURLRequest)`, `chooseOpenURLs(_: OpenURLRequest)`, `confirm(…style: ConfirmationStyle…)`. Requests and styles are values; a cancelled or unavailable presenter answers `nil` or `false`. | `AppKitSheetPresenter`, through `AppKitPanelPresenting`, which adds the panel-configuring and accessory overloads and forwards the value requests to them. |
 | `fileDialog` | `FileDialogProviding` | `AppKitFileDialog` |
 | `exportDelivery` | `ExportDelivering` | `AppKitExportDelivery`; Mac views and library drags reach the concrete type through `AppViewModel.appKitExportDelivery`. |
-| `lifecycle` | `ApplicationLifecycleObserving`: value events (`mediaVolumesChanged`, `didBecomeActive`, `didResignActive`), `isApplicationActive`, and a cancellable subscription. | `AppKitApplicationLifecycle` maps `NSWorkspace` mount/unmount and `NSApplication` activation notifications. |
+| `lifecycle` | `ApplicationLifecycleObserving`: value events (`mediaVolumesChanged`, `didBecomeActive`, `didResignActive`, `didEnterBackground`, `willEnterForeground`), `isApplicationActive`, and a cancellable subscription. | `AppKitApplicationLifecycle` maps `NSWorkspace` mount/unmount and `NSApplication` activation notifications (macOS has no suspension, so it never sends the background events); `UIKitApplicationLifecycle` maps the four `UIApplication` notifications on iOS. |
 | `reviewPresenter` | `ReviewPromptPresenting`: `isWindowCovered` and `requestReview()` | `SystemReviewPromptPresenter` (StoreKit, scoped to the key window's view controller) |
 
-`NativeServices.platform` selects the set for the destination: `NativeServices.macOS(…)` on macOS and
-`NativeServices.unavailable` elsewhere. The unavailable set is fail-closed: every choice is a
+`NativeServices.platform` selects the set for the destination: `NativeServices.macOS(…)` on macOS,
+`NativeServices.iOS(…)` on iOS, and `NativeServices.unavailable` elsewhere. The unavailable set is fail-closed: every choice is a
 cancellation, every delivery reports that nothing was delivered, the app never counts as active and the
 review prompt never asks, so no workflow can report a success the platform did not perform. It is a
 placeholder for capabilities whose native implementation belongs to a later ticket, not a mobile feature.
@@ -563,8 +563,19 @@ is shared and `handleDrop(_:)`, which parses the AppKit pasteboard payload, is a
 
 Ownership is unchanged: one `AppViewModel` per `AppLaunch`, one shell, one render graph and one session.
 `AppLaunch.open()` returns the same model on every call, and shutdown drains it before the package lease is
-released. Device lifecycle checkpoints (background, suspension, protected data) are P2-13 and consume
-`ApplicationLifecycleEvent`.
+released.
+
+Device lifecycle checkpoints are P2-13 (KRMA-1324). `ApplicationShellCoordinator` owns mutation
+admission: backgrounding closes it synchronously, `LibraryLifecycleCoordinator` then checkpoints
+(launch hints first — device-local navigation state, flushed independently of durable edits — then
+pending edits and culling state) and suspends the writer lease only behind a drained checkpoint.
+Foreground returns verify or reacquire ownership before admission reopens; a failed verification
+keeps writes paused for uncertain ownership with acknowledged data untouched, and the next
+foreground event retries. Resigning active is transient and never closes admission. The iOS
+adapter observes `UIApplication` notifications rather than SwiftUI `scenePhase` because the bundle
+declares one scene, so the two coincide, and the notification stream reaches the shell exactly as
+macOS activation does. Lease suspension/reacquisition semantics per policy live in
+[`storage.md`](storage.md); physical suspension and protected-data behaviour remain B5-03.
 
 ### iOS launcher and placeholder shell (P1-06)
 
@@ -572,8 +583,8 @@ The iPhone and iPad launcher is `KromoraMobile/KromoraApp.swift`, a launcher of 
 one. It adapts two public types from `KromoraKit/Platform/iOS/` (each file is wholly inside `#if os(iOS)`):
 
 - `KromoraMobileAppDelegate` creates the process's one `AppLaunch` in `init`, the counterpart of `KromoraAppDelegate`.
-  `AppLaunch` takes `NativeServices.platform`, which is the fail-closed `unavailable` set on iOS until the native
-  services land.
+  `AppLaunch` takes `NativeServices.platform`: on iOS the Files picker and the `UIApplication` lifecycle
+  (P2-13) are real, while sheets, export delivery and review prompts stay fail-closed until their tickets land.
 - `KromoraMobileScene` is a single `WindowGroup` showing `MobileLibraryShellView`, an adaptive `NavigationSplitView`:
   a collection list beside the Library on a regular width, a stack on a compact one. Rotation and iPad window
   resizing change placement only; the navigation state is `LibraryShellState`, which holds no library.
