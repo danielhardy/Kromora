@@ -456,6 +456,11 @@ enum PhotosImportInsertionOutcome: Equatable, Sendable {
 @MainActor
 @Observable
 final class PhotosImportCoordinator {
+    /// Admission decodes with ImageIO and `CIRAWFilter`, so it runs off the main actor.
+    @concurrent private static func fileAdmissionFailure(_ file: URL) async -> String? {
+        ManagedFileAdmission.failureReason(forFileAt: file)
+    }
+
     @concurrent private static func contentDigest(of data: Data) async -> String {
         PhotoAssetID.contentDigest(data)
     }
@@ -535,7 +540,7 @@ final class PhotosImportCoordinator {
                             reason: "Photos returned no transferable original.", outcome: .skipped)
                         continue
                     }
-                    if let reason = ManagedFileAdmission.failureReason(forFileAt: file) {
+                    if let reason = await Self.fileAdmissionFailure(file) {
                         self.recordFailure(name: name, ordinal: selection.ordinal, reason: reason, outcome: .skipped)
                         continue
                     }
