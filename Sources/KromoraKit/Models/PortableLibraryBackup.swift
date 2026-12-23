@@ -877,6 +877,50 @@ struct PortableLibraryBackup {
         } catch {
             throw PortableLibraryBackupError.dirtyStaging(String(describing: error))
         }
+        return try capture(
+            package: package, sourceRoot: sourceRoot, destination: destination, lease: lease,
+            options: options, isCancelled: isCancelled, progress: progress, now: now)
+    }
+
+    /// Snapshots a package whose writer lease the caller already owns, such as an open session,
+    /// instead of acquiring a second one. Every fenced package writer takes
+    /// `lease.withWriterMutationLock`, so holding it for the whole capture excludes them.
+    /// Transaction recovery is deliberately not run: it would roll back a live session's own
+    /// journals, so any journal or staging left is reported as `dirtyStaging` and the caller
+    /// retries. Unfenced writers, for example an import in flight, are still caught by the
+    /// before/after inventory comparison and fail as `sourceChanged`.
+    @discardableResult
+    static func run(
+        package: PortableLibraryPackage,
+        holding lease: PortablePackageLease,
+        to destinationURL: URL,
+        options: PortableLibraryBackupOptions = .init(),
+        isCancelled: @Sendable () -> Bool = { false },
+        progress: @Sendable (PortableLibraryBackupProgress) -> Void = { _ in },
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) throws -> PortableLibraryBackupResult {
+        let sourceRoot = package.rootURL.standardizedFileURL
+        let destination = destinationURL.standardizedFileURL
+        guard lease.packageRoot.standardizedFileURL == sourceRoot else {
+            throw PortableLibraryBackupError.sourceBusy("the lease belongs to a different package")
+        }
+        try validateDestination(destination, sourceRoot: sourceRoot)
+        return try lease.withWriterMutationLock {
+            try lease.assertOwnership(at: now())
+            return try capture(
+                package: package, sourceRoot: sourceRoot, destination: destination,
+                lease: lease, options: options, isCancelled: isCancelled, progress: progress,
+                now: now)
+        }
+    }
+
+    private static func capture(
+        package: PortableLibraryPackage, sourceRoot: URL, destination: URL,
+        lease: PortablePackageLease, options: PortableLibraryBackupOptions,
+        isCancelled: @Sendable () -> Bool,
+        progress: @Sendable (PortableLibraryBackupProgress) -> Void,
+        now: @escaping @Sendable () -> Date
+    ) throws -> PortableLibraryBackupResult {
         try PortablePackageSnapshotCopy.ensureCleanRecoveryState(at: sourceRoot)
 
         let sourcePackage: PortableLibraryPackage
