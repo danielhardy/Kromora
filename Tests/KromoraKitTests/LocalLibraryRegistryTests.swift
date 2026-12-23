@@ -273,6 +273,20 @@ final class LocalLibraryRegistryTests: TempDirectoryTestCase {
         XCTAssertTrue(try registry.loadSnapshot().entries.isEmpty)
     }
 
+    func testResolveRejectsAppLocalRootReplacedBySymlink() throws {
+        let registry = makeRegistry()
+        let entry = try registry.createInstance()
+        let ownedURL = registry.packageURL(forInstanceID: entry.instanceID)
+        let providerURL = tempDirectory.appendingPathComponent(
+            "Moved.kromoralibrary", isDirectory: true)
+        try FileManager.default.moveItem(at: ownedURL, to: providerURL)
+        try FileManager.default.createSymbolicLink(at: ownedURL, withDestinationURL: providerURL)
+
+        XCTAssertEqual(
+            registryError { _ = try registry.resolve(entry.instanceID) },
+            .rootOutsideOwnedStorage(instanceID: entry.instanceID))
+    }
+
     func testReregistrationIsIdempotentAndDuplicateRootIsRefused() throws {
         let registry = makeRegistry()
         let entry = try registry.createInstance()

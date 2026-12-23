@@ -416,6 +416,10 @@ struct LocalLibraryRegistry: Sendable {
             guard FileManager.default.fileExists(atPath: url.path) else {
                 throw LocalLibraryRegistryError.missingPackage(instanceID: instanceID)
             }
+            // An owned root that is a symlink could point at provider-backed storage.
+            guard !Self.isSymbolicLink(at: url) else {
+                throw LocalLibraryRegistryError.rootOutsideOwnedStorage(instanceID: instanceID)
+            }
             // A different logical library at this instance's path is a displaced root, not a
             // library to adopt. An unreadable package is left for the opener to report.
             if let package = try? PortableLibraryPackage.openForQuery(at: url) {
@@ -561,5 +565,4 @@ struct LocalLibraryRegistry: Sendable {
             return snapshot.entries[index]
         }
     }
-
 }
