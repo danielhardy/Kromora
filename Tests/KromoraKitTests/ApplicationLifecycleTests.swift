@@ -109,6 +109,60 @@ final class ApplicationLifecycleTests: TempDirectoryTestCase {
         await harness.coordinator.shutdown()
     }
 
+    func testLibraryReplacementClosesAdmissionAndRunsNoLifecycleWorkWhileDrained() async throws {
+        let harness = makeCoordinator()
+        var order: [String] = []
+        harness.coordinator.onCheckpointForBackground = { order.append("checkpoint"); return true }
+        harness.coordinator.onEnteringForeground = { order.append("verify"); return true }
+
+        harness.coordinator.beginLibraryReplacement()
+        XCTAssertFalse(harness.coordinator.isMutationAdmissionOpen)
+        harness.lifecycle.send(.didEnterBackground)
+        harness.lifecycle.send(.willEnterForeground)
+        harness.lifecycle.send(.didEnterBackground)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(order, [], "a drained shell never suspends or reacquires the old lease")
+        XCTAssertTrue(harness.coordinator.isBackgroundedForLibraryReplacement)
+
+        harness.coordinator.cancelLibraryReplacement()
+        try await waitUntil("deferred background checkpoint") { order == ["checkpoint"] }
+        XCTAssertFalse(harness.coordinator.isMutationAdmissionOpen)
+        await harness.coordinator.shutdown()
+    }
+
+    func testCancelledLibraryReplacementReplaysAForegroundReturnThatArrivedMeanwhile() async throws {
+        let harness = makeCoordinator()
+        var order: [String] = []
+        harness.coordinator.onCheckpointForBackground = { order.append("checkpoint"); return true }
+        harness.coordinator.onEnteringForeground = { order.append("verify"); return true }
+        harness.lifecycle.send(.didEnterBackground)
+        try await waitUntil("checkpoint") { order == ["checkpoint"] }
+
+        harness.coordinator.beginLibraryReplacement()
+        harness.lifecycle.send(.willEnterForeground)
+        XCTAssertEqual(order, ["checkpoint"])
+        harness.coordinator.cancelLibraryReplacement()
+
+        try await waitUntil("foreground verification") { order == ["checkpoint", "verify"] }
+        try await waitUntil("admission reopened") { harness.coordinator.isMutationAdmissionOpen }
+        await harness.coordinator.shutdown()
+    }
+
+    func testCancelledLibraryReplacementWhileBackgroundedKeepsObservingLifecycle() async throws {
+        let harness = makeCoordinator()
+        var verifyCalls = 0
+        harness.coordinator.onCheckpointForBackground = { true }
+        harness.coordinator.onEnteringForeground = { verifyCalls += 1; return true }
+        harness.lifecycle.send(.didEnterBackground)
+        harness.coordinator.beginLibraryReplacement()
+        harness.coordinator.cancelLibraryReplacement()
+
+        harness.lifecycle.send(.willEnterForeground)
+        try await waitUntil("foreground verification") { verifyCalls >= 1 }
+        try await waitUntil("admission reopened") { harness.coordinator.isMutationAdmissionOpen }
+        await harness.coordinator.shutdown()
+    }
+
     func testFailedForegroundVerificationKeepsWritesPausedUntilARetrySucceeds() async throws {
         let harness = makeCoordinator()
         var verdicts = [false, true]

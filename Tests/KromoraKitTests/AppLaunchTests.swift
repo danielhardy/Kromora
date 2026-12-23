@@ -281,4 +281,83 @@ final class AppLaunchTests: XCTestCase {
         XCTAssertNotNil(launch.replacementError)
         await launch.viewModel?.shutdown()
     }
+
+    private final class RecordingLifecycle: ApplicationLifecycleObserving {
+        var isApplicationActive = true
+        private var handler: (@MainActor (ApplicationLifecycleEvent) -> Void)?
+        func observe(
+            _ handler: @escaping @MainActor (ApplicationLifecycleEvent) -> Void
+        ) -> any ApplicationLifecycleSubscription {
+            self.handler = handler
+            return Subscription { [weak self] in self?.handler = nil }
+        }
+        @MainActor func send(_ event: ApplicationLifecycleEvent) { handler?(event) }
+        private final class Subscription: ApplicationLifecycleSubscription {
+            private let onCancel: () -> Void
+            init(onCancel: @escaping () -> Void) { self.onCancel = onCancel }
+            func cancel() { onCancel() }
+        }
+    }
+
+    /// The old session is fully shut down (lease released) before the replacement is composed,
+    /// the registry pointer follows each successful open, instance identity is stable across a
+    /// switch and back, and a backgrounding that arrived while the old shell was drained is
+    /// handed to the replacement instead of being skipped.
+    func testReplaceLibraryOrdersShutdownBeforeNewSessionAndRoundTripsInstanceIdentity() async throws {
+        let directory = try Fixtures.makeTempDirectory("AppLaunchRoundTrip")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let registry = LocalLibraryRegistry(rootURL: directory.appendingPathComponent("Registry"))
+        let first = try registry.createInstance(displayName: "First")
+        let second = try registry.createInstance(displayName: "Second")
+        _ = try registry.setActiveInstance(first.instanceID)
+        let defaults = UserDefaults(suiteName: "AppLaunchRoundTrip-\(UUID().uuidString)")!
+        let lifecycle = RecordingLifecycle()
+        var models: [AppViewModel] = []
+        var oldWasDownWhenNextWasBuilt: [Bool] = []
+        var backgroundDuringRelease = false
+        let launch = AppLaunch(
+            settings: KromoraSettings(preferences: defaults),
+            packageURL: registry.packageURL(forInstanceID: first.instanceID),
+            native: .macOS(sheets: FakeSheets(), lifecycle: lifecycle),
+            instanceRegistry: registry,
+            releaseLibrary: { model, _ in
+                if backgroundDuringRelease {
+                    lifecycle.isApplicationActive = false
+                    lifecycle.send(.didEnterBackground)
+                }
+                await model.shutdown()
+                return .released
+            },
+            makeViewModel: { settings, packageURL in
+                if let previous = models.last { oldWasDownWhenNextWasBuilt.append(previous.isShuttingDown) }
+                let model = AppViewModel(
+                    engine: RenderEngine.shared, preferences: defaults, includeBundledLooks: false,
+                    portablePackageURL: packageURL, settings: settings,
+                    asynchronousPortableLibraryIndexLoading: true, defersLibraryOpen: true,
+                    native: .macOS(sheets: FakeSheets(), lifecycle: lifecycle))
+                models.append(model)
+                return model
+            }
+        )
+        _ = launch.open()
+        await launch.waitForLibraryOpen()
+        XCTAssertEqual(launch.viewModel?.libraryOpen.state, .ready)
+
+        let toSecond = await launch.replaceLibrary(with: second.instanceID) { _ in .cancel }
+        XCTAssertEqual(toSecond, .released)
+        XCTAssertEqual(oldWasDownWhenNextWasBuilt, [true])
+        XCTAssertEqual(launch.viewModel?.portableLibrary?.instanceID, second.instanceID)
+        XCTAssertEqual(try registry.loadSnapshot().activeInstanceID, second.instanceID)
+        XCTAssertTrue(launch.viewModel?.applicationShell.isMutationAdmissionOpen == true)
+
+        backgroundDuringRelease = true
+        let toFirst = await launch.replaceLibrary(with: first.instanceID) { _ in .cancel }
+        XCTAssertEqual(toFirst, .released)
+        XCTAssertEqual(oldWasDownWhenNextWasBuilt, [true, true])
+        XCTAssertEqual(launch.viewModel?.portableLibrary?.instanceID, first.instanceID)
+        XCTAssertEqual(try registry.loadSnapshot().activeInstanceID, first.instanceID)
+        XCTAssertTrue(launch.viewModel?.applicationShell.isBackgrounded == true)
+        XCTAssertFalse(launch.viewModel?.applicationShell.isMutationAdmissionOpen == true)
+        await launch.viewModel?.shutdown()
+    }
 }

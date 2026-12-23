@@ -1,42 +1,6 @@
 #if os(macOS)
 import AppKit
 
-enum SaveFailureChoice {
-    case retry
-    case discard
-    case cancel
-}
-
-/// Flushes and releases a library after a relaunch confirmation. The injected operations keep the
-/// failed-save decision path testable without presenting a real AppKit alert.
-@MainActor
-enum LibraryReleaseFlow {
-    static func flushAndRelease(
-        flush: @MainActor () async -> PersistenceFlushResult,
-        chooseAfterFailure: @MainActor (PersistenceFlushResult) -> SaveFailureChoice,
-        discard: @MainActor () async -> Void,
-        shutdown: @MainActor () async -> Void
-    ) async -> LibraryReleaseOutcome {
-        var outcome = LibraryReleaseOutcome.released
-        while true {
-            let result = await flush()
-            if case .success = result { break }
-            switch chooseAfterFailure(result) {
-            case .retry:
-                continue
-            case .discard:
-                await discard()
-                outcome = .releasedWithoutSaving
-            case .cancel:
-                return .declined
-            }
-            break
-        }
-        await shutdown()
-        return outcome
-    }
-}
-
 /// Shared application lifecycle behavior for each Kromora launcher.
 @MainActor
 public final class KromoraAppDelegate: NSObject, NSApplicationDelegate {

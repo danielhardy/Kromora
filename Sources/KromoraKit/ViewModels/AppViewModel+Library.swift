@@ -6,10 +6,14 @@ extension AppViewModel {
     /// answers the expired-lease question once the open is under way.
     @discardableResult
     func beginOpeningLibrary(
-        takeOver: @escaping @MainActor () async -> Bool = { false }
+        takeOver: @escaping @MainActor () async -> Bool = { false },
+        instanceID: UUID? = nil,
+        registry: LocalLibraryRegistry? = nil
     ) -> Task<Void, Never>? {
         guard portableLibrary == nil, !isShuttingDown else { return nil }
-        return libraryOpen.start(at: portablePackageURL, takeOver: takeOver) { [weak self] opened in
+        return libraryOpen.start(
+            at: portablePackageURL, instanceID: instanceID, registry: registry, takeOver: takeOver
+        ) { [weak self] opened in
             guard let self else {
                 opened.releaseUnbound()
                 return .failed("The library closed before it finished opening.")
@@ -31,9 +35,17 @@ extension AppViewModel {
             return .idle
         }
         do {
-            let session = try PortableLibrarySession(
-                opened: opened, projectionRoot: projectionRoot, scheduler: workScheduler,
-                asynchronousIndexLoading: true)
+            let session: PortableLibrarySession
+            if let instanceID = opened.instanceID {
+                session = try PortableLibrarySession(
+                    opened: opened, indexURL: LocalLibraryRegistry(rootURL: projectionRoot)
+                        .indexURL(forInstanceID: instanceID),
+                    scheduler: workScheduler, asynchronousIndexLoading: true)
+            } else {
+                session = try PortableLibrarySession(
+                    opened: opened, projectionRoot: projectionRoot, scheduler: workScheduler,
+                    asynchronousIndexLoading: true)
+            }
             guard await editStore.bind(package: session.package, lease: session.lease) else {
                 await session.shutdown()
                 return .failed("The edit store is already bound to a library.")

@@ -169,6 +169,13 @@ final class AppLaunch {
             reopen(packageURL: previousPackageURL, instanceID: previousInstanceID)
             return .declined
         }
+        // A backgrounding that arrived while the old shell was drained has no shell to checkpoint
+        // it; hand the phase to the new one unless the application already returned.
+        if oldModel.applicationShell.isBackgroundedForLibraryReplacement,
+            !replacement.applicationShell.isApplicationActive
+        {
+            replacement.applicationShell.adoptBackgroundedPhase()
+        }
         libraryAccess = resolved.access
         libraryOpenTask = task
         viewModel = replacement

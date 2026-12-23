@@ -42,6 +42,8 @@ final class LibraryOpenCoordinator {
     @discardableResult
     func start(
         at url: URL,
+        instanceID: UUID? = nil,
+        registry: LocalLibraryRegistry? = nil,
         takeOver: @escaping @MainActor () async -> Bool,
         bind: @escaping @MainActor (OpenedPackage) async -> LibraryOpenState
     ) -> Task<Void, Never> {
@@ -55,7 +57,12 @@ final class LibraryOpenCoordinator {
             guard !Task.isCancelled else { return }
             let opened: OpenedPackage
             do {
-                opened = try await opener.open(at: url, allowsExpiredLeaseTakeover: allowed)
+                if let instanceID, let registry {
+                    opened = try await opener.open(
+                        instanceID: instanceID, in: registry, allowsExpiredLeaseTakeover: allowed)
+                } else {
+                    opened = try await opener.open(at: url, allowsExpiredLeaseTakeover: allowed)
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 self?.set(

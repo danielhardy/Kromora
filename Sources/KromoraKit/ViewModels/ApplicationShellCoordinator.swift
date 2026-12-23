@@ -126,26 +126,47 @@ final class ApplicationShellCoordinator {
         subscription = lifecycle.observe { [weak self] event in self?.handle(event) }
     }
 
-    /// Closes mutation admission and detaches lifecycle events while this composition root is
-    /// drained. A cancelled replacement restores the prior shell state; a completed replacement
-    /// shuts this shell down and never resumes lease work against the old package.
+    /// Whether the application was backgrounded when this shell was last drained for a library
+    /// replacement. The replacement composition root reads it so a backgrounding that arrived
+    /// while no shell was running lifecycle work is not skipped.
+    var isBackgroundedForLibraryReplacement: Bool { replacementWasBackgrounded }
+
+    /// Closes mutation admission and suspends lifecycle sequencing while this composition root is
+    /// drained. Events are still observed, but only the latest foreground/background phase is
+    /// recorded: no checkpoint, lease suspension or verification starts against a package that
+    /// is being released. A cancelled replacement replays a phase change that arrived meanwhile;
+    /// a completed replacement shuts this shell down and hands the phase to its successor.
     func beginLibraryReplacement() {
         guard !isShuttingDown, !isLibraryReplacementInProgress else { return }
         replacementWasBackgrounded = isBackgrounded
         isLibraryReplacementInProgress = true
         phaseGeneration += 1
-        subscription?.cancel()
-        subscription = nil
     }
 
     func cancelLibraryReplacement() {
         guard isLibraryReplacementInProgress, !isShuttingDown else { return }
         isLibraryReplacementInProgress = false
-        isBackgrounded = replacementWasBackgrounded
-        if !isBackgrounded { subscription = lifecycle.observe { [weak self] event in self?.handle(event) } }
+        guard replacementWasBackgrounded != isBackgrounded else { return }
+        if replacementWasBackgrounded {
+            beginBackgroundCheckpoint()
+        } else {
+            beginForegroundVerification()
+        }
     }
 
+    /// Starts the background checkpoint for a shell composed while the application entered the
+    /// background during a library replacement.
+    func adoptBackgroundedPhase() { beginBackgroundCheckpoint() }
+
     private func handle(_ event: ApplicationLifecycleEvent) {
+        if isLibraryReplacementInProgress {
+            switch event {
+            case .didEnterBackground: replacementWasBackgrounded = true
+            case .willEnterForeground, .didBecomeActive: replacementWasBackgrounded = false
+            case .mediaVolumesChanged, .didResignActive: break
+            }
+            return
+        }
         switch event {
         case .mediaVolumesChanged:
             scheduleMediaRefresh()
