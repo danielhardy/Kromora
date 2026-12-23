@@ -93,6 +93,13 @@ public struct KromoraCommands: Commands {
         }
 
         CommandGroup(replacing: .newItem) {
+            Button("Export Library…") { openWindow(id: LocalLibraryManagerView.windowID) }
+                .disabled(!MenuCommandAvailability.isTransferAvailable(availability))
+            Button("Import Library…") { openWindow(id: LocalLibraryManagerView.windowID) }
+                .disabled(!MenuCommandAvailability.isTransferAvailable(availability))
+            Button("Manage Libraries…") { openWindow(id: LocalLibraryManagerView.windowID) }
+            Divider()
+
             Button("Open Image…") { post(.openImage) }
                 .keyboardShortcut("o")
                 .disabled(!MenuCommandAvailability.isLibraryReady(availability))

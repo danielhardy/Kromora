@@ -11,6 +11,15 @@ public final class AppKitFileDialog: FileDialogProviding {
 
     init(sheets: any AppKitPanelPresenting) { self.sheets = sheets }
 
+    public func chooseSaveFile(
+        title: String, suggestedName: String, allowedContentTypes: [UTType],
+        startingAt directoryURL: URL?
+    ) async -> URL? {
+        await sheets.chooseSaveURL(SaveURLRequest(
+            title: title, suggestedName: suggestedName, directoryURL: directoryURL,
+            allowedContentTypes: allowedContentTypes))
+    }
+
     public func chooseFiles(
         title: String,
         allowedContentTypes: [UTType],

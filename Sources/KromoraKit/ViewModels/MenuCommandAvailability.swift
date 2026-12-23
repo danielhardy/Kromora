@@ -80,6 +80,11 @@ struct MenuCommandAvailability: Equatable, Sendable {
         availability?.isLibraryReady == true
     }
 
+    static func isTransferAvailable(_ availability: Self?) -> Bool {
+        guard let availability else { return false }
+        return availability.isLibraryReady && !availability.isExportBusy
+    }
+
     func isEnabled(_ command: MenuCommand) -> Bool {
         guard isLibraryReady else { return false }
         return switch command {

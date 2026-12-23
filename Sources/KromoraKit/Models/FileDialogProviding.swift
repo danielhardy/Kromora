@@ -28,9 +28,19 @@ public protocol FileDialogProviding {
         prompt: String,
         startingAt directoryURL: URL?
     ) async -> URL?
+    func chooseSaveFile(
+        title: String,
+        suggestedName: String,
+        allowedContentTypes: [UTType],
+        startingAt directoryURL: URL?
+    ) async -> URL?
 }
 
 public extension FileDialogProviding {
+    func chooseSaveFile(
+        title: String, suggestedName: String, allowedContentTypes: [UTType],
+        startingAt directoryURL: URL?
+    ) async -> URL? { nil }
     /// Keeps existing dialog providers source-compatible; AppKit uses its package-aware override.
     func chooseLibraryPackage(
         title: String,

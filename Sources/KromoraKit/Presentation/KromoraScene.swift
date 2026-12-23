@@ -24,6 +24,11 @@
                     .frame(width: 532, height: 260)
             }
             .windowResizability(.contentSize)
+
+            Window("Manage Libraries", id: LocalLibraryManagerView.windowID) {
+                LocalLibraryManagerView(launch: delegate.launch)
+                    .frame(minWidth: 620, minHeight: 520)
+            }
             .commands {
                 KromoraCommands(settings: delegate.launch.settings)
             }
@@ -57,12 +62,14 @@
     private struct KromoraSettingsScene: View {
         let launch: AppLaunch
         let delegate: KromoraAppDelegate
+        @Environment(\.openWindow) private var openWindow
         @State private var editDatabaseURL: URL?
 
         var body: some View {
             KromoraSettingsView(
                 settings: launch.settings,
                 editDatabaseURL: editDatabaseURL,
+                openWindow: { openWindow(id: LocalLibraryManagerView.windowID) },
                 releaseLibrary: { await delegate.flushAndReleaseLibrary() }
             )
             .task {

@@ -67,6 +67,11 @@ struct UnavailableFileDialog: FileDialogProviding {
     func chooseFolder(
         title: String, prompt: String, startingAt directoryURL: URL?, canCreateDirectories: Bool
     ) async -> URL? { nil }
+
+    func chooseSaveFile(
+        title: String, suggestedName: String, allowedContentTypes: [UTType],
+        startingAt directoryURL: URL?
+    ) async -> URL? { nil }
 }
 
 /// Delivers nothing: setup and destination choices are cancellations, and Share, the clipboard and

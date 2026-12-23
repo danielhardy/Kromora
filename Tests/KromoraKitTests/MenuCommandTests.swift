@@ -72,6 +72,15 @@ final class MenuCommandTests: XCTestCase {
         XCTAssertEqual(Notification.Name.importLook.rawValue, "Kromora.importLook")
     }
 
+    func testLibraryTransferAvailabilityFailsClosedWhileOpeningOrExporting() {
+        XCTAssertFalse(MenuCommandAvailability.isTransferAvailable(nil))
+        XCTAssertFalse(
+            MenuCommandAvailability.isTransferAvailable(.init(isLibraryReady: false)))
+        XCTAssertFalse(
+            MenuCommandAvailability.isTransferAvailable(.init(isExportBusy: true)))
+        XCTAssertTrue(MenuCommandAvailability.isTransferAvailable(.init()))
+    }
+
     func testMenuTitlesUseSingleEllipsisCharacterAndLibraryWording() throws {
         let packageRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent() // KromoraKitTests

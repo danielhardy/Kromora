@@ -8,6 +8,7 @@ public struct KromoraSettingsView: View {
     private let editDatabaseFileURL: URL?
     private let fileDialog: any FileDialogProviding
     private let workspace: any WorkspaceRevealing
+    private let openLibraryManager: @MainActor () -> Void
     @State private var sourceTestMessage = ""
     @State private var exportTestMessage = ""
     @State private var editDatabaseURL: URL?
@@ -19,12 +20,14 @@ public struct KromoraSettingsView: View {
         editDatabaseURL: URL?,
         fileDialog: any FileDialogProviding = AppKitFileDialog(),
         workspace: any WorkspaceRevealing = AppKitWorkspaceRevealer(),
+        openWindow: @escaping @MainActor () -> Void = {},
         releaseLibrary: @escaping @MainActor () async -> LibraryReleaseOutcome = { .released }
     ) {
         _settings = Bindable(wrappedValue: settings)
         self.editDatabaseFileURL = editDatabaseURL
         self.fileDialog = fileDialog
         self.workspace = workspace
+        self.openLibraryManager = openWindow
         _libraryChooser = State(initialValue: ActiveLibraryChooser(
             selection: settings.activeLibrary, fileDialog: fileDialog, releaseLibrary: releaseLibrary))
     }
@@ -80,6 +83,11 @@ public struct KromoraSettingsView: View {
                 Button("Use Default Library") { Task { await libraryChooser.useDefault() } }
                     .disabled(libraryChooser.isUsingDefault)
                 Spacer()
+            }
+            HStack {
+                Button("Export Library…") { openLibraryManager() }
+                Button("Import Library…") { openLibraryManager() }
+                Button("Manage Libraries…", systemImage: "books.vertical") { openLibraryManager() }
             }
             if !libraryChooser.errorMessage.isEmpty {
                 Text(libraryChooser.errorMessage)

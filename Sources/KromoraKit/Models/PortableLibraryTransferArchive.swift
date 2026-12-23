@@ -198,7 +198,8 @@ struct PortableLibraryTransferArchive {
         for entry in inventory.entries {
             let path = entry.path
             let allowed =
-                path == "manifest.json" || path.hasPrefix("Catalog/Membership/")
+                path == "manifest.json" || path == "Catalog/LibraryID"
+                || path.hasPrefix("Catalog/Membership/")
                 || path.hasPrefix("Assets/") || path.hasPrefix("Looks/")
                 || path.hasPrefix("Recovery/Quarantine/")
             guard allowed, PackagePath.isLexicallySafe(path), path.utf8.count <= 1024,
