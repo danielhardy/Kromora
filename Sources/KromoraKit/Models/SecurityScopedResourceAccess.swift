@@ -65,6 +65,22 @@ struct SecurityScopedResourceAccess: Sendable {
 /// Keeps document-picker URLs that are readable without a security scope (for example, files
 /// inside the app container), while dropping URLs that cannot be accessed at all.
 enum PickedFileURLPolicy {
+    static func selection(
+        _ urls: [URL],
+        startAccessing: (URL) -> Bool,
+        isReadable: (URL) -> Bool
+    ) -> ImageFileSelection {
+        let accessible = accessibleURLs(
+            urls, startAccessing: startAccessing, isReadable: isReadable)
+        guard !urls.isEmpty else { return .cancelled }
+        guard !accessible.isEmpty else {
+            return .failed(
+                "The selected files are no longer available. Reconnect the volume or choose the files again."
+            )
+        }
+        return .selected(accessible)
+    }
+
     static func accessibleURLs(
         _ urls: [URL],
         startAccessing: (URL) -> Bool,

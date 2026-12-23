@@ -1,5 +1,5 @@
-import XCTest
 import UniformTypeIdentifiers
+import XCTest
 
 @testable import KromoraKit
 
@@ -11,6 +11,7 @@ final class FileIntegrationBoundaryTests: TempDirectoryTestCase {
         var folderResult: URL?
         var imageStartingURL: URL?
         var folderStartingURL: URL?
+        var imageSelection: ImageFileSelection?
 
         func chooseFiles(
             title: String,
@@ -32,7 +33,14 @@ final class FileIntegrationBoundaryTests: TempDirectoryTestCase {
             return folderResult
         }
 
-        func chooseLibraryPackage(title: String, prompt: String, startingAt directoryURL: URL?) -> URL? { nil }
+        func chooseLibraryPackage(title: String, prompt: String, startingAt directoryURL: URL?)
+            -> URL?
+        { nil }
+
+        func chooseImagesResult(startingAt directoryURL: URL?) async -> ImageFileSelection {
+            imageStartingURL = directoryURL
+            return imageSelection ?? (imageResult.map(ImageFileSelection.selected) ?? .cancelled)
+        }
     }
 
     private final class StubWorkspace: WorkspaceRevealing {
@@ -74,6 +82,16 @@ final class FileIntegrationBoundaryTests: TempDirectoryTestCase {
         XCTAssertEqual(viewModel.collection.items.map(\.id), existingIDs)
         XCTAssertEqual(viewModel.sourceName, existingSource)
         XCTAssertEqual(dialog.imageStartingURL, viewModel.settings.defaultSourceFolderURL)
+    }
+
+    func testInaccessibleImageSelectionIsReportedInsteadOfTreatedAsCancellation() async {
+        let dialog = StubFileDialog()
+        dialog.imageSelection = .failed("The selected files are no longer available.")
+        let viewModel = makeAppViewModel(fileDialog: dialog)
+
+        await viewModel.openImageDialog().value
+
+        XCTAssertEqual(viewModel.errorMessage, "The selected files are no longer available.")
     }
 
     func testInvalidDropLeavesCurrentEditUntouched() async throws {

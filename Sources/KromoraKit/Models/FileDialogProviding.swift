@@ -34,15 +34,24 @@ public protocol FileDialogProviding {
         allowedContentTypes: [UTType],
         startingAt directoryURL: URL?
     ) async -> URL?
+    func chooseImagesResult(startingAt directoryURL: URL?) async -> ImageFileSelection
 }
 
-public extension FileDialogProviding {
-    func chooseSaveFile(
+/// Outcome of asking the user to choose images. A failure means the picker returned items, but
+/// the platform could not keep any of them accessible; it must not be presented as cancellation.
+public enum ImageFileSelection: Equatable, Sendable {
+    case cancelled
+    case selected([URL])
+    case failed(String)
+}
+
+extension FileDialogProviding {
+    public func chooseSaveFile(
         title: String, suggestedName: String, allowedContentTypes: [UTType],
         startingAt directoryURL: URL?
     ) async -> URL? { nil }
     /// Keeps existing dialog providers source-compatible; AppKit uses its package-aware override.
-    func chooseLibraryPackage(
+    public func chooseLibraryPackage(
         title: String,
         prompt: String,
         startingAt directoryURL: URL?
@@ -55,12 +64,19 @@ public extension FileDialogProviding {
         )
     }
 
-    func chooseImages(startingAt directoryURL: URL?) async -> [URL]? {
+    public func chooseImages(startingAt directoryURL: URL?) async -> [URL]? {
         await chooseFiles(
             title: "Open Image",
             allowedContentTypes: ImageDecoder.supportedTypes,
             allowsMultipleSelection: true,
             startingAt: directoryURL
         )
+    }
+
+    /// Result-bearing form used by import UI that needs to distinguish user cancellation from
+    /// provider access failure. Existing providers inherit the optional-selection behavior.
+    public func chooseImagesResult(startingAt directoryURL: URL?) async -> ImageFileSelection {
+        guard let urls = await chooseImages(startingAt: directoryURL) else { return .cancelled }
+        return urls.isEmpty ? .cancelled : .selected(urls)
     }
 }

@@ -29,6 +29,21 @@ final class ManagedFileImportTests: TempDirectoryTestCase {
         XCTAssertNotNil(ManagedFileAdmission.failureReason(forFileAt: detached))
     }
 
+    func testPickedURLPolicyReportsAllInaccessiblePicksAsFailure() {
+        let detached = tempDirectory.appendingPathComponent("detached.jpg")
+        let result = PickedFileURLPolicy.selection(
+            [detached], startAccessing: { _ in false }, isReadable: { _ in false })
+
+        guard case .failed(let reason) = result else {
+            return XCTFail("A returned but inaccessible pick must be a failure, not cancellation")
+        }
+        XCTAssertTrue(reason.contains("no longer available"))
+        XCTAssertEqual(
+            PickedFileURLPolicy.selection(
+                [], startAccessing: { _ in false }, isReadable: { _ in false }),
+            .cancelled)
+    }
+
     override func setUpWithError() throws {
         try super.setUpWithError()
         packageURL = tempDirectory.appendingPathComponent("Managed.kromoralibrary")
@@ -136,7 +151,8 @@ final class ManagedFileImportTests: TempDirectoryTestCase {
     func testOrdinaryTIFFUnderRAWNameIsRefusedButTIFFItselfIsAdmitted() throws {
         let tiff = tempDirectory.appendingPathComponent("plain.tiff")
         let destination = try XCTUnwrap(
-            CGImageDestinationCreateWithURL(tiff as CFURL, UTType.tiff.identifier as CFString, 1, nil))
+            CGImageDestinationCreateWithURL(
+                tiff as CFURL, UTType.tiff.identifier as CFString, 1, nil))
         CGImageDestinationAddImage(
             destination, try Fixtures.makeGradientCGImage(width: 24, height: 16), nil)
         XCTAssertTrue(CGImageDestinationFinalize(destination))
@@ -158,8 +174,10 @@ final class ManagedFileImportTests: TempDirectoryTestCase {
         let unreadable = try validJPEG(named: "revoked.jpg", width: 56)
         try FileManager.default.setAttributes(
             [.posixPermissions: 0o000], ofItemAtPath: unreadable.path)
-        defer { try? FileManager.default.setAttributes(
-            [.posixPermissions: 0o644], ofItemAtPath: unreadable.path) }
+        defer {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o644], ofItemAtPath: unreadable.path)
+        }
         let link = tempDirectory.appendingPathComponent("link.jpg")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: valid)
 
@@ -182,7 +200,8 @@ final class ManagedFileImportTests: TempDirectoryTestCase {
         try Data().write(to: empty)
 
         XCTAssertTrue(
-            ManagedFileAdmission.failureReason(forFileAt: text)?.contains("not a supported") == true)
+            ManagedFileAdmission.failureReason(forFileAt: text)?.contains("not a supported") == true
+        )
         XCTAssertTrue(
             ManagedFileAdmission.failureReason(forFileAt: empty)?.contains("empty") == true)
         XCTAssertTrue(
@@ -215,15 +234,18 @@ final class ManagedFileImportTests: TempDirectoryTestCase {
             try importValidated(
                 [.init(url: valid)],
                 options: .init(
-                    validateFileSources: true, availableCapacityProvider: { _ in 1 }))) { error in
+                    validateFileSources: true, availableCapacityProvider: { _ in 1 }))
+        ) { error in
             XCTAssertEqual(
                 error as? PortablePackageImportError,
                 .insufficientSpace(requiredBytes: required, availableBytes: 1))
         }
         XCTAssertEqual(try Data(contentsOf: manifestURL), manifestBefore)
         XCTAssertEqual(try memberCount(), 0)
-        XCTAssertTrue(try PortablePackageTransaction.recover(
-            at: packageURL).recoveredTransactionIDs.isEmpty)
+        XCTAssertTrue(
+            try PortablePackageTransaction.recover(
+                at: packageURL
+            ).recoveredTransactionIDs.isEmpty)
     }
 
     func testDiskFullDuringStagingPublishesNothingForTheItem() throws {
@@ -236,8 +258,10 @@ final class ManagedFileImportTests: TempDirectoryTestCase {
         XCTAssertTrue(result.imported.isEmpty)
         XCTAssertEqual(result.failures.count, 1)
         XCTAssertEqual(try memberCount(), 0)
-        XCTAssertTrue(try PortablePackageTransaction.recover(
-            at: packageURL).recoveredTransactionIDs.isEmpty)
+        XCTAssertTrue(
+            try PortablePackageTransaction.recover(
+                at: packageURL
+            ).recoveredTransactionIDs.isEmpty)
     }
 
     func testCancellationThroughValidatedImportPublishesNothing() throws {

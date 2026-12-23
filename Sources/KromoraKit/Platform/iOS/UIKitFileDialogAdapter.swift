@@ -36,6 +36,15 @@
             return await present(picker)
         }
 
+        public func chooseImagesResult(startingAt directoryURL: URL?) async -> ImageFileSelection {
+            let types = ImageDecoder.supportedTypes.isEmpty ? [.image] : ImageDecoder.supportedTypes
+            let picker = UIDocumentPickerViewController(
+                forOpeningContentTypes: types, asCopy: false)
+            picker.allowsMultipleSelection = true
+            if let directoryURL { picker.directoryURL = directoryURL }
+            return await presentSelection(picker)
+        }
+
         public func chooseFolder(
             title: String,
             prompt: String,
@@ -51,15 +60,24 @@
         }
 
         private func present(_ picker: UIDocumentPickerViewController) async -> [URL]? {
+            switch await presentSelection(picker) {
+            case .cancelled, .failed: return nil
+            case .selected(let urls): return urls
+            }
+        }
+
+        private func presentSelection(_ picker: UIDocumentPickerViewController) async
+            -> ImageFileSelection
+        {
             let provider = presenterProvider ?? UIKitFileDialog.defaultPresenter
-            guard let presenter = provider() else { return nil }
+            guard let presenter = provider() else { return .cancelled }
             // A second request supersedes a picker already on screen: finish it as a
             // cancellation so its awaiter never hangs.
-            activeDelegate?.finish(nil)
+            activeDelegate?.finish(.cancelled)
             return await withCheckedContinuation { continuation in
-                let delegate = PickerDelegate { [weak self] urls in
+                let delegate = PickerDelegate { [weak self] result in
                     self?.activeDelegate = nil
-                    continuation.resume(returning: urls)
+                    continuation.resume(returning: result)
                 }
                 activeDelegate = delegate
                 picker.delegate = delegate
@@ -83,16 +101,16 @@
 
         @MainActor
         private final class PickerDelegate: NSObject, UIDocumentPickerDelegate {
-            private var onFinish: (@MainActor ([URL]?) -> Void)?
+            private var onFinish: (@MainActor (ImageFileSelection) -> Void)?
 
-            init(onFinish: @escaping @MainActor ([URL]?) -> Void) {
+            init(onFinish: @escaping @MainActor (ImageFileSelection) -> Void) {
                 self.onFinish = onFinish
             }
 
-            func finish(_ urls: [URL]?) {
+            func finish(_ result: ImageFileSelection) {
                 guard let onFinish else { return }
                 self.onFinish = nil
-                onFinish(urls)
+                onFinish(result)
             }
 
             func documentPicker(
@@ -101,16 +119,16 @@
                 // Start each available scope once here; the import owner balances successful
                 // starts. A false start also describes ordinary in-container URLs, so retain
                 // those when Foundation confirms they are still readable.
-                let accessible = PickedFileURLPolicy.accessibleURLs(
+                let result = PickedFileURLPolicy.selection(
                     urls,
                     startAccessing: { $0.startAccessingSecurityScopedResource() },
                     isReadable: { FileManager.default.isReadableFile(atPath: $0.path) }
                 )
-                finish(accessible.isEmpty ? nil : accessible)
+                finish(result)
             }
 
             func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-                finish(nil)
+                finish(.cancelled)
             }
         }
     }
