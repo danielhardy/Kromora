@@ -96,8 +96,11 @@ struct PortableLibraryTransferArchive {
         var published = false
         defer {
             if !published {
-                for directory in createdParents.reversed() {
-                    try? fm.removeItem(at: directory)
+                // createdParents is deepest-first, so children are removed before parents.
+                for directory in createdParents {
+                    // rmdir refuses a non-empty directory, so content another process
+                    // placed there is never deleted.
+                    _ = directory.path.withCString { Darwin.rmdir($0) }
                 }
             }
         }
@@ -141,7 +144,7 @@ struct PortableLibraryTransferArchive {
         capacityProvider: CapacityProvider = volumeCapacity,
         beforePublication: @Sendable () throws -> Void = {}
     ) throws -> Inventory {
-        let input = try openNoFollow(archive)
+        let input = try FileHandle(forReadingFrom: archive)
         defer { try? input.close() }
         guard try read(input, count: magic.count) == magic,
             let headerLength = Int(
@@ -278,12 +281,6 @@ struct PortableLibraryTransferArchive {
             directoryFD = fd
         }
         return FileHandle(fileDescriptor: directoryFD, closeOnDealloc: true)
-    }
-
-    private static func openNoFollow(_ url: URL) throws -> FileHandle {
-        let fd = url.path.withCString { Darwin.open($0, O_RDONLY | O_NOFOLLOW) }
-        guard fd >= 0 else { throw posixError() }
-        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     }
 
     private static func posixError() -> NSError {
