@@ -46,6 +46,19 @@ struct CullingBarView: View {
     }
 }
 
+extension View {
+    /// Grows a button's label to the 44pt touch minimum on iOS. It must wrap the label, not the
+    /// `Button`: a frame outside the button leaves the tappable area at the label's own size.
+    /// macOS keeps its pointer-sized layout.
+    fileprivate func touchTarget() -> some View {
+        #if os(iOS)
+            frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        #else
+            self
+        #endif
+    }
+}
+
 private struct CullingSelectionControls: View {
     @Bindable var item: ImageCollection.Item
     let isCompact: Bool
@@ -61,16 +74,13 @@ private struct CullingSelectionControls: View {
                     "Pick",
                     systemImage: item.asset.flag == .pick ? "checkmark.circle.fill" : "checkmark.circle"
                 )
+                .touchTarget()
             }
             .buttonStyle(.bordered)
             .controlSize(isCompact ? .small : .regular)
             .tint(item.asset.flag == .pick ? .green : .secondary)
             .help("Mark as Pick (P)")
             .accessibilityValue(item.asset.flag == .pick ? "On" : "Off")
-            #if os(iOS)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-            #endif
 
             Button {
                 onFlag(item.asset.flag == .reject ? .none : .reject)
@@ -79,16 +89,13 @@ private struct CullingSelectionControls: View {
                     "Reject",
                     systemImage: item.asset.flag == .reject ? "xmark.circle.fill" : "xmark.circle"
                 )
+                .touchTarget()
             }
             .buttonStyle(.bordered)
             .controlSize(isCompact ? .small : .regular)
             .tint(item.asset.flag == .reject ? .red : .secondary)
             .help("Mark as Reject (X)")
             .accessibilityValue(item.asset.flag == .reject ? "On" : "Off")
-            #if os(iOS)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-            #endif
 
             HStack(spacing: 2) {
                 ForEach(1...5, id: \.self) { rating in
@@ -98,6 +105,7 @@ private struct CullingSelectionControls: View {
                         Image(systemName: rating <= item.asset.rating ? "star.fill" : "star")
                             .foregroundStyle(rating <= item.asset.rating ? .yellow : .secondary)
                             .contentShape(Rectangle())
+                            .touchTarget()
                     }
                     .buttonStyle(.plain)
                     .padding(.vertical, isCompact ? 2 : 4)
@@ -108,10 +116,6 @@ private struct CullingSelectionControls: View {
                     )
                     .accessibilityLabel("\(rating) stars")
                     .accessibilityValue(rating == item.asset.rating ? "Selected" : "Not selected")
-                    #if os(iOS)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                    #endif
                 }
             }
             .accessibilityElement(children: .contain)
