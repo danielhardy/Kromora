@@ -244,6 +244,10 @@ final class AppLaunchTests: XCTestCase {
         let first = try registry.createInstance(displayName: "First")
         let second = try registry.createInstance(displayName: "Second")
         _ = try registry.setActiveInstance(first.instanceID)
+        let competingWriter = try PortableLibrarySession(
+            at: registry.packageURL(forInstanceID: second.instanceID),
+            instanceID: second.instanceID
+        )
         let defaults = UserDefaults(suiteName: "AppLaunchFailedTarget-\(UUID().uuidString)")!
         var buildCount = 0
         let launch = AppLaunch(
@@ -266,7 +270,6 @@ final class AppLaunchTests: XCTestCase {
                     asynchronousPortableLibraryIndexLoading: true,
                     defersLibraryOpen: true
                 )
-                if buildCount == 2 { try? FileManager.default.removeItem(at: packageURL) }
                 return model
             }
         )
@@ -278,8 +281,10 @@ final class AppLaunchTests: XCTestCase {
         XCTAssertEqual(outcome, .declined)
         XCTAssertTrue(old.isShuttingDown)
         XCTAssertEqual(launch.viewModel?.libraryOpen.state, .ready)
+        XCTAssertEqual(launch.viewModel?.portablePackageURL, registry.packageURL(forInstanceID: first.instanceID))
         XCTAssertNotNil(launch.replacementError)
         await launch.viewModel?.shutdown()
+        await competingWriter.shutdown()
     }
 
     private final class RecordingLifecycle: ApplicationLifecycleObserving {
