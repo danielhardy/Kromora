@@ -20,6 +20,7 @@ final class AppLaunch {
     @ObservationIgnored private var libraryOpenTask: Task<Void, Never>?
     @ObservationIgnored private var replacementInProgress = false
     @ObservationIgnored private let instanceRegistry: LocalLibraryRegistry
+    var localLibraryRegistry: LocalLibraryRegistry { instanceRegistry }
     @ObservationIgnored private let releaseLibrary: @MainActor (
         AppViewModel, @escaping @MainActor (PersistenceFlushResult) -> SaveFailureChoice
     ) async -> LibraryReleaseOutcome

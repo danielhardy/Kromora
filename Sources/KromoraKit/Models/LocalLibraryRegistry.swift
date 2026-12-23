@@ -71,6 +71,7 @@ enum LocalLibraryRegistryError: Error, Equatable, LocalizedError {
     case instanceConflict(instanceID: UUID)
     case unknownInstance(UUID)
     case noActiveInstance
+    case activeInstanceCannotDelete
     case unsupportedSchemaVersion(Int)
     case corruptRegistry(String)
     case externalInstancesUnsupported
@@ -95,6 +96,8 @@ enum LocalLibraryRegistryError: Error, Equatable, LocalizedError {
             return "Unknown local library instance \(instanceID.uuidString)."
         case .noActiveInstance:
             return "No local library instance is selected."
+        case .activeInstanceCannotDelete:
+            return "Open another library before deleting this one."
         case .unsupportedSchemaVersion(let version):
             return "The local library registry schema \(version) is not supported by this version."
         case .corruptRegistry:
@@ -564,5 +567,33 @@ struct LocalLibraryRegistry: Sendable {
             snapshot.entries[index].displayName = displayName
             return snapshot.entries[index]
         }
+    }
+
+    /// Removes an app-local instance and its rebuildable index. Callers must first switch away
+    /// from an active instance so its package lease and coordinators have been released.
+    func deleteAppLocalInstance(_ instanceID: UUID) throws {
+        Self.diskLock.lock()
+        defer { Self.diskLock.unlock() }
+            var snapshot = try loadSnapshotWhileLocked()
+            guard let entry = snapshot.entry(for: instanceID) else {
+                throw LocalLibraryRegistryError.unknownInstance(instanceID)
+            }
+            guard entry.kind == .appLocal else {
+                throw LocalLibraryRegistryError.rootOutsideOwnedStorage(instanceID: instanceID)
+            }
+            guard snapshot.activeInstanceID != instanceID else {
+                throw LocalLibraryRegistryError.activeInstanceCannotDelete
+            }
+            let packageURL = packageURL(forInstanceID: instanceID)
+            guard !Self.isSymbolicLink(at: packageURL) else {
+                throw LocalLibraryRegistryError.rootOutsideOwnedStorage(instanceID: instanceID)
+            }
+            if FileManager.default.fileExists(atPath: packageURL.path) {
+                try FileManager.default.removeItem(at: packageURL)
+            }
+            snapshot.entries.removeAll { $0.instanceID == instanceID }
+            try save(snapshot)
+            let indexURL = indexURL(forInstanceID: instanceID)
+            try? FileManager.default.removeItem(at: indexURL.deletingLastPathComponent())
     }
 }

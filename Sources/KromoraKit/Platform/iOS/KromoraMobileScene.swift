@@ -36,6 +36,7 @@
         @State private var state = LibraryShellState()
         @State private var searchText = ""
         @State private var photosSelection: [PhotosPickerItem] = []
+        @State private var isManagingLibraries = false
 
         var body: some View {
             @Bindable var state = state
@@ -79,6 +80,16 @@
                     ProgressView("Opening library…")
                         .task { launch.open() }
                 }
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { isManagingLibraries = true } label: {
+                        Label("Manage Libraries", systemImage: "books.vertical")
+                    }
+                }
+            }
+            .sheet(isPresented: $isManagingLibraries) {
+                LocalLibraryManagerView(launch: launch)
             }
         }
 

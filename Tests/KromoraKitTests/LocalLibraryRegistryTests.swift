@@ -91,6 +91,22 @@ final class LocalLibraryRegistryTests: TempDirectoryTestCase {
         XCTAssertEqual(try restarted.activeEntry().instanceID, second.instanceID)
     }
 
+    func testDeleteAppLocalInstanceRemovesPackageAndProjectionButProtectsActiveInstance() throws {
+        let registry = makeRegistry()
+        let active = try registry.createInstance(displayName: "Active")
+        let inactive = try registry.createInstance(displayName: "Archive")
+        _ = try registry.setActiveInstance(active.instanceID)
+
+        XCTAssertEqual(
+            registryError { try registry.deleteAppLocalInstance(active.instanceID) },
+            .activeInstanceCannotDelete)
+        try registry.deleteAppLocalInstance(inactive.instanceID)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: registry.packageURL(forInstanceID: inactive.instanceID).path))
+        XCTAssertNil(try registry.loadSnapshot().entry(for: inactive.instanceID))
+        XCTAssertEqual(try registry.activeEntry().instanceID, active.instanceID)
+    }
+
     func testSameLogicalIDInstancesHaveIsolatedRootsIndexesAndContents() async throws {
         let registry = makeRegistry()
         let logicalID = UUID()
