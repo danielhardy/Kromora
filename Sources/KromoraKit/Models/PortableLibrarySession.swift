@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import os
 import os.lock
 
@@ -141,6 +142,9 @@ final class PortableLibrarySession {
     /// stays held. Writes are paused while suspended and resume only when a foreground
     /// verification (`verifyLeaseForForeground`) succeeds — never on elapsed time alone.
     private var isSuspendedForBackground = false
+    /// Raw membership bytes observed before releasing an expiring heartbeat lease. A changed
+    /// shard after reacquisition means another owner committed while this session was absent.
+    private var suspendedMembershipFingerprint: [String: Data]?
 
     /// Whether package writes are currently paused: suspended for backgrounding, or the
     /// lease was lost. Acknowledged package data is unaffected either way.
@@ -879,6 +883,9 @@ final class PortableLibrarySession {
     func suspendLeaseForBackground() async {
         guard !isShuttingDown, !lostDuringSession, !isSuspendedForBackground else { return }
         isSuspendedForBackground = true
+        if !lease.isSessionLifetime {
+            suspendedMembershipFingerprint = Self.membershipFingerprint(at: rootURL)
+        }
         heartbeatTask?.cancel()
         heartbeatTask = nil
         await scheduler?.cancelAndWait(id: heartbeatJobID)
@@ -954,15 +961,35 @@ final class PortableLibrarySession {
                 try? acquired.release()
                 return false
             }
+            if let before = suspendedMembershipFingerprint {
+                guard let after = Self.membershipFingerprint(at: rootURL), before == after else {
+                    try? acquired.release()
+                    return false
+                }
+            }
         } catch {
             try? acquired.release()
             return false
         }
         lease = acquired
+        suspendedMembershipFingerprint = nil
         isSuspendedForBackground = false
         if scheduler != nil { startLeaseHeartbeat() }
         resumeLibraryStateDrainIfNeeded()
         return true
+    }
+
+    /// Captures every canonical membership shard, including the bytes needed to detect a clean
+    /// rival commit that leaves no recovery journal. Hashing raw bytes avoids decode/re-encode
+    /// normalization differences and includes all package-owned membership fields.
+    nonisolated private static func membershipFingerprint(at rootURL: URL) -> [String: Data]? {
+        var result: [String: Data] = [:]
+        for shard in PortableLibraryPackage.allShards {
+            let url = rootURL.appendingPathComponent("Catalog/Membership/\(shard).json")
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            result[shard] = Data(SHA256.hash(data: data))
+        }
+        return result
     }
 
     /// Restarts a culling drain held dirty across background suspension. Changes enqueued

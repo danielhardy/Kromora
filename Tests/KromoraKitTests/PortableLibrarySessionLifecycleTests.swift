@@ -180,4 +180,34 @@ final class PortableLibrarySessionLifecycleTests: TempDirectoryTestCase {
         XCTAssertEqual(entry.summary.rating, 5)
         await session.shutdown()
     }
+
+    func testRivalMembershipCommitDuringSuspensionKeepsStaleSessionPaused() async throws {
+        let clock = TestClock(Date(timeIntervalSince1970: 80_000))
+        let (session, packageURL) = try makeHeartbeatSession(named: "RivalCommit", clock: clock)
+        let imported = try session.importURLs([writeJPEG(named: "rival-flag.jpg")])
+        let assetID = imported.imported[0].assetID
+        await session.suspendLeaseForBackground()
+
+        let rival = try PortablePackageLease.acquire(at: packageURL, now: clock.now())
+        let rivalPackage = try PortableLibraryPackage.open(at: packageURL)
+        _ = try PortableLibrarySession.writeLibraryState(
+            [.init(assetID: assetID, rating: 4, flag: .pick)],
+            package: rivalPackage, lease: rival, now: clock.now())
+        try rival.release()
+
+        let verified = await session.verifyLeaseForForeground()
+        XCTAssertFalse(verified, "a clean rival commit invalidates the suspended projection")
+        XCTAssertTrue(session.isWriteAdmissionPaused)
+        XCTAssertThrowsError(try session.updateLibraryState(
+            for: assetID, rating: 1, flag: .reject)) {
+            XCTAssertEqual($0 as? PortablePackageLeaseError, .suspendedForBackground)
+        }
+
+        let reopened = try PortableLibraryPackage.open(at: packageURL)
+        let shard = try reopened.readMembershipShard(PortableLibraryPackage.shard(for: assetID))
+        let entry = try XCTUnwrap(shard.entries.first { $0.assetID == assetID })
+        XCTAssertEqual(entry.summary.rating, 4)
+        XCTAssertEqual(entry.summary.flag, PhotoFlag.pick.rawValue)
+        await session.shutdown()
+    }
 }
