@@ -172,6 +172,7 @@ struct EditIntentReplayReport: Equatable, Sendable {
 /// the asset untouched.
 enum EditPersistenceIntents {
     static let directoryName = "Recovery/EditIntents"
+    static let conflictsDirectoryName = "Recovery/EditIntents/Conflicts"
 
     static func directoryURL(in packageRoot: URL) -> URL {
         packageRoot.appendingPathComponent(directoryName, isDirectory: true)
@@ -185,9 +186,28 @@ enum EditPersistenceIntents {
     }
 
     static func persist(_ intent: EditPersistenceIntent, in packageRoot: URL) throws {
+        let existingURL = fileURL(for: intent.assetID, in: packageRoot)
+        if let existingData = try? Data(contentsOf: existingURL),
+            let existing = try? EditPersistenceIntent.decoded(from: existingData),
+            existing.operationID != intent.operationID
+        {
+            try quarantine(existing, in: packageRoot)
+        }
         let directory = directoryURL(in: packageRoot)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try writeDurably(try intent.encoded(), to: fileURL(for: intent.assetID, in: packageRoot))
+        try writeDurably(try intent.encoded(), to: existingURL)
+    }
+
+    /// Moves a retained conflict out of the per-asset slot so a later operation cannot replace it.
+    static func quarantine(_ intent: EditPersistenceIntent, in packageRoot: URL) throws {
+        let source = fileURL(for: intent.assetID, in: packageRoot)
+        let directory = packageRoot.appendingPathComponent(conflictsDirectoryName, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let destination = directory.appendingPathComponent("\(intent.operationID.uuidString).json")
+        guard FileManager.default.fileExists(atPath: source.path) else { return }
+        try FileManager.default.moveItem(at: source, to: destination)
+        try fullSyncDirectory(directory)
+        try fullSyncDirectory(source.deletingLastPathComponent())
     }
 
     /// Every decodable intent file in the package, sorted by creation time so replay order is
@@ -203,7 +223,11 @@ enum EditPersistenceIntents {
         else { return ([], []) }
         var intents: [EditPersistenceIntent] = []
         var malformed: [EditIntentConflict] = []
-        for url in names where url.pathExtension == "json" {
+        let conflictDirectory = packageRoot.appendingPathComponent(
+            conflictsDirectoryName, isDirectory: true)
+        let conflictNames = (try? FileManager.default.contentsOfDirectory(
+            at: conflictDirectory, includingPropertiesForKeys: nil)) ?? []
+        for url in (names + conflictNames) where url.pathExtension == "json" {
             do {
                 let data = try Data(contentsOf: url)
                 intents.append(try EditPersistenceIntent.decoded(from: data))

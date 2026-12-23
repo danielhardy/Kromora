@@ -49,6 +49,12 @@ final class EditPersistenceIntentTests: TempDirectoryTestCase {
             for: asset.reference.portableAssetID, in: asset.container.package.rootURL)
     }
 
+    private func conflictIntentURL(operationID: UUID, for asset: Asset) -> URL {
+        asset.container.package.rootURL
+            .appendingPathComponent(EditPersistenceIntents.conflictsDirectoryName, isDirectory: true)
+            .appendingPathComponent("\(operationID.uuidString).json")
+    }
+
     private func waitForWriteStart(_ stream: AsyncStream<Void>) async -> Bool {
         await withTaskGroup(of: Bool.self) { group in
             group.addTask {
@@ -285,6 +291,45 @@ final class EditPersistenceIntentTests: TempDirectoryTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: intentURL(for: asset).path))
         let restored = await asset.container.store().load(for: asset.reference)
         XCTAssertEqual(restored.document.adjustments, [.exposure(ev: 0.9)])
+    }
+
+    func testLiveEditQuarantinesRetainedConflictBeforeReplacingAssetIntent() async throws {
+        let asset = try makeAsset(named: "conflict-then-live.png")
+        let seedStore = asset.container.store()
+        try await seedStore.save(
+            EditDocument(adjustments: [.exposure(ev: 0.1)]), for: asset.reference)
+
+        let first = EditPersistenceCoordinator(
+            store: asset.container.store(failuresBeforeSuccess: 1), waitForCheckpoint: {})
+        let conflictedDocument = EditDocument(adjustments: [.exposure(ev: 0.2)])
+        first.enqueue(conflictedDocument, for: asset.reference, reportsStatus: true)
+        guard case .failure = await first.flush() else {
+            return XCTFail("first attempt must fail on the injected save failure")
+        }
+        let originalIntent = try EditPersistenceIntent.decoded(
+            from: Data(contentsOf: intentURL(for: asset)))
+        try await asset.container.store().save(
+            EditDocument(adjustments: [.exposure(ev: 0.9)]), for: asset.reference)
+
+        let live = EditPersistenceCoordinator(
+            store: asset.container.store(), waitForCheckpoint: {})
+        let liveDocument = EditDocument(adjustments: [.exposure(ev: 0.4)])
+        live.enqueue(liveDocument, for: asset.reference, reportsStatus: true)
+        let liveResult = await live.flush()
+        XCTAssertEqual(liveResult, .success)
+
+        let conflictURL = conflictIntentURL(operationID: originalIntent.operationID, for: asset)
+        let retained = try EditPersistenceIntent.decoded(from: Data(contentsOf: conflictURL))
+        XCTAssertEqual(retained.operationID, originalIntent.operationID)
+        XCTAssertEqual(retained.document, conflictedDocument)
+        XCTAssertTrue(retained.isIntact)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: intentURL(for: asset).path))
+
+        let restored = await asset.container.store().load(for: asset.reference)
+        XCTAssertEqual(restored.document, liveDocument)
+        XCTAssertEqual(
+            try asset.container.package.readAssetRecord(
+                for: asset.reference.portableAssetID).currentRevision, 3)
     }
 
     func testAlreadyAppliedOperationIsAcknowledgedWithoutSecondRevision() async throws {

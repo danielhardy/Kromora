@@ -510,6 +510,15 @@ actor EditDocumentStore {
         if let expectedBaseRevision, expectedBaseRevision != liveBase {
             throw StoreError.conflictingBase(expected: expectedBaseRevision, actual: liveBase)
         }
+        let intentURL = EditPersistenceIntents.fileURL(
+            for: source.portableAssetID, in: packageRoot)
+        if let data = try? Data(contentsOf: intentURL),
+            let existing = try? EditPersistenceIntent.decoded(from: data),
+            existing.operationID != operationID,
+            existing.expectedBaseRevision != liveBase
+        {
+            try EditPersistenceIntents.quarantine(existing, in: packageRoot)
+        }
         let intent = EditPersistenceIntent(
             operationID: operationID, assetID: source.portableAssetID,
             editorAssetID: source.assetID,

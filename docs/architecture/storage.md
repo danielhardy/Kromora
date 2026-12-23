@@ -227,6 +227,12 @@ their intent files with them, so a discarded edit cannot resurrect on relaunch. 
 recovery state inside `Recovery/`; a verified portable copy is taken only from acknowledged package
 state and never carries them.
 
+When a later live edit is accepted on an asset whose retained intent has a moved base, the
+conflicted record is moved to `Recovery/EditIntents/Conflicts/<operation-uuid>.json` before the
+per-asset intent slot is reused. Conflict records remain available for inspection and are included
+in replay conflict reporting; acknowledging the newer edit does not remove them. A user or future
+recovery flow must explicitly resolve or discard a quarantined conflict.
+
 ## Moving or backing up a library
 
 Verified snapshots and restore are implemented in the package layer (`PortableLibraryBackup`,
