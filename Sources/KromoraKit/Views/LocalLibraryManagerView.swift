@@ -1,5 +1,11 @@
 import Foundation
 import SwiftUI
+import UniformTypeIdentifiers
+
+private enum TransferRetryAction {
+    case export
+    case importArchive
+}
 
 /// Shared controls for device-local library instances. Library replacement always goes through
 /// AppLaunch so pending work is drained before the next package acquires its writer lease.
@@ -17,6 +23,12 @@ struct LocalLibraryManagerView: View {
     @State private var storageBytes: [UUID: Int64] = [:]
     @State private var availableBytes: Int64?
     @State private var cleanCacheSize: Int64 = 0
+    @State private var transferTask: Task<Void, Never>?
+    @State private var transferMessage: String?
+    @State private var transferError: String?
+    @State private var pendingRestore: (URL, PortableLibrarySnapshotIdentity, UUID?)?
+    @State private var restoreConfirmation = false
+    @State private var retryAction: TransferRetryAction = .importArchive
 
     private var registry: LocalLibraryRegistry { launch.localLibraryRegistry }
     private var errorPresented: Binding<Bool> {
@@ -27,24 +39,223 @@ struct LocalLibraryManagerView: View {
         NavigationStack {
             List {
                 librariesSection
+                transferSection
                 storageSection
             }
             .navigationTitle("Manage Libraries")
             .tint(KromoraTheme.primaryAccent)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
             .task { await refresh() }
-            .alert("Rename Library", isPresented: Binding(get: { renameID != nil }, set: { if !$0 { renameID = nil } })) {
+            .alert(
+                "Rename Library",
+                isPresented: Binding(get: { renameID != nil }, set: { if !$0 { renameID = nil } })
+            ) {
                 TextField("Library name", text: $renameText)
                 Button("Save") { Task { await rename() } }
                 Button("Cancel", role: .cancel) { renameID = nil }
             }
-            .confirmationDialog("Delete this local library?", isPresented: Binding(get: { deleteEntry != nil }, set: { if !$0 { deleteEntry = nil } }), titleVisibility: .visible) {
+            .confirmationDialog(
+                "Delete this local library?",
+                isPresented: Binding(
+                    get: { deleteEntry != nil }, set: { if !$0 { deleteEntry = nil } }),
+                titleVisibility: .visible
+            ) {
                 Button("Delete Library", role: .destructive) { Task { await delete() } }
                 Button("Cancel", role: .cancel) { deleteEntry = nil }
-            } message: { Text("Its package, originals, and edits will be permanently removed from this device.") }
+            } message: {
+                Text(
+                    "Its package, originals, and edits will be permanently removed from this device."
+                )
+            }
             .alert("Library Manager", isPresented: errorPresented) {
                 Button("OK", role: .cancel) { errorMessage = nil }
-            } message: { Text(errorMessage ?? "") }
+            } message: {
+                Text(errorMessage ?? "")
+            }
+            .alert("Verified library ready", isPresented: $restoreConfirmation) {
+                Button("Restore as New Library") { confirmRestore() }
+                Button("Cancel", role: .cancel) { discardPendingRestore() }
+            } message: {
+                Text(restoreDescription)
+            }
+        }
+    }
+
+    private var transferSection: some View {
+        Section("Verified transfer") {
+            if let transferMessage {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(transferMessage)
+                    if let transferError {
+                        Text(transferError).font(.caption).foregroundStyle(.red)
+                        Button("Retry") { retryTransfer() }
+                    }
+                    if transferTask != nil {
+                        ProgressView()
+                        Button("Cancel transfer", role: .cancel) { transferTask?.cancel() }
+                    }
+                }
+            }
+            Button("Export Active Library…", systemImage: "square.and.arrow.up") {
+                Task { await chooseExportDestination() }
+            }
+            .disabled(activeID == nil || transferTask != nil)
+            Button("Import Verified Library…", systemImage: "square.and.arrow.down") {
+                Task { await chooseImportSource() }
+            }
+            .disabled(transferTask != nil)
+            Text("Imports create a separate local copy. Existing libraries are never replaced.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private var restoreDescription: String {
+        guard let (_, identity, matchingID) = pendingRestore else { return "" }
+        let match = matchingID.flatMap { id in entries.first { $0.instanceID == id } }
+        let relation: String
+        if matchingID == nil {
+            relation = "No local copy of this library is registered."
+        } else if match?.provenance?.checkpointDigest == identity.checkpointDigest {
+            relation = "This archive is identical to the registered copy."
+        } else {
+            relation = "This archive differs from a registered copy. Both copies will be preserved."
+        }
+        return
+            "\(relation) The archive contains about \(byteDescription(Int64(clamping: identity.totalBytes))) of verified data. Restoring makes a new library instance and does not open it automatically."
+    }
+
+    private func chooseExportDestination() async {
+        guard let activeID, let model = launch.viewModel, let session = model.portableLibrary else {
+            errorMessage = "The active library is not ready to export."
+            return
+        }
+        let package = session.package
+        let lease = session.lease
+        guard
+            let folder = await launch.fileDialog.chooseFolder(
+                title: "Export Verified Library", prompt: "Choose Export Folder", startingAt: nil,
+                canCreateDirectories: false)
+        else { return }
+        let destination = folder.appendingPathComponent(
+            "Kromora-Library-\(activeID.uuidString.prefix(8)).kromora-transfer")
+        let access = SecurityScopedResourceAccess.systemGranted(for: folder)
+        startTransfer("Exporting and verifying library…", retry: .export) {
+            defer { access.release() }
+            try PortableLibraryTransferArchive.export(
+                package: package, holding: lease, to: destination
+            ) {
+                Task.isCancelled
+            }
+            return "Export complete: \(destination.lastPathComponent)"
+        }
+    }
+
+    private func chooseImportSource() async {
+        guard
+            let urls = await launch.fileDialog.chooseFiles(
+                title: "Import Verified Library", allowedContentTypes: [.data],
+                allowsMultipleSelection: false, startingAt: nil), let archive = urls.first
+        else { return }
+        let access = SecurityScopedResourceAccess.systemGranted(for: archive)
+        do {
+            let attributes = try FileManager.default.attributesOfItem(atPath: archive.path)
+            let archiveBytes = (attributes[.size] as? NSNumber)?.int64Value ?? 0
+            guard
+                let capacity = try URL(fileURLWithPath: NSHomeDirectory()).resourceValues(
+                    forKeys: [.volumeAvailableCapacityForImportantUsageKey]
+                ).volumeAvailableCapacityForImportantUsage
+            else { throw PortableLibraryTransferArchive.Failure.insufficientSpace }
+            guard archiveBytes >= 0, UInt64(archiveBytes) <= UInt64(capacity) / 2 else {
+                throw PortableLibraryTransferArchive.Failure.insufficientSpace
+            }
+            let stagingRoot = FileManager.default.temporaryDirectory.appendingPathComponent(
+                "KromoraTransfer-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(
+                at: stagingRoot, withIntermediateDirectories: false)
+            let snapshot = stagingRoot.appendingPathComponent("snapshot", isDirectory: true)
+            transferMessage = "Checking archive and available space…"
+            let inventory = try await Task.detached {
+                try PortableLibraryTransferArchive.importArchive(
+                    at: archive, to: snapshot, availableBytes: UInt64(capacity),
+                    isCancelled: { Task.isCancelled })
+            }.value
+            let identity = try PortableLibraryBackup.verifiedInventory(at: snapshot).identity
+            let snapshotEntries = try registry.loadSnapshot().entries
+            var matchingID: UUID?
+            for entry in snapshotEntries where entry.logicalLibraryID == identity.libraryID {
+                let localURL = try registry.resolve(entry.instanceID).url
+                if try PortableLibraryBackup.verifiedInventory(at: localURL).identity
+                    .checkpointDigest == identity.checkpointDigest
+                {
+                    matchingID = entry.instanceID
+                    break
+                }
+                if matchingID == nil { matchingID = entry.instanceID }
+            }
+            _ = inventory
+            pendingRestore = (snapshot, identity, matchingID)
+            restoreConfirmation = true
+        } catch {
+            transferError = error.localizedDescription
+            transferMessage = "Import did not finish. The archive is unchanged; retry when ready."
+            retryAction = .importArchive
+        }
+        access.release()
+    }
+
+    private func confirmRestore() {
+        guard let (snapshot, _, sourceID) = pendingRestore else { return }
+        let destinationRegistry = registry
+        startTransfer("Restoring verified copy…") {
+            defer { try? FileManager.default.removeItem(at: snapshot.deletingLastPathComponent()) }
+            let result = try PortableLibraryRestore.run(
+                from: snapshot, into: destinationRegistry,
+                options: .init(sourceInstanceID: sourceID, displayName: "Imported Library"),
+                isCancelled: { Task.isCancelled })
+            return "Restored as a separate library (\(result.fileCount) files)."
+        }
+        pendingRestore = nil
+    }
+
+    private func discardPendingRestore() {
+        if let snapshot = pendingRestore?.0 {
+            try? FileManager.default.removeItem(at: snapshot.deletingLastPathComponent())
+        }
+        pendingRestore = nil
+    }
+
+    private func startTransfer(
+        _ message: String,
+        retry: TransferRetryAction = .importArchive,
+        operation: @escaping @Sendable () async throws -> String
+    ) {
+        transferError = nil
+        transferMessage = message
+        retryAction = retry
+        transferTask = Task {
+            do {
+                let result = try await Task.detached { try await operation() }.value
+                transferMessage = result
+                transferError = nil
+            } catch is CancellationError {
+                transferMessage = "Transfer cancelled. Existing libraries were preserved."
+            } catch {
+                transferError = error.localizedDescription
+                transferMessage = "Transfer failed. You can retry."
+            }
+            transferTask = nil
+            await refresh()
+        }
+    }
+
+    private func retryTransfer() {
+        transferError = nil
+        transferMessage = "Choose the source or destination again to retry."
+        switch retryAction {
+        case .export: Task { await chooseExportDestination() }
+        case .importArchive: Task { await chooseImportSource() }
         }
     }
 
@@ -61,14 +272,18 @@ struct LocalLibraryManagerView: View {
 
     private var storageSection: some View {
         Section {
-            LabeledContent("Available on this device", value: availableBytes.map(byteDescription) ?? "Unavailable")
+            LabeledContent(
+                "Available on this device",
+                value: availableBytes.map(byteDescription) ?? "Unavailable")
             LabeledContent("Clean cache", value: byteDescription(cleanCacheSize))
             Button("Clear clean cache") { Task { await clearCleanCache() } }
                 .disabled(cleanCacheSize == 0)
         } header: {
             Text("Storage")
         } footer: {
-            Text("Library storage is durable. Clean cache can be rebuilt and does not contain originals or edits.")
+            Text(
+                "Library storage is durable. Clean cache can be rebuilt and does not contain originals or edits."
+            )
         }
     }
 
@@ -105,12 +320,16 @@ struct LocalLibraryManagerView: View {
             let snapshot = try registry.loadSnapshot()
             entries = snapshot.entries
             activeID = snapshot.activeInstanceID
-            let packageURLs = snapshot.entries.map { ($0.instanceID, registry.packageURL(forInstanceID: $0.instanceID)) }
+            let packageURLs = snapshot.entries.map {
+                ($0.instanceID, registry.packageURL(forInstanceID: $0.instanceID))
+            }
             let cachesURL = KromoraStorage.cachesRoot()
             let sizes = await Self.measureStorage(packages: packageURLs, caches: cachesURL)
             storageBytes = sizes.packages
             cleanCacheSize = sizes.caches
-            let values = try URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            let values = try URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: [
+                .volumeAvailableCapacityForImportantUsageKey
+            ])
             availableBytes = values.volumeAvailableCapacityForImportantUsage.map { Int64($0) }
         } catch { errorMessage = error.localizedDescription }
     }
@@ -145,7 +364,10 @@ struct LocalLibraryManagerView: View {
 
     private func switchTo(_ entry: LocalLibraryInstanceEntry) async {
         let outcome = await launch.replaceLibrary(with: entry.instanceID) { _ in .cancel }
-        guard outcome != .declined else { errorMessage = launch.replacementError ?? "Could not open this library."; return }
+        guard outcome != .declined else {
+            errorMessage = launch.replacementError ?? "Could not open this library."
+            return
+        }
         await refresh()
         dismiss()
     }
@@ -174,9 +396,14 @@ struct LocalLibraryManagerView: View {
     }
 
     private nonisolated static func directorySize(_ url: URL) -> Int64 {
-        guard let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles]) else { return 0 }
+        guard
+            let enumerator = FileManager.default.enumerator(
+                at: url, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles])
+        else { return 0 }
         return enumerator.reduce(Int64(0)) { total, item in
-            guard let url = item as? URL, let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return total }
+            guard let url = item as? URL,
+                let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+            else { return total }
             return total + Int64(size)
         }
     }

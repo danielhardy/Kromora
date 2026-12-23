@@ -16,6 +16,7 @@ final class AppLaunch {
     /// Held for the session so a chosen library's security scope outlives every package read.
     @ObservationIgnored private var libraryAccess: SecurityScopedResourceAccess?
     @ObservationIgnored private let sheets: any SheetPresenting
+    @ObservationIgnored let fileDialog: any FileDialogProviding
     @ObservationIgnored private let makeViewModel: @MainActor (KromoraSettings, URL) -> AppViewModel
     @ObservationIgnored private var libraryOpenTask: Task<Void, Never>?
     @ObservationIgnored private var replacementInProgress = false
@@ -43,6 +44,7 @@ final class AppLaunch {
         self.settings = settings
         self.packageURL = packageURL
         self.sheets = native.sheets
+        self.fileDialog = native.fileDialog
         self.instanceRegistry = instanceRegistry
         self.releaseLibrary = releaseLibrary ?? { model, choose in
             await LibraryReleaseFlow.flushAndRelease(

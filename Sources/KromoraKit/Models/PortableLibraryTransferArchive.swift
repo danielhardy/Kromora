@@ -31,6 +31,28 @@ struct PortableLibraryTransferArchive {
 
     /// Writes a verified snapshot to a new archive using a sibling temporary file and atomic
     /// publication. Existing destinations are never replaced.
+    /// Captures an open library under its existing writer lease so foreground editing sessions
+    /// can export without releasing ownership or racing accepted mutations.
+    @discardableResult
+    static func export(
+        package: PortableLibraryPackage, holding lease: PortablePackageLease, to destination: URL,
+        isCancelled: @Sendable () -> Bool = { false }
+    ) throws -> PortableLibrarySnapshotIdentity {
+        let snapshot = destination.deletingLastPathComponent().appendingPathComponent(
+            ".kromora-transfer-snapshot-\(UUID().uuidString).kromoralibrary",
+            isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: snapshot) }
+        let captured = try PortableLibraryBackup.run(
+            package: package, holding: lease, to: snapshot, isCancelled: isCancelled)
+        let exported = try export(snapshotAt: snapshot, to: destination, isCancelled: isCancelled)
+        guard captured.checkpointDigest == exported.checkpointDigest else {
+            throw Failure.integrity
+        }
+        return exported
+    }
+
+    /// Writes a verified snapshot to a new archive using a sibling temporary file and atomic
+    /// publication. Existing destinations are never replaced.
     @discardableResult
     static func export(
         snapshotAt root: URL, to destination: URL,

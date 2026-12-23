@@ -32,6 +32,21 @@ final class PortableLibraryTransferArchiveTests: TempDirectoryTestCase {
             FileManager.default.fileExists(atPath: unpacked.appendingPathComponent("Derived").path))
     }
 
+    func testActiveLibraryCanExportUnderItsExistingLease() throws {
+        let source = try package()
+        let expected = try PortableLibraryBackup.identity(at: source.rootURL)
+        let lease = try PortablePackageLease.acquire(at: source.rootURL)
+        defer { try? lease.release() }
+        let archive = tempDirectory.appendingPathComponent("active.kromoratransfer")
+
+        let identity = try PortableLibraryTransferArchive.export(
+            package: source, holding: lease, to: archive)
+
+        XCTAssertEqual(identity, expected)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: archive.path))
+        XCTAssertNoThrow(try lease.assertOwnership())
+    }
+
     func testRejectsCorruptionTrailingBytesAndInsufficientSpaceWithoutPublication() throws {
         let source = try package()
         let archive = tempDirectory.appendingPathComponent("library.kromoratransfer")
