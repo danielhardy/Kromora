@@ -7,9 +7,10 @@
     /// File Provider stays at its scoped URL and the shared managed import copies it under
     /// scope. Returned URLs have security-scoped access started; the caller owns balancing it
     /// with `stopAccessingSecurityScopedResource` (the shared import wraps each URL in
-    /// `SecurityScopedResourceAccess.systemGranted`, which stops exactly once). A picked URL
-    /// whose scope cannot be started (detached provider item, revoked grant) is dropped here;
-    /// a volume that detaches later fails per item inside the import instead.
+    /// `SecurityScopedResourceAccess.systemGranted`, which stops exactly once). A URL whose
+    /// scope cannot be started is retained when it remains readable, which covers
+    /// files in the app container. A detached or revoked URL is dropped; a volume that detaches
+    /// later fails per item inside the import instead.
     @MainActor
     public final class UIKitFileDialog: FileDialogProviding {
         private let presenterProvider: (@MainActor () -> UIViewController?)?
@@ -97,11 +98,15 @@
             func documentPicker(
                 _ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]
             ) {
-                // Start each scope once here; the import owner stops it exactly once via
-                // `systemGranted`. URLs the provider has already detached fail to start and
-                // are dropped, not returned as readable-looking paths.
-                let scoped = urls.filter { $0.startAccessingSecurityScopedResource() }
-                finish(scoped)
+                // Start each available scope once here; the import owner balances successful
+                // starts. A false start also describes ordinary in-container URLs, so retain
+                // those when Foundation confirms they are still readable.
+                let accessible = PickedFileURLPolicy.accessibleURLs(
+                    urls,
+                    startAccessing: { $0.startAccessingSecurityScopedResource() },
+                    isReadable: { FileManager.default.isReadableFile(atPath: $0.path) }
+                )
+                finish(accessible.isEmpty ? nil : accessible)
             }
 
             func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {

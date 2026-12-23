@@ -389,5 +389,6 @@ batch's total source bytes (assuming no clonefile benefit); an insufficient batc
 with `PortablePackageImportError.insufficientSpace` before any transaction begins. A disk-full
 failure during staging instead fails only that item. Security-scoped access is owned by the import
 operation until its terminal outcome and released exactly once on every path; the iOS Files picker
-(`UIKitFileDialog`) starts each picked URL's scope and drops URLs whose scope no longer starts.
+(`UIKitFileDialog`) starts each picked URL's scope, retains readable in-container URLs that need
+no scope, and drops URLs that are no longer readable.
 Actual File Provider, cloud-placeholder, and card behavior on hardware remains B5-04 qualification.

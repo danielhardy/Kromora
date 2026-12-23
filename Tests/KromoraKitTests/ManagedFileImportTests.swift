@@ -15,6 +15,20 @@ final class ManagedFileImportTests: TempDirectoryTestCase {
     private var package: PortableLibraryPackage!
     private var lease: PortablePackageLease!
 
+    func testPickedURLPolicyKeepsReadableUnscopedFileAndDropsDetachedURL() throws {
+        let readable = try validJPEG(named: "unscoped.jpg")
+        let detached = tempDirectory.appendingPathComponent("detached.jpg")
+        let result = PickedFileURLPolicy.accessibleURLs(
+            [readable, detached],
+            startAccessing: { _ in false },
+            isReadable: { FileManager.default.isReadableFile(atPath: $0.path) }
+        )
+
+        XCTAssertEqual(result, [readable])
+        XCTAssertNil(ManagedFileAdmission.failureReason(forFileAt: readable))
+        XCTAssertNotNil(ManagedFileAdmission.failureReason(forFileAt: detached))
+    }
+
     override func setUpWithError() throws {
         try super.setUpWithError()
         packageURL = tempDirectory.appendingPathComponent("Managed.kromoralibrary")
