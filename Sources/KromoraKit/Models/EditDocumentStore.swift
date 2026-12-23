@@ -517,7 +517,21 @@ actor EditDocumentStore {
             existing.operationID != operationID,
             existing.expectedBaseRevision != liveBase
         {
-            try EditPersistenceIntents.quarantine(existing, in: packageRoot)
+            // An operation that already committed (a superseded in-flight save leaves its
+            // intent behind) is obsolete, not a conflict; only an unapplied intent whose base
+            // moved is preserved.
+            let applied: UInt64? =
+                (try? package.appliedRevision(
+                    forOperation: existing.operationID, assetID: existing.assetID)) ?? nil
+            if applied == nil {
+                do {
+                    try EditPersistenceIntents.quarantine(existing, in: packageRoot)
+                } catch {
+                    let failure = StoreError.cannotWrite(error.localizedDescription)
+                    status = .writeFailure(failure.localizedDescription)
+                    throw failure
+                }
+            }
         }
         let intent = EditPersistenceIntent(
             operationID: operationID, assetID: source.portableAssetID,

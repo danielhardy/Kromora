@@ -332,6 +332,25 @@ final class EditPersistenceIntentTests: TempDirectoryTestCase {
                 for: asset.reference.portableAssetID).currentRevision, 3)
     }
 
+    func testProbeAppliedIntentNotQuarantinedBySupersedingOperation() async throws {
+        let asset = try makeAsset(named: "probe.png")
+        let store = asset.container.store()
+        let op1 = UUID()
+        _ = try await store.persistEditIntent(
+            EditDocument(adjustments: [.exposure(ev: 0.6)]), for: asset.reference, operationID: op1)
+        let rev = try await store.saveAcknowledged(
+            EditDocument(adjustments: [.exposure(ev: 0.6)]), for: asset.reference,
+            expectedBaseRevision: 0, operationID: op1)
+        // in-flight supersede path: new op on committed base, slot still holds applied op1
+        let op2 = UUID()
+        _ = try await store.persistEditIntent(
+            EditDocument(adjustments: [.exposure(ev: 0.7)]), for: asset.reference,
+            operationID: op2, expectedBaseRevision: rev)
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: conflictIntentURL(operationID: op1, for: asset).path),
+            "applied intent was quarantined as a conflict")
+    }
+
     func testAlreadyAppliedOperationIsAcknowledgedWithoutSecondRevision() async throws {
         let asset = try makeAsset(named: "already-applied.png")
         let store = asset.container.store()

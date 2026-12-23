@@ -187,12 +187,6 @@ enum EditPersistenceIntents {
 
     static func persist(_ intent: EditPersistenceIntent, in packageRoot: URL) throws {
         let existingURL = fileURL(for: intent.assetID, in: packageRoot)
-        if let existingData = try? Data(contentsOf: existingURL),
-            let existing = try? EditPersistenceIntent.decoded(from: existingData),
-            existing.operationID != intent.operationID
-        {
-            try quarantine(existing, in: packageRoot)
-        }
         let directory = directoryURL(in: packageRoot)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try writeDurably(try intent.encoded(), to: existingURL)
