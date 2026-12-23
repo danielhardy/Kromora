@@ -181,7 +181,7 @@ final class PortableLibrarySessionLifecycleTests: TempDirectoryTestCase {
         await session.shutdown()
     }
 
-    func testRivalMembershipCommitDuringSuspensionKeepsStaleSessionPaused() async throws {
+    func testRivalMembershipCommitDuringSuspensionRequiresReopenAndPreservesRivalChange() async throws {
         let clock = TestClock(Date(timeIntervalSince1970: 80_000))
         let (session, packageURL) = try makeHeartbeatSession(named: "RivalCommit", clock: clock)
         let imported = try session.importURLs([writeJPEG(named: "rival-flag.jpg")])
@@ -198,6 +198,7 @@ final class PortableLibrarySessionLifecycleTests: TempDirectoryTestCase {
         let verified = await session.verifyLeaseForForeground()
         XCTAssertFalse(verified, "a clean rival commit invalidates the suspended projection")
         XCTAssertTrue(session.isWriteAdmissionPaused)
+        XCTAssertTrue(session.requiresLibraryReopen)
         XCTAssertThrowsError(try session.updateLibraryState(
             for: assetID, rating: 1, flag: .reject)) {
             XCTAssertEqual($0 as? PortablePackageLeaseError, .suspendedForBackground)

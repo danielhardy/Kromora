@@ -37,8 +37,9 @@ extension AppViewModel {
         }
         lifecycleCoordinator.onWritePause = { [weak self] in
             guard let self else { return }
-            let message =
-                "Editing is paused: Kromora could not confirm it still owns this library, so no writes were attempted. Leave and return to retry."
+            let message = self.portableLibrary?.requiresLibraryReopen == true
+                ? "This library changed while Kromora was in the background. Editing is paused; close and reopen the library to load the latest changes."
+                : "Editing is paused: Kromora could not confirm it still owns this library, so no writes were attempted. Leave and return to retry."
             persistenceFailureMessage = message
             statusMessage = message
         }

@@ -145,10 +145,17 @@ final class PortableLibrarySession {
     /// Raw membership bytes observed before releasing an expiring heartbeat lease. A changed
     /// shard after reacquisition means another owner committed while this session was absent.
     private var suspendedMembershipFingerprint: [String: Data]?
+    /// The package changed while this session had released its lease. Its projection cannot
+    /// be refreshed in place, so the owning app must close and reopen the library.
+    private var requiresReopenAfterMembershipChange = false
 
     /// Whether package writes are currently paused: suspended for backgrounding, or the
     /// lease was lost. Acknowledged package data is unaffected either way.
-    var isWriteAdmissionPaused: Bool { isSuspendedForBackground || lostDuringSession }
+    var isWriteAdmissionPaused: Bool {
+        isSuspendedForBackground || lostDuringSession || requiresReopenAfterMembershipChange
+    }
+
+    var requiresLibraryReopen: Bool { requiresReopenAfterMembershipChange }
 
     convenience init(
         at rootURL: URL,
@@ -884,7 +891,7 @@ final class PortableLibrarySession {
         guard !isShuttingDown, !lostDuringSession, !isSuspendedForBackground else { return }
         isSuspendedForBackground = true
         if !lease.isSessionLifetime {
-            suspendedMembershipFingerprint = Self.membershipFingerprint(at: rootURL)
+            suspendedMembershipFingerprint = await Self.membershipFingerprintOffMain(at: rootURL)
         }
         heartbeatTask?.cancel()
         heartbeatTask = nil
@@ -905,9 +912,9 @@ final class PortableLibrarySession {
     ///   availability). Unavailable storage again fails without latching.
     /// - Suspended heartbeat lease: first try reacquiring. Our own expired lock (nobody took
     ///   it while suspended) is recovered and reacquired under the existing recovery rules;
-    ///   a lock now held by a conflicting writer, or an fsync/journal state recovery cannot
-    ///   settle, returns `false` and stays suspended — the next foreground return retries,
-    ///   and nothing was overwritten in the attempt.
+    ///   a lock now held by a conflicting writer or an fsync/journal state recovery cannot
+    ///   settle, returns `false` and stays suspended. A membership mismatch requires reopening
+    ///   the library because this session's projection is stale.
     @discardableResult
     func verifyLeaseForForeground() async -> Bool {
         guard !isShuttingDown, !lostDuringSession else { return false }
@@ -934,7 +941,8 @@ final class PortableLibrarySession {
                 heartbeatTask = nil
                 await scheduler?.cancelAndWait(id: heartbeatJobID)
             }
-            let reacquired = await reacquireSuspendedLease(previousLease: currentLease)
+            let reacquired = await reacquireSuspendedLease(
+                previousLease: currentLease, expectedMembership: suspendedMembershipFingerprint)
             if !reacquired, !wasSuspended { lostDuringSession = true }
             return reacquired
         }
@@ -945,7 +953,9 @@ final class PortableLibrarySession {
     /// live lease is a hard `false`. Journal recovery runs under the new lease exactly as at
     /// open, and a recovery that rewrote transactions keeps admission paused for the next
     /// foreground return rather than trusting a package this session already read.
-    private func reacquireSuspendedLease(previousLease: PortablePackageLease) async -> Bool {
+    private func reacquireSuspendedLease(
+        previousLease: PortablePackageLease, expectedMembership: [String: Data]?
+    ) async -> Bool {
         let acquired = await Self.reacquireLeaseOffMain(
             rootURL: rootURL, previousOwnerID: previousLease.ownerID,
             duration: leaseDuration, now: clock.now)
@@ -961,9 +971,11 @@ final class PortableLibrarySession {
                 try? acquired.release()
                 return false
             }
-            if let before = suspendedMembershipFingerprint {
-                guard let after = Self.membershipFingerprint(at: rootURL), before == after else {
+            if let before = expectedMembership {
+                guard let after = await Self.membershipFingerprintOffMain(at: rootURL),
+                    before == after else {
                     try? acquired.release()
+                    requiresReopenAfterMembershipChange = true
                     return false
                 }
             }
@@ -990,6 +1002,12 @@ final class PortableLibrarySession {
             result[shard] = Data(SHA256.hash(data: data))
         }
         return result
+    }
+
+    nonisolated private static func membershipFingerprintOffMain(at rootURL: URL) async -> [String: Data]? {
+        await Task.detached(priority: .utility) {
+            membershipFingerprint(at: rootURL)
+        }.value
     }
 
     /// Restarts a culling drain held dirty across background suspension. Changes enqueued
