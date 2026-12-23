@@ -12,6 +12,8 @@ protocol PhotosImportBatchDestination: AnyObject {
     func writePhotosImportItemAsync(
         _ item: ImageCollection.PhotoImportItem, rebuildIndex: Bool
     ) async throws -> PortablePackageImportResult
+    func writePhotosImportFileAsync(name: String, fileURL: URL, rebuildIndex: Bool)
+        async throws -> PortablePackageImportResult
     func refreshPhotosImportCollection() throws
     func openPhotosImportAsset(_ assetID: PortablePhotoAssetID)
     func presentPhotosImportInspector()
@@ -107,6 +109,30 @@ final class PhotosImportBatchCoordinator {
                     + error.localizedDescription
             )
         }
+    }
+
+    func insertFileAsync(name: String, fileURL: URL, ordinal: Int) async -> PhotosImportInsertionOutcome {
+        _ = ordinal
+        guard let destination else { return .failed("The import destination is no longer available.") }
+        guard let operationID = batch?.operationID, isCurrentBatch(operationID) else {
+            return .failed("Photos import was superseded.")
+        }
+        do {
+            let result = try await destination.writePhotosImportFileAsync(
+                name: name, fileURL: fileURL, rebuildIndex: !isBatchActive
+            )
+            guard isCurrentBatch(operationID) else { return .failed("Photos import was superseded.") }
+            let assetID = result.imported.first?.assetID ?? result.duplicates.first?.existingAssetID
+            if var batch {
+                if batch.firstAssetID == nil { batch.firstAssetID = assetID }
+                batch.needsRefresh = batch.needsRefresh || !result.imported.isEmpty
+                self.batch = batch
+            }
+            if let imported = result.imported.first { return .inserted("portable:\(imported.assetID.raw)") }
+            if let duplicate = result.duplicates.first { return .duplicate("portable:\(duplicate.existingAssetID.raw)") }
+            if let failure = result.failures.first { return .failed(failure.reason) }
+            return .failed("The package did not report an import outcome.")
+        } catch { return .failed(error.localizedDescription) }
     }
 
     func shutdown() {

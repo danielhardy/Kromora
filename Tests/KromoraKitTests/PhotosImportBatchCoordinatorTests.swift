@@ -33,6 +33,14 @@ private final class PhotosImportBatchDestinationFake: PhotosImportBatchDestinati
         return await withCheckedContinuation { asyncContinuation = $0 }
     }
 
+    func writePhotosImportFileAsync(
+        name: String, fileURL: URL, rebuildIndex: Bool
+    ) async throws -> PortablePackageImportResult {
+        _ = (name, fileURL, rebuildIndex)
+        if let asyncResult { return asyncResult }
+        return await withCheckedContinuation { asyncContinuation = $0 }
+    }
+
     func refreshPhotosImportCollection() throws {
         refreshCount += 1
         if let refreshError { throw refreshError }

@@ -150,6 +150,16 @@ final class PhotosImportReviewCoordinator {
     private static func inspect(
         _ item: Item, provider: any PhotosImportProviding, matcher: LibraryMembershipMatcher?
     ) async -> InspectionResult {
+        if let file = try? await provider.inspectionFile(for: item.selection) {
+            guard ManagedFileAdmission.failureReason(forFileAt: file) == nil else {
+                return InspectionResult(mismatch: "The original is damaged or does not match its filename.")
+            }
+            guard let hash = try? PortablePhotoSourceFingerprint.contentHash(ofFileAt: file) else {
+                return InspectionResult()
+            }
+            let isMember = matcher.map { $0.contains(contentHash: hash) } ?? false
+            return InspectionResult(isMember: isMember)
+        }
         let data: Data?
         do {
             data = try await provider.inspectionData(for: item.selection)

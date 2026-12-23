@@ -69,10 +69,18 @@ protocol PhotosImportProviding: AnyObject {
     /// Transfers the original for review inspection. A provider may keep the transferred file so
     /// the import's later `transferData` reuses it instead of fetching the original again.
     func inspectionData(for selection: PhotosImportSelection) async throws -> Data?
+    func inspectionFile(for selection: PhotosImportSelection) async throws -> URL?
+    /// Transfers an original to a caller-owned scratch file. Package imports use this path so
+    /// neither review nor insertion materializes the original as a `Data` value.
+    func transferFile(for selection: PhotosImportSelection, to file: URL,
+        progress: @escaping @MainActor @Sendable (Double) -> Void) async throws -> Bool
     /// Drops any retained review transfers except the given ordinals. Review calls it on cancel
     /// (keeping none) and on confirm (keeping the chosen items).
     func discardRetainedTransfers(keeping ordinals: Set<Int>)
 }
+
+@MainActor
+protocol FileBackedPhotosImportProviding: PhotosImportProviding {}
 
 extension PhotosImportProviding {
     func prepareForNaming() async {}
@@ -86,13 +94,20 @@ extension PhotosImportProviding {
     func inspectionData(for selection: PhotosImportSelection) async throws -> Data? {
         try await transferData(for: selection)
     }
+    func inspectionFile(for selection: PhotosImportSelection) async throws -> URL? { nil }
+    func transferFile(for selection: PhotosImportSelection, to file: URL,
+        progress: @escaping @MainActor @Sendable (Double) -> Void) async throws -> Bool {
+        guard let data = try await transferData(for: selection, progress: progress) else { return false }
+        try data.write(to: file, options: .atomic)
+        return true
+    }
     func discardRetainedTransfers(keeping ordinals: Set<Int>) {}
 }
 
 /// The PhotosUI/Photos implementation of the provider boundary. Filename lookup intentionally
 /// remains here because it is provider metadata, not durable collection policy.
 @MainActor
-final class PhotosPickerImportProvider: PhotosImportProviding {
+final class PhotosPickerImportProvider: FileBackedPhotosImportProviding {
     /// Review stops transferring once it holds this many bytes of originals; see
     /// `PhotosReviewTransferCache`.
     static let retainedByteLimit = PhotosReviewTransferCache.defaultByteLimit
@@ -124,6 +139,14 @@ final class PhotosPickerImportProvider: PhotosImportProviding {
         try await transferData(for: selection, progress: { _ in })
     }
 
+    func transferFile(for selection: PhotosImportSelection, to file: URL,
+        progress: @escaping @MainActor @Sendable (Double) -> Void) async throws -> Bool {
+        if cache.consumeFile(ordinal: selection.ordinal, to: file) { return true }
+        let resource = try await Self.resolveOriginalResource(for: selection)
+        try await Self.writeOriginal(resource, to: file, progress: progress)
+        return true
+    }
+
     func transferData(
         for selection: PhotosImportSelection,
         progress: @escaping @MainActor @Sendable (Double) -> Void
@@ -138,10 +161,19 @@ final class PhotosPickerImportProvider: PhotosImportProviding {
     }
 
     func inspectionData(for selection: PhotosImportSelection) async throws -> Data? {
-        try await cache.inspect(ordinal: selection.ordinal) { file in
+        guard let file = try await inspectionFile(for: selection) else { return nil }
+        return try? Data(contentsOf: file, options: .mappedIfSafe)
+    }
+
+    func inspectionFile(for selection: PhotosImportSelection) async throws -> URL? {
+        guard try await cache.inspectFile(
+            ordinal: selection.ordinal,
+            fileExtension: selection.name.map { ($0 as NSString).pathExtension } ?? "",
+            fetch: { file in
             let resource = try await Self.resolveOriginalResource(for: selection)
             try await Self.writeOriginal(resource, to: file)
-        }
+        }) else { return nil }
+        return cache.fileURL(ordinal: selection.ordinal)
     }
 
     func discardRetainedTransfers(keeping ordinals: Set<Int>) {
@@ -274,13 +306,16 @@ final class PhotosReviewTransferCache {
 
     /// The retained original for review, transferring it with `fetch` when it is not held. Nil
     /// when the budget is spent, without transferring anything.
-    func inspect(ordinal: Int, fetch: (URL) async throws -> Void) async throws -> Data? {
-        if let entry = entries[ordinal], let data = try? Data(contentsOf: entry.url, options: .mappedIfSafe) {
-            return data
-        }
-        guard retainedBytes < byteLimit else { return nil }
+    func fileURL(ordinal: Int) -> URL? { entries[ordinal]?.url }
+
+    func inspectFile(
+        ordinal: Int, fileExtension: String = "", fetch: (URL) async throws -> Void
+    ) async throws -> Bool {
+        if entries[ordinal] != nil { return true }
+        guard retainedBytes < byteLimit else { return false }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let file = directory.appendingPathComponent(String(ordinal))
+        let filename = fileExtension.isEmpty ? String(ordinal) : "\(ordinal).\(fileExtension)"
+        let file = directory.appendingPathComponent(filename)
         do {
             try await fetch(file)
             try Task.checkCancellation()
@@ -289,18 +324,21 @@ final class PhotosReviewTransferCache {
             throw error
         }
         let bytes = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
-        let data: Data
-        do {
-            data = try Data(contentsOf: file, options: .mappedIfSafe)
-        } catch {
+        guard bytes > 0, bytes <= byteLimit - retainedBytes else {
             try? FileManager.default.removeItem(at: file)
-            throw error
+            return false
         }
         if let previous = entries.updateValue((file, bytes), forKey: ordinal) {
             retainedBytes -= previous.bytes
         }
         retainedBytes += bytes
-        return data
+        return true
+    }
+
+    func inspect(ordinal: Int, fetch: (URL) async throws -> Void) async throws -> Data? {
+        guard try await inspectFile(ordinal: ordinal, fetch: fetch), let url = fileURL(ordinal: ordinal)
+        else { return nil }
+        return try Data(contentsOf: url, options: .mappedIfSafe)
     }
 
     /// Hands the retained original to import and unlinks it; the mapping keeps it readable.
@@ -309,6 +347,18 @@ final class PhotosReviewTransferCache {
         retainedBytes -= entry.bytes
         defer { try? FileManager.default.removeItem(at: entry.url) }
         return try? Data(contentsOf: entry.url, options: .mappedIfSafe)
+    }
+
+    func consumeFile(ordinal: Int, to destination: URL) -> Bool {
+        guard let entry = entries.removeValue(forKey: ordinal) else { return false }
+        retainedBytes -= entry.bytes
+        do {
+            try FileManager.default.moveItem(at: entry.url, to: destination)
+            return true
+        } catch {
+            try? FileManager.default.removeItem(at: entry.url)
+            return false
+        }
     }
 
     func discard(keeping ordinals: Set<Int>) {
@@ -386,6 +436,8 @@ protocol AsyncPhotosImportDestination: AnyObject {
     func insertPhotosImportAsync(
         _ item: ImageCollection.PhotoImportItem, ordinal: Int
     ) async -> PhotosImportInsertionOutcome
+    func insertPhotosImportFileAsync(name: String, fileURL: URL, localIdentifier: String?, ordinal: Int)
+        async -> PhotosImportInsertionOutcome
 }
 
 enum PhotosImportInsertionOutcome: Equatable, Sendable {
@@ -462,6 +514,51 @@ final class PhotosImportCoordinator {
                 let transferID = UUID()
                 self.activeTransferID = transferID
                 do {
+                if self.destination?.packageImportDoesNotNeedDigest == true,
+                   provider is any FileBackedPhotosImportProviding {
+                    let directory = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("KromoraPhotosItem-\(UUID().uuidString)", isDirectory: true)
+                    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                    let file = directory.appendingPathComponent(name)
+                    defer { try? FileManager.default.removeItem(at: directory) }
+                    let transferred = try await provider.transferFile(for: selection, to: file) { [weak self] fraction in
+                        self?.updateTransfer(fraction, operationID: currentOperationID, transferID: transferID)
+                    }
+                    self.endTransfer(transferID)
+                    transferInterval.end()
+                    guard self.isCurrent(currentOperationID), !Task.isCancelled else {
+                        wasCancelled = true
+                        break
+                    }
+                    guard transferred else {
+                        self.recordFailure(name: name, ordinal: selection.ordinal,
+                            reason: "Photos returned no transferable original.", outcome: .skipped)
+                        continue
+                    }
+                    if let reason = ManagedFileAdmission.failureReason(forFileAt: file) {
+                        self.recordFailure(name: name, ordinal: selection.ordinal, reason: reason, outcome: .skipped)
+                        continue
+                    }
+                    guard self.isCurrent(currentOperationID), !Task.isCancelled else {
+                        wasCancelled = true
+                        break
+                    }
+                    let outcome: PhotosImportInsertionOutcome?
+                    if let destination = self.destination as? any AsyncPhotosImportDestination {
+                        outcome = await destination.insertPhotosImportFileAsync(
+                            name: name, fileURL: file, localIdentifier: selection.localIdentifier,
+                            ordinal: selection.ordinal
+                        )
+                    } else {
+                        outcome = .failed("The import destination does not accept file-backed Photos originals.")
+                    }
+                    guard self.isCurrent(currentOperationID), !Task.isCancelled else {
+                        wasCancelled = true
+                        break
+                    }
+                    self.appendFile(outcome: outcome, name: name, ordinal: selection.ordinal)
+                    continue
+                }
                     let data = try await provider.transferData(for: selection) { [weak self] fraction in
                         self?.updateTransfer(
                             fraction, operationID: currentOperationID, transferID: transferID
@@ -625,6 +722,26 @@ final class PhotosImportCoordinator {
         case .failed: label = "Failed"
         }
         onStatus?("\(label) \(progress.processed)/\(progress.total)  \(item.name)…")
+    }
+
+    private func appendFile(outcome: PhotosImportInsertionOutcome?, name: String, ordinal: Int) {
+        guard var progress else { return }
+        updatePhase(.inserting, name: name)
+        progress = self.progress ?? progress
+        progress.processed += 1
+        switch outcome ?? .failed("The import destination is no longer available.") {
+        case .inserted: progress.imported += 1
+        case .duplicate: progress.duplicates += 1
+        case .failed(let reason):
+            progress.failed += 1
+            failures.append(.init(ordinal: ordinal, name: name, reason: reason))
+            destination?.recordPhotosImportFailureDestination(name: name, ordinal: ordinal, reason: reason)
+        }
+        progress.currentName = name
+        progress.phase = .transferring
+        progress.transferFraction = nil
+        self.progress = progress
+        onProgress?(progress)
     }
 
     private func appendAsync(

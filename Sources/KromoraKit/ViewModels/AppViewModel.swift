@@ -2843,6 +2843,13 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         await photosImportBatchCoordinator.insertAsync(item, ordinal: ordinal)
     }
 
+    func insertPhotosImportFileAsync(
+        name: String, fileURL: URL, localIdentifier: String?, ordinal: Int
+    ) async -> PhotosImportInsertionOutcome {
+        _ = localIdentifier
+        return await photosImportBatchCoordinator.insertFileAsync(name: name, fileURL: fileURL, ordinal: ordinal)
+    }
+
     func isCurrentPhotosImportBatch(_ operationID: UUID) -> Bool {
         isCurrentImport(operationID)
     }
@@ -2858,10 +2865,21 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     func writePhotosImportItemAsync(
         _ item: ImageCollection.PhotoImportItem, rebuildIndex: Bool
     ) async throws -> PortablePackageImportResult {
-        let handle = try libraryImportCoordinator.startImportData(
+        let handle: PortablePackageImportHandle
+        handle = try libraryImportCoordinator.startImportData(
             item.data, name: item.name, rebuildIndex: rebuildIndex
         )
         return try await handle.value()
+    }
+
+    func writePhotosImportFileAsync(
+        name: String, fileURL: URL, rebuildIndex: Bool
+    ) async throws -> PortablePackageImportResult {
+        _ = name
+        _ = rebuildIndex
+        return try await libraryImportCoordinator.startImportURLs(
+            [fileURL], validateFileSources: true
+        ).value()
     }
 
     func refreshPhotosImportCollection() throws {

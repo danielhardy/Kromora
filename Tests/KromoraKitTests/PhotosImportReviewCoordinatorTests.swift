@@ -195,6 +195,34 @@ final class PhotosImportReviewCoordinatorTests: XCTestCase {
         XCTAssertTrue(provider.retained.isEmpty)
     }
 
+    func testReviewTransferCacheRetainsAndHandsOffFileWithoutChangingBytes() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("photos-review-file-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = PhotosReviewTransferCache(byteLimit: 1024, directory: root)
+        let expected = Data(repeating: 0x5A, count: 256)
+        let retained = try await cache.inspectFile(ordinal: 7) { url in try expected.write(to: url) }
+        XCTAssertTrue(retained)
+        XCTAssertEqual(cache.retainedBytes, 256)
+        let handedOff = root.appendingPathComponent("package-input")
+        XCTAssertTrue(cache.consumeFile(ordinal: 7, to: handedOff))
+        XCTAssertEqual(try Data(contentsOf: handedOff), expected)
+        XCTAssertEqual(cache.retainedBytes, 0)
+    }
+
+    func testReviewTransferCacheRefusesFileThatWouldExceedBudget() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("photos-review-budget-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = PhotosReviewTransferCache(byteLimit: 128, directory: root)
+        let retained = try await cache.inspectFile(ordinal: 0) { url in
+            try Data(repeating: 0x11, count: 129).write(to: url)
+        }
+        XCTAssertFalse(retained)
+        XCTAssertEqual(cache.retainedBytes, 0)
+        XCTAssertNil(cache.fileURL(ordinal: 0))
+    }
+
     func testLateResultsDoNotUndoAnExplicitChoice() async throws {
         let known = Data(repeating: 1, count: 64)
         let provider = ReviewPhotosProvider(payloads: [0: known])
