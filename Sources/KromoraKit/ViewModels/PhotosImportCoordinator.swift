@@ -120,8 +120,12 @@ final class PhotosPickerImportProvider: FileBackedPhotosImportProviding {
     }
 
     func prepareForNaming() async {
-        // Naming may use picker metadata without touching the user's library. Access is
-        // requested only when a selected original is actually resolved below.
+        // The picker's private access does not authorize PhotoKit, so an unauthorized fetch yields
+        // no original filename. Without one, names fall back to an extensionless "Photo …" that
+        // `ManagedFileAdmission` rejects as unsupported on the file route and review inspection
+        // flags as mismatched. This runs only after the user chose items to import, so the prompt
+        // stays scoped to the Photos import feature (KRMA-991, KRMA-1331).
+        _ = await Self.photoKitStatus()
     }
 
     func originalFilename(for selection: PhotosImportSelection) -> String? {

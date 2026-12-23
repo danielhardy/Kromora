@@ -6,13 +6,12 @@ import XCTest
 private final class NamingProvider: PhotosImportProviding {
     var filenames: [Int: String] = [:]
     var dates: [Int: Date] = [:]
-    /// Filenames revealed by an explicit original-resource resolution.
+    /// Filenames that only become visible once `prepareForNaming` runs (access granted).
     var filenamesAfterAuthorization: [Int: String] = [:]
-    private(set) var preparationCount = 0
     private var authorized = false
     private(set) var captureDateLookups = 0
 
-    func prepareForNaming() async { preparationCount += 1 }
+    func prepareForNaming() async { authorized = true }
     func originalFilename(for selection: PhotosImportSelection) -> String? {
         filenames[selection.ordinal] ?? (authorized ? filenamesAfterAuthorization[selection.ordinal] : nil)
     }
@@ -21,10 +20,6 @@ private final class NamingProvider: PhotosImportProviding {
         return dates[selection.ordinal]
     }
     func transferData(for selection: PhotosImportSelection) async throws -> Data? { nil }
-    func inspectionFile(for selection: PhotosImportSelection) async throws -> URL? {
-        authorized = true
-        return nil
-    }
 }
 
 @MainActor
@@ -145,15 +140,15 @@ final class PhotosImportNamingTests: XCTestCase {
         review.cancel()
     }
 
-    func testPreparationDoesNotGrantAccessAndPickerMetadataNamesItem() async {
+    func testOriginalFilenameIsUsedWhenAccessIsGrantedAfterAnUnauthorizedLookup() async {
         let provider = NamingProvider()
         provider.filenamesAfterAuthorization = [0: "IMG_9.ARW"]
         XCTAssertNil(provider.originalFilename(for: selections(1)[0]))
 
         let review = PhotosImportReviewCoordinator()
         await review.beginAfterAuthorization(selections: selections(1), provider: provider)
-        XCTAssertEqual(provider.preparationCount, 1)
-        XCTAssertTrue(review.items[0].name.hasPrefix("Photo "))
+        XCTAssertEqual(review.items.map(\.name), ["IMG_9.ARW"])
+        XCTAssertEqual(review.items.map(\.selection.name), ["IMG_9.ARW"])
         review.cancel()
     }
 
