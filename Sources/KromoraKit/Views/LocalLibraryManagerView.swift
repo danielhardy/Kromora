@@ -26,7 +26,7 @@ struct LocalLibraryManagerView: View {
     @State private var transferTask: Task<Void, Never>?
     @State private var transferMessage: String?
     @State private var transferError: String?
-    @State private var pendingRestore: (URL, PortableLibrarySnapshotIdentity, UUID?)?
+    @State private var pendingRestore: (URL, PortableLibrarySnapshotIdentity, UUID?, Bool)?
     @State private var restoreConfirmation = false
     @State private var retryAction: TransferRetryAction = .importArchive
 
@@ -112,13 +112,12 @@ struct LocalLibraryManagerView: View {
     }
 
     private var restoreDescription: String {
-        guard let (_, identity, matchingID) = pendingRestore else { return "" }
-        let match = matchingID.flatMap { id in entries.first { $0.instanceID == id } }
+        guard let (_, identity, matchingID, identical) = pendingRestore else { return "" }
         let relation: String
         if matchingID == nil {
             relation = "No local copy of this library is registered."
-        } else if match?.provenance?.checkpointDigest == identity.checkpointDigest {
-            relation = "This archive is identical to the registered copy."
+        } else if identical {
+            relation = "This archive is identical to a registered copy."
         } else {
             relation = "This archive differs from a registered copy. Both copies will be preserved."
         }
@@ -159,54 +158,94 @@ struct LocalLibraryManagerView: View {
                 allowsMultipleSelection: false, startingAt: nil), let archive = urls.first
         else { return }
         let access = SecurityScopedResourceAccess.systemGranted(for: archive)
-        do {
-            let attributes = try FileManager.default.attributesOfItem(atPath: archive.path)
-            let archiveBytes = (attributes[.size] as? NSNumber)?.int64Value ?? 0
-            guard
-                let capacity = try URL(fileURLWithPath: NSHomeDirectory()).resourceValues(
-                    forKeys: [.volumeAvailableCapacityForImportantUsageKey]
-                ).volumeAvailableCapacityForImportantUsage
-            else { throw PortableLibraryTransferArchive.Failure.insufficientSpace }
-            guard archiveBytes >= 0, UInt64(archiveBytes) <= UInt64(capacity) / 2 else {
-                throw PortableLibraryTransferArchive.Failure.insufficientSpace
-            }
-            let stagingRoot = FileManager.default.temporaryDirectory.appendingPathComponent(
-                "KromoraTransfer-\(UUID().uuidString)", isDirectory: true)
-            try FileManager.default.createDirectory(
-                at: stagingRoot, withIntermediateDirectories: false)
-            let snapshot = stagingRoot.appendingPathComponent("snapshot", isDirectory: true)
-            transferMessage = "Checking archive and available space…"
-            let inventory = try await Task.detached {
-                try PortableLibraryTransferArchive.importArchive(
-                    at: archive, to: snapshot, availableBytes: UInt64(capacity),
-                    isCancelled: { Task.isCancelled })
-            }.value
-            let identity = try PortableLibraryBackup.verifiedInventory(at: snapshot).identity
-            let snapshotEntries = try registry.loadSnapshot().entries
-            var matchingID: UUID?
-            for entry in snapshotEntries where entry.logicalLibraryID == identity.libraryID {
-                let localURL = try registry.resolve(entry.instanceID).url
-                if try PortableLibraryBackup.verifiedInventory(at: localURL).identity
-                    .checkpointDigest == identity.checkpointDigest
-                {
-                    matchingID = entry.instanceID
-                    break
+        let registry = registry
+        transferError = nil
+        transferMessage = "Checking archive and available space…"
+        retryAction = .importArchive
+        transferTask = Task {
+            defer { access.release() }
+            do {
+                let staged = try await Self.runCancellable {
+                    try Self.stageImport(archive: archive, registry: registry)
                 }
-                if matchingID == nil { matchingID = entry.instanceID }
+                pendingRestore = staged
+                restoreConfirmation = true
+                transferMessage = "Verified archive ready to restore."
+            } catch {
+                reportTransferFailure(error)
             }
-            _ = inventory
-            pendingRestore = (snapshot, identity, matchingID)
-            restoreConfirmation = true
-        } catch {
-            transferError = error.localizedDescription
-            transferMessage = "Import did not finish. The archive is unchanged; retry when ready."
-            retryAction = .importArchive
+            transferTask = nil
         }
-        access.release()
+    }
+
+    /// Unpacks and verifies an archive into temporary staging, then compares it with registered
+    /// copies of the same logical library by verified content. Staging is removed on any failure.
+    private nonisolated static func stageImport(
+        archive: URL, registry: LocalLibraryRegistry
+    ) throws -> (URL, PortableLibrarySnapshotIdentity, UUID?, Bool) {
+        let fm = FileManager.default
+        let attributes = try fm.attributesOfItem(atPath: archive.path)
+        let archiveBytes = (attributes[.size] as? NSNumber)?.int64Value ?? 0
+        guard
+            let capacity = try URL(fileURLWithPath: NSHomeDirectory()).resourceValues(
+                forKeys: [.volumeAvailableCapacityForImportantUsageKey]
+            ).volumeAvailableCapacityForImportantUsage
+        else { throw PortableLibraryTransferArchive.Failure.insufficientSpace }
+        guard archiveBytes >= 0, UInt64(archiveBytes) <= UInt64(capacity) / 2 else {
+            throw PortableLibraryTransferArchive.Failure.insufficientSpace
+        }
+        let stagingRoot = fm.temporaryDirectory.appendingPathComponent(
+            "KromoraTransfer-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: stagingRoot, withIntermediateDirectories: false)
+        var staged = false
+        defer { if !staged { try? fm.removeItem(at: stagingRoot) } }
+        let snapshot = stagingRoot.appendingPathComponent("snapshot", isDirectory: true)
+        _ = try PortableLibraryTransferArchive.importArchive(
+            at: archive, to: snapshot, availableBytes: UInt64(capacity),
+            isCancelled: { Task.isCancelled })
+        let identity = try PortableLibraryBackup.verifiedInventory(at: snapshot).identity
+        var matchingID: UUID?
+        var identical = false
+        for entry in try registry.loadSnapshot().entries
+        where entry.logicalLibraryID == identity.libraryID {
+            try Task.checkCancellation()
+            if matchingID == nil { matchingID = entry.instanceID }
+            // A live or damaged local copy that cannot be verified is treated as divergent.
+            if let localURL = try? registry.resolve(entry.instanceID).url,
+                (try? PortableLibraryBackup.verifiedInventory(at: localURL).identity
+                    .checkpointDigest) == identity.checkpointDigest
+            {
+                matchingID = entry.instanceID
+                identical = true
+                break
+            }
+        }
+        staged = true
+        return (snapshot, identity, matchingID, identical)
+    }
+
+    /// Runs blocking work off the main actor. A `@concurrent` function stays in the caller's task,
+    /// so `Task.isCancelled` polled inside the work reflects the Cancel button.
+    @concurrent private static func runCancellable<T: Sendable>(
+        _ work: @Sendable () throws -> T
+    ) async throws -> T {
+        try work()
+    }
+
+    private func reportTransferFailure(_ error: Error) {
+        if error is CancellationError
+            || (error as? PortableLibraryTransferArchive.Failure) == .cancelled
+        {
+            transferError = nil
+            transferMessage = "Transfer cancelled. Existing libraries were preserved."
+        } else {
+            transferError = error.localizedDescription
+            transferMessage = "Transfer failed. You can retry."
+        }
     }
 
     private func confirmRestore() {
-        guard let (snapshot, _, sourceID) = pendingRestore else { return }
+        guard let (snapshot, _, sourceID, _) = pendingRestore else { return }
         let destinationRegistry = registry
         startTransfer("Restoring verified copy…") {
             defer { try? FileManager.default.removeItem(at: snapshot.deletingLastPathComponent()) }
@@ -229,21 +268,18 @@ struct LocalLibraryManagerView: View {
     private func startTransfer(
         _ message: String,
         retry: TransferRetryAction = .importArchive,
-        operation: @escaping @Sendable () async throws -> String
+        operation: @escaping @Sendable () throws -> String
     ) {
         transferError = nil
         transferMessage = message
         retryAction = retry
         transferTask = Task {
             do {
-                let result = try await Task.detached { try await operation() }.value
+                let result = try await Self.runCancellable { try operation() }
                 transferMessage = result
                 transferError = nil
-            } catch is CancellationError {
-                transferMessage = "Transfer cancelled. Existing libraries were preserved."
             } catch {
-                transferError = error.localizedDescription
-                transferMessage = "Transfer failed. You can retry."
+                reportTransferFailure(error)
             }
             transferTask = nil
             await refresh()
