@@ -1,6 +1,6 @@
 // swift-tools-version: 6.2
-import PackageDescription
 import Foundation
+import PackageDescription
 
 private enum StarterLookPackageValidationError: Error, CustomStringConvertible {
     case invalid(String)
@@ -17,17 +17,20 @@ private enum StarterLookPackageValidationError: Error, CustomStringConvertible {
 /// check is intentionally Foundation-only because Package.swift cannot import the target.
 private func validateStarterLookPackage() throws {
     let packageDirectory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-    let resourceDirectory = packageDirectory
-        .appendingPathComponent("Sources/KromoraKit/KromoraResources/StarterLooks", isDirectory: true)
+    let resourceDirectory =
+        packageDirectory
+        .appendingPathComponent(
+            "Sources/KromoraKit/KromoraResources/StarterLooks", isDirectory: true)
     let manifestURL = resourceDirectory.appendingPathComponent("manifest.json")
     let object = try JSONSerialization.jsonObject(with: Data(contentsOf: manifestURL))
     guard let manifest = object as? [String: Any],
-          let schemaVersion = manifest["schemaVersion"] as? Int,
-          schemaVersion == 1,
-          let acknowledgement = manifest["acknowledgement"] as? String,
-          !acknowledgement.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-          let entries = manifest["looks"] as? [[String: Any]],
-          !entries.isEmpty else {
+        let schemaVersion = manifest["schemaVersion"] as? Int,
+        schemaVersion == 1,
+        let acknowledgement = manifest["acknowledgement"] as? String,
+        !acknowledgement.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        let entries = manifest["looks"] as? [[String: Any]],
+        !entries.isEmpty
+    else {
         throw StarterLookPackageValidationError.invalid("Starter Look manifest is incomplete")
     }
 
@@ -36,8 +39,10 @@ private func validateStarterLookPackage() throws {
     for entry in entries {
         func requiredString(_ key: String) throws -> String {
             guard let value = entry[key] as? String,
-                  !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                throw StarterLookPackageValidationError.invalid("Starter Look entry is missing \(key)")
+                !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else {
+                throw StarterLookPackageValidationError.invalid(
+                    "Starter Look entry is missing \(key)")
             }
             return value
         }
@@ -50,32 +55,40 @@ private func validateStarterLookPackage() throws {
         _ = try requiredString("source")
         let license = try requiredString("license")
         guard license == "MIT License (Kromora project license)" else {
-            throw StarterLookPackageValidationError.invalid("Starter Look \(id) has no approved redistributable license")
+            throw StarterLookPackageValidationError.invalid(
+                "Starter Look \(id) has no approved redistributable license")
         }
         _ = try requiredString("attribution")
         _ = try requiredString("redistribution")
         guard let approval = entry["approval"] as? [String: Any],
-              approval["status"] as? String == "approved" else {
+            approval["status"] as? String == "approved"
+        else {
             throw StarterLookPackageValidationError.invalid("Starter Look \(id) is not approved")
         }
         for key in ["recordID", "reviewer", "approvedAt", "notes"] {
             guard let value = approval[key] as? String,
-                  !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                throw StarterLookPackageValidationError.invalid("Starter Look \(id) is missing approval.\(key)")
+                !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else {
+                throw StarterLookPackageValidationError.invalid(
+                    "Starter Look \(id) is missing approval.\(key)")
             }
         }
         guard ids.insert(id).inserted, resources.insert(resource).inserted else {
-            throw StarterLookPackageValidationError.invalid("Starter Look manifest contains a duplicate id or resource")
+            throw StarterLookPackageValidationError.invalid(
+                "Starter Look manifest contains a duplicate id or resource")
         }
         guard resource.lowercased().hasSuffix(".cube"),
-              !resource.hasPrefix("/"),
-              !resource.split(separator: "/").contains("..") else {
-            throw StarterLookPackageValidationError.invalid("Starter Look \(id) has an unsafe resource path")
+            !resource.hasPrefix("/"),
+            !resource.split(separator: "/").contains("..")
+        else {
+            throw StarterLookPackageValidationError.invalid(
+                "Starter Look \(id) has an unsafe resource path")
         }
 
         let url = resourceDirectory.appendingPathComponent(resource)
         guard FileManager.default.fileExists(atPath: url.path) else {
-            throw StarterLookPackageValidationError.invalid("Starter Look \(id) is missing \(resource)")
+            throw StarterLookPackageValidationError.invalid(
+                "Starter Look \(id) is missing \(resource)")
         }
         let text = try String(contentsOf: url, encoding: .utf8)
         var size: Int?
@@ -90,18 +103,25 @@ private func validateStarterLookPackage() throws {
             let parts = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
             guard !parts.isEmpty else { continue }
             if parts[0] == "LUT_3D_SIZE" {
-                guard parts.count == 2, let parsed = Int(parts[1]), (2...65).contains(parsed), size == nil else {
-                    throw StarterLookPackageValidationError.invalid("Starter Look \(id) has an invalid LUT_3D_SIZE")
+                guard parts.count == 2, let parsed = Int(parts[1]), (2...65).contains(parsed),
+                    size == nil
+                else {
+                    throw StarterLookPackageValidationError.invalid(
+                        "Starter Look \(id) has an invalid LUT_3D_SIZE")
                 }
                 size = parsed
-            } else if parts.count == 3, parts.allSatisfy({ Float($0) != nil && Float($0)!.isFinite }) {
+            } else if parts.count == 3,
+                parts.allSatisfy({ Float($0) != nil && Float($0)!.isFinite })
+            {
                 rows += 1
             } else if parts.allSatisfy({ Float($0) != nil }) {
-                throw StarterLookPackageValidationError.invalid("Starter Look \(id) has a malformed numeric row")
+                throw StarterLookPackageValidationError.invalid(
+                    "Starter Look \(id) has a malformed numeric row")
             }
         }
         guard let size, rows == size * size * size else {
-            throw StarterLookPackageValidationError.invalid("Starter Look \(id) does not contain exactly size³ rows")
+            throw StarterLookPackageValidationError.invalid(
+                "Starter Look \(id) does not contain exactly size³ rows")
         }
     }
 }
@@ -114,18 +134,17 @@ do {
 
 // Kromora is split into a library plus a thin `@main` executable so the app's own
 // code can be unit-tested: `@testable` cannot import an executable target.
-// Everything of substance lives in KromoraKit; the Kromora target is just the entry
-// point and app delegate. Production packaging inputs live in Kromora/.
+// Everything of substance lives in KromoraKit; the Kromora target is the macOS
+// development launcher. Production packaging inputs live in Kromora/ and
+// KromoraMobile/. See docs/operations/packaging.md for current native-app checks.
 //
 // Destination boundaries (macOS 26 and iOS/iPadOS 26, Apple Silicon):
-// - `KromoraKit` is the one shared library and the only product the iOS and iPadOS app depends
-//   on. It does not compile for iOS yet: Mac-only AppKit surfaces are isolated by P1-02…P1-11.
-//   Until then, iOS checks compile the common units listed in docs/research/ios-api-build-audit.md.
-//   The AppKit import inventory in PackageSettingsTests lists every file still awaiting extraction.
+// - `KromoraKit` is the shared library used by the macOS, iOS, and iPadOS apps, and compiles for
+//   both macOS and iOS SDKs.
 // - The `Kromora` executable is the macOS development launcher. Its `@main` scene is compiled
 //   only on macOS, so iOS builds select the library product instead of the executable.
-// - `KromoraKitTests` runs on the macOS host through `swift test`. Mobile test destinations
-//   (simulator XCTest, the native app scheme) are owned by P1-07 and P1-12.
+// - `KromoraKitTests` runs on the macOS host through `swift test`. Native app destination checks
+//   are documented in docs/operations/packaging.md.
 // - Platform guards are destination-based: Swift sources use `#if os(...)`, and manifest
 //   conditions use `.when(platforms:)`. Never use `#if os(...)` in this file; it is evaluated
 //   for the host, not the build destination.
