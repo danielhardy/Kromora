@@ -643,6 +643,7 @@ extension CropPipelineTests {
     }
 }
 
+#if os(macOS)
 @MainActor
 final class CropWorkflowTests: TempDirectoryTestCase {
     private enum WaitError: Error {

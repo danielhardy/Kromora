@@ -131,46 +131,49 @@ final class KeyboardShortcutCatalogTests: TempDirectoryTestCase {
 
     /// Dispatch parity: the router claims every catalog key in every app state, so none of them can
     /// reach the alert path, and it executes a menu command exactly when the context allows it.
-    func testRouterClaimsEveryCatalogKeyInEveryAppState() {
-        let empty = makeAppViewModel(engine: FakeRenderEngine())
-        let withImage = makeAppViewModel(engine: FakeRenderEngine())
-        withImage.sourceImage = CIImage(color: .gray).cropped(
-            to: CGRect(x: 0, y: 0, width: 8, height: 8))
-        for viewModel in [empty, withImage] {
-            let router = KeyboardCommandRouter(viewModel: viewModel)
-            for input in KeyboardShortcutCatalog.surfaceInputs {
-                XCTAssertTrue(router.perform(input), "\(input.key) down")
-                var up = input
-                up.phase = .up
-                XCTAssertTrue(router.perform(up), "\(input.key) up")
-                router.releaseHolds()
-            }
-            for (spec, key, modifiers, _) in menuSpecs {
-                XCTAssertTrue(
-                    router.perform(
-                        KeyInput(.character(String(key.character)), modifiers: modifiers)),
-                    spec.action
-                )
+    #if os(macOS)
+        func testRouterClaimsEveryCatalogKeyInEveryAppState() {
+            let empty = makeAppViewModel(engine: FakeRenderEngine())
+            let withImage = makeAppViewModel(engine: FakeRenderEngine())
+            withImage.sourceImage = CIImage(color: .gray).cropped(
+                to: CGRect(x: 0, y: 0, width: 8, height: 8))
+            for viewModel in [empty, withImage] {
+                let router = KeyboardCommandRouter(viewModel: viewModel)
+                for input in KeyboardShortcutCatalog.surfaceInputs {
+                    XCTAssertTrue(router.perform(input), "\(input.key) down")
+                    var up = input
+                    up.phase = .up
+                    XCTAssertTrue(router.perform(up), "\(input.key) up")
+                    router.releaseHolds()
+                }
+                for (spec, key, modifiers, _) in menuSpecs {
+                    XCTAssertTrue(
+                        router.perform(
+                            KeyInput(.character(String(key.character)), modifiers: modifiers)),
+                        spec.action
+                    )
+                }
             }
         }
-    }
 
-    func testContextAvailabilityMatchesWhatTheRouterExecutes() {
-        let viewModel = makeAppViewModel(engine: FakeRenderEngine())
-        let router = KeyboardCommandRouter(viewModel: viewModel)
-        var context = KeyboardContext(viewModel)
-        XCTAssertFalse(KeyboardCommand.toggleCrop.isAvailable(in: context))
-        XCTAssertTrue(router.perform(KeyInput(.character("c"))))
-        XCTAssertFalse(viewModel.isCropToolActive, "unavailable: claimed, not executed")
+        func testContextAvailabilityMatchesWhatTheRouterExecutes() {
+            let viewModel = makeAppViewModel(engine: FakeRenderEngine())
+            let router = KeyboardCommandRouter(viewModel: viewModel)
+            var context = KeyboardContext(viewModel)
+            XCTAssertFalse(KeyboardCommand.toggleCrop.isAvailable(in: context))
+            XCTAssertTrue(router.perform(KeyInput(.character("c"))))
+            XCTAssertFalse(viewModel.isCropToolActive, "unavailable: claimed, not executed")
 
-        viewModel.sourceImage = CIImage(color: .gray).cropped(
-            to: CGRect(x: 0, y: 0, width: 8, height: 8))
-        context = KeyboardContext(viewModel)
-        XCTAssertTrue(KeyboardCommand.toggleCrop.isAvailable(in: context))
-        XCTAssertTrue(router.perform(KeyInput(.character("c"))))
-        XCTAssertTrue(viewModel.isCropToolActive)
-        XCTAssertTrue(KeyboardContext(viewModel).cropActive)
-    }
+            viewModel.sourceImage = CIImage(color: .gray).cropped(
+                to: CGRect(x: 0, y: 0, width: 8, height: 8))
+            context = KeyboardContext(viewModel)
+            XCTAssertTrue(KeyboardCommand.toggleCrop.isAvailable(in: context))
+            XCTAssertTrue(router.perform(KeyInput(.character("c"))))
+            XCTAssertTrue(viewModel.isCropToolActive)
+            XCTAssertTrue(KeyboardContext(viewModel).cropActive)
+        }
+
+    #endif
 
     func testMenusPartitionTheCatalog() {
         let grouped = [KeyboardShortcutSpec.Menu.photo, .tools, .view]
