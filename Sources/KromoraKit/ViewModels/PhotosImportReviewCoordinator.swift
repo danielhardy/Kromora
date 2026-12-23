@@ -29,6 +29,7 @@ final class PhotosImportReviewCoordinator {
     private(set) var selection = MediaVolumeSelectionModel()
     var hidesInLibrary = false
     var isPresented = false
+    private(set) var presentationID = UUID()
 
     /// Loads the open library's content hashes off the main actor. Nil when no library is open,
     /// in which case nothing is tagged.
@@ -57,6 +58,7 @@ final class PhotosImportReviewCoordinator {
     func begin(selections: [PhotosImportSelection], provider: any PhotosImportProviding) {
         stopChecking()
         let id = UUID()
+        presentationID = id
         reviewID = id
         self.provider = provider
         items = PhotosImportNaming.resolve(selections, provider: provider).map {

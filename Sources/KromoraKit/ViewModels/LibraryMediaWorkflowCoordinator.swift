@@ -63,6 +63,7 @@ final class LibraryMediaWorkflowCoordinator {
 
     private(set) var removableMediaVolumes: [MediaVolume] = []
     var isRemovableMediaSelectorPresented = false
+    private(set) var presentationID = UUID()
     private(set) var removableMediaVolume: MediaVolume?
     private(set) var importSource: MediaImportSource = .removableMedia
     private(set) var removableMediaFiles: [MediaVolumeFile] = []
@@ -137,6 +138,10 @@ final class LibraryMediaWorkflowCoordinator {
         openRemovableMedia(
             MediaVolume(name: url.lastPathComponent, url: url), source: .folder, access: access
         )
+    }
+
+    func openFolderImport(_ url: URL) {
+        openFolder(url, access: .systemGranted(for: url))
     }
 
     func handleDroppedURL(_ url: URL) {
@@ -226,6 +231,7 @@ final class LibraryMediaWorkflowCoordinator {
         _ volume: MediaVolume, source: MediaImportSource = .removableMedia,
         access: SecurityScopedResourceAccess? = nil
     ) {
+        presentationID = UUID()
         let operationID = beginImportOperation()
         importSource = source
         removableMediaAccess = access

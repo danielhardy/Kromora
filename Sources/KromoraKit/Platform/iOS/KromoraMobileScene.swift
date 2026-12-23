@@ -37,6 +37,7 @@
         @State private var searchText = ""
         @State private var photosSelection: [PhotosPickerItem] = []
         @State private var isManagingLibraries = false
+        @State private var isChoosingFiles = false
 
         var body: some View {
             @Bindable var state = state
@@ -91,6 +92,32 @@
             .sheet(isPresented: $isManagingLibraries) {
                 LocalLibraryManagerView(launch: launch)
             }
+            .fileImporter(
+                isPresented: $isChoosingFiles,
+                allowedContentTypes: [.image, .folder],
+                allowsMultipleSelection: true
+            ) { result in
+                guard case .success(let urls) = result, !urls.isEmpty,
+                      let viewModel = launch.viewModel else { return }
+                let folders = urls.filter { $0.hasDirectoryPath }
+                for folder in folders { viewModel.openFolderImport(folder) }
+                let images = urls.filter { !$0.hasDirectoryPath }
+                if !images.isEmpty { viewModel.openImages(urls: images) }
+            }
+            .sheet(isPresented: reviewIsPresented) {
+                if let viewModel = launch.viewModel {
+                    PhotosImportReviewView(review: viewModel.photosImportReview)
+                        .presentationDetents([.medium, .large])
+                }
+            }
+            .sheet(isPresented: mediaIsPresented) {
+                if let viewModel = launch.viewModel {
+                    RemovableMediaSelectorView(
+                        viewModel: viewModel, media: viewModel.libraryMediaWorkflow
+                    )
+                    .presentationDetents([.medium, .large])
+                }
+            }
         }
 
         @ViewBuilder
@@ -124,6 +151,20 @@
                         viewModel.importFromPhotos()
                     } label: {
                         Label("Import from Photos", systemImage: "photo.badge.plus")
+                    }
+                    .disabled(!viewModel.canImportIntoPortableLibrary)
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Button("Choose Folder…", systemImage: "folder") {
+                            isChoosingFiles = true
+                        }
+                        Button("Refresh Removable Media", systemImage: "externaldrive") {
+                            viewModel.refreshRemovableMedia()
+                        }
+                        .disabled(!viewModel.canImportIntoPortableLibrary)
+                    } label: {
+                        Label("Import from Files", systemImage: "folder.badge.plus")
                     }
                     .disabled(!viewModel.canImportIntoPortableLibrary)
                 }
@@ -163,6 +204,20 @@
             } message: {
                 Text(viewModel.libraryPresentation.deletionConfirmation?.message ?? "")
             }
+        }
+
+        private var reviewIsPresented: Binding<Bool> {
+            Binding(
+                get: { launch.viewModel?.photosImportReview.isPresented ?? false },
+                set: { if !$0 { launch.viewModel?.photosImportReview.cancel() } }
+            )
+        }
+
+        private var mediaIsPresented: Binding<Bool> {
+            Binding(
+                get: { launch.viewModel?.isRemovableMediaSelectorPresented ?? false },
+                set: { if !$0 { launch.viewModel?.cancelRemovableMediaImport() } }
+            )
         }
 
         /// The sidebar collections are quick flag filters over the portable query; without

@@ -1,4 +1,3 @@
-#if os(macOS)
 import Photos
 import SwiftUI
 
@@ -9,6 +8,12 @@ struct PhotosImportReviewView: View {
     @Bindable var review: PhotosImportReviewCoordinator
 
     private static let cellWidth: CGFloat = 128
+    private let selectionModifiers: EventModifiers
+
+    init(review: PhotosImportReviewCoordinator, selectionModifiers: EventModifiers = []) {
+        self.review = review
+        self.selectionModifiers = selectionModifiers
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -44,7 +49,7 @@ struct PhotosImportReviewView: View {
             }
             .padding(16)
         }
-        .frame(minWidth: 640, minHeight: 480)
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 420)
         .tint(KromoraTheme.primaryAccent)
     }
 
@@ -59,7 +64,6 @@ struct PhotosImportReviewView: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                 Toggle("Hide", isOn: $review.hidesInLibrary)
-                    .toggleStyle(.checkbox)
                     .help("Hide photos that are already in the library")
                     .accessibilityLabel("Hide photos already in library")
             }
@@ -76,9 +80,11 @@ struct PhotosImportReviewView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            #if os(macOS)
             Text("Shift-click to select a range.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            #endif
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -88,7 +94,7 @@ struct PhotosImportReviewView: View {
         let isSelected = review.selection.contains(id: item.id)
         let isInLibrary = review.inLibrary.contains(item.id)
         return Button {
-            if NSEvent.modifierFlags.contains(.shift) {
+            if selectionModifiers.contains(.shift) {
                 review.selectRange(to: item)
             } else {
                 review.toggle(item)
@@ -184,4 +190,3 @@ private struct PhotosReviewThumbnail: View {
 
     private func retry() { attempt += 1 }
 }
-#endif

@@ -1,6 +1,7 @@
-#if os(macOS)
 import SwiftUI
+#if os(macOS)
 import AppKit
+#endif
 
 /// Image-first picker for a mounted removable volume. It has no folder-navigation affordance on
 /// purpose: the volume has already been selected from the Import menu and this sheet is only for
@@ -8,6 +9,13 @@ import AppKit
 struct RemovableMediaSelectorView: View {
     let viewModel: AppViewModel
     @Bindable var media: LibraryMediaWorkflowCoordinator
+    let selectionModifiers: EventModifiers
+
+    init(viewModel: AppViewModel, media: LibraryMediaWorkflowCoordinator, selectionModifiers: EventModifiers = []) {
+        self.viewModel = viewModel
+        self.media = media
+        self.selectionModifiers = selectionModifiers
+    }
 
     private var isFolder: Bool { media.importSource == .folder }
 
@@ -35,7 +43,7 @@ struct RemovableMediaSelectorView: View {
             Divider()
             footer
         }
-        .frame(minWidth: 720, minHeight: 540)
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 480)
         .tint(KromoraTheme.primaryAccent)
     }
 
@@ -134,7 +142,6 @@ struct RemovableMediaSelectorView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
             Toggle("Hide", isOn: $media.hidesInLibraryRemovableMedia)
-                .toggleStyle(.checkbox)
                 .help("Hide photos that are already in the library")
                 .accessibilityLabel("Hide photos already in library")
         }
@@ -164,7 +171,7 @@ struct RemovableMediaSelectorView: View {
         let isSelected = media.removableMediaSelection.contains(file)
         let isInLibrary = media.removableMediaInLibrary.contains(file.id)
         return Button {
-            if NSEvent.modifierFlags.contains(.shift) {
+            if selectionModifiers.contains(.shift) {
                 viewModel.selectRemovableMediaRange(to: file)
             } else {
                 viewModel.toggleRemovableMediaSelection(file)
@@ -216,7 +223,13 @@ struct RemovableMediaSelectorView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Button("Cancel") { viewModel.cancelRemovableMediaImport() }
+            Button("Cancel") {
+                if media.removableMediaImportProgress == nil {
+                    viewModel.cancelRemovableMediaImport()
+                } else {
+                    media.isRemovableMediaSelectorPresented = false
+                }
+            }
                 .neutralActionButton()
                 .keyboardShortcut(.cancelAction)
             Button("Import Selected to Library") { viewModel.importSelectedRemovableMedia() }
@@ -254,4 +267,3 @@ private struct RemovableMediaThumbnail: View {
         Thumbnails.generateCGImage(from: url, maxPixelSize: 256)
     }
 }
-#endif
