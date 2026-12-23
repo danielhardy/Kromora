@@ -58,6 +58,9 @@ final class ApplicationShellCoordinator {
     private var maintenanceTriggerTask: Task<Void, Never>?
     private var backgroundTask: Task<Void, Never>?
     private var foregroundTask: Task<Void, Never>?
+    /// True only while the foreground hook is inside its lease operation. A foreground task
+    /// still waiting for a background checkpoint must not be awaited by that checkpoint.
+    private var isForegroundLeaseOperationRunning = false
     /// Bumped when a background or foreground sequence starts, so a sequence superseded by a
     /// newer lifecycle event cannot reopen admission the newer event closed (or vice versa).
     private var phaseGeneration = 0
@@ -144,18 +147,22 @@ final class ApplicationShellCoordinator {
         guard !isShuttingDown else { return }
         // Admission closes synchronously even when a checkpoint from an earlier backgrounding
         // is still draining; that drain checkpoints the same accepted work.
-        let alreadyDraining = backgroundTask != nil
         isBackgrounded = true
-        guard !alreadyDraining else { return }
         // Supersedes any in-flight foreground verification: its result must not reopen
         // admission this backgrounding just closed.
         phaseGeneration &+= 1
+        let foregroundOperation = isForegroundLeaseOperationRunning ? foregroundTask : nil
+        guard backgroundTask == nil else { return }
         mediaRefreshTask?.cancel()
         mediaRefreshTask = nil
         maintenanceTriggerTask?.cancel()
         maintenanceTriggerTask = nil
         backgroundTask = Task { [weak self] in
             guard let self else { return }
+            // A foreground verification may already be inside its lease operation. Let it
+            // settle before checkpointing and suspending, but never allow its stale result
+            // to reopen admission (the generation was advanced above).
+            await foregroundOperation?.value
             _ = await self.onCheckpointForBackground?() ?? true
             // A foreground return during the checkpoint owns the phase now; its verification
             // awaited this task, so the lease state it checks is already settled.
@@ -178,7 +185,13 @@ final class ApplicationShellCoordinator {
             // A background checkpoint still draining owns the lease transition: let it settle
             // (checkpoint, then suspend) before verifying, never against a half-suspended lease.
             await self.backgroundTask?.value
+            guard !self.isShuttingDown, self.phaseGeneration == generation else {
+                self.foregroundTask = nil
+                return
+            }
+            self.isForegroundLeaseOperationRunning = true
             let verified = await self.onEnteringForeground?() ?? true
+            self.isForegroundLeaseOperationRunning = false
             self.foregroundTask = nil
             guard !self.isShuttingDown, self.phaseGeneration == generation else { return }
             self.isWriteAdmissionPausedForUncertainOwnership = !verified

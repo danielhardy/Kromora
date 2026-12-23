@@ -200,6 +200,75 @@ final class ApplicationLifecycleTests: TempDirectoryTestCase {
         await harness.coordinator.shutdown()
     }
 
+    func testSecondBackgroundInvalidatesForegroundWaitingOnDrainingCheckpoint() async throws {
+        let harness = makeCoordinator()
+        let gate = Gate()
+        var checkpointCalls = 0
+        var verificationCalls = 0
+        var leaseSuspended = false
+        harness.coordinator.onCheckpointForBackground = {
+            checkpointCalls += 1
+            await gate.wait()
+            leaseSuspended = true
+            return true
+        }
+        harness.coordinator.onEnteringForeground = {
+            verificationCalls += 1
+            leaseSuspended = false
+            return true
+        }
+
+        harness.lifecycle.send(.didEnterBackground)
+        harness.lifecycle.send(.willEnterForeground)
+        harness.lifecycle.send(.didEnterBackground)
+        XCTAssertTrue(harness.coordinator.isBackgrounded)
+        await gate.open()
+        try await waitUntil("superseded foreground settles") {
+            checkpointCalls == 1 && verificationCalls == 0
+                && harness.coordinator.isBackgrounded
+                && leaseSuspended
+                && !harness.coordinator.isMutationAdmissionOpen
+        }
+        XCTAssertEqual(verificationCalls, 0)
+        await harness.coordinator.shutdown()
+    }
+
+    func testBackgroundDuringForegroundVerificationWaitsThenCheckpointsAndSuspends() async throws {
+        let harness = makeCoordinator()
+        let gate = Gate()
+        var verifying = false
+        var overlapDetected = false
+        var checkpointCalls = 0
+        var leaseSuspended = false
+        harness.coordinator.onEnteringForeground = {
+            verifying = true
+            await gate.wait()
+            verifying = false
+            leaseSuspended = false
+            return true
+        }
+        harness.coordinator.onCheckpointForBackground = {
+            checkpointCalls += 1
+            overlapDetected = overlapDetected || verifying
+            leaseSuspended = true
+            return true
+        }
+
+        harness.lifecycle.send(.willEnterForeground)
+        try await waitUntil("foreground verification started") { verifying }
+        harness.lifecycle.send(.didEnterBackground)
+        await gate.open()
+        try await waitUntil("background checkpoint follows verification") {
+            checkpointCalls == 1 && !verifying && harness.coordinator.isBackgrounded
+                && leaseSuspended
+        }
+        XCTAssertTrue(harness.coordinator.isBackgrounded)
+        XCTAssertFalse(harness.coordinator.isMutationAdmissionOpen)
+        XCTAssertTrue(leaseSuspended)
+        XCTAssertFalse(overlapDetected, "lease verification and suspension must not overlap")
+        await harness.coordinator.shutdown()
+    }
+
     func testShutdownWaitsForTheBackgroundCheckpoint() async throws {
         let harness = makeCoordinator()
         let gate = Gate()
