@@ -76,6 +76,21 @@ final class LibraryCullingTests: TempDirectoryTestCase {
             collection.selectedItem?.id, secondID, "an invisible item cannot be selected")
     }
 
+    func testCullingFilteredPhotoReconcilesFocusWithinVisibleOrder() async throws {
+        let collection = try await makeCollection(defaults: makeDefaults())
+        let ids = collection.items.map(\.id)
+        XCTAssertTrue(collection.setFlag(.pick, for: ids[0]))
+        XCTAssertTrue(collection.setFlag(.pick, for: ids[2]))
+
+        collection.setFilter(LibraryFilter(flag: .picks))
+        XCTAssertEqual(collection.selectedItem?.id, ids[0])
+        XCTAssertTrue(collection.setFlag(.reject, advance: true))
+
+        XCTAssertEqual(collection.selectedItem?.id, ids[2])
+        XCTAssertEqual(collection.filteredItems.map(\.id), [ids[2]])
+        XCTAssertEqual(collection.items.first { $0.id == ids[0] }?.asset.flag, .reject)
+    }
+
     func testPickRejectAdvanceAndUndoRestoreFocusAndState() async throws {
         let collection = try await makeCollection(defaults: makeDefaults())
         let firstID = try XCTUnwrap(collection.items.first?.id)
