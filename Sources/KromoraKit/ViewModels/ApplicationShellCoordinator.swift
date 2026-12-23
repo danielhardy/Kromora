@@ -69,6 +69,8 @@ final class ApplicationShellCoordinator {
     /// newer lifecycle event cannot reopen admission the newer event closed (or vice versa).
     private var phaseGeneration = 0
     private var isShuttingDown = false
+    private var isLibraryReplacementInProgress = false
+    private var replacementWasBackgrounded = false
 
     /// The app is backgrounded: foreground admission is closed and stays closed until a
     /// foreground return verifies writer ownership.
@@ -81,7 +83,8 @@ final class ApplicationShellCoordinator {
     /// Whether new foreground mutation work may be admitted. The synchronous checkpoint drain
     /// that runs while backgrounding is not admission: the background hook owns that ordering.
     var isMutationAdmissionOpen: Bool {
-        !isBackgrounded && !isWriteAdmissionPausedForUncertainOwnership && !isShuttingDown
+        !isBackgrounded && !isWriteAdmissionPausedForUncertainOwnership
+            && !isShuttingDown && !isLibraryReplacementInProgress
     }
 
     var onMediaChanged: (@MainActor () -> Void)?
@@ -121,6 +124,25 @@ final class ApplicationShellCoordinator {
     func start() {
         guard subscription == nil, !isShuttingDown else { return }
         subscription = lifecycle.observe { [weak self] event in self?.handle(event) }
+    }
+
+    /// Closes mutation admission and detaches lifecycle events while this composition root is
+    /// drained. A cancelled replacement restores the prior shell state; a completed replacement
+    /// shuts this shell down and never resumes lease work against the old package.
+    func beginLibraryReplacement() {
+        guard !isShuttingDown, !isLibraryReplacementInProgress else { return }
+        replacementWasBackgrounded = isBackgrounded
+        isLibraryReplacementInProgress = true
+        phaseGeneration += 1
+        subscription?.cancel()
+        subscription = nil
+    }
+
+    func cancelLibraryReplacement() {
+        guard isLibraryReplacementInProgress, !isShuttingDown else { return }
+        isLibraryReplacementInProgress = false
+        isBackgrounded = replacementWasBackgrounded
+        if !isBackgrounded { subscription = lifecycle.observe { [weak self] event in self?.handle(event) } }
     }
 
     private func handle(_ event: ApplicationLifecycleEvent) {

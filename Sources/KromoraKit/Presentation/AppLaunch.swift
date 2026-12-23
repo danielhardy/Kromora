@@ -18,6 +18,12 @@ final class AppLaunch {
     @ObservationIgnored private let sheets: any SheetPresenting
     @ObservationIgnored private let makeViewModel: @MainActor (KromoraSettings, URL) -> AppViewModel
     @ObservationIgnored private var libraryOpenTask: Task<Void, Never>?
+    @ObservationIgnored private var replacementInProgress = false
+    @ObservationIgnored private let instanceRegistry: LocalLibraryRegistry
+    @ObservationIgnored private let releaseLibrary: @MainActor (
+        AppViewModel, @escaping @MainActor (PersistenceFlushResult) -> SaveFailureChoice
+    ) async -> LibraryReleaseOutcome
+    private(set) var replacementError: String?
 
     /// - Parameters:
     ///   - native: the services the platform root supplies once. The launch asks its sheets the
@@ -27,11 +33,24 @@ final class AppLaunch {
         settings: KromoraSettings = KromoraSettings(),
         packageURL: URL? = nil,
         native: NativeServices = .platform,
+        instanceRegistry: LocalLibraryRegistry = LocalLibraryRegistry(),
+        releaseLibrary: (@MainActor (
+            AppViewModel, @escaping @MainActor (PersistenceFlushResult) -> SaveFailureChoice
+        ) async -> LibraryReleaseOutcome)? = nil,
         makeViewModel: (@MainActor (KromoraSettings, URL) -> AppViewModel)? = nil
     ) {
         self.settings = settings
         self.packageURL = packageURL
         self.sheets = native.sheets
+        self.instanceRegistry = instanceRegistry
+        self.releaseLibrary = releaseLibrary ?? { model, choose in
+            await LibraryReleaseFlow.flushAndRelease(
+                flush: { await model.flushPendingWrites() },
+                chooseAfterFailure: choose,
+                discard: { await model.discardPendingWrites() },
+                shutdown: { await model.shutdown() }
+            )
+        }
         self.makeViewModel = makeViewModel ?? { settings, packageURL in
             AppViewModel(
                 engine: RenderEngine.shared,
@@ -96,4 +115,73 @@ final class AppLaunch {
 
     /// Returns once the library open started by ``open()`` has bound or failed.
     func waitForLibraryOpen() async { await libraryOpenTask?.value }
+
+    /// Replaces the complete library composition root. The old model is fully flushed and shut
+    /// down before the new instance acquires its lease, so callbacks remain confined to their
+    /// original model and cannot write into the replacement package.
+    func replaceLibrary(
+        with instanceID: UUID,
+        chooseAfterFailure: @escaping @MainActor (PersistenceFlushResult) -> SaveFailureChoice
+    ) async -> LibraryReleaseOutcome {
+        guard !replacementInProgress, let oldModel = viewModel else { return .declined }
+        replacementError = nil
+        replacementInProgress = true
+        defer { replacementInProgress = false }
+        await libraryOpenTask?.value
+        guard viewModel === oldModel else { return .declined }
+        let previousPackageURL = oldModel.portablePackageURL
+        let previousInstanceID = oldModel.portableLibrary?.instanceID
+
+        let resolved: ResolvedLocalLibraryInstance
+        do {
+            resolved = try instanceRegistry.resolve(instanceID)
+        } catch {
+            replacementError = error.localizedDescription
+            return .declined
+        }
+
+        let wasAdmissionSuspended = oldModel.persistence.isMutationAdmissionSuspended
+        oldModel.applicationShell.beginLibraryReplacement()
+        oldModel.persistence.isMutationAdmissionSuspended = true
+        let release = await releaseLibrary(oldModel, chooseAfterFailure)
+        guard release != .declined else {
+            oldModel.persistence.isMutationAdmissionSuspended = wasAdmissionSuspended
+            oldModel.applicationShell.cancelLibraryReplacement()
+            return .declined
+        }
+
+        let replacement = makeViewModel(settings, resolved.url)
+        let task = replacement.beginOpeningLibrary(takeOver: { [sheets, url = resolved.url] in
+            await PortablePackageLeaseRecoveryPrompt(sheets: sheets).decision(for: url)?.allowBreak == true
+        }, instanceID: instanceID, registry: instanceRegistry)
+        await task?.value
+        guard replacement.libraryOpen.state == .ready else {
+            await replacement.shutdown()
+            replacementError = "Kromora could not open the selected library. The previous library was reopened."
+            reopen(packageURL: previousPackageURL, instanceID: previousInstanceID)
+            return .declined
+        }
+        do {
+            _ = try instanceRegistry.setActiveInstance(instanceID)
+        } catch {
+            await replacement.shutdown()
+            replacementError = error.localizedDescription
+            reopen(packageURL: previousPackageURL, instanceID: previousInstanceID)
+            return .declined
+        }
+        libraryAccess = resolved.access
+        libraryOpenTask = task
+        viewModel = replacement
+        return release
+    }
+
+    private func reopen(packageURL: URL, instanceID: UUID?) {
+        let restored = makeViewModel(settings, packageURL)
+        viewModel = restored
+        libraryOpenTask = restored.beginOpeningLibrary(
+            takeOver: { [sheets, packageURL] in
+                await PortablePackageLeaseRecoveryPrompt(sheets: sheets)
+                    .decision(for: packageURL)?.allowBreak == true
+            }, instanceID: instanceID, registry: instanceID == nil ? nil : instanceRegistry)
+    }
 }

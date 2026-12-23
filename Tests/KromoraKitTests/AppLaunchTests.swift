@@ -146,4 +146,139 @@ final class AppLaunchTests: XCTestCase {
         await model.shutdown()
         _ = stale
     }
+
+    func testReplaceLibraryDiscardsFailedFlushAndOpensTargetAfterOldShutdown() async throws {
+        let directory = try Fixtures.makeTempDirectory("AppLaunchReplace")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let registry = LocalLibraryRegistry(rootURL: directory.appendingPathComponent("Registry"))
+        let first = try registry.createInstance(displayName: "First")
+        let second = try registry.createInstance(displayName: "Second")
+        _ = try registry.setActiveInstance(first.instanceID)
+
+        let defaults = UserDefaults(suiteName: "AppLaunchReplace-\(UUID().uuidString)")!
+        var models: [AppViewModel] = []
+        let appLaunch = AppLaunch(
+            settings: KromoraSettings(preferences: defaults),
+            packageURL: registry.packageURL(forInstanceID: first.instanceID),
+            native: .macOS(sheets: FakeSheets()),
+            instanceRegistry: registry,
+            releaseLibrary: { model, _ in
+                await model.shutdown()
+                return .releasedWithoutSaving
+            },
+            makeViewModel: { settings, packageURL in
+                let model = AppViewModel(
+                    engine: RenderEngine.shared,
+                    preferences: defaults,
+                    includeBundledLooks: false,
+                    portablePackageURL: packageURL,
+                    settings: settings,
+                    asynchronousPortableLibraryIndexLoading: true,
+                    defersLibraryOpen: true
+                )
+                models.append(model)
+                return model
+            }
+        )
+        let oldModel = appLaunch.open()
+        await appLaunch.waitForLibraryOpen()
+        XCTAssertEqual(oldModel.libraryOpen.state, .ready)
+
+        let original = appLaunch.open()
+        await appLaunch.waitForLibraryOpen()
+        let outcome = await appLaunch.replaceLibrary(with: second.instanceID) { _ in
+            XCTFail("A clean library should not ask how to handle a failed flush")
+            return .discard
+        }
+
+        XCTAssertEqual(outcome, .releasedWithoutSaving)
+        XCTAssertTrue(original.isShuttingDown)
+        XCTAssertEqual(appLaunch.viewModel?.libraryOpen.state, .ready)
+        XCTAssertNotIdentical(appLaunch.viewModel, original)
+        XCTAssertEqual(appLaunch.viewModel?.portableLibrary?.instanceID, second.instanceID)
+        XCTAssertEqual(try registry.loadSnapshot().activeInstanceID, second.instanceID)
+        await appLaunch.viewModel?.shutdown()
+        _ = models
+    }
+
+    func testReplaceLibraryCancelKeepsOldModelAndAdmissionOpen() async throws {
+        let directory = try Fixtures.makeTempDirectory("AppLaunchCancelReplace")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let registry = LocalLibraryRegistry(rootURL: directory.appendingPathComponent("Registry"))
+        let first = try registry.createInstance(displayName: "First")
+        let second = try registry.createInstance(displayName: "Second")
+        let defaults = UserDefaults(suiteName: "AppLaunchCancelReplace-\(UUID().uuidString)")!
+        let launch = AppLaunch(
+            settings: KromoraSettings(preferences: defaults),
+            packageURL: registry.packageURL(forInstanceID: first.instanceID),
+            native: .macOS(sheets: FakeSheets()),
+            instanceRegistry: registry,
+            releaseLibrary: { _, _ in .declined },
+            makeViewModel: { settings, packageURL in
+                AppViewModel(
+                    engine: RenderEngine.shared,
+                    preferences: defaults,
+                    includeBundledLooks: false,
+                    portablePackageURL: packageURL,
+                    settings: settings,
+                    asynchronousPortableLibraryIndexLoading: true,
+                    defersLibraryOpen: true
+                )
+            }
+        )
+        let old = launch.open()
+        await launch.waitForLibraryOpen()
+        let result = await launch.replaceLibrary(with: second.instanceID) { _ in .cancel }
+        XCTAssertEqual(result, .declined)
+        XCTAssertTrue(launch.viewModel === old)
+        XCTAssertFalse(old.isShuttingDown)
+        XCTAssertTrue(old.applicationShell.isMutationAdmissionOpen)
+        XCTAssertEqual(try registry.loadSnapshot().activeInstanceID, nil)
+        await old.shutdown()
+    }
+
+    func testReplaceLibraryTargetFailureReopensPreviousInstance() async throws {
+        let directory = try Fixtures.makeTempDirectory("AppLaunchFailedTarget")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let registry = LocalLibraryRegistry(rootURL: directory.appendingPathComponent("Registry"))
+        let first = try registry.createInstance(displayName: "First")
+        let second = try registry.createInstance(displayName: "Second")
+        _ = try registry.setActiveInstance(first.instanceID)
+        let defaults = UserDefaults(suiteName: "AppLaunchFailedTarget-\(UUID().uuidString)")!
+        var buildCount = 0
+        let launch = AppLaunch(
+            settings: KromoraSettings(preferences: defaults),
+            packageURL: registry.packageURL(forInstanceID: first.instanceID),
+            native: .macOS(sheets: FakeSheets()),
+            instanceRegistry: registry,
+            releaseLibrary: { model, _ in
+                await model.shutdown()
+                return .released
+            },
+            makeViewModel: { settings, packageURL in
+                buildCount += 1
+                let model = AppViewModel(
+                    engine: RenderEngine.shared,
+                    preferences: defaults,
+                    includeBundledLooks: false,
+                    portablePackageURL: packageURL,
+                    settings: settings,
+                    asynchronousPortableLibraryIndexLoading: true,
+                    defersLibraryOpen: true
+                )
+                if buildCount == 2 { try? FileManager.default.removeItem(at: packageURL) }
+                return model
+            }
+        )
+        let old = launch.open()
+        await launch.waitForLibraryOpen()
+        let outcome = await launch.replaceLibrary(with: second.instanceID) { _ in .cancel }
+        await launch.waitForLibraryOpen()
+
+        XCTAssertEqual(outcome, .declined)
+        XCTAssertTrue(old.isShuttingDown)
+        XCTAssertEqual(launch.viewModel?.libraryOpen.state, .ready)
+        XCTAssertNotNil(launch.replacementError)
+        await launch.viewModel?.shutdown()
+    }
 }
