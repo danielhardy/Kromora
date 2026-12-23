@@ -332,7 +332,7 @@ final class EditPersistenceIntentTests: TempDirectoryTestCase {
                 for: asset.reference.portableAssetID).currentRevision, 3)
     }
 
-    func testProbeAppliedIntentNotQuarantinedBySupersedingOperation() async throws {
+    func testSupersedingOperationDoesNotQuarantineAlreadyAppliedIntent() async throws {
         let asset = try makeAsset(named: "probe.png")
         let store = asset.container.store()
         let op1 = UUID()
@@ -341,7 +341,7 @@ final class EditPersistenceIntentTests: TempDirectoryTestCase {
         let rev = try await store.saveAcknowledged(
             EditDocument(adjustments: [.exposure(ev: 0.6)]), for: asset.reference,
             expectedBaseRevision: 0, operationID: op1)
-        // in-flight supersede path: new op on committed base, slot still holds applied op1
+        // KRMA-1386: in-flight supersede path: new op on committed base, slot still holds applied op1
         let op2 = UUID()
         _ = try await store.persistEditIntent(
             EditDocument(adjustments: [.exposure(ev: 0.7)]), for: asset.reference,
