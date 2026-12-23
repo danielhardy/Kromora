@@ -644,779 +644,804 @@ extension CropPipelineTests {
 }
 
 #if os(macOS)
-@MainActor
-final class CropWorkflowTests: TempDirectoryTestCase {
-    private enum WaitError: Error {
-        case timedOut
-    }
-
-    private func waitUntil(_ description: String, _ condition: @MainActor () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(5)
-        while !condition() {
-            if Date() > deadline { return XCTFail("timed out waiting for \(description)") }
-            try await Task.sleep(for: .milliseconds(10))
+    @MainActor
+    final class CropWorkflowTests: TempDirectoryTestCase {
+        private enum WaitError: Error {
+            case timedOut
         }
-    }
 
-    /// Wait for the request that represents a state transition, rather than merely waiting for the
-    /// log to grow. A cancelled or superseded preview may still reach the fake engine after the
-    /// caller has submitted a newer request, so a count increase alone does not identify which
-    /// transition was captured.
-    private func waitForPreviewRequest(
-        after count: Int = 0,
-        matching description: String,
-        on engine: FakeRenderEngine,
-        predicate: @MainActor (FakeRenderEngine.Request) -> Bool
-    ) async throws -> FakeRenderEngine.Request {
-        let deadline = Date().addingTimeInterval(5)
-        while true {
-            let requests = await engine.previewRequests
-            if let request = requests.dropFirst(count).first(where: predicate) {
-                return request
+        private func waitUntil(_ description: String, _ condition: @MainActor () -> Bool)
+            async throws
+        {
+            let deadline = Date().addingTimeInterval(5)
+            while !condition() {
+                if Date() > deadline { return XCTFail("timed out waiting for \(description)") }
+                try await Task.sleep(for: .milliseconds(10))
             }
-            if Date() > deadline {
-                XCTFail("timed out waiting for \(description)")
-                throw WaitError.timedOut
+        }
+
+        /// Wait for the request that represents a state transition, rather than merely waiting for the
+        /// log to grow. A cancelled or superseded preview may still reach the fake engine after the
+        /// caller has submitted a newer request, so a count increase alone does not identify which
+        /// transition was captured.
+        private func waitForPreviewRequest(
+            after count: Int = 0,
+            matching description: String,
+            on engine: FakeRenderEngine,
+            predicate: @MainActor (FakeRenderEngine.Request) -> Bool
+        ) async throws -> FakeRenderEngine.Request {
+            let deadline = Date().addingTimeInterval(5)
+            while true {
+                let requests = await engine.previewRequests
+                if let request = requests.dropFirst(count).first(where: predicate) {
+                    return request
+                }
+                if Date() > deadline {
+                    XCTFail("timed out waiting for \(description)")
+                    throw WaitError.timedOut
+                }
+                try await Task.sleep(for: .milliseconds(10))
             }
-            try await Task.sleep(for: .milliseconds(10))
         }
-    }
 
-    func testDraftIsTransientCancelIsFreeAndCommitIsUndoable() async throws {
-        let url = try Fixtures.writeGradientPNG(
-            width: 32, height: 24, named: "workflow.png", in: tempDirectory)
-        let viewModel = makeAppViewModel(
-            engine: FakeRenderEngine(),
-            editStore: makeInMemoryEditStore()
-        )
-        viewModel.openImage(url: url)
-        try await waitUntil("the source image") { viewModel.sourceImage != nil }
+        func testDraftIsTransientCancelIsFreeAndCommitIsUndoable() async throws {
+            let url = try Fixtures.writeGradientPNG(
+                width: 32, height: 24, named: "workflow.png", in: tempDirectory)
+            let viewModel = makeAppViewModel(
+                engine: FakeRenderEngine(),
+                editStore: makeInMemoryEditStore()
+            )
+            viewModel.openImage(url: url)
+            try await waitUntil("the source image") { viewModel.sourceImage != nil }
 
-        viewModel.beginCrop()
-        viewModel.updateCropDraft(CGRect(x: 0.1, y: 0.2, width: 0.7, height: 0.6))
-        XCTAssertTrue(viewModel.isCropToolActive)
-        XCTAssertTrue(viewModel.document.crop.isIdentity, "a draft must not change the document")
-        viewModel.cancelCrop()
-        XCTAssertFalse(viewModel.isCropToolActive)
-        XCTAssertTrue(viewModel.document.crop.isIdentity)
-        XCTAssertEqual(viewModel.undoDepth, 0)
+            viewModel.beginCrop()
+            viewModel.updateCropDraft(CGRect(x: 0.1, y: 0.2, width: 0.7, height: 0.6))
+            XCTAssertTrue(viewModel.isCropToolActive)
+            XCTAssertTrue(
+                viewModel.document.crop.isIdentity, "a draft must not change the document")
+            viewModel.cancelCrop()
+            XCTAssertFalse(viewModel.isCropToolActive)
+            XCTAssertTrue(viewModel.document.crop.isIdentity)
+            XCTAssertEqual(viewModel.undoDepth, 0)
 
-        viewModel.beginCrop()
-        viewModel.updateCropDraft(CGRect(x: 0.1, y: 0.2, width: 0.7, height: 0.6))
-        viewModel.commitCrop()
-        let committed = CropAdjustments(
-            normalizedRect: CGRect(x: 0.1, y: 0.2, width: 0.7, height: 0.6))
-        XCTAssertEqual(viewModel.document.crop, committed)
-        XCTAssertEqual(viewModel.undoDepth, 1)
+            viewModel.beginCrop()
+            viewModel.updateCropDraft(CGRect(x: 0.1, y: 0.2, width: 0.7, height: 0.6))
+            viewModel.commitCrop()
+            let committed = CropAdjustments(
+                normalizedRect: CGRect(x: 0.1, y: 0.2, width: 0.7, height: 0.6))
+            XCTAssertEqual(viewModel.document.crop, committed)
+            XCTAssertEqual(viewModel.undoDepth, 1)
 
-        viewModel.undo()
-        XCTAssertTrue(viewModel.document.crop.isIdentity)
-        viewModel.redo()
-        XCTAssertEqual(viewModel.document.crop, committed)
-    }
-
-    func testStraightenAdjustsTheTransientDraftAndCommitKeepsTheSafeFrame() async throws {
-        let url = try Fixtures.writeGradientPNG(
-            width: 32, height: 24, named: "straighten-workflow.png", in: tempDirectory)
-        let viewModel = makeAppViewModel(
-            engine: FakeRenderEngine(), editStore: makeInMemoryEditStore())
-        viewModel.openImage(url: url)
-        try await waitUntil("the source image") { viewModel.sourceImage != nil }
-
-        viewModel.beginCrop()
-        viewModel.selectCropAspectRatio(.threeToTwo, orientation: .landscape)
-        viewModel.setCropStraightenAngle(30)
-        let frame = try XCTUnwrap(viewModel.cropDraft)
-        XCTAssertTrue(
-            CropOverlayInteraction.isContained(
-                frame, inRotatedImageOf: viewModel.sourceSize, angle: 30))
-        let rotatedSize = CropOverlayInteraction.rotatedImageExtent(
-            of: viewModel.sourceSize, angle: 30)
-        XCTAssertEqual(
-            frame.width * rotatedSize.width / (frame.height * rotatedSize.height), 1.5,
-            accuracy: 0.000001)
-
-        viewModel.commitCrop()
-        XCTAssertTrue(
-            CropOverlayInteraction.isContained(
-                try XCTUnwrap(viewModel.document.crop.normalizedRect),
-                inRotatedImageOf: viewModel.sourceSize, angle: 30))
-        XCTAssertEqual(viewModel.document.crop.straightenAngle, 30, accuracy: 0.000001)
-    }
-
-    func testCommittedStraightenPreviewRequestUsesGeometryPresentationExtent() async throws {
-        let fake = FakeRenderEngine()
-        let url = try Fixtures.writeGradientPNG(
-            width: 32, height: 24, named: "straighten-presentation.png", in: tempDirectory)
-        let viewModel = makeAppViewModel(
-            engine: fake, editStore: makeInMemoryEditStore())
-        viewModel.openImage(url: url)
-        try await waitUntil("the source image") { viewModel.sourceImage != nil }
-
-        viewModel.beginCrop()
-        viewModel.setCropStraightenAngle(30)
-        viewModel.commitCrop()
-
-        let request = try await waitForPreviewRequest(
-            matching: "the committed straightened preview", on: fake
-        ) { request in
-            request.document.crop.straightenAngle == 30
+            viewModel.undo()
+            XCTAssertTrue(viewModel.document.crop.isIdentity)
+            viewModel.redo()
+            XCTAssertEqual(viewModel.document.crop, committed)
         }
-        let source = try XCTUnwrap(request.source)
-        let native = request.document.rotation.orientedExtent(source.nativeExtent)
-        let factor = request.scale.factor(for: native)
-        let scaledNative = CGSize(width: native.width * factor, height: native.height * factor)
-        let geometry = RenderPipeline.geometryExtent(of: scaledNative, for: request.document.crop)
-        let crop = try XCTUnwrap(request.document.crop.normalizedRect)
-        let expected = CGSize(
-            width: crop.width * geometry.width,
-            height: crop.height * geometry.height
-        )
-        let presentation = try XCTUnwrap(request.presentationImageExtent)
 
-        XCTAssertNil(request.sourceROI, "straightened previews must use a complete-frame request")
-        XCTAssertEqual(presentation.width, expected.width, accuracy: 0.001)
-        XCTAssertEqual(presentation.height, expected.height, accuracy: 0.001)
-        XCTAssertEqual(
-            presentation.width / presentation.height,
-            expected.width / expected.height,
-            accuracy: 0.000001
-        )
-    }
+        func testStraightenAdjustsTheTransientDraftAndCommitKeepsTheSafeFrame() async throws {
+            let url = try Fixtures.writeGradientPNG(
+                width: 32, height: 24, named: "straighten-workflow.png", in: tempDirectory)
+            let viewModel = makeAppViewModel(
+                engine: FakeRenderEngine(), editStore: makeInMemoryEditStore())
+            viewModel.openImage(url: url)
+            try await waitUntil("the source image") { viewModel.sourceImage != nil }
 
-    func testCropGeometrySliderChangesKeepOneDisplayGenerationPerDragAndSettleAfterRelease()
-        async throws
-    {
-        let fake = FakeRenderEngine()
-        let url = try Fixtures.writeGradientPNG(
-            width: 32, height: 24, named: "interactive-geometry.png", in: tempDirectory)
-        let viewModel = makeAppViewModel(
-            engine: fake, editStore: makeInMemoryEditStore())
-        viewModel.openImage(url: url)
-        try await waitUntil("the source image") { viewModel.sourceImage != nil }
+            viewModel.beginCrop()
+            viewModel.selectCropAspectRatio(.threeToTwo, orientation: .landscape)
+            viewModel.setCropStraightenAngle(30)
+            let frame = try XCTUnwrap(viewModel.cropDraft)
+            XCTAssertTrue(
+                CropOverlayInteraction.isContained(
+                    frame, inRotatedImageOf: viewModel.sourceSize, angle: 30))
+            let rotatedSize = CropOverlayInteraction.rotatedImageExtent(
+                of: viewModel.sourceSize, angle: 30)
+            XCTAssertEqual(
+                frame.width * rotatedSize.width / (frame.height * rotatedSize.height), 1.5,
+                accuracy: 0.000001)
 
-        viewModel.beginCrop()
-        viewModel.beginPreviewInteraction()
-        let previousRevision = viewModel.displayRevision
+            viewModel.commitCrop()
+            XCTAssertTrue(
+                CropOverlayInteraction.isContained(
+                    try XCTUnwrap(viewModel.document.crop.normalizedRect),
+                    inRotatedImageOf: viewModel.sourceSize, angle: 30))
+            XCTAssertEqual(viewModel.document.crop.straightenAngle, 30, accuracy: 0.000001)
+        }
 
-        let changes: [(@MainActor () -> Void, (FakeRenderEngine.Request) -> Bool)] = [
-            (
-                { viewModel.setCropStraightenAngle(12) },
-                { request in
-                    request.document.crop.straightenAngle == 0
+        func testCommittedStraightenPreviewRequestUsesGeometryPresentationExtent() async throws {
+            let fake = FakeRenderEngine()
+            let url = try Fixtures.writeGradientPNG(
+                width: 32, height: 24, named: "straighten-presentation.png", in: tempDirectory)
+            let viewModel = makeAppViewModel(
+                engine: fake, editStore: makeInMemoryEditStore())
+            viewModel.openImage(url: url)
+            try await waitUntil("the source image") { viewModel.sourceImage != nil }
+
+            viewModel.beginCrop()
+            viewModel.setCropStraightenAngle(30)
+            viewModel.commitCrop()
+
+            let request = try await waitForPreviewRequest(
+                matching: "the committed straightened preview", on: fake
+            ) { request in
+                request.document.crop.straightenAngle == 30
+            }
+            let source = try XCTUnwrap(request.source)
+            let native = request.document.rotation.orientedExtent(source.nativeExtent)
+            let factor = request.scale.factor(for: native)
+            let scaledNative = CGSize(width: native.width * factor, height: native.height * factor)
+            let geometry = RenderPipeline.geometryExtent(
+                of: scaledNative, for: request.document.crop)
+            let crop = try XCTUnwrap(request.document.crop.normalizedRect)
+            let expected = CGSize(
+                width: crop.width * geometry.width,
+                height: crop.height * geometry.height
+            )
+            let presentation = try XCTUnwrap(request.presentationImageExtent)
+
+            XCTAssertNil(
+                request.sourceROI, "straightened previews must use a complete-frame request")
+            XCTAssertEqual(presentation.width, expected.width, accuracy: 0.001)
+            XCTAssertEqual(presentation.height, expected.height, accuracy: 0.001)
+            XCTAssertEqual(
+                presentation.width / presentation.height,
+                expected.width / expected.height,
+                accuracy: 0.000001
+            )
+        }
+
+        func testCropGeometrySliderChangesKeepOneDisplayGenerationPerDragAndSettleAfterRelease()
+            async throws
+        {
+            let fake = FakeRenderEngine()
+            let url = try Fixtures.writeGradientPNG(
+                width: 32, height: 24, named: "interactive-geometry.png", in: tempDirectory)
+            let viewModel = makeAppViewModel(
+                engine: fake, editStore: makeInMemoryEditStore())
+            viewModel.openImage(url: url)
+            try await waitUntil("the source image") { viewModel.sourceImage != nil }
+
+            viewModel.beginCrop()
+            viewModel.beginPreviewInteraction()
+            let previousRevision = viewModel.displayRevision
+
+            let changes: [(@MainActor () -> Void, (FakeRenderEngine.Request) -> Bool)] = [
+                (
+                    { viewModel.setCropStraightenAngle(12) },
+                    { request in
+                        request.document.crop.straightenAngle == 0
+                    }
+                ),
+                (
+                    { viewModel.setCropStraightenAngle(24) },
+                    { request in
+                        request.document.crop.straightenAngle == 0
+                    }
+                ),
+                (
+                    { viewModel.setCropVerticalPerspective(0.2) },
+                    { request in
+                        request.document.crop.verticalPerspective == 0.2
+                    }
+                ),
+                (
+                    { viewModel.setCropHorizontalPerspective(-0.15) },
+                    { request in
+                        request.document.crop.horizontalPerspective == -0.15
+                    }
+                ),
+            ]
+
+            for (change, matches) in changes {
+                let before = await fake.previewRequests.count
+                let beforeSurfaceRevision = viewModel.previewSurface.revision
+                change()
+                _ = try await waitForPreviewRequest(
+                    after: before, matching: "interactive crop geometry request", on: fake
+                ) { request in
+                    guard case .interactive = request.scale else { return false }
+                    return matches(request)
                 }
-            ),
-            (
-                { viewModel.setCropStraightenAngle(24) },
-                { request in
-                    request.document.crop.straightenAngle == 0
+                XCTAssertEqual(
+                    viewModel.displayRevision, previousRevision,
+                    "values inside one drag share the fence so slower in-flight frames can still present"
+                )
+                try await waitUntil("the published interactive crop geometry frame") {
+                    viewModel.previewSurface.revision > beforeSurfaceRevision
                 }
-            ),
-            (
-                { viewModel.setCropVerticalPerspective(0.2) },
-                { request in
-                    request.document.crop.verticalPerspective == 0.2
-                }
-            ),
-            (
-                { viewModel.setCropHorizontalPerspective(-0.15) },
-                { request in
-                    request.document.crop.horizontalPerspective == -0.15
-                }
-            ),
-        ]
+            }
 
-        for (change, matches) in changes {
-            let before = await fake.previewRequests.count
-            let beforeSurfaceRevision = viewModel.previewSurface.revision
-            change()
+            viewModel.endPreviewInteraction()
             _ = try await waitForPreviewRequest(
-                after: before, matching: "interactive crop geometry request", on: fake
+                matching: "settled crop geometry request", on: fake
+            ) { request in
+                guard case .preview = request.scale else { return false }
+                return request.document.crop.straightenAngle == 0
+                    && request.document.crop.verticalPerspective == 0.2
+                    && request.document.crop.horizontalPerspective == -0.15
+            }
+        }
+
+        /// KRMA-1081: real engine, real view model. Each live perspective value must reach the
+        /// presented surface as a new frame whose pixels differ from the previous one.
+        func testLivePerspectiveReachesThePresentedSurfaceOnBothAxes() async throws {
+            let size = 160
+            let context = try XCTUnwrap(
+                CGContext(
+                    data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                ))
+            context.setFillColor(CGColor(gray: 1, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: size, height: size))
+            context.setFillColor(CGColor(gray: 0, alpha: 1))
+            for step in stride(from: 8, to: size, by: 24) {
+                context.fill(CGRect(x: step, y: 0, width: 6, height: size))
+                context.fill(CGRect(x: 0, y: step, width: size, height: 6))
+            }
+            let url = try Fixtures.writePNG(
+                try XCTUnwrap(context.makeImage()), named: "grid.png", in: tempDirectory)
+            let viewModel = makeAppViewModel(
+                engine: RenderEngine(), editStore: makeInMemoryEditStore())
+            viewModel.openImage(url: url)
+            try await waitUntil("the source image") { viewModel.sourceImage != nil }
+            try await waitUntil("the first presented frame") {
+                viewModel.previewSurface.image != nil
+            }
+
+            viewModel.beginCrop()
+            viewModel.beginPreviewInteraction()
+            let ciContext = CIContext()
+            func presentedBytes() throws -> [UInt8] {
+                let image = try XCTUnwrap(viewModel.previewSurface.image)
+                let rendered = try XCTUnwrap(ciContext.createCGImage(image, from: image.extent))
+                return try Pixels.bytes(of: rendered)
+            }
+            var previous = try presentedBytes()
+            let changes: [(String, @MainActor () -> Void)] = [
+                ("vertical +", { viewModel.setCropVerticalPerspective(0.3) }),
+                ("vertical -", { viewModel.setCropVerticalPerspective(-0.3) }),
+                ("horizontal +", { viewModel.setCropHorizontalPerspective(0.3) }),
+                ("horizontal -", { viewModel.setCropHorizontalPerspective(-0.3) }),
+            ]
+            for (name, change) in changes {
+                let before = viewModel.previewSurface.revision
+                change()
+                try await waitUntil("\(name) presented frame") {
+                    viewModel.previewSurface.revision > before
+                }
+                let current = try presentedBytes()
+                XCTAssertNotEqual(
+                    current, previous, "\(name) must visibly change the presented frame")
+                previous = current
+            }
+            viewModel.endPreviewInteraction()
+        }
+
+        /// The drawn texture, not just the published image, must change with each live perspective value.
+        func testLivePerspectiveChangesTheDrawnTextureOnBothAxes() async throws {
+            let size = 160
+            let context = try XCTUnwrap(
+                CGContext(
+                    data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                ))
+            context.setFillColor(CGColor(gray: 1, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: size, height: size))
+            context.setFillColor(CGColor(gray: 0, alpha: 1))
+            for step in stride(from: 8, to: size, by: 24) {
+                context.fill(CGRect(x: step, y: 0, width: 6, height: size))
+                context.fill(CGRect(x: 0, y: step, width: size, height: 6))
+            }
+            let url = try Fixtures.writePNG(
+                try XCTUnwrap(context.makeImage()), named: "grid-drawn.png", in: tempDirectory)
+            let viewModel = makeAppViewModel(
+                engine: RenderEngine(), editStore: makeInMemoryEditStore())
+            viewModel.openImage(url: url)
+            try await waitUntil("the source image") { viewModel.sourceImage != nil }
+            try await waitUntil("the first presented frame") {
+                viewModel.previewSurface.image != nil
+            }
+
+            viewModel.beginCrop()
+            viewModel.beginPreviewInteraction()
+            let coordinator = PreviewSurfaceView.Coordinator()
+            func drawnBytes() async throws -> [UInt8] {
+                let surface = viewModel.previewSurface
+                try await waitUntil("a materialized texture") { surface.presentationTexture != nil }
+                let texture = try XCTUnwrap(
+                    coordinator.renderRetainedTexture(
+                        surface: surface, navigation: viewModel.canvasState.navigation,
+                        destinationSize: CGSize(width: 160, height: 160)))
+                var bytes = [UInt8](repeating: 0, count: texture.width * texture.height * 4)
+                bytes.withUnsafeMutableBytes { raw in
+                    texture.getBytes(
+                        raw.baseAddress!, bytesPerRow: texture.width * 4,
+                        from: MTLRegionMake2D(0, 0, texture.width, texture.height), mipmapLevel: 0)
+                }
+                return bytes
+            }
+            var previous = try await drawnBytes()
+            let changes: [(String, @MainActor () -> Void)] = [
+                ("vertical +", { viewModel.setCropVerticalPerspective(0.3) }),
+                ("vertical -", { viewModel.setCropVerticalPerspective(-0.3) }),
+                ("horizontal +", { viewModel.setCropHorizontalPerspective(0.3) }),
+                ("horizontal -", { viewModel.setCropHorizontalPerspective(-0.3) }),
+            ]
+            for (name, change) in changes {
+                let before = viewModel.previewSurface.revision
+                change()
+                try await waitUntil("\(name) presented frame") {
+                    viewModel.previewSurface.revision > before
+                        && viewModel.previewSurface.presentationTexture != nil
+                }
+                let current = try await drawnBytes()
+                XCTAssertNotEqual(current, previous, "\(name) must change the drawn texture")
+                previous = current
+            }
+            viewModel.endPreviewInteraction()
+        }
+
+        /// The drawn texture, not just the published image, must change with each live perspective value.
+        /// A tone curve adds prefix work, which the engine caches for reduced-scale renders. The
+        /// cache key must include the crop geometry, or perspective set after the prefix was cached
+        /// keeps returning the unwarped image.
+        func testLivePerspectiveStillAppliesAfterAToneCurveEdit() async throws {
+            let size = 600
+            let context = try XCTUnwrap(
+                CGContext(
+                    data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                ))
+            context.setFillColor(CGColor(gray: 1, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: size, height: size))
+            context.setFillColor(CGColor(gray: 0.2, alpha: 1))
+            for step in stride(from: 20, to: size, by: 60) {
+                context.fill(CGRect(x: step, y: 0, width: 6, height: size))
+                context.fill(CGRect(x: 0, y: step, width: size, height: 6))
+            }
+            let url = try Fixtures.writePNG(
+                try XCTUnwrap(context.makeImage()), named: "curve-grid.png", in: tempDirectory)
+            let viewModel = makeAppViewModel(
+                engine: RenderEngine(), editStore: makeInMemoryEditStore())
+            viewModel.openImage(url: url)
+            try await waitUntil("the source image") { viewModel.sourceImage != nil }
+            try await waitUntil("the first presented frame") {
+                viewModel.previewSurface.image != nil
+            }
+            viewModel.addToneCurvePoint(input: 0.5, output: 0.35)
+            try await waitUntil("the curve edit") { !viewModel.document.light.toneCurve.isIdentity }
+
+            viewModel.beginCrop()
+            viewModel.beginPreviewInteraction()
+            let ciContext = CIContext()
+            func presentedBytes() throws -> [UInt8] {
+                let image = try XCTUnwrap(viewModel.previewSurface.image)
+                return try Pixels.bytes(
+                    of: try XCTUnwrap(ciContext.createCGImage(image, from: image.extent)))
+            }
+            try await Task.sleep(for: .seconds(1))
+            viewModel.setCropHorizontalPerspective(0)
+            try await Task.sleep(for: .milliseconds(800))
+            let neutral = try presentedBytes()
+            let before = viewModel.previewSurface.revision
+            viewModel.setCropHorizontalPerspective(0.65)
+            try await waitUntil("the perspective frame") {
+                viewModel.previewSurface.revision > before
+            }
+            try await Task.sleep(for: .milliseconds(800))
+            XCTAssertNotEqual(
+                try presentedBytes(), neutral,
+                "perspective must change the frame with a tone curve applied")
+            viewModel.endPreviewInteraction()
+        }
+
+        func testCropStraightenUsesViewSpaceRotationWhileThePreviewRequestStaysUnstraightened()
+            async throws
+        {
+            let fake = FakeRenderEngine()
+            let url = try Fixtures.writeGradientPNG(
+                width: 32, height: 24, named: "view-space-straighten.png", in: tempDirectory)
+            let viewModel = makeAppViewModel(engine: fake, editStore: makeInMemoryEditStore())
+            viewModel.openImage(url: url)
+            try await waitUntil("the source image") { viewModel.sourceImage != nil }
+
+            viewModel.beginCrop()
+            viewModel.beginPreviewInteraction()
+            viewModel.setCropStraightenAngle(24)
+            _ = try await waitForPreviewRequest(
+                matching: "view-space straighten request", on: fake
             ) { request in
                 guard case .interactive = request.scale else { return false }
-                return matches(request)
+                return request.document.crop.straightenAngle == 0
             }
-            XCTAssertEqual(
-                viewModel.displayRevision, previousRevision,
-                "values inside one drag share the fence so slower in-flight frames can still present"
+
+            XCTAssertEqual(viewModel.cropStraightenAngle, 24, accuracy: 0.000001)
+            viewModel.endPreviewInteraction()
+        }
+
+        func testCropModeOwnsAndRestoresEditChromeState() {
+            let viewModel = makeAppViewModel(engine: FakeRenderEngine())
+            viewModel.sourceImage = CIImage(color: .gray).cropped(
+                to: CGRect(x: 0, y: 0, width: 100, height: 80)
             )
-            try await waitUntil("the published interactive crop geometry frame") {
-                viewModel.previewSurface.revision > beforeSurfaceRevision
+            viewModel.inspectorState.isPresented = false
+            viewModel.inspectorState.tab = .effects
+            viewModel.isSourceBrowserPresented = true
+
+            viewModel.beginCrop()
+
+            XCTAssertTrue(viewModel.isCropToolActive)
+            XCTAssertTrue(viewModel.inspectorState.isPresented)
+            XCTAssertTrue(viewModel.availableInspectorTabs.isEmpty)
+            XCTAssertFalse(viewModel.isSourceBrowserPresented)
+
+            viewModel.cancelCrop()
+
+            XCTAssertFalse(viewModel.isCropToolActive)
+            XCTAssertFalse(viewModel.inspectorState.isPresented)
+            XCTAssertEqual(viewModel.inspectorState.tab, .effects)
+            XCTAssertTrue(viewModel.isSourceBrowserPresented)
+        }
+
+        func testCropToolOpenUnchangedTestRequestsTheFullUncroppedSource() async throws {
+            let fake = FakeRenderEngine()
+            let viewModel = makeAppViewModel(
+                engine: fake,
+                editStore: makeInMemoryEditStore()
+            )
+            let url = try Fixtures.writeGradientPNG(
+                width: 32, height: 24, named: "roi-tool.png", in: tempDirectory)
+            viewModel.openImage(url: url)
+            try await waitUntil("the source image") { viewModel.sourceImage != nil }
+            while (await fake.previewRequests).isEmpty {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+
+            viewModel.beginCrop()
+            viewModel.updateCropDraft(CGRect(x: 0.2, y: 0.2, width: 0.6, height: 0.6))
+            viewModel.commitCrop()
+            while !(await fake.previewRequests).contains(where: { !$0.document.crop.isIdentity }) {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+
+            let before = await fake.previewRequests.count
+            viewModel.beginCrop()
+            let entryRequest = try await waitForPreviewRequest(
+                after: before, matching: "the uncropped interactive crop-entry preview", on: fake
+            ) {
+                guard case .interactive = $0.scale else { return false }
+                return $0.document.crop.isIdentity && $0.sourceROI == nil
+            }
+            XCTAssertEqual(entryRequest.document.crop, .neutral)
+
+            let settledRequest = try await waitForPreviewRequest(
+                after: before, matching: "the settled uncropped crop-entry preview", on: fake
+            ) {
+                guard case .preview(let size) = $0.scale else { return false }
+                return $0.document.crop.isIdentity && $0.sourceROI == nil
+                    && size == CGSize(width: 32, height: 24)
+            }
+            XCTAssertEqual(settledRequest.document.crop, .neutral)
+        }
+
+        func testCropChromeActivatesWithoutWaitingForTheEntryRender() {
+            let viewModel = makeAppViewModel(engine: FakeRenderEngine())
+            viewModel.sourceImage = CIImage(color: .gray).cropped(
+                to: CGRect(x: 0, y: 0, width: 6_000, height: 4_000)
+            )
+            viewModel.inspectorState.isPresented = false
+            viewModel.isSourceBrowserPresented = true
+
+            let started = ContinuousClock.now
+            viewModel.beginCrop()
+            let elapsed = started.duration(to: .now)
+
+            XCTAssertTrue(viewModel.isCropToolActive)
+            XCTAssertTrue(viewModel.inspectorState.isPresented)
+            XCTAssertFalse(viewModel.isSourceBrowserPresented)
+            XCTAssertLessThan(elapsed, .milliseconds(100))
+        }
+
+        func testSelectingPresetStaysDraftUntilApplyAndUndoRedoRestoresTheRatio() async throws {
+            let url = try Fixtures.writeGradientPNG(
+                width: 32, height: 24, named: "preset-workflow.png", in: tempDirectory)
+            let viewModel = makeAppViewModel(
+                engine: FakeRenderEngine(),
+                editStore: makeInMemoryEditStore()
+            )
+            viewModel.openImage(url: url)
+            try await waitUntil("the source image") { viewModel.sourceImage != nil }
+
+            viewModel.beginCrop()
+            let beforeSelection = viewModel.document
+            viewModel.selectCropAspectRatio(.sixteenToNine, orientation: .portrait)
+            XCTAssertEqual(
+                viewModel.document, beforeSelection, "preset selection must remain a draft")
+            XCTAssertEqual(viewModel.cropAspectRatio, .sixteenToNine)
+            XCTAssertEqual(viewModel.cropOrientation, .portrait)
+            XCTAssertTrue(viewModel.cropDraft != CropAdjustments.unitRect)
+
+            viewModel.commitCrop()
+            XCTAssertEqual(viewModel.document.crop.aspectRatio, .sixteenToNine)
+            XCTAssertEqual(viewModel.document.crop.orientation, .portrait)
+            XCTAssertEqual(viewModel.undoDepth, 1)
+            viewModel.undo()
+            XCTAssertEqual(viewModel.document.crop, .neutral)
+            viewModel.redo()
+            XCTAssertEqual(viewModel.document.crop.aspectRatio, .sixteenToNine)
+            XCTAssertEqual(viewModel.document.crop.orientation, .portrait)
+        }
+
+        func testUndoRedoWhileCropIsOpenReseedsDraftBeforeSaveOrCancel() async throws {
+            let url = try Fixtures.writeGradientPNG(
+                width: 32, height: 24, named: "history-in-crop-workflow.png", in: tempDirectory)
+            let viewModel = makeAppViewModel(
+                engine: FakeRenderEngine(), editStore: makeInMemoryEditStore())
+            viewModel.openImage(url: url)
+            try await waitUntil("the source image") { viewModel.sourceImage != nil }
+
+            let committedRect = CGRect(x: 0.1, y: 0.2, width: 0.7, height: 0.6)
+            viewModel.beginCrop()
+            viewModel.updateCropDraft(committedRect)
+            viewModel.commitCrop()
+            viewModel.rotateClockwise()
+            let rotatedDocument = viewModel.document
+            XCTAssertTrue(viewModel.canUndo)
+
+            viewModel.beginCrop()
+            viewModel.updateCropDraft(CGRect(x: 0.3, y: 0.1, width: 0.4, height: 0.5))
+            viewModel.undo()
+
+            XCTAssertTrue(viewModel.isCropToolActive)
+            XCTAssertEqual(viewModel.document.rotation, .zero)
+            XCTAssertEqual(viewModel.cropRotation, .zero)
+            XCTAssertEqual(viewModel.cropDraft, viewModel.document.crop.normalizedRect)
+            XCTAssertNotEqual(viewModel.document, rotatedDocument)
+
+            viewModel.redo()
+            XCTAssertTrue(viewModel.isCropToolActive)
+            XCTAssertEqual(viewModel.document, rotatedDocument)
+            XCTAssertEqual(viewModel.cropRotation, .zero)
+            XCTAssertEqual(viewModel.cropDraft, viewModel.document.crop.normalizedRect)
+
+            // Cancel keeps the restored committed history state and cannot put the pre-Undo draft back.
+            viewModel.cancelCrop()
+            XCTAssertFalse(viewModel.isCropToolActive)
+            XCTAssertEqual(viewModel.document, rotatedDocument)
+
+            // Undo again, change the freshly re-seeded draft, and Save it. The old draft must not leak.
+            viewModel.undo()
+            viewModel.beginCrop()
+            let savedRect = CGRect(x: 0.2, y: 0.15, width: 0.5, height: 0.55)
+            viewModel.updateCropDraft(savedRect)
+            viewModel.commitCrop()
+            XCTAssertEqual(viewModel.document.rotation, .zero)
+            let savedCrop = try XCTUnwrap(viewModel.document.crop.normalizedRect)
+            XCTAssertEqual(savedCrop.origin.x, savedRect.origin.x, accuracy: 0.000001)
+            XCTAssertEqual(savedCrop.origin.y, savedRect.origin.y, accuracy: 0.000001)
+            XCTAssertEqual(savedCrop.width, savedRect.width, accuracy: 0.000001)
+            XCTAssertEqual(savedCrop.height, savedRect.height, accuracy: 0.000001)
+        }
+
+        func testSelectingAspectPresetsImmediatelyReshapesTheDraftForBothOrientations() async throws
+        {
+            let url = try Fixtures.writeGradientPNG(
+                width: 32, height: 24, named: "aspect-selection.png", in: tempDirectory)
+            let viewModel = makeAppViewModel(
+                engine: FakeRenderEngine(), editStore: makeInMemoryEditStore())
+            viewModel.openImage(url: url)
+            try await waitUntil("the source image") { viewModel.sourceImage != nil }
+
+            viewModel.beginCrop()
+            let fullFrame = try XCTUnwrap(viewModel.cropDraft)
+
+            viewModel.selectCropAspectRatio(.square)
+            let square = try XCTUnwrap(viewModel.cropDraft)
+            XCTAssertNotEqual(square, fullFrame)
+            XCTAssertEqual(square.width * 32 / (square.height * 24), 1, accuracy: 0.000001)
+
+            viewModel.selectCropAspectRatio(.fourToFive, orientation: .landscape)
+            let landscape = try XCTUnwrap(viewModel.cropDraft)
+            XCTAssertEqual(viewModel.cropAspectRatio, .fourToFive)
+            XCTAssertEqual(viewModel.cropOrientation, .landscape)
+            XCTAssertEqual(
+                landscape.width * 32 / (landscape.height * 24), 1.25, accuracy: 0.000001)
+
+            viewModel.selectCropAspectRatio(.fourToFive, orientation: .portrait)
+            let portrait = try XCTUnwrap(viewModel.cropDraft)
+            XCTAssertEqual(viewModel.cropOrientation, .portrait)
+            XCTAssertEqual(
+                portrait.width * 32 / (portrait.height * 24), 0.8, accuracy: 0.000001)
+            XCTAssertNotEqual(portrait, landscape)
+        }
+
+        func testStraightenAndFlipAreDraftedUntilDoneAndCancelRestoresCommittedGeometry()
+            async throws
+        {
+            let url = try Fixtures.writeGradientPNG(
+                width: 32, height: 24, named: "geometry-workflow.png", in: tempDirectory)
+            let viewModel = makeAppViewModel(
+                engine: FakeRenderEngine(), editStore: makeInMemoryEditStore())
+            viewModel.openImage(url: url)
+            try await waitUntil("the source image") { viewModel.sourceImage != nil }
+
+            viewModel.beginCrop()
+            viewModel.setCropStraightenAngle(22.5)
+            viewModel.toggleCropFlip(horizontal: true)
+            XCTAssertTrue(viewModel.document.crop.isIdentity)
+            XCTAssertEqual(viewModel.cropStraightenAngle, 22.5, accuracy: 0.000001)
+            XCTAssertTrue(viewModel.cropFlipHorizontal)
+            viewModel.cancelCrop()
+            XCTAssertTrue(viewModel.document.crop.isIdentity)
+
+            viewModel.beginCrop()
+            viewModel.setCropStraightenAngle(-12)
+            viewModel.toggleCropFlip(horizontal: false)
+            viewModel.commitCrop()
+            XCTAssertEqual(viewModel.document.crop.straightenAngle, -12, accuracy: 0.000001)
+            XCTAssertTrue(viewModel.document.crop.flipVertical)
+            viewModel.undo()
+            XCTAssertTrue(viewModel.document.crop.isIdentity)
+            viewModel.redo()
+            XCTAssertEqual(viewModel.document.crop.straightenAngle, -12, accuracy: 0.000001)
+            XCTAssertTrue(viewModel.document.crop.flipVertical)
+        }
+
+        /// Covers the LUMO-115 fix directly: while Crop is open, the pixels under the full-source
+        /// overlay must come from the same adjusted stage with the composition crop stripped, not the
+        /// already-cropped committed render. Asserting on the render *request* handed to the engine
+        /// (rather than only `document.crop`) is what the issue's verification plan means by testing
+        /// geometry/UI behavior instead of only the normalized rectangle.
+        func testReenteringCropRequestsTheFullUncroppedStageAndRestoresOnExit() async throws {
+            let url = try Fixtures.writeGradientPNG(
+                width: 32, height: 24, named: "reentry.png", in: tempDirectory)
+            let fake = FakeRenderEngine()
+            let viewModel = makeAppViewModel(
+                engine: fake,
+                editStore: makeInMemoryEditStore()
+            )
+            viewModel.openImage(url: url)
+            try await waitUntil("the source image") { viewModel.sourceImage != nil }
+
+            let committedRect = CGRect(x: 0.1, y: 0.2, width: 0.5, height: 0.4)
+            viewModel.beginCrop()
+            viewModel.updateCropDraft(committedRect)
+            viewModel.commitCrop()
+            let committed = CropAdjustments(normalizedRect: committedRect)
+            XCTAssertEqual(viewModel.document.crop, committed)
+
+            // Do not take the re-entry baseline while the commit render is still in flight. Otherwise
+            // that older request can be captured after `beginCrop()` and satisfy a count-only wait.
+            _ = try await waitForPreviewRequest(
+                matching: "the committed crop preview", on: fake
+            ) { $0.document.crop == committed }
+
+            let requestsBeforeReentry = await fake.previewRequests.count
+            viewModel.beginCrop()
+            let reentryRequest = try await waitForPreviewRequest(
+                after: requestsBeforeReentry,
+                matching: "the uncropped re-entry preview",
+                on: fake
+            ) { $0.document.crop.isIdentity }
+            XCTAssertTrue(
+                reentryRequest.document.crop.isIdentity,
+                "reopening Crop must render the full source stage, not the already-cropped committed frame"
+            )
+            XCTAssertEqual(
+                viewModel.document.crop, committed,
+                "the committed document must be untouched while editing")
+
+            let requestsBeforeCancel = await fake.previewRequests.count
+            viewModel.cancelCrop()
+            let cancelRequest = try await waitForPreviewRequest(
+                after: requestsBeforeCancel,
+                matching: "the committed cancel preview",
+                on: fake
+            ) { $0.document.crop == committed }
+            XCTAssertEqual(
+                cancelRequest.document.crop, committed,
+                "Cancel must restore the committed framing under the overlay"
+            )
+        }
+
+        func testCommittedCropSurvivesRelaunch() async throws {
+            let url = try Fixtures.writeGradientPNG(
+                width: 32, height: 24, named: "persisted.png", in: tempDirectory)
+            let packageURL = tempDirectory.appendingPathComponent("CropRelaunch.kromoralibrary")
+            let firstSession = try PortableLibrarySession(at: packageURL)
+            _ = try firstSession.importURLs([url])
+            let first = makeAppViewModel(
+                engine: FakeRenderEngine(), portablePackageURL: packageURL,
+                portableLibrarySession: firstSession
+            )
+            first.collection.loadPortableAssets(try firstSession.materializedAssets())
+            await first.collection.scanCompletion()
+            first.collection.setSelection(at: 0)
+            first.openActiveCollectionImage()
+            try await waitUntil("the first source") { first.sourceImage != nil }
+            first.beginCrop()
+            first.updateCropDraft(CGRect(x: 0.2, y: 0.1, width: 0.6, height: 0.8))
+            first.commitCrop()
+            let flushResult = await first.flushPendingWrites()
+            XCTAssertEqual(flushResult, .success)
+            await first.shutdown()
+
+            let secondSession = try PortableLibrarySession(at: packageURL)
+            let second = makeAppViewModel(
+                engine: FakeRenderEngine(), portablePackageURL: packageURL,
+                portableLibrarySession: secondSession
+            )
+            second.collection.loadPortableAssets(try secondSession.materializedAssets())
+            await second.collection.scanCompletion()
+            second.collection.setSelection(at: 0)
+            second.openActiveCollectionImage()
+            try await waitUntil("the restored crop") {
+                second.sourceImage != nil
+                    && second.document.crop
+                        == CropAdjustments(
+                            normalizedRect: CGRect(x: 0.2, y: 0.1, width: 0.6, height: 0.8)
+                        )
             }
         }
-
-        viewModel.endPreviewInteraction()
-        _ = try await waitForPreviewRequest(
-            matching: "settled crop geometry request", on: fake
-        ) { request in
-            guard case .preview = request.scale else { return false }
-            return request.document.crop.straightenAngle == 0
-                && request.document.crop.verticalPerspective == 0.2
-                && request.document.crop.horizontalPerspective == -0.15
-        }
     }
 
-    /// KRMA-1081: real engine, real view model. Each live perspective value must reach the
-    /// presented surface as a new frame whose pixels differ from the previous one.
-    func testLivePerspectiveReachesThePresentedSurfaceOnBothAxes() async throws {
-        let size = 160
-        let context = try XCTUnwrap(
-            CGContext(
-                data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
-                space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ))
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: size, height: size))
-        context.setFillColor(CGColor(gray: 0, alpha: 1))
-        for step in stride(from: 8, to: size, by: 24) {
-            context.fill(CGRect(x: step, y: 0, width: 6, height: size))
-            context.fill(CGRect(x: 0, y: step, width: size, height: 6))
-        }
-        let url = try Fixtures.writePNG(
-            try XCTUnwrap(context.makeImage()), named: "grid.png", in: tempDirectory)
-        let viewModel = makeAppViewModel(engine: RenderEngine(), editStore: makeInMemoryEditStore())
-        viewModel.openImage(url: url)
-        try await waitUntil("the source image") { viewModel.sourceImage != nil }
-        try await waitUntil("the first presented frame") { viewModel.previewSurface.image != nil }
+    extension CropWorkflowTests {
+        /// KRMA-1081: perspective values stay transient until Done, survive crop history, and reset
+        /// and cancel restore the intended committed values.
+        func testPerspectiveDraftCommitCancelResetUndoRedoRoundTrips() async throws {
+            let url = try Fixtures.writeGradientPNG(
+                width: 32, height: 24, named: "perspective-workflow.png", in: tempDirectory)
+            let viewModel = makeAppViewModel(
+                engine: FakeRenderEngine(), editStore: makeInMemoryEditStore())
+            viewModel.openImage(url: url)
+            try await waitUntil("the source image") { viewModel.sourceImage != nil }
 
-        viewModel.beginCrop()
-        viewModel.beginPreviewInteraction()
-        let ciContext = CIContext()
-        func presentedBytes() throws -> [UInt8] {
-            let image = try XCTUnwrap(viewModel.previewSurface.image)
-            let rendered = try XCTUnwrap(ciContext.createCGImage(image, from: image.extent))
-            return try Pixels.bytes(of: rendered)
-        }
-        var previous = try presentedBytes()
-        let changes: [(String, @MainActor () -> Void)] = [
-            ("vertical +", { viewModel.setCropVerticalPerspective(0.3) }),
-            ("vertical -", { viewModel.setCropVerticalPerspective(-0.3) }),
-            ("horizontal +", { viewModel.setCropHorizontalPerspective(0.3) }),
-            ("horizontal -", { viewModel.setCropHorizontalPerspective(-0.3) }),
-        ]
-        for (name, change) in changes {
-            let before = viewModel.previewSurface.revision
-            change()
-            try await waitUntil("\(name) presented frame") {
-                viewModel.previewSurface.revision > before
-            }
-            let current = try presentedBytes()
-            XCTAssertNotEqual(current, previous, "\(name) must visibly change the presented frame")
-            previous = current
-        }
-        viewModel.endPreviewInteraction()
-    }
+            viewModel.beginCrop()
+            viewModel.setCropVerticalPerspective(0.35)
+            viewModel.setCropHorizontalPerspective(-0.25)
+            XCTAssertTrue(
+                viewModel.document.crop.isIdentity, "perspective edits must remain a draft")
+            XCTAssertEqual(viewModel.cropVerticalPerspective, 0.35)
+            XCTAssertEqual(viewModel.cropHorizontalPerspective, -0.25)
 
-    /// The drawn texture, not just the published image, must change with each live perspective value.
-    func testLivePerspectiveChangesTheDrawnTextureOnBothAxes() async throws {
-        let size = 160
-        let context = try XCTUnwrap(
-            CGContext(
-                data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
-                space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ))
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: size, height: size))
-        context.setFillColor(CGColor(gray: 0, alpha: 1))
-        for step in stride(from: 8, to: size, by: 24) {
-            context.fill(CGRect(x: step, y: 0, width: 6, height: size))
-            context.fill(CGRect(x: 0, y: step, width: size, height: 6))
-        }
-        let url = try Fixtures.writePNG(
-            try XCTUnwrap(context.makeImage()), named: "grid-drawn.png", in: tempDirectory)
-        let viewModel = makeAppViewModel(engine: RenderEngine(), editStore: makeInMemoryEditStore())
-        viewModel.openImage(url: url)
-        try await waitUntil("the source image") { viewModel.sourceImage != nil }
-        try await waitUntil("the first presented frame") { viewModel.previewSurface.image != nil }
+            viewModel.commitCrop()
+            let committed = CropAdjustments(
+                normalizedRect: CropAdjustments.unitRect,
+                verticalPerspective: 0.35,
+                horizontalPerspective: -0.25
+            )
+            XCTAssertEqual(viewModel.document.crop, committed)
+            viewModel.undo()
+            XCTAssertTrue(viewModel.document.crop.isIdentity)
+            viewModel.redo()
+            XCTAssertEqual(viewModel.document.crop, committed)
 
-        viewModel.beginCrop()
-        viewModel.beginPreviewInteraction()
-        let coordinator = PreviewSurfaceView.Coordinator()
-        func drawnBytes() async throws -> [UInt8] {
-            let surface = viewModel.previewSurface
-            try await waitUntil("a materialized texture") { surface.presentationTexture != nil }
-            let texture = try XCTUnwrap(
-                coordinator.renderRetainedTexture(
-                    surface: surface, navigation: viewModel.canvasState.navigation,
-                    destinationSize: CGSize(width: 160, height: 160)))
-            var bytes = [UInt8](repeating: 0, count: texture.width * texture.height * 4)
-            bytes.withUnsafeMutableBytes { raw in
-                texture.getBytes(
-                    raw.baseAddress!, bytesPerRow: texture.width * 4,
-                    from: MTLRegionMake2D(0, 0, texture.width, texture.height), mipmapLevel: 0)
-            }
-            return bytes
-        }
-        var previous = try await drawnBytes()
-        let changes: [(String, @MainActor () -> Void)] = [
-            ("vertical +", { viewModel.setCropVerticalPerspective(0.3) }),
-            ("vertical -", { viewModel.setCropVerticalPerspective(-0.3) }),
-            ("horizontal +", { viewModel.setCropHorizontalPerspective(0.3) }),
-            ("horizontal -", { viewModel.setCropHorizontalPerspective(-0.3) }),
-        ]
-        for (name, change) in changes {
-            let before = viewModel.previewSurface.revision
-            change()
-            try await waitUntil("\(name) presented frame") {
-                viewModel.previewSurface.revision > before
-                    && viewModel.previewSurface.presentationTexture != nil
-            }
-            let current = try await drawnBytes()
-            XCTAssertNotEqual(current, previous, "\(name) must change the drawn texture")
-            previous = current
-        }
-        viewModel.endPreviewInteraction()
-    }
+            viewModel.beginCrop()
+            viewModel.setCropVerticalPerspective(-0.2)
+            viewModel.setCropHorizontalPerspective(0.15)
+            viewModel.cancelCrop()
+            XCTAssertEqual(
+                viewModel.document.crop, committed, "Cancel must restore committed perspective")
 
-    /// The drawn texture, not just the published image, must change with each live perspective value.
-    /// A tone curve adds prefix work, which the engine caches for reduced-scale renders. The
-    /// cache key must include the crop geometry, or perspective set after the prefix was cached
-    /// keeps returning the unwarped image.
-    func testLivePerspectiveStillAppliesAfterAToneCurveEdit() async throws {
-        let size = 600
-        let context = try XCTUnwrap(
-            CGContext(
-                data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
-                space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ))
-        context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: size, height: size))
-        context.setFillColor(CGColor(gray: 0.2, alpha: 1))
-        for step in stride(from: 20, to: size, by: 60) {
-            context.fill(CGRect(x: step, y: 0, width: 6, height: size))
-            context.fill(CGRect(x: 0, y: step, width: size, height: 6))
-        }
-        let url = try Fixtures.writePNG(
-            try XCTUnwrap(context.makeImage()), named: "curve-grid.png", in: tempDirectory)
-        let viewModel = makeAppViewModel(engine: RenderEngine(), editStore: makeInMemoryEditStore())
-        viewModel.openImage(url: url)
-        try await waitUntil("the source image") { viewModel.sourceImage != nil }
-        try await waitUntil("the first presented frame") { viewModel.previewSurface.image != nil }
-        viewModel.addToneCurvePoint(input: 0.5, output: 0.35)
-        try await waitUntil("the curve edit") { !viewModel.document.light.toneCurve.isIdentity }
-
-        viewModel.beginCrop()
-        viewModel.beginPreviewInteraction()
-        let ciContext = CIContext()
-        func presentedBytes() throws -> [UInt8] {
-            let image = try XCTUnwrap(viewModel.previewSurface.image)
-            return try Pixels.bytes(
-                of: try XCTUnwrap(ciContext.createCGImage(image, from: image.extent)))
-        }
-        try await Task.sleep(for: .seconds(1))
-        viewModel.setCropHorizontalPerspective(0)
-        try await Task.sleep(for: .milliseconds(800))
-        let neutral = try presentedBytes()
-        let before = viewModel.previewSurface.revision
-        viewModel.setCropHorizontalPerspective(0.65)
-        try await waitUntil("the perspective frame") { viewModel.previewSurface.revision > before }
-        try await Task.sleep(for: .milliseconds(800))
-        XCTAssertNotEqual(
-            try presentedBytes(), neutral,
-            "perspective must change the frame with a tone curve applied")
-        viewModel.endPreviewInteraction()
-    }
-
-    func testCropStraightenUsesViewSpaceRotationWhileThePreviewRequestStaysUnstraightened()
-        async throws
-    {
-        let fake = FakeRenderEngine()
-        let url = try Fixtures.writeGradientPNG(
-            width: 32, height: 24, named: "view-space-straighten.png", in: tempDirectory)
-        let viewModel = makeAppViewModel(engine: fake, editStore: makeInMemoryEditStore())
-        viewModel.openImage(url: url)
-        try await waitUntil("the source image") { viewModel.sourceImage != nil }
-
-        viewModel.beginCrop()
-        viewModel.beginPreviewInteraction()
-        viewModel.setCropStraightenAngle(24)
-        _ = try await waitForPreviewRequest(
-            matching: "view-space straighten request", on: fake
-        ) { request in
-            guard case .interactive = request.scale else { return false }
-            return request.document.crop.straightenAngle == 0
+            viewModel.beginCrop()
+            XCTAssertEqual(viewModel.cropVerticalPerspective, 0.35)
+            XCTAssertEqual(viewModel.cropHorizontalPerspective, -0.25)
+            viewModel.setCropVerticalPerspective(0.2)
+            viewModel.setCropHorizontalPerspective(-0.1)
+            viewModel.resetCrop()
+            XCTAssertEqual(viewModel.cropVerticalPerspective, 0)
+            XCTAssertEqual(viewModel.cropHorizontalPerspective, 0)
+            XCTAssertEqual(
+                viewModel.document.crop, committed, "Reset must remain a draft until Done")
+            viewModel.commitCrop()
+            XCTAssertTrue(viewModel.document.crop.isIdentity, "Done must persist the reset draft")
         }
 
-        XCTAssertEqual(viewModel.cropStraightenAngle, 24, accuracy: 0.000001)
-        viewModel.endPreviewInteraction()
     }
 
-    func testCropModeOwnsAndRestoresEditChromeState() {
-        let viewModel = makeAppViewModel(engine: FakeRenderEngine())
-        viewModel.sourceImage = CIImage(color: .gray).cropped(
-            to: CGRect(x: 0, y: 0, width: 100, height: 80)
-        )
-        viewModel.inspectorState.isPresented = false
-        viewModel.inspectorState.tab = .effects
-        viewModel.isSourceBrowserPresented = true
-
-        viewModel.beginCrop()
-
-        XCTAssertTrue(viewModel.isCropToolActive)
-        XCTAssertTrue(viewModel.inspectorState.isPresented)
-        XCTAssertTrue(viewModel.availableInspectorTabs.isEmpty)
-        XCTAssertFalse(viewModel.isSourceBrowserPresented)
-
-        viewModel.cancelCrop()
-
-        XCTAssertFalse(viewModel.isCropToolActive)
-        XCTAssertFalse(viewModel.inspectorState.isPresented)
-        XCTAssertEqual(viewModel.inspectorState.tab, .effects)
-        XCTAssertTrue(viewModel.isSourceBrowserPresented)
-    }
-
-    func testCropToolOpenUnchangedTestRequestsTheFullUncroppedSource() async throws {
-        let fake = FakeRenderEngine()
-        let viewModel = makeAppViewModel(
-            engine: fake,
-            editStore: makeInMemoryEditStore()
-        )
-        let url = try Fixtures.writeGradientPNG(
-            width: 32, height: 24, named: "roi-tool.png", in: tempDirectory)
-        viewModel.openImage(url: url)
-        try await waitUntil("the source image") { viewModel.sourceImage != nil }
-        while (await fake.previewRequests).isEmpty {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-
-        viewModel.beginCrop()
-        viewModel.updateCropDraft(CGRect(x: 0.2, y: 0.2, width: 0.6, height: 0.6))
-        viewModel.commitCrop()
-        while !(await fake.previewRequests).contains(where: { !$0.document.crop.isIdentity }) {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-
-        let before = await fake.previewRequests.count
-        viewModel.beginCrop()
-        let entryRequest = try await waitForPreviewRequest(
-            after: before, matching: "the uncropped interactive crop-entry preview", on: fake
-        ) {
-            guard case .interactive = $0.scale else { return false }
-            return $0.document.crop.isIdentity && $0.sourceROI == nil
-        }
-        XCTAssertEqual(entryRequest.document.crop, .neutral)
-
-        let settledRequest = try await waitForPreviewRequest(
-            after: before, matching: "the settled uncropped crop-entry preview", on: fake
-        ) {
-            guard case .preview(let size) = $0.scale else { return false }
-            return $0.document.crop.isIdentity && $0.sourceROI == nil
-                && size == CGSize(width: 32, height: 24)
-        }
-        XCTAssertEqual(settledRequest.document.crop, .neutral)
-    }
-
-    func testCropChromeActivatesWithoutWaitingForTheEntryRender() {
-        let viewModel = makeAppViewModel(engine: FakeRenderEngine())
-        viewModel.sourceImage = CIImage(color: .gray).cropped(
-            to: CGRect(x: 0, y: 0, width: 6_000, height: 4_000)
-        )
-        viewModel.inspectorState.isPresented = false
-        viewModel.isSourceBrowserPresented = true
-
-        let started = ContinuousClock.now
-        viewModel.beginCrop()
-        let elapsed = started.duration(to: .now)
-
-        XCTAssertTrue(viewModel.isCropToolActive)
-        XCTAssertTrue(viewModel.inspectorState.isPresented)
-        XCTAssertFalse(viewModel.isSourceBrowserPresented)
-        XCTAssertLessThan(elapsed, .milliseconds(100))
-    }
-
-    func testSelectingPresetStaysDraftUntilApplyAndUndoRedoRestoresTheRatio() async throws {
-        let url = try Fixtures.writeGradientPNG(
-            width: 32, height: 24, named: "preset-workflow.png", in: tempDirectory)
-        let viewModel = makeAppViewModel(
-            engine: FakeRenderEngine(),
-            editStore: makeInMemoryEditStore()
-        )
-        viewModel.openImage(url: url)
-        try await waitUntil("the source image") { viewModel.sourceImage != nil }
-
-        viewModel.beginCrop()
-        let beforeSelection = viewModel.document
-        viewModel.selectCropAspectRatio(.sixteenToNine, orientation: .portrait)
-        XCTAssertEqual(viewModel.document, beforeSelection, "preset selection must remain a draft")
-        XCTAssertEqual(viewModel.cropAspectRatio, .sixteenToNine)
-        XCTAssertEqual(viewModel.cropOrientation, .portrait)
-        XCTAssertTrue(viewModel.cropDraft != CropAdjustments.unitRect)
-
-        viewModel.commitCrop()
-        XCTAssertEqual(viewModel.document.crop.aspectRatio, .sixteenToNine)
-        XCTAssertEqual(viewModel.document.crop.orientation, .portrait)
-        XCTAssertEqual(viewModel.undoDepth, 1)
-        viewModel.undo()
-        XCTAssertEqual(viewModel.document.crop, .neutral)
-        viewModel.redo()
-        XCTAssertEqual(viewModel.document.crop.aspectRatio, .sixteenToNine)
-        XCTAssertEqual(viewModel.document.crop.orientation, .portrait)
-    }
-
-    func testUndoRedoWhileCropIsOpenReseedsDraftBeforeSaveOrCancel() async throws {
-        let url = try Fixtures.writeGradientPNG(
-            width: 32, height: 24, named: "history-in-crop-workflow.png", in: tempDirectory)
-        let viewModel = makeAppViewModel(
-            engine: FakeRenderEngine(), editStore: makeInMemoryEditStore())
-        viewModel.openImage(url: url)
-        try await waitUntil("the source image") { viewModel.sourceImage != nil }
-
-        let committedRect = CGRect(x: 0.1, y: 0.2, width: 0.7, height: 0.6)
-        viewModel.beginCrop()
-        viewModel.updateCropDraft(committedRect)
-        viewModel.commitCrop()
-        viewModel.rotateClockwise()
-        let rotatedDocument = viewModel.document
-        XCTAssertTrue(viewModel.canUndo)
-
-        viewModel.beginCrop()
-        viewModel.updateCropDraft(CGRect(x: 0.3, y: 0.1, width: 0.4, height: 0.5))
-        viewModel.undo()
-
-        XCTAssertTrue(viewModel.isCropToolActive)
-        XCTAssertEqual(viewModel.document.rotation, .zero)
-        XCTAssertEqual(viewModel.cropRotation, .zero)
-        XCTAssertEqual(viewModel.cropDraft, viewModel.document.crop.normalizedRect)
-        XCTAssertNotEqual(viewModel.document, rotatedDocument)
-
-        viewModel.redo()
-        XCTAssertTrue(viewModel.isCropToolActive)
-        XCTAssertEqual(viewModel.document, rotatedDocument)
-        XCTAssertEqual(viewModel.cropRotation, .zero)
-        XCTAssertEqual(viewModel.cropDraft, viewModel.document.crop.normalizedRect)
-
-        // Cancel keeps the restored committed history state and cannot put the pre-Undo draft back.
-        viewModel.cancelCrop()
-        XCTAssertFalse(viewModel.isCropToolActive)
-        XCTAssertEqual(viewModel.document, rotatedDocument)
-
-        // Undo again, change the freshly re-seeded draft, and Save it. The old draft must not leak.
-        viewModel.undo()
-        viewModel.beginCrop()
-        let savedRect = CGRect(x: 0.2, y: 0.15, width: 0.5, height: 0.55)
-        viewModel.updateCropDraft(savedRect)
-        viewModel.commitCrop()
-        XCTAssertEqual(viewModel.document.rotation, .zero)
-        let savedCrop = try XCTUnwrap(viewModel.document.crop.normalizedRect)
-        XCTAssertEqual(savedCrop.origin.x, savedRect.origin.x, accuracy: 0.000001)
-        XCTAssertEqual(savedCrop.origin.y, savedRect.origin.y, accuracy: 0.000001)
-        XCTAssertEqual(savedCrop.width, savedRect.width, accuracy: 0.000001)
-        XCTAssertEqual(savedCrop.height, savedRect.height, accuracy: 0.000001)
-    }
-
-    func testSelectingAspectPresetsImmediatelyReshapesTheDraftForBothOrientations() async throws {
-        let url = try Fixtures.writeGradientPNG(
-            width: 32, height: 24, named: "aspect-selection.png", in: tempDirectory)
-        let viewModel = makeAppViewModel(
-            engine: FakeRenderEngine(), editStore: makeInMemoryEditStore())
-        viewModel.openImage(url: url)
-        try await waitUntil("the source image") { viewModel.sourceImage != nil }
-
-        viewModel.beginCrop()
-        let fullFrame = try XCTUnwrap(viewModel.cropDraft)
-
-        viewModel.selectCropAspectRatio(.square)
-        let square = try XCTUnwrap(viewModel.cropDraft)
-        XCTAssertNotEqual(square, fullFrame)
-        XCTAssertEqual(square.width * 32 / (square.height * 24), 1, accuracy: 0.000001)
-
-        viewModel.selectCropAspectRatio(.fourToFive, orientation: .landscape)
-        let landscape = try XCTUnwrap(viewModel.cropDraft)
-        XCTAssertEqual(viewModel.cropAspectRatio, .fourToFive)
-        XCTAssertEqual(viewModel.cropOrientation, .landscape)
-        XCTAssertEqual(
-            landscape.width * 32 / (landscape.height * 24), 1.25, accuracy: 0.000001)
-
-        viewModel.selectCropAspectRatio(.fourToFive, orientation: .portrait)
-        let portrait = try XCTUnwrap(viewModel.cropDraft)
-        XCTAssertEqual(viewModel.cropOrientation, .portrait)
-        XCTAssertEqual(
-            portrait.width * 32 / (portrait.height * 24), 0.8, accuracy: 0.000001)
-        XCTAssertNotEqual(portrait, landscape)
-    }
-
-    func testStraightenAndFlipAreDraftedUntilDoneAndCancelRestoresCommittedGeometry() async throws {
-        let url = try Fixtures.writeGradientPNG(
-            width: 32, height: 24, named: "geometry-workflow.png", in: tempDirectory)
-        let viewModel = makeAppViewModel(
-            engine: FakeRenderEngine(), editStore: makeInMemoryEditStore())
-        viewModel.openImage(url: url)
-        try await waitUntil("the source image") { viewModel.sourceImage != nil }
-
-        viewModel.beginCrop()
-        viewModel.setCropStraightenAngle(22.5)
-        viewModel.toggleCropFlip(horizontal: true)
-        XCTAssertTrue(viewModel.document.crop.isIdentity)
-        XCTAssertEqual(viewModel.cropStraightenAngle, 22.5, accuracy: 0.000001)
-        XCTAssertTrue(viewModel.cropFlipHorizontal)
-        viewModel.cancelCrop()
-        XCTAssertTrue(viewModel.document.crop.isIdentity)
-
-        viewModel.beginCrop()
-        viewModel.setCropStraightenAngle(-12)
-        viewModel.toggleCropFlip(horizontal: false)
-        viewModel.commitCrop()
-        XCTAssertEqual(viewModel.document.crop.straightenAngle, -12, accuracy: 0.000001)
-        XCTAssertTrue(viewModel.document.crop.flipVertical)
-        viewModel.undo()
-        XCTAssertTrue(viewModel.document.crop.isIdentity)
-        viewModel.redo()
-        XCTAssertEqual(viewModel.document.crop.straightenAngle, -12, accuracy: 0.000001)
-        XCTAssertTrue(viewModel.document.crop.flipVertical)
-    }
-
-    /// Covers the LUMO-115 fix directly: while Crop is open, the pixels under the full-source
-    /// overlay must come from the same adjusted stage with the composition crop stripped, not the
-    /// already-cropped committed render. Asserting on the render *request* handed to the engine
-    /// (rather than only `document.crop`) is what the issue's verification plan means by testing
-    /// geometry/UI behavior instead of only the normalized rectangle.
-    func testReenteringCropRequestsTheFullUncroppedStageAndRestoresOnExit() async throws {
-        let url = try Fixtures.writeGradientPNG(
-            width: 32, height: 24, named: "reentry.png", in: tempDirectory)
-        let fake = FakeRenderEngine()
-        let viewModel = makeAppViewModel(
-            engine: fake,
-            editStore: makeInMemoryEditStore()
-        )
-        viewModel.openImage(url: url)
-        try await waitUntil("the source image") { viewModel.sourceImage != nil }
-
-        let committedRect = CGRect(x: 0.1, y: 0.2, width: 0.5, height: 0.4)
-        viewModel.beginCrop()
-        viewModel.updateCropDraft(committedRect)
-        viewModel.commitCrop()
-        let committed = CropAdjustments(normalizedRect: committedRect)
-        XCTAssertEqual(viewModel.document.crop, committed)
-
-        // Do not take the re-entry baseline while the commit render is still in flight. Otherwise
-        // that older request can be captured after `beginCrop()` and satisfy a count-only wait.
-        _ = try await waitForPreviewRequest(
-            matching: "the committed crop preview", on: fake
-        ) { $0.document.crop == committed }
-
-        let requestsBeforeReentry = await fake.previewRequests.count
-        viewModel.beginCrop()
-        let reentryRequest = try await waitForPreviewRequest(
-            after: requestsBeforeReentry,
-            matching: "the uncropped re-entry preview",
-            on: fake
-        ) { $0.document.crop.isIdentity }
-        XCTAssertTrue(
-            reentryRequest.document.crop.isIdentity,
-            "reopening Crop must render the full source stage, not the already-cropped committed frame"
-        )
-        XCTAssertEqual(
-            viewModel.document.crop, committed,
-            "the committed document must be untouched while editing")
-
-        let requestsBeforeCancel = await fake.previewRequests.count
-        viewModel.cancelCrop()
-        let cancelRequest = try await waitForPreviewRequest(
-            after: requestsBeforeCancel,
-            matching: "the committed cancel preview",
-            on: fake
-        ) { $0.document.crop == committed }
-        XCTAssertEqual(
-            cancelRequest.document.crop, committed,
-            "Cancel must restore the committed framing under the overlay"
-        )
-    }
-
-    func testCommittedCropSurvivesRelaunch() async throws {
-        let url = try Fixtures.writeGradientPNG(
-            width: 32, height: 24, named: "persisted.png", in: tempDirectory)
-        let packageURL = tempDirectory.appendingPathComponent("CropRelaunch.kromoralibrary")
-        let firstSession = try PortableLibrarySession(at: packageURL)
-        _ = try firstSession.importURLs([url])
-        let first = makeAppViewModel(
-            engine: FakeRenderEngine(), portablePackageURL: packageURL,
-            portableLibrarySession: firstSession
-        )
-        first.collection.loadPortableAssets(try firstSession.materializedAssets())
-        await first.collection.scanCompletion()
-        first.collection.setSelection(at: 0)
-        first.openActiveCollectionImage()
-        try await waitUntil("the first source") { first.sourceImage != nil }
-        first.beginCrop()
-        first.updateCropDraft(CGRect(x: 0.2, y: 0.1, width: 0.6, height: 0.8))
-        first.commitCrop()
-        let flushResult = await first.flushPendingWrites()
-        XCTAssertEqual(flushResult, .success)
-        await first.shutdown()
-
-        let secondSession = try PortableLibrarySession(at: packageURL)
-        let second = makeAppViewModel(
-            engine: FakeRenderEngine(), portablePackageURL: packageURL,
-            portableLibrarySession: secondSession
-        )
-        second.collection.loadPortableAssets(try secondSession.materializedAssets())
-        await second.collection.scanCompletion()
-        second.collection.setSelection(at: 0)
-        second.openActiveCollectionImage()
-        try await waitUntil("the restored crop") {
-            second.sourceImage != nil
-                && second.document.crop
-                    == CropAdjustments(
-                        normalizedRect: CGRect(x: 0.2, y: 0.1, width: 0.6, height: 0.8)
-                    )
-        }
-    }
-}
-
-extension CropWorkflowTests {
-    /// KRMA-1081: perspective values stay transient until Done, survive crop history, and reset
-    /// and cancel restore the intended committed values.
-    func testPerspectiveDraftCommitCancelResetUndoRedoRoundTrips() async throws {
-        let url = try Fixtures.writeGradientPNG(
-            width: 32, height: 24, named: "perspective-workflow.png", in: tempDirectory)
-        let viewModel = makeAppViewModel(
-            engine: FakeRenderEngine(), editStore: makeInMemoryEditStore())
-        viewModel.openImage(url: url)
-        try await waitUntil("the source image") { viewModel.sourceImage != nil }
-
-        viewModel.beginCrop()
-        viewModel.setCropVerticalPerspective(0.35)
-        viewModel.setCropHorizontalPerspective(-0.25)
-        XCTAssertTrue(viewModel.document.crop.isIdentity, "perspective edits must remain a draft")
-        XCTAssertEqual(viewModel.cropVerticalPerspective, 0.35)
-        XCTAssertEqual(viewModel.cropHorizontalPerspective, -0.25)
-
-        viewModel.commitCrop()
-        let committed = CropAdjustments(
-            normalizedRect: CropAdjustments.unitRect,
-            verticalPerspective: 0.35,
-            horizontalPerspective: -0.25
-        )
-        XCTAssertEqual(viewModel.document.crop, committed)
-        viewModel.undo()
-        XCTAssertTrue(viewModel.document.crop.isIdentity)
-        viewModel.redo()
-        XCTAssertEqual(viewModel.document.crop, committed)
-
-        viewModel.beginCrop()
-        viewModel.setCropVerticalPerspective(-0.2)
-        viewModel.setCropHorizontalPerspective(0.15)
-        viewModel.cancelCrop()
-        XCTAssertEqual(
-            viewModel.document.crop, committed, "Cancel must restore committed perspective")
-
-        viewModel.beginCrop()
-        XCTAssertEqual(viewModel.cropVerticalPerspective, 0.35)
-        XCTAssertEqual(viewModel.cropHorizontalPerspective, -0.25)
-        viewModel.setCropVerticalPerspective(0.2)
-        viewModel.setCropHorizontalPerspective(-0.1)
-        viewModel.resetCrop()
-        XCTAssertEqual(viewModel.cropVerticalPerspective, 0)
-        XCTAssertEqual(viewModel.cropHorizontalPerspective, 0)
-        XCTAssertEqual(viewModel.document.crop, committed, "Reset must remain a draft until Done")
-        viewModel.commitCrop()
-        XCTAssertTrue(viewModel.document.crop.isIdentity, "Done must persist the reset draft")
-    }
-
-}
+#endif
 
 #if os(macOS)
     @MainActor
