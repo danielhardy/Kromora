@@ -14,6 +14,18 @@ final class LibraryTransferService {
         let comparisons: [PortableLibrarySnapshotInstanceComparison]
 
         func discard() { try? FileManager.default.removeItem(at: stagingRoot) }
+
+        /// The registered copy of this same logical library the archive should be presented
+        /// against: an identical copy when there is one, otherwise the first copy of the library.
+        /// Copies of other libraries are never a match, so they cannot be reported as divergent.
+        var matchingInstanceID: UUID? {
+            comparisons.first { $0.relation == .identical }?.instanceID
+                ?? comparisons.first { $0.relation != .differentLibrary }?.instanceID
+        }
+
+        var isIdenticalToRegisteredCopy: Bool {
+            comparisons.contains { $0.relation == .identical }
+        }
     }
 
     private(set) var isBusy = false

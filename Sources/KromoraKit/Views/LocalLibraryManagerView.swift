@@ -194,10 +194,9 @@ struct LocalLibraryManagerView: View {
                     archive: archive,
                     activePackageURL: launch.viewModel?.portablePackageURL,
                     isCancelled: { Task.isCancelled })
-                let matching = staged.comparisons.first { $0.relation == .identical }?.instanceID
-                    ?? staged.comparisons.first?.instanceID
-                let identical = staged.comparisons.contains { $0.relation == .identical }
-                pendingRestore = (staged, matching, identical)
+                pendingRestore = (
+                    staged, staged.matchingInstanceID, staged.isIdenticalToRegisteredCopy
+                )
                 restoreConfirmation = true
                 transferMessage = "Verified archive ready to restore."
             } catch {
@@ -207,8 +206,6 @@ struct LocalLibraryManagerView: View {
         }
     }
 
-    /// Unpacks and verifies an archive into temporary staging, then compares it with registered
-    /// copies of the same logical library by verified content. Staging is removed on any failure.
     /// Runs blocking work off the main actor. A `@concurrent` function stays in the caller's task,
     /// so `Task.isCancelled` polled inside the work reflects the Cancel button.
     @concurrent private static func runCancellable<T: Sendable>(
