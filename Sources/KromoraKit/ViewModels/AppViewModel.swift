@@ -44,7 +44,7 @@ struct FrameStoreFlushOperations: Sendable {
     private func flushBestEffort(
         _ operation: @MainActor @Sendable () async throws -> Void
     ) async {
-        do { try await operation() } catch {}
+        do { try await operation() } catch { }
     }
 }
 
@@ -181,11 +181,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     /// How to reproduce the open image. Held instead of a decoded `CIImage` because a RAW has to be
     /// re-developed to honour `document.rawDevelop` (§4.2).
     private var imageSource: ImageSource? {
-        didSet {
-            if oldValue?.cacheFingerprint != imageSource?.cacheFingerprint {
-                retouchWorkflow.activeSourceDidChange()
-            }
-        }
+        didSet { if oldValue?.cacheFingerprint != imageSource?.cacheFingerprint { retouchWorkflow.activeSourceDidChange() } }
     }
 
     /// What the develop panel should be showing right now. The probe state is distinct from a
@@ -298,9 +294,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
 
     private var activeAssetID: PhotoAssetID?
     private(set) var activeSourceReference: EditSourceReference? {
-        didSet {
-            virtualCopyMetadata?.activeAssetChanged(to: activeSourceReference?.portableAssetID)
-        }
+        didSet { virtualCopyMetadata?.activeAssetChanged(to: activeSourceReference?.portableAssetID) }
     }
     /// Cached copy-relationship snapshot for the inspector; nil without a portable library.
     private var virtualCopyMetadata: VirtualCopyMetadataCoordinator?
@@ -324,18 +318,16 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     /// Keeping the snapshot outside the persisted edit document lets ordinary Temperature/Tint edits
     /// remain undoable without moving the comparison reference.
     private var comparisonBaselineDocument = EditDocument().comparisonBaseline
-    @ObservationIgnored private lazy var previewPublicationCoordinator =
-        PreviewPublicationCoordinator(
-            destination: self
-        )
+    @ObservationIgnored private lazy var previewPublicationCoordinator = PreviewPublicationCoordinator(
+        destination: self
+    )
     var isPreviewInteractionActive: Bool {
         get { previewAdmissionCoordinator.isPreviewInteractionActive }
         set { previewAdmissionCoordinator.isPreviewInteractionActive = newValue }
     }
     /// Owns Look resolution (library scan, then derived registry), the missing-reference report,
     /// and selection/audition decisions. The document stays here; see `LookSelectionCoordinator`.
-    @ObservationIgnored private lazy var lookSelection = LookSelectionCoordinator(
-        library: library, store: editStore)
+    @ObservationIgnored private lazy var lookSelection = LookSelectionCoordinator(library: library, store: editStore)
     /// Package-backed edit history, named snapshots, and virtual-copy I/O for the active photo.
     @ObservationIgnored lazy var editHistory = EditHistoryCoordinator(
         store: editStore,
@@ -590,33 +582,13 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     let libraryPresentation = LibraryPresentationState()
     let libraryHandoff = LibraryHandoffState()
     let chrome = ChromePresentationState()
-    var statusMessage: String {
-        get { status.message }
-        set { status.message = newValue }
-    }
-    var errorMessage: String? {
-        get { status.errorMessage }
-        set { status.errorMessage = newValue }
-    }
-    var isSourceBrowserPresented: Bool {
-        get { chrome.isSourceBrowserPresented }
-        set { chrome.isSourceBrowserPresented = newValue }
-    }
-    var isPhotosPickerPresented: Bool {
-        get { chrome.isPhotosPickerPresented }
-        set { chrome.isPhotosPickerPresented = newValue }
-    }
-    var libraryDeletionConfirmation: LibraryDeletionConfirmation? {
-        get { libraryPresentation.deletionConfirmation }
-        set { libraryPresentation.deletionConfirmation = newValue }
-    }
-    var portableQuery: LibraryQuery {
-        get { libraryPresentation.query }
-        set { libraryPresentation.query = newValue }
-    }
-    var portableImportProgress: PortablePackageImportProgress? {
-        libraryPresentation.importProgress
-    }
+    var statusMessage: String { get { status.message } set { status.message = newValue } }
+    var errorMessage: String? { get { status.errorMessage } set { status.errorMessage = newValue } }
+    var isSourceBrowserPresented: Bool { get { chrome.isSourceBrowserPresented } set { chrome.isSourceBrowserPresented = newValue } }
+    var isPhotosPickerPresented: Bool { get { chrome.isPhotosPickerPresented } set { chrome.isPhotosPickerPresented = newValue } }
+    var libraryDeletionConfirmation: LibraryDeletionConfirmation? { get { libraryPresentation.deletionConfirmation } set { libraryPresentation.deletionConfirmation = newValue } }
+    var portableQuery: LibraryQuery { get { libraryPresentation.query } set { libraryPresentation.query = newValue } }
+    var portableImportProgress: PortablePackageImportProgress? { libraryPresentation.importProgress }
     var isSelectiveCopyDialogPresented: Bool {
         get { editClipboardWorkflow.isSelectiveCopyDialogPresented }
         set { editClipboardWorkflow.isSelectiveCopyDialogPresented = newValue }
@@ -679,12 +651,8 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     var removableMediaWarnings: [String] { libraryMediaWorkflow.removableMediaWarnings }
     var removableMediaInLibrary: Set<String> { libraryMediaWorkflow.removableMediaInLibrary }
     var removableMediaLibraryChecked: Int { libraryMediaWorkflow.removableMediaLibraryChecked }
-    var isCheckingRemovableMediaLibrary: Bool {
-        libraryMediaWorkflow.isCheckingRemovableMediaLibrary
-    }
-    var visibleRemovableMediaFiles: [MediaVolumeFile] {
-        libraryMediaWorkflow.visibleRemovableMediaFiles
-    }
+    var isCheckingRemovableMediaLibrary: Bool { libraryMediaWorkflow.isCheckingRemovableMediaLibrary }
+    var visibleRemovableMediaFiles: [MediaVolumeFile] { libraryMediaWorkflow.visibleRemovableMediaFiles }
     var hidesInLibraryRemovableMedia: Bool {
         get { libraryMediaWorkflow.hidesInLibraryRemovableMedia }
         set { libraryMediaWorkflow.hidesInLibraryRemovableMedia = newValue }
@@ -726,9 +694,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     @ObservationIgnored private lazy var libraryImportCoordinator = LibraryImportCoordinator(
         package: portableLibrary,
         isShuttingDown: { [weak self] in self?.isShuttingDown ?? true },
-        publishProgress: { [weak self] progress in
-            self?.libraryPresentation.setImportProgress(progress)
-        },
+        publishProgress: { [weak self] progress in self?.libraryPresentation.setImportProgress(progress) },
         publishStatus: { [weak self] status in self?.statusMessage = status }
     )
     /// Folder, removable-media and Photos-drop import orchestration over the shared coordinator.
@@ -793,9 +759,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         TerminationGuard(
             batchExportTotal: isBatchExporting ? export.batchTotal : nil,
             photosImportTotal: photosImportProgress?.total,
-            packageImportTotal: portableImportProgress.flatMap {
-                $0.phase == .finished ? nil : $0.total
-            },
+            packageImportTotal: portableImportProgress.flatMap { $0.phase == .finished ? nil : $0.total },
             singleExportActive: export.activeJobCount(of: .single) > 0,
             shareRenderCount: export.activeJobCount(of: .share),
             libraryDragRenderCount: export.activeJobCount(of: .libraryDrag),
@@ -851,9 +815,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     func editedThumbnailDocumentRevision(for assetID: PhotoAssetID) -> UInt64 {
         editorDocument.revision(for: assetID)
     }
-    func resolvedEditedThumbnailLUT(_ id: LUTID?, for reference: EditSourceReference) -> CubeLUT? {
-        resolvedLUT(id, for: reference)
-    }
+    func resolvedEditedThumbnailLUT(_ id: LUTID?, for reference: EditSourceReference) -> CubeLUT? { resolvedLUT(id, for: reference) }
     func markEditedThumbnailStale(for assetID: PhotoAssetID) {
         editedThumbnailItem(for: assetID)?.markEditedThumbnailStale()
     }
@@ -1032,15 +994,13 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         photoAnalysisCoordinator: PhotoAnalysisCoordinator? = nil,
         previewFrameStoreDirectory: URL? = nil,
         previewFrameStoreCapBytes: Int64 = LatestPreviewFrameStore.defaultCapBytes,
-        previewFrameReader: @escaping PreviewPresentationCoordinator.StoredFrameReader =
-            PreviewPresentationCoordinator.readStoredFrame,
+        previewFrameReader: @escaping PreviewPresentationCoordinator.StoredFrameReader = PreviewPresentationCoordinator.readStoredFrame,
         thumbnailFrameStoreDirectory: URL? = nil,
         portablePackageURL: URL,
         projectionRoot: URL = KromoraStorage.projectionRoot(),
         portableMaintenanceIdleDelay: Duration = .seconds(2),
         frameLookupLedger: FrameLookupLedger = .shared,
-        originalThumbnailProvider: @escaping ImageCollection.OriginalThumbnailProvider = {
-            url, data, fingerprint, identity, store, ledger, surface in
+        originalThumbnailProvider: @escaping ImageCollection.OriginalThumbnailProvider = { url, data, fingerprint, identity, store, ledger, surface in
             await OriginalThumbnailLoader.load(
                 url: url, data: data, dataFingerprint: fingerprint,
                 identity: identity, store: store, ledger: ledger, surface: surface
@@ -1091,51 +1051,49 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
             portableOpenError = nil
             effectiveEditStore = editStore ?? EditDocumentStore.makeUnboundStore()
         } else {
-            do {
-                let session: PortableLibrarySession
-                if let injectedPortableLibrarySession {
-                    session = injectedPortableLibrarySession
-                } else {
-                    let opened = try PortablePackageOpener.openBlocking(
-                        at: normalizedPortablePackageURL,
-                        asynchronousIndexLoading: asynchronousPortableLibraryIndexLoading
-                    ) { info in
-                        leaseRecoveryConfirmer?.confirmBreakExpiredWriterLease(
-                            packageURL: normalizedPortablePackageURL, info: info) == true
-                    }
-                    session = try PortableLibrarySession(
-                        opened: opened, projectionRoot: projectionRoot,
-                        scheduler: packageIOScheduler,
-                        asynchronousIndexLoading: asynchronousPortableLibraryIndexLoading)
-                    recoveredPreviousWriter = opened.recoveredPreviousWriter
+          do {
+            let session: PortableLibrarySession
+            if let injectedPortableLibrarySession {
+                session = injectedPortableLibrarySession
+            } else {
+                let opened = try PortablePackageOpener.openBlocking(
+                    at: normalizedPortablePackageURL,
+                    asynchronousIndexLoading: asynchronousPortableLibraryIndexLoading
+                ) { info in
+                    leaseRecoveryConfirmer?.confirmBreakExpiredWriterLease(
+                        packageURL: normalizedPortablePackageURL, info: info) == true
                 }
-                openedPortableLibrary = session
-                portableOpenError = nil
-                // An explicitly supplied store is an integration boundary for headless clients and
-                // tests. Preserve it even when the library package opens successfully; otherwise the
-                // composition root silently discards the caller's persistence authority and relaunch
-                // checks observe a different store. Production initializers omit this argument and
-                // therefore use the package's canonical edit sidecars.
-                effectiveEditStore =
-                    editStore
-                    ?? EditDocumentStore(
-                        package: session.package, lease: session.lease
-                    )
-            } catch {
-                openedPortableLibrary = nil
-                portableOpenError =
-                    "Kromora could not open its library package at \(normalizedPortablePackageURL.path): "
-                    + error.localizedDescription
-                // A package-mode failure is an actionable empty state, not permission to open
-                // the old standalone edit database. Keep the composition root fail-closed and
-                // use only an in-memory projection until the user repairs the package.
-                effectiveEditStore = editStore ?? EditDocumentStore.makeInMemoryProjectionStore()
+                session = try PortableLibrarySession(
+                    opened: opened, projectionRoot: projectionRoot, scheduler: packageIOScheduler,
+                    asynchronousIndexLoading: asynchronousPortableLibraryIndexLoading)
+                recoveredPreviousWriter = opened.recoveredPreviousWriter
             }
+            openedPortableLibrary = session
+            portableOpenError = nil
+            // An explicitly supplied store is an integration boundary for headless clients and
+            // tests. Preserve it even when the library package opens successfully; otherwise the
+            // composition root silently discards the caller's persistence authority and relaunch
+            // checks observe a different store. Production initializers omit this argument and
+            // therefore use the package's canonical edit sidecars.
+            effectiveEditStore =
+                editStore
+                ?? EditDocumentStore(
+                package: session.package, lease: session.lease
+            )
+        } catch {
+            openedPortableLibrary = nil
+            portableOpenError =
+                "Kromora could not open its library package at \(normalizedPortablePackageURL.path): "
+                + error.localizedDescription
+            // A package-mode failure is an actionable empty state, not permission to open
+            // the old standalone edit database. Keep the composition root fail-closed and
+            // use only an in-memory projection until the user repairs the package.
+            effectiveEditStore = editStore ?? EditDocumentStore.makeInMemoryProjectionStore()
+          }
         }
         self.libraryOpen = LibraryOpenCoordinator(
             opener: packageOpener,
-            state: openedPortableLibrary != nil
-                ? .ready
+            state: openedPortableLibrary != nil ? .ready
                 : portableOpenError.map { .failed($0) } ?? .idle
         )
         self.editStore = effectiveEditStore
@@ -1143,12 +1101,10 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         self.photosImportCoordinator = PhotosImportCoordinator()
         self.maskingWorkflow = MaskingWorkflowCoordinator(analysis: analysisCoordinator)
         self.retouchWorkflow = RetouchWorkflowCoordinator()
-        self.settings =
-            injectedSettings
-            ?? KromoraSettings(
-                preferences: preferences,
-                userLookFolderURL: userLookFolderURL
-            )
+        self.settings = injectedSettings ?? KromoraSettings(
+            preferences: preferences,
+            userLookFolderURL: userLookFolderURL
+        )
         self.editClipboardWorkflow = EditClipboardCoordinator(
             editor: self.editorDocument, settings: self.settings
         )
@@ -1265,8 +1221,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
             guard let self else { return }
             self.capabilities.setEditStoreStatus(status)
             if status == nil, let failure = self.persistenceFailureMessage,
-                self.statusMessage == failure
-            {
+               self.statusMessage == failure {
                 self.persistenceFailureMessage = nil
                 self.statusMessage = ""
             }
@@ -1277,8 +1232,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         }
         editorDocument.pinnedAssetIDs = { [weak self] in
             guard let self else { return [] }
-            return Set(
-                [self.activeAssetID, self.sourceSession.activeRequest?.assetID].compactMap { $0 })
+            return Set([self.activeAssetID, self.sourceSession.activeRequest?.assetID].compactMap { $0 })
         }
         editorDocument.isDirty = { [weak self] in self?.persistence.isDirty($0) ?? true }
         persistence.onDurableWrite = { [weak self] reference in
@@ -1348,8 +1302,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         sourceSession.onPreparation = { [weak self] publication in
             guard let self, !self.isShuttingDown,
                 publication.request.sourceRevision == self.sourceRevision,
-                publication.request.assetID == self.activeAssetID
-            else { return }
+                publication.request.assetID == self.activeAssetID else { return }
             let switchUptime = self.previewPresentation.presentationSession?.selectionUptime
             KromoraObservability.photoSwitchPhase("sourcePrepared", since: switchUptime)
             self.install(preparation: publication.preparation, request: publication.request)
@@ -1362,11 +1315,9 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         sourceSession.onStoredDocumentLoaded = { [weak self] publication in
             guard let self, !self.isShuttingDown,
                 publication.request.sourceRevision == self.sourceRevision,
-                publication.request.assetID == self.activeAssetID
-            else { return }
+                publication.request.assetID == self.activeAssetID else { return }
             KromoraObservability.photoSwitchPhase(
-                "storedDocumentLoaded",
-                since: self.previewPresentation.presentationSession?.selectionUptime
+                "storedDocumentLoaded", since: self.previewPresentation.presentationSession?.selectionUptime
             )
             self.adoptStoredDocumentValues(publication.result, for: publication.request)
         }
@@ -1381,8 +1332,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
             else { return }
             self.info.metadata = publication.metadata
             KromoraObservability.photoSwitchPhase(
-                "metadataPublished",
-                since: self.previewPresentation.presentationSession?.selectionUptime
+                "metadataPublished", since: self.previewPresentation.presentationSession?.selectionUptime
             )
         }
         sourceSession.onCapabilities = { [weak self] publication in
@@ -1393,8 +1343,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
             self.capabilities.publish(publication.capabilities)
             self.keepInspectorTabValid()
             KromoraObservability.photoSwitchPhase(
-                "capabilitiesPublished",
-                since: self.previewPresentation.presentationSession?.selectionUptime
+                "capabilitiesPublished", since: self.previewPresentation.presentationSession?.selectionUptime
             )
         }
         sourceSession.onFirstFrame = { [weak self] publication in
@@ -1461,8 +1410,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         wireCoordinators()
         libraryOpen.onStateChange = { [weak self] state in self?.libraryOpenStateDidChange(state) }
         if let openedPortableLibrary {
-            bindPortableLibrary(
-                openedPortableLibrary, recoveredPreviousWriter: recoveredPreviousWriter)
+            bindPortableLibrary(openedPortableLibrary, recoveredPreviousWriter: recoveredPreviousWriter)
         } else if !defersLibraryOpen {
             reportPortableLibraryUnavailable()
         }
@@ -1503,9 +1451,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         if session.isLoadingIndex {
             statusMessage = "Opening library index…"
         }
-        session.onIndexLoadingStateChange = { [weak self] state in
-            self?.handlePortableIndexLoadingState(state)
-        }
+        session.onIndexLoadingStateChange = { [weak self] state in self?.handlePortableIndexLoadingState(state) }
         if let state = session.indexLoadingState {
             session.onIndexLoadingStateChange?(state)
         }
@@ -1738,8 +1684,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
                 self?.publishAutoAdjustmentState(state, progress: progress)
                 switch state {
                 case .analyzing:
-                    self?.statusMessage =
-                        "Analyzing \(self?.sourceName ?? "photo") for Auto adjustments…"
+                    self?.statusMessage = "Analyzing \(self?.sourceName ?? "photo") for Auto adjustments…"
                 case .renderingCandidates: self?.statusMessage = "Rendering Auto candidates…"
                 case .validating: self?.statusMessage = "Validating Auto candidates…"
                 default: break
@@ -2002,36 +1947,36 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
                         return
                     }
                     Task { @MainActor in
-                        do {
-                            try await self.reloadPortableCollectionPrepared()
-                            // Injected stores may be used by a second model while the first model still
-                            // owns the package lease. Preserve the caller's URL as the edit locator in
-                            // that mode; production remains copy-on-import and opens the embedded
-                            // package original through openPortableAsset.
-                            if self.isCurrentImport(operationID),
-                                self.importOpenFence() == importOpenFence,
-                                self.usesInjectedEditStore
-                            {
-                                if let item = self.collection.items.first(where: {
-                                    $0.asset.source.portableIdentity.assetID == assetID
-                                }) {
-                                    self.openImage(url: url, assetID: item.id)
-                                } else {
-                                    self.load(
-                                        name: url.lastPathComponent, url: url, data: nil,
-                                        assetID: PhotoAssetID(rawValue: "portable:" + assetID.raw)
-                                    )
-                                }
-                            } else if self.isCurrentImport(operationID),
-                                self.importOpenFence() == importOpenFence
-                            {
-                                self.openPortableAsset(assetID)
+                    do {
+                        try await self.reloadPortableCollectionPrepared()
+                        // Injected stores may be used by a second model while the first model still
+                        // owns the package lease. Preserve the caller's URL as the edit locator in
+                        // that mode; production remains copy-on-import and opens the embedded
+                        // package original through openPortableAsset.
+                        if self.isCurrentImport(operationID),
+                            self.importOpenFence() == importOpenFence,
+                            self.usesInjectedEditStore
+                        {
+                            if let item = self.collection.items.first(where: {
+                                $0.asset.source.portableIdentity.assetID == assetID
+                            }) {
+                                self.openImage(url: url, assetID: item.id)
+                            } else {
+                                self.load(
+                                    name: url.lastPathComponent, url: url, data: nil,
+                                    assetID: PhotoAssetID(rawValue: "portable:" + assetID.raw)
+                                )
                             }
-                            self.presentImportOutcome(
-                                ImportOutcomeSummary(result: result, total: 1),
-                                prefix: "Photo import"
-                            )
-                        } catch { self.presentError(error.localizedDescription) }
+                        } else if self.isCurrentImport(operationID),
+                            self.importOpenFence() == importOpenFence
+                        {
+                            self.openPortableAsset(assetID)
+                        }
+                        self.presentImportOutcome(
+                            ImportOutcomeSummary(result: result, total: 1),
+                            prefix: "Photo import"
+                        )
+                    } catch { self.presentError(error.localizedDescription) }
                     }
                 },
                 onFailure: { [weak self] error in
@@ -2095,8 +2040,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
                     guard self.navigation.isEdit else {
                         self.presentation.endSelection(
                             previewState: self.sourceImage == nil ? .empty : .ready)
-                        self.statusMessage =
-                            self.sourceImage == nil
+                        self.statusMessage = self.sourceImage == nil
                             ? "Open an image to get started" : previousStatusMessage
                         self.presentPendingImportOutcome()
                         return
@@ -2200,8 +2144,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
             let now = loadClock.now
             defer { loadMark = now }
             let parts = (now - loadMark).components
-            return
-                "\(name)=\(Int(parts.seconds * 1000 + parts.attoseconds / 1_000_000_000_000_000))"
+            return "\(name)=\(Int(parts.seconds * 1000 + parts.attoseconds / 1_000_000_000_000_000))"
         }
         var laps: [String] = []
         cancelIdlePreviewBuild(resetCursor: true)
@@ -2239,22 +2182,17 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         originalPreviewSurface.clear()
         laps.append(lap("clearOriginalSurfaceMs"))
         KromoraObservability.photoSwitchPhase(
-            "loadSyncPrefix", since: presentationSelectionUptime,
-            detail: laps.joined(separator: " ")
+            "loadSyncPrefix", since: presentationSelectionUptime, detail: laps.joined(separator: " ")
         )
 
         Task { @MainActor [weak self] in
             await Task.yield()
             guard let self, !self.isShuttingDown,
-                self.loadRequestGeneration == requestGeneration
-            else { return }
-            KromoraObservability.photoSwitchPhase(
-                "beginLoadScheduled", since: presentationSelectionUptime)
+                self.loadRequestGeneration == requestGeneration else { return }
+            KromoraObservability.photoSwitchPhase("beginLoadScheduled", since: presentationSelectionUptime)
             // The file's identity resolves off the main actor; a newer selection supersedes it.
             let resolvedPlan = await importPlan.resolved()
-            guard !self.isShuttingDown, self.loadRequestGeneration == requestGeneration else {
-                return
-            }
+            guard !self.isShuttingDown, self.loadRequestGeneration == requestGeneration else { return }
             self.beginLoad(
                 resolvedPlan, previousActiveAssetID: previousActiveAssetID,
                 presentationSelectionUptime: presentationSelectionUptime
@@ -2279,8 +2217,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         // Discrete edits are queued normally; switching sources is a durability boundary for them.
         // Do not rewrite an unchanged document merely because navigation occurred.
         let persistenceBarrier = requestPersistenceFlush()
-        KromoraObservability.photoSwitchPhase(
-            "persistenceFlushRequested", since: presentationSelectionUptime)
+        KromoraObservability.photoSwitchPhase("persistenceFlushRequested", since: presentationSelectionUptime)
         // `sourceImage` is cleared below to fence edit operations while decoding. Keep the
         // toolbar's settled enabled appearance until this selected photo publishes or fails.
         presentation.beginToolbarTransition()
@@ -2295,16 +2232,13 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
             collection.setPresentedCrop(
                 session.document.crop, rotation: session.document.rotation, for: assetID)
         }
-        KromoraObservability.photoSwitchPhase(
-            "documentActivated", since: presentationSelectionUptime)
+        KromoraObservability.photoSwitchPhase("documentActivated", since: presentationSelectionUptime)
         refreshDurableEditHistory()
-        KromoraObservability.photoSwitchPhase(
-            "editHistoryRefreshed", since: presentationSelectionUptime)
+        KromoraObservability.photoSwitchPhase("editHistoryRefreshed", since: presentationSelectionUptime)
         lookSelection.resetReportedStatus()
         autoLook.setLUTResolutionStatus(nil)
         refreshLUTResolutionStatus()
-        KromoraObservability.photoSwitchPhase(
-            "lutStatusRefreshed", since: presentationSelectionUptime)
+        KromoraObservability.photoSwitchPhase("lutStatusRefreshed", since: presentationSelectionUptime)
 
         previewPresentation.resetForSource()
         let presentationGeneration = sourceSession.sourceRevision &+ 1
@@ -2415,8 +2349,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         presentation.beginSourcePreparation()
         statusMessage = "Loading \(importPlan.name)..."
 
-        KromoraObservability.photoSwitchPhase(
-            "beginLoadSyncEnd", since: presentationSelectionUptime)
+        KromoraObservability.photoSwitchPhase("beginLoadSyncEnd", since: presentationSelectionUptime)
         sourceSession.begin(
             plan: importPlan,
             editSessionRevision: editorDocument.revision(for: assetID),
@@ -2432,8 +2365,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     /// Declaring the persisted oriented aspect on the raster's long axis gives the first frame the
     /// settled crop's fit rect (KRMA-1042).
     static func storedFramePresentationExtent(_ metadata: PresentationFrameMetadata) -> CGSize {
-        let width = CGFloat(metadata.pixelWidth)
-        let height = CGFloat(metadata.pixelHeight)
+        let width = CGFloat(metadata.pixelWidth), height = CGFloat(metadata.pixelHeight)
         let aspect = CGFloat(metadata.geometry.orientedAspectRatio)
         guard aspect.isFinite, aspect > 0 else { return CGSize(width: width, height: height) }
         // The settled preview is first snapped to whole render pixels, then downsampled to the
@@ -2459,14 +2391,11 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         perceptualDigest: PerceptualDigest? = nil,
         nativeExtent: CGSize
     ) {
-        guard
-            previewPresentation.presentProvisional(
-                source, assetID: assetID, identity: identity, generation: generation
-            )
-        else { return }
+        guard previewPresentation.presentProvisional(
+            source, assetID: assetID, identity: identity, generation: generation
+        ) else { return }
         firstFrames.candidateAdmitted(source)
-        let extent =
-            nativeExtent.width > 0 && nativeExtent.height > 0
+        let extent = nativeExtent.width > 0 && nativeExtent.height > 0
             ? CGRect(origin: .zero, size: nativeExtent) : image.extent
         let rasterSource: PresentationRasterSource
         switch source {
@@ -2488,8 +2417,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
             onPresented: { [weak self] in
                 guard let self,
                     self.previewPresentation.presentationSession?.generation == generation,
-                    self.previewPresentation.presentationSession?.assetID == assetID
-                else { return }
+                    self.previewPresentation.presentationSession?.assetID == assetID else { return }
                 self.previewPresentation.confirmProvisionalPresentation(
                     source, assetID: assetID, identity: identity, generation: generation
                 )
@@ -2568,16 +2496,15 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     private func presentEmbeddedFirstFrame(
         _ publication: SourceSessionCoordinator.FirstFramePublication
     ) {
-        guard
-            firstFrames.evaluateEmbedded(
-                publication,
-                context: .init(
-                    sourceRevision: sourceRevision, activeAssetID: activeAssetID,
-                    isSourceDocumentResolved: storedEditAdoption.isResolved(for: sourceRevision),
-                    isPreviewLoading: previewState == .loading,
-                    hasPublishedFrame: previewPublicationCoordinator.hasPublishedFrame
-                )
-            ) == .present
+        guard firstFrames.evaluateEmbedded(
+            publication,
+            context: .init(
+                sourceRevision: sourceRevision, activeAssetID: activeAssetID,
+                isSourceDocumentResolved: storedEditAdoption.isResolved(for: sourceRevision),
+                isPreviewLoading: previewState == .loading,
+                hasPublishedFrame: previewPublicationCoordinator.hasPublishedFrame
+            )
+        ) == .present
         else { return }
         let cgImage = publication.image
 
@@ -2592,13 +2519,11 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
             CIImage(cgImage: cgImage), to: native
         )
 
-        guard
-            previewPresentation.presentProvisional(
-                .embeddedJPEG, assetID: publication.request.assetID,
-                identity: publication.preparation.source.portableIdentity,
-                generation: publication.request.sourceRevision
-            )
-        else { return }
+        guard previewPresentation.presentProvisional(
+            .embeddedJPEG, assetID: publication.request.assetID,
+            identity: publication.preparation.source.portableIdentity,
+            generation: publication.request.sourceRevision
+        ) else { return }
         previewSurface.present(
             provisional, space: .current,
             // Presentation-only revision: the embedded JPEG is not renderer telemetry, but
@@ -2640,8 +2565,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         document = stored.document
         comparisonBaselineDocument = document.comparisonBaseline
         editorDocument.adoptStoredDocument(document, for: request.assetID)
-        collection.setPresentedCrop(
-            document.crop, rotation: document.rotation, for: request.assetID)
+        collection.setPresentedCrop(document.crop, rotation: document.rotation, for: request.assetID)
         storedEditLook = stored.lookSignature
         resolveProvisionalSourceGeometry(for: request.sourceRevision)
         previewAdmissionCoordinator.admitExactStoredFrameHistogramIfAvailable()
@@ -2813,24 +2737,25 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
                 onSuccess: { [weak self] result in
                     guard let self else { return }
                     Task { @MainActor in
-                        do {
-                            try await self.reloadPortableCollectionPrepared()
-                            self.applyDialogNames(from: result)
-                            // Open by identity (see assetToOpen), never the sorted grid's first row.
-                            let targetID = PackageSourceImportCoordinator.assetToOpen(
-                                from: result, requested: urls)
-                            if self.isCurrentImport(operationID), let id = targetID {
-                                self.openImportedAsset(id, ifUnchangedSince: importOpenFence)
-                            }
-                            let summary = ImportOutcomeSummary(result: result, total: urls.count)
-                            self.presentImportOutcome(summary, prefix: prefix)
-                            completion?(summary)
-                        } catch {
-                            let summary = ImportOutcomeSummary.failure(
-                                total: urls.count, reason: error.localizedDescription)
-                            self.presentImportOutcome(summary, prefix: prefix)
-                            completion?(summary)
+                    do {
+                        try await self.reloadPortableCollectionPrepared()
+                        self.applyDialogNames(from: result)
+                        // Open by identity (see assetToOpen), never the sorted grid's first row.
+                        let targetID = PackageSourceImportCoordinator.assetToOpen(
+                            from: result, requested: urls)
+                        if self.isCurrentImport(operationID), let id = targetID
+                        {
+                            self.openImportedAsset(id, ifUnchangedSince: importOpenFence)
                         }
+                        let summary = ImportOutcomeSummary(result: result, total: urls.count)
+                        self.presentImportOutcome(summary, prefix: prefix)
+                        completion?(summary)
+                    } catch {
+                        let summary = ImportOutcomeSummary.failure(
+                            total: urls.count, reason: error.localizedDescription)
+                        self.presentImportOutcome(summary, prefix: prefix)
+                        completion?(summary)
+                    }
                     }
                 },
                 onFailure: { [weak self] error in
@@ -2863,19 +2788,19 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
                 onSuccess: { [weak self] result in
                     guard let self else { return }
                     Task { @MainActor in
-                        do {
-                            try await self.reloadPortableCollectionPrepared()
-                            if self.isCurrentImport(operationID),
-                                let id = PackageSourceImportCoordinator.assetToOpen(
-                                    from: result, requested: [])
-                            {
-                                self.openImportedAsset(id, ifUnchangedSince: importOpenFence)
-                            }
-                            self.presentImportOutcome(
-                                ImportOutcomeSummary(result: result, total: 1),
-                                prefix: "Photo import"
-                            )
-                        } catch { self.presentError(error.localizedDescription) }
+                    do {
+                        try await self.reloadPortableCollectionPrepared()
+                        if self.isCurrentImport(operationID),
+                            let id = PackageSourceImportCoordinator.assetToOpen(
+                            from: result, requested: [])
+                        {
+                            self.openImportedAsset(id, ifUnchangedSince: importOpenFence)
+                        }
+                        self.presentImportOutcome(
+                            ImportOutcomeSummary(result: result, total: 1),
+                            prefix: "Photo import"
+                        )
+                    } catch { self.presentError(error.localizedDescription) }
                     }
                 },
                 onFailure: { [weak self] error in
@@ -2931,8 +2856,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         name: String, fileURL: URL, localIdentifier: String?, ordinal: Int
     ) async -> PhotosImportInsertionOutcome {
         _ = localIdentifier
-        return await photosImportBatchCoordinator.insertFileAsync(
-            name: name, fileURL: fileURL, ordinal: ordinal)
+        return await photosImportBatchCoordinator.insertFileAsync(name: name, fileURL: fileURL, ordinal: ordinal)
     }
 
     func isCurrentPhotosImportBatch(_ operationID: UUID) -> Bool {
@@ -3103,8 +3027,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
             // Release the editor inspector before composing the Library viewport. If it closes
             // after the workspace changes, SwiftUI first lays the grid out beside the inspector
             // and then animates its width, rebuilding the grid rows during the return.
-            libraryHandoff.prepareForReturn(
-                isEditing: navigation.isEdit, inspectorIsPresented: inspectorState.isPresented)
+            libraryHandoff.prepareForReturn(isEditing: navigation.isEdit, inspectorIsPresented: inspectorState.isPresented)
             inspectorState.isPresented = false
             // Keep the editor mounted over the Library until the return handoff decides how to
             // leave; the view clears this immediately when there is no flight.
@@ -3147,8 +3070,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
             try libraryBrowsingCoordinator.rebuildPortableIndex()
             logFrameLookupSummaries([.gridOriginal, .gridEdited, .filmstrip, .launchHint])
         } catch {
-            presentLibraryError(
-                "The library index could not be refreshed: \(error.localizedDescription)")
+            presentLibraryError("The library index could not be refreshed: \(error.localizedDescription)")
         }
     }
 
@@ -3360,8 +3282,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     func openLibraryImageForEditing(assetID: PhotoAssetID) {
         guard let index = collection.items.firstIndex(where: { $0.id == assetID }),
             collection.filter.matches(
-                flag: collection.items[index].asset.flag,
-                rating: collection.items[index].asset.rating
+                flag: collection.items[index].asset.flag, rating: collection.items[index].asset.rating
             )
         else {
             presentError("This photo is no longer in the Library view. Select it again to open it.")
@@ -3466,14 +3387,10 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         if let look, look.lutID.isDerived { lookSelection.register(look) }
         endUndoGrouping()
         updateDocument { $0.lut.lutID = look?.lutID }
-        if let look, let reference = activeSourceReference,
-            lookSelection.replacesStoredBytes(with: look, for: reference)
-        {
+        if let look, let reference = activeSourceReference, lookSelection.replacesStoredBytes(with: look, for: reference) {
             Task { [weak self] in
                 await self?.lookSelection.adopt(look, for: reference)
-                guard let self, !self.isShuttingDown, self.activeSourceReference == reference else {
-                    return
-                }
+                guard let self, !self.isShuttingDown, self.activeSourceReference == reference else { return }
                 queuePersistence(document, for: reference, reportsStatus: true)
                 schedulePreview()
                 editedThumbnailCoordinator.refreshMaterializedThumbnails(affecting: [look.lutID])
@@ -3519,38 +3436,29 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
 
     /// Persist a deterministic automatic source choice only if the spot and open source still match
     /// the request. A manual source always wins over a late picker result.
-    func pickRetouchSource(spotID: UUID, rank: Int = 0, isCurrent: @MainActor () -> Bool = { true })
-        async
-    {
+    func pickRetouchSource(spotID: UUID, rank: Int = 0, isCurrent: @MainActor () -> Bool = { true }) async {
         guard !isShuttingDown, let source = imageSource,
-            let spot = document.retouch.spots.first(where: { $0.id == spotID })
-        else { return }
+              let spot = document.retouch.spots.first(where: { $0.id == spotID }) else { return }
         if case .manual? = spot.source { return }
         let sourceFingerprint = source.cacheFingerprint
         let originalRegion = spot.region
         let settings = document.retouch
-        guard
-            let picked = await engine.pickRetouchSource(
-                source: source, settings: settings, spotID: spotID, rank: rank
-            ), !isShuttingDown, isCurrent(), imageSource?.cacheFingerprint == sourceFingerprint,
-            let current = document.retouch.spots.first(where: { $0.id == spotID }),
-            current.region == originalRegion,
-            current.source == nil || isAutomaticRetouchSource(current.source)
-        else { return }
+        guard let picked = await engine.pickRetouchSource(
+            source: source, settings: settings, spotID: spotID, rank: rank
+        ), !isShuttingDown, isCurrent(), imageSource?.cacheFingerprint == sourceFingerprint,
+           let current = document.retouch.spots.first(where: { $0.id == spotID }),
+           current.region == originalRegion,
+           current.source == nil || isAutomaticRetouchSource(current.source) else { return }
         updateDocument { document in
             guard let index = document.retouch.spots.firstIndex(where: { $0.id == spotID }),
-                document.retouch.spots[index].region == originalRegion,
-                document.retouch.spots[index].source == nil
-                    || isAutomaticRetouchSource(document.retouch.spots[index].source)
-            else { return }
+                  document.retouch.spots[index].region == originalRegion,
+                  document.retouch.spots[index].source == nil || isAutomaticRetouchSource(document.retouch.spots[index].source) else { return }
             document.retouch.spots[index].source = picked
         }
     }
 
     func toggleRetouchVisualization() { retouchWorkflow.toggleVisualization() }
-    func setRetouchVisualizationThreshold(_ threshold: Double) {
-        retouchWorkflow.setVisualizationThreshold(threshold)
-    }
+    func setRetouchVisualizationThreshold(_ threshold: Double) { retouchWorkflow.setVisualizationThreshold(threshold) }
     func detectRetouchDust() { retouchWorkflow.detectDust() }
 
     var retouchAnalysisSource: ImageSource? { imageSource }
@@ -3624,8 +3532,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         editorDocument.recordChange(from: document, to: updated)
         document = updated
         if let activeAssetID {
-            collection.setPresentedCrop(
-                document.crop, rotation: document.rotation, for: activeAssetID)
+            collection.setPresentedCrop(document.crop, rotation: document.rotation, for: activeAssetID)
         }
         if rotationChanged {
             sourceSize = document.rotation.orientedExtent(imageSource?.nativeExtent ?? sourceSize)
@@ -3663,8 +3570,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         }
 
         if isPreviewInteractionActive {
-            previewAdmissionCoordinator.scheduleInteractivePreview(
-                action: LiveEditControlAction.pending)
+            previewAdmissionCoordinator.scheduleInteractivePreview(action: LiveEditControlAction.pending)
         } else {
             scheduleSettledPreviewAfterDebounce()
         }
@@ -3699,13 +3605,10 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         }
     }
 
-    private func resolvedLUT(_ id: LUTID?, for reference: EditSourceReference? = nil) -> CubeLUT? {
-        lookSelection.resolve(id, for: reference)
-    }
+    private func resolvedLUT(_ id: LUTID?, for reference: EditSourceReference? = nil) -> CubeLUT? { lookSelection.resolve(id, for: reference) }
 
     private func refreshLUTResolutionStatus() {
-        let update = lookSelection.refreshStatus(
-            for: document.lut.lutID, reference: activeSourceReference)
+        let update = lookSelection.refreshStatus(for: document.lut.lutID, reference: activeSourceReference)
         guard update != .unchanged else { return }
         autoLook.setLUTResolutionStatus(update.message)
         if let message = update.message { statusMessage = message }
@@ -3803,15 +3706,9 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     }
 
     private func schedulePreview() { previewAdmissionCoordinator.schedulePreview() }
-    private func scheduleCropEntryPreview() {
-        previewAdmissionCoordinator.scheduleCropEntryPreview()
-    }
-    private func scheduleCorrectivePreview() {
-        previewAdmissionCoordinator.scheduleCorrectivePreview()
-    }
-    private func scheduleInteractivePreview() {
-        previewAdmissionCoordinator.scheduleInteractivePreview()
-    }
+    private func scheduleCropEntryPreview() { previewAdmissionCoordinator.scheduleCropEntryPreview() }
+    private func scheduleCorrectivePreview() { previewAdmissionCoordinator.scheduleCorrectivePreview() }
+    private func scheduleInteractivePreview() { previewAdmissionCoordinator.scheduleInteractivePreview() }
     func updateCanvasBackingSize(_ size: CGSize) -> CanvasNavigation {
         previewAdmissionCoordinator.updateViewportBackingSize(size)
         canvasWorkflow.updateCanvasBackingSize(size)
@@ -3850,14 +3747,8 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
 
     // MARK: - Crop and rotation workflow façade
 
-    func beginCrop() {
-        retouchWorkflow.setArmed(false)
-        canvasWorkflow.beginCrop()
-    }
-    func toggleCropTool() {
-        retouchWorkflow.setArmed(false)
-        canvasWorkflow.toggleCropTool()
-    }
+    func beginCrop() { retouchWorkflow.setArmed(false); canvasWorkflow.beginCrop() }
+    func toggleCropTool() { retouchWorkflow.setArmed(false); canvasWorkflow.toggleCropTool() }
     func updateCropDraft(_ normalizedRect: CGRect) {
         canvasWorkflow.updateCropDraft(normalizedRect)
     }
@@ -3951,13 +3842,10 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
 
     func saveEditSnapshot(named name: String) { editHistory.saveSnapshot(named: name) }
 
-    private func adoptRestoredEditRevision(_ restored: EditDocument, priorDocuments: [EditDocument])
-    {
+    private func adoptRestoredEditRevision(_ restored: EditDocument, priorDocuments: [EditDocument]) {
         if let activeAssetID {
-            editorDocument.adoptHistoryPosition(
-                restored, priorDocuments: priorDocuments, for: activeAssetID)
-            editorDocument.activate(
-                session: editorDocument.session(for: activeAssetID), for: activeAssetID)
+            editorDocument.adoptHistoryPosition(restored, priorDocuments: priorDocuments, for: activeAssetID)
+            editorDocument.activate(session: editorDocument.session(for: activeAssetID), for: activeAssetID)
         }
         applyHistoryDocument(restored, persist: false)
     }
@@ -3970,16 +3858,14 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
 
     func createVirtualCopy() {
         guard let portableLibrary, let reference = activeSourceReference,
-            (try? portableLibrary.package.readAssetRecord(for: reference.portableAssetID)) != nil
-        else {
+              (try? portableLibrary.package.readAssetRecord(for: reference.portableAssetID)) != nil else {
             statusMessage = "Virtual copies are available for photos in a Kromora library"
             return
         }
         editHistory.createVirtualCopy(
             of: reference,
             makeCopy: {
-                let copy = try await portableLibrary.createVirtualCopy(
-                    of: reference.portableAssetID)
+                let copy = try await portableLibrary.createVirtualCopy(of: reference.portableAssetID)
                 return .init(
                     sourceReference: EditSourceReference(
                         portableIdentity: copy.identity,
@@ -4071,8 +3957,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         cancelHistogram(clear: false, pump: false)
         document = restored
         if let activeAssetID {
-            collection.setPresentedCrop(
-                document.crop, rotation: document.rotation, for: activeAssetID)
+            collection.setPresentedCrop(document.crop, rotation: document.rotation, for: activeAssetID)
         }
         sourceSize = restored.rotation.orientedExtent(imageSource?.nativeExtent ?? sourceSize)
         let cropToolRemainsActive = canvasState.isCropToolActive
@@ -4273,8 +4158,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
 
     /// The panel-free request used by an explicit selection; never widened to the whole collection.
     var selectedBatchExportRequest: ExportWorkflowCoordinator.BatchRequest {
-        makeBatchExportRequest(
-            from: collection.selectedItems, unloaded: unloadedSelectedAssets(action: "export"))
+        makeBatchExportRequest(from: collection.selectedItems, unloaded: unloadedSelectedAssets(action: "export"))
     }
 
     /// Browsing assets for selected ids whose rows are not loaded. They resolve to package file
@@ -4288,9 +4172,8 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
             forIDs: collection.unloadedSelectedPortableIDs
         ) { assets += $0 }
         if !unresolved.isEmpty {
-            presentError(
-                LibraryBrowsingCoordinator.unresolvedSelectionMessage(
-                    count: unresolved.count, action: action))
+            presentError(LibraryBrowsingCoordinator.unresolvedSelectionMessage(
+                count: unresolved.count, action: action))
         }
         return assets
     }
@@ -4333,8 +4216,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
             } else {
                 itemDocument = editorDocument.session(for: id)?.document
             }
-            let itemReference = EditSourceReference(
-                assetID: id, portableIdentity: asset.source.portableIdentity, url: asset.url)
+            let itemReference = EditSourceReference(assetID: id, portableIdentity: asset.source.portableIdentity, url: asset.url)
             let itemLUT = itemDocument.flatMap { resolvedLUT($0.lut.lutID, for: itemReference) }
             return ExportCoordinator.BatchItem(
                 url: asset.url,
@@ -4347,11 +4229,9 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
                 lut: itemLUT
             )
         }
-        let items =
-            sourceItems.map { batchItem(id: $0.id, asset: $0.asset, name: $0.displayName) }
+        let items = sourceItems.map { batchItem(id: $0.id, asset: $0.asset, name: $0.displayName) }
             + unloaded.map { batchItem(id: $0.id, asset: $0, name: $0.displayName) }
-        return ExportWorkflowCoordinator.BatchRequest(
-            items: items, document: document, lut: selectedLook)
+        return ExportWorkflowCoordinator.BatchRequest(items: items, document: document, lut: selectedLook)
     }
 
     // MARK: - Recipe extractor
@@ -4450,15 +4330,14 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     }
 
     private var frameStoreFlushOperations: FrameStoreFlushOperations {
-        frameStoreFlushOperationsForTesting
-            ?? FrameStoreFlushOperations(
-                flushThumbnails: { [thumbnailFrameStore] in
-                    await thumbnailFrameStore.flush()
-                },
-                flushPreviews: { [previewPresentation] in
-                    await previewPresentation.flushPendingWrites()
-                }
-            )
+        frameStoreFlushOperationsForTesting ?? FrameStoreFlushOperations(
+            flushThumbnails: { [thumbnailFrameStore] in
+                await thumbnailFrameStore.flush()
+            },
+            flushPreviews: { [previewPresentation] in
+                await previewPresentation.flushPendingWrites()
+            }
+        )
     }
 
     /// A resign-active notification is only an opportunity to reduce the loss window. Keep it
@@ -4695,10 +4574,9 @@ extension AppViewModel: PreviewPublicationDestination {
     func publicationAcceptsFrame(
         assetID: PhotoAssetID?, identity: PortablePhotoIdentity, generation: UInt64
     ) -> Bool {
-        generation == sourceRevision
-            && previewPresentation.admitsPublication(
-                assetID: assetID, identity: identity, generation: generation
-            )
+        generation == sourceRevision && previewPresentation.admitsPublication(
+            assetID: assetID, identity: identity, generation: generation
+        )
     }
     func confirmPresentationFrame(
         assetID: PhotoAssetID?, identity: PortablePhotoIdentity, generation: UInt64,
@@ -4740,28 +4618,27 @@ extension AppViewModel: PreviewPublicationDestination {
             document: request.document.visibleEditValue,
             space: request.space
         )
-        let rasterSource: PresentationRasterSource =
-            request.quality == .interactive
-                || previewSurface.hasPresentedDigest ? .refinement : .settled
+        let rasterSource: PresentationRasterSource = request.quality == .interactive
+            || previewSurface.hasPresentedDigest ? .refinement : .settled
         let publish: (PerceptualDigest?) -> Bool = { digest in
             self.previewSurface.present(
-                image, space: request.space,
-                revision: revision,
-                telemetry: self.previewCoordinator.telemetry,
-                source: request.source,
-                quality: request.quality,
-                detailIdentity: detailIdentity,
-                detailFactor: request.renderScale.factor(for: request.source.nativeExtent),
-                presentationImageExtent: request.presentationImageExtent,
-                coversPresentationExtent: request.coversPresentationExtent,
-                layoutImageExtent: request.presentationLayoutExtent,
-                presentationNavigation: request.presentationNavigation,
-                perceptualDigest: digest,
-                presentationAssetID: request.assetID,
-                rasterSource: rasterSource,
-                materializesPresentationTexture: self.engine.materializesPresentationTextures,
-                semanticCoveragePending: request.maskResolution == .deferSemantic,
-                onPresented: onPresented
+            image, space: request.space,
+            revision: revision,
+            telemetry: self.previewCoordinator.telemetry,
+            source: request.source,
+            quality: request.quality,
+            detailIdentity: detailIdentity,
+            detailFactor: request.renderScale.factor(for: request.source.nativeExtent),
+            presentationImageExtent: request.presentationImageExtent,
+            coversPresentationExtent: request.coversPresentationExtent,
+            layoutImageExtent: request.presentationLayoutExtent,
+            presentationNavigation: request.presentationNavigation,
+            perceptualDigest: digest,
+            presentationAssetID: request.assetID,
+            rasterSource: rasterSource,
+            materializesPresentationTexture: self.engine.materializesPresentationTextures,
+            semanticCoveragePending: request.maskResolution == .deferSemantic,
+            onPresented: onPresented
             )
         }
         guard previewSurface.hasPresentedDigest,
@@ -4799,14 +4676,10 @@ extension AppViewModel: PreviewPublicationDestination {
     /// Tally the last presented (edited) frame's gamut share from a bounded extended-linear float
     /// sample (KRMA-1132). On demand only: the Info gamut disclosure calls this while expanded.
     func measureGamut(maxDimension: Int = 512) async -> GamutTally? {
-        guard let image = previewPublicationCoordinator.lastPresentedVisibleImage else {
-            return nil
-        }
-        guard
-            let sample = await engine.gamutSample(
-                presentedImage: image, maxDimension: maxDimension
-            )
-        else { return nil }
+        guard let image = previewPublicationCoordinator.lastPresentedVisibleImage else { return nil }
+        guard let sample = await engine.gamutSample(
+            presentedImage: image, maxDimension: maxDimension
+        ) else { return nil }
         return await GamutTally.tally(sample.linearDisplayP3)
     }
     func writeCanonicalPreview(_ image: CIImage, request: RenderRequest) {
@@ -4933,13 +4806,10 @@ extension AppViewModel: PreviewAdmissionDestination {
     }
     func admissionSourceReference(for item: ImageCollection.Item) -> EditSourceReference {
         EditSourceReference(
-            assetID: item.id, portableIdentity: persistencePortableIdentity(for: item),
-            url: item.url
+            assetID: item.id, portableIdentity: persistencePortableIdentity(for: item), url: item.url
         )
     }
-    func admissionResolvedLUT(_ id: LUTID?, for reference: EditSourceReference) -> CubeLUT? {
-        resolvedLUT(id, for: reference)
-    }
+    func admissionResolvedLUT(_ id: LUTID?, for reference: EditSourceReference) -> CubeLUT? { resolvedLUT(id, for: reference) }
     func admissionAdjacentPlan(for document: EditDocument, nativeExtent: CGSize) -> ResolutionPlan {
         var planner = ResolutionPlanner()
         return planner.plan(
@@ -4948,8 +4818,7 @@ extension AppViewModel: PreviewAdmissionDestination {
             navigation: CanvasNavigation()
         )
     }
-    func admissionCanonicalPlan(for document: EditDocument, nativeExtent: CGSize) -> ResolutionPlan
-    {
+    func admissionCanonicalPlan(for document: EditDocument, nativeExtent: CGSize) -> ResolutionPlan {
         var planner = ResolutionPlanner()
         return planner.plan(
             nativeExtent: document.rotation.orientedExtent(nativeExtent), crop: document.crop,
@@ -4966,11 +4835,9 @@ extension AppViewModel: PreviewAdmissionDestination {
         RenderRequest(
             source: source, assetID: assetID, document: document, lut: lut,
             targetSize: plan.sourceSize,
-            sourceROI: canonical
-                ? nil
-                : plan.previewSourceROI(
-                    nativeExtent: document.rotation.orientedExtent(source.nativeExtent)
-                ),
+            sourceROI: canonical ? nil : plan.previewSourceROI(
+                nativeExtent: document.rotation.orientedExtent(source.nativeExtent)
+            ),
             presentationROI: canonical ? nil : plan.renderPresentationROI,
             presentationImageExtent: plan.presentationImageExtent,
             presentationNavigation: canvasState.navigation,
@@ -5091,35 +4958,28 @@ extension AppViewModel: IdleFrameWarmerDestination {
         portableLibrary?.indexGeneration == generation
     }
 
-    func idleFrameWarmerCandidates(for entries: [IdleFrameWarmPlanEntry]) async
-        -> [IdleFrameWarmCandidate]
-    {
+    func idleFrameWarmerCandidates(for entries: [IdleFrameWarmPlanEntry]) async -> [IdleFrameWarmCandidate] {
         guard let portableLibrary,
-            let assets = try? portableLibrary.browsingAssets(forIDs: entries.map(\.assetID))
+              let assets = try? portableLibrary.browsingAssets(forIDs: entries.map(\.assetID))
         else { return [] }
         let byID = Dictionary(
             assets.map { ($0.source.portableIdentity.assetID, $0) },
             uniquingKeysWith: { first, _ in first }
         )
         // Gather value inputs on the main actor, then resolve each file's identity off it.
-        var pending:
-            [(
-                entry: IdleFrameWarmPlanEntry, asset: PhotoAsset, url: URL,
-                identity: PortablePhotoIdentity, extent: CGSize
-            )] = []
+        var pending: [(entry: IdleFrameWarmPlanEntry, asset: PhotoAsset, url: URL,
+                       identity: PortablePhotoIdentity, extent: CGSize)] = []
         for entry in entries {
             guard let asset = byID[entry.assetID],
-                let dimensions = asset.dimensions,
-                dimensions.width > 0, dimensions.height > 0,
-                let url = asset.url
-            else { continue }
+                  let dimensions = asset.dimensions,
+                  dimensions.width > 0, dimensions.height > 0,
+                  let url = asset.url else { continue }
             let identity = asset.source.portableIdentity
             guard !identity.sourceFingerprint.isBrowsingPlaceholder else { continue }
-            pending.append(
-                (
-                    entry, asset, url, identity,
-                    CGSize(width: dimensions.width, height: dimensions.height)
-                ))
+            pending.append((
+                entry, asset, url, identity,
+                CGSize(width: dimensions.width, height: dimensions.height)
+            ))
         }
         var candidates: [IdleFrameWarmCandidate] = []
         candidates.reserveCapacity(pending.count)
@@ -5128,17 +4988,16 @@ extension AppViewModel: IdleFrameWarmerDestination {
                 url: item.url, nativeExtent: item.extent, portableIdentity: item.identity,
                 existingFileChangeSignature: item.asset.source.fingerprint
             )
-            candidates.append(
-                IdleFrameWarmCandidate(
-                    index: item.entry.index, assetID: item.asset.id, source: source,
-                    reference: EditSourceReference(
-                        assetID: item.asset.id, portableIdentity: item.identity, url: item.url
-                    ),
-                    inMemoryDocument: editorDocument.session(for: item.asset.id)?.document,
-                    inMemoryLookSignature: idleFrameWarmerSavedLookSignature(for: item.asset.id),
-                    distanceFromViewport: item.entry.distanceFromViewport,
-                    launchHintRecencyRank: item.entry.launchHintRecencyRank
-                ))
+            candidates.append(IdleFrameWarmCandidate(
+                index: item.entry.index, assetID: item.asset.id, source: source,
+                reference: EditSourceReference(
+                    assetID: item.asset.id, portableIdentity: item.identity, url: item.url
+                ),
+                inMemoryDocument: editorDocument.session(for: item.asset.id)?.document,
+                inMemoryLookSignature: idleFrameWarmerSavedLookSignature(for: item.asset.id),
+                distanceFromViewport: item.entry.distanceFromViewport,
+                launchHintRecencyRank: item.entry.launchHintRecencyRank
+            ))
         }
         return candidates
     }
@@ -5148,20 +5007,15 @@ extension AppViewModel: IdleFrameWarmerDestination {
     }
 
     var idleFrameWarmerVisiblePortableAssetIDs: Set<PortablePhotoAssetID> {
-        Set(
-            collection.visibleEditedThumbnailAssetIDs.map(PortablePhotoAssetID.compatibility(from:))
-        )
+        Set(collection.visibleEditedThumbnailAssetIDs.map(PortablePhotoAssetID.compatibility(from:)))
     }
 
     func idleFrameWarmerSavedLookSignature(for assetID: PhotoAssetID) -> LookSignature? {
         guard assetID == activeAssetID else { return nil }
-        return admissionStoredLookSignature(
-            for: editorDocument.session(for: assetID)?.document.lut.lutID)
+        return admissionStoredLookSignature(for: editorDocument.session(for: assetID)?.document.lut.lutID)
     }
 
-    func idleFrameWarmerResolvedLUT(_ id: LUTID?, for reference: EditSourceReference) -> CubeLUT? {
-        resolvedLUT(id, for: reference)
-    }
+    func idleFrameWarmerResolvedLUT(_ id: LUTID?, for reference: EditSourceReference) -> CubeLUT? { resolvedLUT(id, for: reference) }
 
     func idleFrameWarmerCanonicalRequest(
         source: ImageSource, assetID: PhotoAssetID, document: EditDocument, lut: CubeLUT?
@@ -5203,24 +5057,19 @@ extension AppViewModel: EditClipboardDestination {
         }
         // Package-selected photos outside the loaded window paste by file URL; none is decoded.
         for asset in unloadedSelectedAssets(action: "paste") {
-            let isRAW =
-                asset.url.map { ImageSource.kind(forExtension: $0.pathExtension) == .raw } ?? false
-            targets.append(
-                EditClipboardTarget(
-                    sourceReference: EditSourceReference(
-                        assetID: asset.id, portableIdentity: asset.source.portableIdentity,
-                        url: asset.url),
-                    isRAW: isRAW
-                ))
+            let isRAW = asset.url.map { ImageSource.kind(forExtension: $0.pathExtension) == .raw } ?? false
+            targets.append(EditClipboardTarget(
+                sourceReference: EditSourceReference(
+                    assetID: asset.id, portableIdentity: asset.source.portableIdentity, url: asset.url),
+                isRAW: isRAW
+            ))
         }
         return targets
     }
 
     func activateClipboardAsset(_ assetID: PhotoAssetID) { activeAssetID = assetID }
     func setClipboardStatus(_ message: String) { statusMessage = message }
-    func persistInactiveClipboardDocument(
-        _ document: EditDocument, for reference: EditSourceReference
-    ) {
+    func persistInactiveClipboardDocument(_ document: EditDocument, for reference: EditSourceReference) {
         requestEditedThumbnail(for: reference.assetID, priority: .visibleGrid, force: true)
         queuePersistence(document, for: reference, reportsStatus: false, force: true)
         // Persistence now knows the snapshot, so the destination's session is pinned as dirty.
@@ -5253,6 +5102,7 @@ extension AppViewModel: PackageSourceImportDestination {
     func mergeCommittedImports() { libraryBrowsingCoordinator.publishMergedImports() }
 
     func reloadCollection() async throws { try await reloadPortableCollectionPrepared() }
+
 
     func presentOutcome(_ summary: ImportOutcomeSummary, prefix: String) {
         presentImportOutcome(summary, prefix: prefix)
