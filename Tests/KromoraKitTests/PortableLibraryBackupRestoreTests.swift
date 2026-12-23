@@ -210,6 +210,35 @@ final class PortableLibraryBackupRestoreTests: TempDirectoryTestCase {
             try PortableLibraryBackup.identity(at: source.rootURL).checkpointDigest)
     }
 
+    func testBackupRefusesDestinationCreatedBeforePublish() throws {
+        let (source, _, _) = try fixture()
+        let destination = tempDirectory.appendingPathComponent("raced.kromoralibrary")
+        let injector = PortablePackageFaultInjector { boundary in
+            if boundary == .publish {
+                try FileManager.default.createDirectory(
+                    at: destination, withIntermediateDirectories: true)
+            }
+        }
+        XCTAssertThrowsError(
+            try source.backup(to: destination, options: .init(faultInjector: injector))
+        ) { error in
+            guard case .destinationExists = error as? PortableLibraryBackupError else {
+                return XCTFail("expected destinationExists, got \(error)")
+            }
+        }
+        XCTAssertTrue(
+            try FileManager.default.contentsOfDirectory(atPath: destination.path).isEmpty)
+    }
+
+    func testRefusedBackupDoesNotCreateMissingParentDirectories() throws {
+        let (source, _, _) = try fixture()
+        let parent = source.rootURL.appendingPathComponent("missing/nested", isDirectory: true)
+        let destination = parent.appendingPathComponent("snapshot.kromoralibrary")
+
+        XCTAssertThrowsError(try PortableLibraryBackup.run(package: source, to: destination))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: parent.path))
+    }
+
     // MARK: - Restore
 
     func testRestoreRegistersDistinctInstanceWithoutTouchingSelectionOrExisting() throws {
@@ -306,6 +335,34 @@ final class PortableLibraryBackupRestoreTests: TempDirectoryTestCase {
         XCTAssertTrue(PortableLibraryBackup.isVerifiedSnapshot(at: snapshotURL))
     }
 
+    func testRestoreRetryReconcilesInterruptedIntentBeforeCreatingNewStaging() throws {
+        let (source, _, _) = try fixture()
+        let snapshotURL = tempDirectory.appendingPathComponent("snapshot.kromoralibrary")
+        _ = try source.backup(to: snapshotURL)
+        let registry = self.registry()
+        let instanceID = UUID()
+        let oldStagingName =
+            ".restore-\(instanceID.uuidString.lowercased())-\(UUID().uuidString).staging"
+        let oldStaging = registry.librariesRootURL.appendingPathComponent(oldStagingName)
+        try FileManager.default.createDirectory(at: oldStaging, withIntermediateDirectories: true)
+        try PortableLibraryRestore.writeIntent(
+            .init(
+                version: PortableLibraryRestoreIntent.currentVersion, instanceID: instanceID,
+                libraryID: source.manifest.libraryID,
+                checkpointDigest: try PortableLibraryBackup.identity(at: snapshotURL).checkpointDigest,
+                stagingName: oldStagingName, createdAt: Date()),
+            in: registry)
+
+        let restored = try PortableLibraryRestore.run(
+            from: snapshotURL, into: registry,
+            options: .init(copyMode: .streamed, instanceID: instanceID))
+        XCTAssertEqual(restored.instanceID, instanceID)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: oldStaging.path))
+        let stagingNames = try FileManager.default.contentsOfDirectory(
+            atPath: registry.librariesRootURL.path).filter { $0.hasPrefix(".restore-") }
+        XCTAssertTrue(stagingNames.isEmpty, "staging leaked: \(stagingNames)")
+    }
+
     func testCorruptSnapshotRestorePublishesNothing() throws {
         let (source, live, _) = try fixture()
         let snapshotURL = tempDirectory.appendingPathComponent("snapshot.kromoralibrary")
@@ -326,9 +383,7 @@ final class PortableLibraryBackupRestoreTests: TempDirectoryTestCase {
             }
         }
         XCTAssertTrue(try registry.loadSnapshot().entries.isEmpty)
-        XCTAssertTrue(
-            try FileManager.default.contentsOfDirectory(atPath: registry.librariesRootURL.path)
-                .isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: registry.librariesRootURL.path))
     }
 
     func testPendingIntentRecoveryCompletesPublishedCandidate() throws {

@@ -157,12 +157,24 @@ struct PortableLibraryRestore {
         if registrySnapshot.entry(for: instanceID) != nil {
             throw PortableLibraryRestoreError.instanceConflict(instanceID)
         }
+        let pendingIntentURL = intentURL(for: instanceID, in: registry)
+        if fm.fileExists(atPath: pendingIntentURL.path) {
+            // Resolve the previous attempt before writing a new intent: otherwise the new
+            // staging name would orphan staging owned by the crashed attempt.
+            _ = try recoverPendingRestores(in: registry, chunkSize: options.chunkSize)
+            let refreshed = try registry.loadSnapshot()
+            if refreshed.entry(for: instanceID) != nil {
+                throw PortableLibraryRestoreError.instanceConflict(instanceID)
+            }
+            guard !fm.fileExists(atPath: pendingIntentURL.path) else {
+                throw PortableLibraryRestoreError.destinationConflict(
+                    "a pending restore for this instance needs attention")
+            }
+        }
         if fm.fileExists(atPath: destination.path) {
             throw PortableLibraryRestoreError.destinationConflict(
                 "the instance root already exists")
         }
-        try fm.createDirectory(at: registry.librariesRootURL, withIntermediateDirectories: true)
-
         progress(
             .init(
                 phase: .validatingSource, relativePath: nil, completedFiles: 0, totalFiles: 0,
@@ -181,6 +193,7 @@ struct PortableLibraryRestore {
         } catch {
             throw PortableLibraryRestoreError.invalidSource(String(describing: error))
         }
+        try fm.createDirectory(at: registry.librariesRootURL, withIntermediateDirectories: true)
         let expected = verified.files
         let totalBytes = verified.identity.totalBytes
 
@@ -268,7 +281,11 @@ struct PortableLibraryRestore {
                 throw PortableLibraryRestoreError.destinationConflict(
                     "the instance root appeared during restore")
             }
-            guard rename(staging.path, destination.path) == 0 else {
+            guard renamex_np(staging.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
+                if fm.fileExists(atPath: destination.path) {
+                    throw PortableLibraryRestoreError.destinationConflict(
+                        "the instance root appeared during restore")
+                }
                 throw PortableLibraryRestoreError.cannotPublish(
                     "could not publish the verified candidate")
             }

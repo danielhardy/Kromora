@@ -1000,7 +1000,10 @@ struct PortableLibraryBackup {
         guard !FileManager.default.fileExists(atPath: destination.path) else {
             throw PortableLibraryBackupError.destinationExists(destination.path)
         }
-        guard rename(staging.path, destination.path) == 0 else {
+        guard renamex_np(staging.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
+            if errno == EEXIST || FileManager.default.fileExists(atPath: destination.path) {
+                throw PortableLibraryBackupError.destinationExists(destination.path)
+            }
             throw PortableLibraryBackupError.invalidDestination(
                 "could not publish the verified snapshot")
         }
@@ -1126,14 +1129,14 @@ struct PortableLibraryBackup {
         if FileManager.default.fileExists(atPath: destination.path) {
             throw PortableLibraryBackupError.destinationExists(destination.path)
         }
-        try FileManager.default.createDirectory(
-            at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
     }
 
     private static func prepareStaging(
         _ staging: URL, sourceLibraryID: UUID, destination: URL
     ) throws {
         let fm = FileManager.default
+        try fm.createDirectory(
+            at: staging.deletingLastPathComponent(), withIntermediateDirectories: true)
         if fm.fileExists(atPath: staging.path) {
             let markerURL = staging.appendingPathComponent(stagingMarkerName)
             let marker = try? PackageJSONCoder.decode(
