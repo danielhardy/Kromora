@@ -43,17 +43,9 @@ struct LibraryGridView: View {
 
         return VStack(spacing: 0) {
             HStack(spacing: 0) {
-                #if os(macOS)
-                    CullingBarView(viewModel: viewModel, collection: collection)
-                    Divider()
-                        .frame(height: 28)
-                #else
-                    // iOS shows the filter controls without the culling actions: rating
-                    // and flag mutations arrive with P2-17, filters are this ticket.
-                    LibraryFilterControls(collection: collection, viewModel: viewModel, isCompact: false)
-                    Divider()
-                        .frame(height: 28)
-                #endif
+                CullingBarView(viewModel: viewModel, collection: collection)
+                Divider()
+                    .frame(height: 28)
                 if collection.isPortableWindowed {
                     LibraryFacetToolbarControls(
                         viewModel: viewModel, isSidebarPresented: $isFacetSidebarPresented)
@@ -67,9 +59,15 @@ struct LibraryGridView: View {
                 }
                 .neutralActionButton()
                 .help("Remove the selected photo(s) from the Library (Delete)")
-                .accessibilityHint(
-                    "Move managed originals to the macOS Trash; keep referenced originals"
-                )
+                #if os(macOS)
+                    .accessibilityHint(
+                        "Move managed originals to the macOS Trash; keep referenced originals"
+                    )
+                #else
+                    .accessibilityHint(
+                        "Move managed originals to Recently Deleted; keep referenced originals"
+                    )
+                #endif
                 // `deletionCandidates` copies asset names for the confirmation sheet. The
                 // button only needs to know whether a selection exists.
                 .disabled(collection.selection.selectedIDs.isEmpty && collection.selection.activeID == nil)

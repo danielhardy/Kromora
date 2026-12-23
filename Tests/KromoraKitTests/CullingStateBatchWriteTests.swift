@@ -499,6 +499,32 @@ final class CullingStateBatchWriteTests: TempDirectoryTestCase {
         await session.shutdown()
     }
 
+    func testFailedCullingWriteKeepsOptimisticAssetStateAndReportsError() async throws {
+        let (session, _, ids) = try makeSession(assetCount: 1)
+        let viewModel = makeAppViewModel(portableLibrarySession: session)
+        viewModel.collection.loadPortableAssets(try session.materializedAssets())
+        viewModel.collection.select(at: 0)
+        let item = try XCTUnwrap(viewModel.collection.selectedItem)
+        let repair = try corruptShard(session, PortableLibraryPackage.shard(for: ids[0]))
+
+        XCTAssertTrue(viewModel.setFocusedFlag(.pick))
+        XCTAssertTrue(viewModel.setFocusedRating(4))
+        XCTAssertEqual(item.asset.flag, .pick)
+        XCTAssertEqual(item.asset.rating, 4)
+
+        guard case .failure = await viewModel.flushPendingWrites() else {
+            return XCTFail("expected the durable culling write to fail")
+        }
+        XCTAssertNotNil(viewModel.errorMessage)
+        XCTAssertEqual(item.asset.flag, .pick)
+        XCTAssertEqual(item.asset.rating, 4)
+
+        try repair()
+        let retried = await session.flushPendingLibraryState()
+        XCTAssertEqual(retried, .success)
+        await viewModel.shutdown()
+    }
+
     func testDiscardPendingWritesDoesNotRetryFailedCullingChangesOnShutdown() async throws {
         let (session, _, ids) = try makeSession(assetCount: 1)
         let viewModel = makeAppViewModel(portableLibrarySession: session)

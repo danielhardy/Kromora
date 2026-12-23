@@ -67,6 +67,10 @@ private struct CullingSelectionControls: View {
             .tint(item.asset.flag == .pick ? .green : .secondary)
             .help("Mark as Pick (P)")
             .accessibilityValue(item.asset.flag == .pick ? "On" : "Off")
+            #if os(iOS)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            #endif
 
             Button {
                 onFlag(item.asset.flag == .reject ? .none : .reject)
@@ -81,6 +85,10 @@ private struct CullingSelectionControls: View {
             .tint(item.asset.flag == .reject ? .red : .secondary)
             .help("Mark as Reject (X)")
             .accessibilityValue(item.asset.flag == .reject ? "On" : "Off")
+            #if os(iOS)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            #endif
 
             HStack(spacing: 2) {
                 ForEach(1...5, id: \.self) { rating in
@@ -100,6 +108,10 @@ private struct CullingSelectionControls: View {
                     )
                     .accessibilityLabel("\(rating) stars")
                     .accessibilityValue(rating == item.asset.rating ? "Selected" : "Not selected")
+                    #if os(iOS)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                    #endif
                 }
             }
             .accessibilityElement(children: .contain)
