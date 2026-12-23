@@ -342,6 +342,92 @@ final class AppLaunchTests: XCTestCase {
         await launch.viewModel?.shutdown()
     }
 
+    /// A culling change and a share job that ignores cancellation are in flight on the old model.
+    /// Both are settled in the old package before the target is composed, and a callback captured
+    /// from the old session cannot reach the replacement model after the switch.
+    func testReplaceLibrarySettlesOldWorkBeforeTargetAndIsolatesStaleCallbacks() async throws {
+        let directory = try Fixtures.makeTempDirectory("AppLaunchStale")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let registry = LocalLibraryRegistry(rootURL: directory.appendingPathComponent("Registry"))
+        let first = try registry.createInstance(displayName: "First")
+        let second = try registry.createInstance(displayName: "Second")
+        let defaults = UserDefaults(suiteName: "AppLaunchStale-\(UUID().uuidString)")!
+        var built: [AppViewModel] = []
+        var atTargetBuild: (shuttingDown: Bool, shareJobs: Int, flag: String?)?
+        var assetID: PortablePhotoAssetID?
+        let firstPackage = registry.packageURL(forInstanceID: first.instanceID)
+        let launch = AppLaunch(
+            settings: KromoraSettings(preferences: defaults),
+            packageURL: firstPackage,
+            native: .macOS(sheets: FakeSheets()), instanceRegistry: registry,
+            makeViewModel: { settings, url in
+                if let previous = built.last, let assetID {
+                    let entry = try? PortableLibraryPackage.open(at: firstPackage)
+                        .readMembershipShard(PortableLibraryPackage.shard(for: assetID))
+                        .entries.first { $0.assetID == assetID }
+                    atTargetBuild = (
+                        previous.isShuttingDown, previous.export.activeJobCount(of: .share),
+                        entry?.summary.flag)
+                }
+                let model = AppViewModel(
+                    engine: RenderEngine.shared, preferences: defaults, includeBundledLooks: false,
+                    portablePackageURL: url, settings: settings,
+                    asynchronousPortableLibraryIndexLoading: true, defersLibraryOpen: true)
+                built.append(model)
+                return model
+            })
+        let old = launch.open()
+        await launch.waitForLibraryOpen()
+        let session = try XCTUnwrap(old.portableLibrary)
+        let assetURL = try Fixtures.writeJPEG(width: 20, height: 16, orientation: 1,
+            named: "stale.jpg", in: directory)
+        let imported = try session.importURLs([assetURL])
+        assetID = imported.imported[0].assetID
+        old.collection.loadPortableAssets(try session.materializedAssets())
+        old.collection.select(at: 0)
+        XCTAssertTrue(old.setFocusedFlag(.pick))
+
+        let started = StaleGate()
+        let release = StaleGate()
+        let job = Task { @MainActor in
+            try await old.export.runJob(.share) {
+                started.open()
+                await release.wait()
+                return 1
+            }
+        }
+        await started.wait()
+        let staleStatus = try XCTUnwrap(old.export.onStatus)
+        let staleError = try XCTUnwrap(old.export.onError)
+
+        let replacement = Task { await launch.replaceLibrary(with: second.instanceID) { _ in .cancel } }
+        while !old.export.isShuttingDown { await Task.yield() }
+        XCTAssertNil(atTargetBuild, "the target is not built while the old job is still draining")
+        release.open()
+        _ = try? await job.value
+        let result = await replacement.value
+        XCTAssertEqual(result, .released)
+
+        let target = try XCTUnwrap(launch.viewModel)
+        XCTAssertNotIdentical(target, old)
+        let observed = try XCTUnwrap(atTargetBuild)
+        XCTAssertTrue(observed.shuttingDown)
+        XCTAssertEqual(observed.shareJobs, 0)
+        XCTAssertEqual(observed.flag, PhotoFlag.pick.rawValue, "the culling change is durable in the old package first")
+
+        let statusBefore = target.statusMessage
+        let errorBefore = target.errorMessage
+        staleStatus("stale status")
+        staleError("stale error")
+        XCTAssertEqual(target.statusMessage, statusBefore)
+        XCTAssertEqual(target.errorMessage, errorBefore)
+        XCTAssertNil(old.export.onStatus)
+        XCTAssertNil(old.export.onError)
+        XCTAssertNil(old.library.onImported)
+        XCTAssertNil(old.persistence.onFailure)
+        await target.shutdown()
+    }
+
     private func corruptMembershipShard(
         _ session: PortableLibrarySession, _ assetID: PortablePhotoAssetID
     ) throws -> () throws -> Void {
@@ -514,5 +600,20 @@ final class AppLaunchTests: XCTestCase {
         XCTAssertTrue(launch.viewModel?.applicationShell.isBackgrounded == true)
         XCTAssertFalse(launch.viewModel?.applicationShell.isMutationAdmissionOpen == true)
         await launch.viewModel?.shutdown()
+    }
+}
+
+@MainActor
+private final class StaleGate {
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    func wait() async {
+        if isOpen { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+    func open() {
+        isOpen = true
+        waiters.forEach { $0.resume() }
+        waiters.removeAll()
     }
 }
