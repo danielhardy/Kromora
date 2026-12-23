@@ -61,13 +61,23 @@ These decisions are approved for roadmap planning and future runner implementati
 
 ### Adaptive information architecture
 
+Prefer a shared, adaptable interface across Mac, iPad, and iPhone wherever it is practical. Review
+the existing Mac SwiftUI views, controls, layout, and interaction code before introducing a mobile
+equivalent; extract and reuse portable presentation as well as the underlying models and behavior.
+The macOS guards introduced during platform isolation are boundaries to examine, not a decision to
+duplicate or discard those interfaces. Isolate genuinely platform-specific input, windows, and native
+services behind narrow boundaries, and retain the existing Mac experience while sharing code. Choose
+and validate the presentation for the available space and interaction method; do not prescribe a
+particular container solely to achieve reuse. This should also leave open the future option of one
+shared interface across iPad and Mac.
+
 Use SwiftUI `NavigationStack` and `NavigationSplitView`, with navigation expressed using stable library and asset IDs. Use native toolbars and an inspector presentation appropriate to the available space. The choice of layout should follow the effective window size, so compact iPad windows and landscape iPhones remain usable. [Apple: NavigationSplitView](https://developer.apple.com/documentation/swiftui/navigationsplitview)
 
 | Workspace | iPhone and compact iPad window | Roomy iPad window |
 | --- | --- | --- |
 | Library | Launch into a responsive thumbnail grid. Navigation title, filter/search, Import, Select, and system menu. Show counts and active filters with accessible labels. | Collapsible leading sidebar with library filters and metadata facets. The grid fills remaining width. Support keyboard and pointer selection and drag and drop. |
 | Photo review | Tap to open the photo. Swipe between members of the current filtered ordering. Show pick/reject, stars, Info, compare, Edit, and Share. A back action restores the grid scroll anchor and selection. | Grid and selected-photo review can coexist where space permits. Provide a full canvas review mode for culling and comparison. |
-| Edit | Large image canvas, navigation and undo/redo controls, and bottom tool selector. The active tool opens a compact adjustment panel with expandable space for controls. Full-screen image inspection is always reachable. | Centered canvas with a collapsible trailing inspector, optional filmstrip, configurable toolbar, and mode controls. Hide the library sidebar during focused editing when needed. |
+| Edit | Large image canvas, navigation and undo/redo controls, and an adaptive way to access editing tools and adjustment content. Full-screen image inspection is always reachable. | Centered canvas with an adaptive inspector, optional filmstrip, configurable toolbar, and mode controls. Hide the library sidebar during focused editing when needed. |
 | Compare | Before/after using a labeled accessible toggle and an optional split handle. Offer side-by-side in landscape or sufficient space. | Side-by-side with synchronized zoom/pan, single-image toggle, and keyboard commands. |
 | Import / export | Native Photos and Files picker, followed by an import review or export options sheet. Present errors and progress within the workflow. | Same workflow and option models, using a popover for short choices and a sheet for substantial tasks. |
 | Settings and library management | Accessible from the Library toolbar. Use a grouped `Form` for library, storage, preferences, help, and privacy. | Same settings with a layout that adapts to the window. |

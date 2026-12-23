@@ -30,23 +30,41 @@ build from source using SwiftPM. We do not distribute DMGs or maintain an update
 
 ### Test policy for agents (inner loop vs. gates)
 
-The suite is ~3,100 tests and the lane audit alone needs a full test-target build, so **never run bare
-`swift test` or a whole `ci-tests.sh` lane to check an edit**. Run tests in proportion to the change:
+The suite is large and the lane audit alone needs a full test-target build. Run focused local checks
+in proportion to the change; leave full lanes to CI by default:
 
 1. **While iterating:** `scripts/test-affected.sh`. It maps changed files (vs. `HEAD`, or `--base main`) to
    the covering suites and runs `swift test --filter` on just those. Use `--list` to preview, `--wide` to
    also include suites that only mention a changed type, or name suites/methods directly
    (`scripts/test-affected.sh CropTests/testFoo`). When a test fails, rerun only that
    `Suite/testMethod` until it passes; do not rerun the affected set each time.
-2. **Before reporting done:** the affected set once, plus `scripts/ci-tests.sh fast` only when you changed
-   shared models, coordinators, or persistence, and `scripts/ci-tests.sh serial` only when you touched
-   render, Core Image, Metal, or AppKit/UI code. Docs, scripts, and `.dg/` changes need no Swift tests.
-3. **Leave to CI:** the full suite, `identity`, `optional`, and `warning-gate`, unless the ticket asks for them
-   or you changed the thing they guard (relocation/identity code for `identity`).
+2. **Before handoff:** run the affected set once and add focused suites or checks needed for the actual
+   behavior and risks, including relevant render or persistence coverage. Inspect the selection: name
+   and type matching cannot discover every dependency. Docs and `.dg/` changes need no Swift tests;
+   verify scripts with checks relevant to their behavior.
+3. **Verification:** independently assess the evidence and acceptance criteria. Verifiers may select
+   additional focused tests, integration checks, or a broader lane when a concrete risk, finding, or
+   explicit ticket requirement justifies it. Do not repeat an implementer's successful checks by
+   default; rerun when independent confirmation or subsequent changes make that useful. Record checks
+   actually run and any remaining verification gaps. For committed work, select suites using the
+   implementation's base revision or explicit suite names; an empty diff against `HEAD` is not
+   evidence that no verification is needed.
+4. **Leave to CI:** full `fast`, `serial`, `identity`, `optional`, and `warning-gate` lanes and the full
+   suite by default. Run a full lane locally only when explicitly required or justified by a concrete
+   risk, failure, or changes to the test infrastructure itself; explain why in the handoff.
 
-Run a lane or the affected set once per change set, not after every small edit. If
-`test-affected.sh` finds no covering suite for a new source file, that is a signal to add a focused test
-for it, not to fall back to the full suite.
+Run the selected set once per change set, not after every small edit; rerun only failing tests while
+fixing them. If `test-affected.sh` finds no covering suite for a new source file, add an appropriate
+focused test or document why another targeted check covers it; do not fall back to the full suite.
+
+Plan expensive builds and platform probes before running them: reuse a successful check when it
+already covers the requirement, and batch related changes before the final run. Rerun only checks
+affected by later changes; a comment-only or other non-behavioral edit does not invalidate an earlier
+test run. When testing a probe's failure detection, prefer a small targeted negative check over
+repeating the entire platform build where possible. Do not run a second copy of a slow check because
+the first is quiet or outlasts a tool call: track its actual process or task and collect its exit status.
+If a check times out, confirm it has stopped before retrying, preserve its results, and explain any
+unverified requirement rather than repeatedly restarting expensive work.
 
 CI runs on GitHub Actions' arm64 `xcode-27` image with Xcode 27 and the macOS 27 SDK. That hosted
 image is currently in preview. The package, app bundle, and distributable still target **macOS 26

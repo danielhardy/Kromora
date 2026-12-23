@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Run only the XCTest suites that cover what you changed. This is the inner-loop command; the
-# full `scripts/ci-tests.sh fast|serial` lanes are the pre-handoff and CI gates, not an edit loop.
+# full `scripts/ci-tests.sh fast|serial` lanes normally run in CI, not at every local handoff.
 #
 # How suites are chosen (no hand-kept table):
 #   1. Changed test files contribute their own XCTestCase classes.

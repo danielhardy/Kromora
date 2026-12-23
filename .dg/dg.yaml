@@ -27,7 +27,7 @@ git:
     conflict_runner: off
 agents:
   claim_ttl_minutes: 60
-  default_actor: claude
+  default_actor: codex
   supported:
     - cursor
     - claude
@@ -52,8 +52,8 @@ agents:
     enabled: true
     yolo: true
     runner:
-      kind: claude
-      model: haiku
+      kind: codex
+      model: gpt-6-luna
       thinking: xhigh
     max_concurrency: 1
     labels: []
@@ -88,10 +88,10 @@ agents:
   verification:
     enabled: true
     max_concurrency: 1
-    default_actor: pi
+    default_actor: claude
     runner:
-      kind: pi
-      model: omlx/Qwen4-35B-A3B-oQ4e-mtp
+      kind: claude
+      model: sonnet
       thinking: high
     action_mode: safe_fixes
     completion: auto

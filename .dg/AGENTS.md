@@ -5,20 +5,19 @@ This project is managed with DispatchGraph: markdown issues, YAML boards, and an
 ## Agent setup
 
 - Supported agents: cursor, claude, opencode, codex, pi.
-- Default claim actor: `claude`.
+- Default claim actor: `codex`.
 - AI-created tickets may start in `ready` only when they have a meaningful objective, acceptance criteria, complete context, and no unresolved dependencies; otherwise they stay in `backlog`.
 - Skip permission prompts on pickup for: cursor, claude, opencode, codex, pi.
-- Pickup is enabled (`dg pickup`) with runner `claude` (model `haiku`).
+- Pickup is enabled (`dg pickup`) with runner `codex` (model `gpt-6-luna`).
 - Yolo mode is enabled: pickup promotes successful `review` handoffs to `verification`, except issues marked `human_review_required: true`; those stay at the human review gate.
 - Worktree isolation is disabled; `dg pickup` permits only one active claim in this shared working tree and waits for it to be released or expire before starting another.
-- Counterpoint verification is enabled; default verifier: `pi` (model `omlx/Qwen4-35B-A3B-oQ4e-mtp`).
+- Counterpoint verification is enabled; default verifier: `claude` (model `sonnet`).
 - Pickup automatically moves successful implementation handoffs from `review` to `verification`, releases the implementation lease, and launches the verifier.
-- Verification uses its own process pool (max 1), but shares the working tree with implementation; process one issue at a time and avoid overlapping changes.
+- Verification uses its own process pool (max 1), independent from implementation pickup (max 1); worktrees isolate checkouts, but API spend and local services remain shared.
 - Verifiers review correctness, maintainability, security, and performance; apply only localized safe fixes; create `verification`-labeled child tickets for broader findings; for blocking implementation rework, update the issue body with exact corrections and send it to `ready`, or create a specific linked child; use `review` only when a human is needed or the issue has `human_review_required: true`; pass by completing to `done`.
 - Verification report contract: every pass records `verdict`, `acceptance_criteria` (each with `criterion`, `result`, and optional `notes`), `checks_run`, `findings`, `fixes`, and `verification_commits` through `project_complete_issue` or `dg issue complete --verification-report '<json>'`. Completion fills `actor` and the resolved pickup `model` authoritatively; use `unknown` when no model was available.
 - For a blocker needing implementation rework, update the issue body with what failed, what must change, and how to verify it, then use `dg issue report-blocker <id> --verification-report '<json>' --summary "<plain-text summary>"`; it records the report, releases the verifier claim, and returns the issue to `ready`. For an isolated blocker, create/link an urgent child in one operation with `--follow-up-title "<title>" --follow-up-body "<failed behavior; expected outcome; acceptance criteria>" [--destination READY]` or `project_report_verification_blocker` with `follow_up` containing both title and body. The parent stays in `verification` until every child is done. Pass the same `--operation-id` (MCP `operation_id`) when retrying. Use `review` only when a human is needed (including `dg issue block`) or the issue explicitly has `human_review_required: true`. Do not complete a blocker to `done`.
 - The structured report is machine-readable input for the completion tool only. Do not paste raw JSON into your final response; end with a concise, normal-text summary of the outcome, checks, findings, fixes, and any child blocker ticket.
-- Work directly on `development`; passing verification completes the issue without a separate landing queue.
 
 ## Quick start for agents
 
@@ -65,14 +64,14 @@ free-form actor strings and do not enforce this rule.
 
 ## Git workflow
 
-- Work directly on `development`; claims do not create per-issue branches or worktrees.
+- Work directly on the current branch — claims do not assign a per-issue branch or worktree (`git.branch_per_issue` is off).
 - Keep the working tree to **one issue** at a time — do not pile unrelated tickets into the same session.
-- Commit coherent work on `development` when the change is ready for review.
+- Commit coherent work on the current branch when the change is ready for review.
 - Start every commit subject with the issue id and a colon, followed by a short description (for example, KRMA-105: fix board column overflow). This applies to the implementation handoff commit and any follow-up verification fix commits for that issue.
 - Keep `.dg/` issue, board, and asset changes for an issue together with its code in one commit, or group them in a single tracker batch; never make one commit per tracker file.
 - At implementation handoff with `git.auto_commit` off, leave DispatchGraph-owned lifecycle writes (claims, comments, status transitions, and event records) uncommitted; let DispatchGraph record them through its normal lifecycle.
 - Implementation agents move the issue to `review` with a short summary comment. Do **not** mark `done` or merge unless a human or CI asks you to.
-- Verification agents continue in the same working tree; on pass they submit a structured report and complete to `done`.
+- Verification agents continue in the same working tree using the project Git mode; on pass they may complete to `done` after appending a structured report.
 - Push or open a PR only when a human asks or project policy clearly allows it (`git.mode` is manual and `auto_commit` is off by default).
 
 ## Implementation handoff termination
