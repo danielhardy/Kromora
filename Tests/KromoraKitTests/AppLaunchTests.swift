@@ -201,6 +201,156 @@ final class AppLaunchTests: XCTestCase {
         _ = models
     }
 
+    /// Exercise the production release flow against an actual package write failure. Retry
+    /// repairs the old package and persists its pending culling state before replacement opens.
+    func testReplaceLibraryRetriesFailedPackageFlushBeforeOpeningTarget() async throws {
+        let directory = try Fixtures.makeTempDirectory("AppLaunchRetryReplace")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let registry = LocalLibraryRegistry(rootURL: directory.appendingPathComponent("Registry"))
+        let first = try registry.createInstance(displayName: "First")
+        let second = try registry.createInstance(displayName: "Second")
+        let defaults = UserDefaults(suiteName: "AppLaunchRetryReplace-\(UUID().uuidString)")!
+        var repair: (() throws -> Void)?
+        var buildURLs: [URL] = []
+        let launch = AppLaunch(
+            settings: KromoraSettings(preferences: defaults),
+            packageURL: registry.packageURL(forInstanceID: first.instanceID),
+            native: .macOS(sheets: FakeSheets()), instanceRegistry: registry,
+            makeViewModel: { settings, url in
+                buildURLs.append(url)
+                let model = AppViewModel(
+                    engine: RenderEngine.shared, preferences: defaults, includeBundledLooks: false,
+                    portablePackageURL: url, settings: settings,
+                    asynchronousPortableLibraryIndexLoading: true, defersLibraryOpen: true)
+                return model
+            })
+        let previous = launch.open()
+        await launch.waitForLibraryOpen()
+        let session = try XCTUnwrap(previous.portableLibrary)
+        let assetURL = try Fixtures.writeJPEG(width: 20, height: 16, orientation: 1,
+            named: "pending-cull.jpg", in: directory)
+        let imported = try session.importURLs([assetURL])
+        previous.collection.loadPortableAssets(try session.materializedAssets())
+        previous.collection.select(at: 0)
+        XCTAssertTrue(previous.setFocusedRating(4))
+        repair = try corruptMembershipShard(session, imported.imported[0].assetID)
+
+        var choices = 0
+        let result = await launch.replaceLibrary(with: second.instanceID) { failure in
+            choices += 1
+            guard case .failure = failure else { return .cancel }
+            try? repair?()
+            return .retry
+        }
+        XCTAssertEqual(result, .released)
+        XCTAssertEqual(choices, 1)
+        XCTAssertTrue(previous.isShuttingDown)
+        XCTAssertEqual(buildURLs.count, 2, "the target is built only after old flush and shutdown")
+        let stored = try PortableLibraryPackage.open(at: registry.packageURL(forInstanceID: first.instanceID))
+            .readMembershipShard(PortableLibraryPackage.shard(for: imported.imported[0].assetID))
+            .entries.first { $0.assetID == imported.imported[0].assetID }
+        XCTAssertEqual(stored?.summary.rating, 4)
+        await launch.viewModel?.shutdown()
+    }
+
+    func testReplaceLibraryCancelAfterRealFlushFailureRestoresOldAdmission() async throws {
+        let directory = try Fixtures.makeTempDirectory("AppLaunchCancelFlush")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let registry = LocalLibraryRegistry(rootURL: directory.appendingPathComponent("Registry"))
+        let first = try registry.createInstance(displayName: "First")
+        let second = try registry.createInstance(displayName: "Second")
+        let defaults = UserDefaults(suiteName: "AppLaunchCancelFlush-\(UUID().uuidString)")!
+        let launch = AppLaunch(
+            settings: KromoraSettings(preferences: defaults),
+            packageURL: registry.packageURL(forInstanceID: first.instanceID),
+            native: .macOS(sheets: FakeSheets()), instanceRegistry: registry,
+            makeViewModel: { settings, url in AppViewModel(
+                engine: RenderEngine.shared, preferences: defaults, includeBundledLooks: false,
+                portablePackageURL: url, settings: settings,
+                asynchronousPortableLibraryIndexLoading: true, defersLibraryOpen: true) })
+        let old = launch.open()
+        await launch.waitForLibraryOpen()
+        let session = try XCTUnwrap(old.portableLibrary)
+        let assetURL = try Fixtures.writeJPEG(width: 20, height: 16, orientation: 1,
+            named: "cancel-cull.jpg", in: directory)
+        _ = try session.importURLs([assetURL])
+        old.collection.loadPortableAssets(try session.materializedAssets())
+        old.collection.select(at: 0)
+        XCTAssertTrue(old.setFocusedFlag(.pick))
+        let imported = try XCTUnwrap(session.materializedAssets().first)
+        let repair = try corruptMembershipShard(session, PortablePhotoAssetID(
+            uuid: try XCTUnwrap(UUID(uuidString: String(imported.id.raw.dropFirst("portable:".count))))))
+        var choices = 0
+        let result = await launch.replaceLibrary(with: second.instanceID) { failure in
+            choices += 1
+            if case .failure = failure { return .cancel }
+            return .retry
+        }
+        XCTAssertEqual(result, .declined)
+        XCTAssertEqual(choices, 1)
+        XCTAssertTrue(launch.viewModel === old)
+        XCTAssertTrue(old.applicationShell.isMutationAdmissionOpen)
+        XCTAssertFalse(old.persistence.isMutationAdmissionSuspended)
+        XCTAssertEqual(try registry.loadSnapshot().activeInstanceID, nil)
+        try repair()
+        await old.shutdown()
+    }
+
+    func testReplaceLibraryDiscardsRealFailedFlushAndDoesNotPersistOldCullingChange() async throws {
+        let directory = try Fixtures.makeTempDirectory("AppLaunchDiscardFlush")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let registry = LocalLibraryRegistry(rootURL: directory.appendingPathComponent("Registry"))
+        let first = try registry.createInstance(displayName: "First")
+        let second = try registry.createInstance(displayName: "Second")
+        let defaults = UserDefaults(suiteName: "AppLaunchDiscardFlush-\(UUID().uuidString)")!
+        let launch = AppLaunch(
+            settings: KromoraSettings(preferences: defaults),
+            packageURL: registry.packageURL(forInstanceID: first.instanceID),
+            native: .macOS(sheets: FakeSheets()), instanceRegistry: registry,
+            makeViewModel: { settings, url in AppViewModel(
+                engine: RenderEngine.shared, preferences: defaults, includeBundledLooks: false,
+                portablePackageURL: url, settings: settings,
+                asynchronousPortableLibraryIndexLoading: true, defersLibraryOpen: true) })
+        let old = launch.open()
+        await launch.waitForLibraryOpen()
+        let session = try XCTUnwrap(old.portableLibrary)
+        let assetURL = try Fixtures.writeJPEG(width: 20, height: 16, orientation: 1,
+            named: "discard-cull.jpg", in: directory)
+        let imported = try session.importURLs([assetURL])
+        old.collection.loadPortableAssets(try session.materializedAssets())
+        old.collection.select(at: 0)
+        XCTAssertTrue(old.setFocusedFlag(.pick))
+        let repair = try corruptMembershipShard(session, imported.imported[0].assetID)
+        var choices = 0
+        let result = await launch.replaceLibrary(with: second.instanceID) { failure in
+            choices += 1
+            if case .failure = failure { return .discard }
+            return .cancel
+        }
+        XCTAssertEqual(result, .releasedWithoutSaving)
+        XCTAssertEqual(choices, 1)
+        XCTAssertTrue(old.isShuttingDown)
+        try repair()
+        let shard = try PortablePackageLease.acquire(
+            at: registry.packageURL(forInstanceID: first.instanceID), deviceName: "test",
+            processID: ProcessInfo.processInfo.processIdentifier, writerHostID: "test")
+        let stored = try PortableLibraryPackage.open(at: registry.packageURL(forInstanceID: first.instanceID))
+            .readMembershipShard(PortableLibraryPackage.shard(for: imported.imported[0].assetID))
+            .entries.first { $0.assetID == imported.imported[0].assetID }
+        XCTAssertNil(stored?.summary.flag)
+        try shard.release()
+        await launch.viewModel?.shutdown()
+    }
+
+    private func corruptMembershipShard(
+        _ session: PortableLibrarySession, _ assetID: PortablePhotoAssetID
+    ) throws -> () throws -> Void {
+        let url = try session.package.membershipURL(for: PortableLibraryPackage.shard(for: assetID))
+        let original = try Data(contentsOf: url)
+        try Data("not json".utf8).write(to: url)
+        return { try original.write(to: url) }
+    }
+
     func testReplaceLibraryCancelKeepsOldModelAndAdmissionOpen() async throws {
         let directory = try Fixtures.makeTempDirectory("AppLaunchCancelReplace")
         defer { try? FileManager.default.removeItem(at: directory) }
