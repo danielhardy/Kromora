@@ -58,6 +58,10 @@ final class ApplicationShellCoordinator {
     private var maintenanceTriggerTask: Task<Void, Never>?
     private var backgroundTask: Task<Void, Never>?
     private var foregroundTask: Task<Void, Never>?
+    /// The generation `foregroundTask` was started for. A foreground task whose generation a
+    /// later background event advanced is superseded: a newer foreground return must start its
+    /// own verification instead of sharing it.
+    private var foregroundTaskGeneration = 0
     /// True only while the foreground hook is inside its lease operation. A foreground task
     /// still waiting for a background checkpoint must not be awaited by that checkpoint.
     private var isForegroundLeaseOperationRunning = false
@@ -175,24 +179,29 @@ final class ApplicationShellCoordinator {
     /// paused, and the next foreground event retries. Concurrent foreground events
     /// (`willEnterForeground`, then `didBecomeActive`) share the one running check.
     private func beginForegroundVerification() {
-        guard !isShuttingDown, foregroundTask == nil else { return }
+        guard !isShuttingDown else { return }
+        // Share a running check only while no background event has superseded it; a stale one
+        // will exit without reopening admission, so it cannot answer this foreground return.
+        if foregroundTask != nil, foregroundTaskGeneration == phaseGeneration { return }
         isBackgrounded = false
         isWriteAdmissionPausedForUncertainOwnership = true
         phaseGeneration &+= 1
         let generation = phaseGeneration
+        foregroundTaskGeneration = generation
         foregroundTask = Task { [weak self] in
             guard let self else { return }
             // A background checkpoint still draining owns the lease transition: let it settle
             // (checkpoint, then suspend) before verifying, never against a half-suspended lease.
             await self.backgroundTask?.value
             guard !self.isShuttingDown, self.phaseGeneration == generation else {
-                self.foregroundTask = nil
+                if self.foregroundTaskGeneration == generation { self.foregroundTask = nil }
                 return
             }
             self.isForegroundLeaseOperationRunning = true
             let verified = await self.onEnteringForeground?() ?? true
             self.isForegroundLeaseOperationRunning = false
-            self.foregroundTask = nil
+            // A newer foreground return may already own `foregroundTask`; leave it alone.
+            if self.foregroundTaskGeneration == generation { self.foregroundTask = nil }
             guard !self.isShuttingDown, self.phaseGeneration == generation else { return }
             self.isWriteAdmissionPausedForUncertainOwnership = !verified
             if verified { self.scheduleMaintenance() }

@@ -233,6 +233,66 @@ final class ApplicationLifecycleTests: TempDirectoryTestCase {
         await harness.coordinator.shutdown()
     }
 
+    func testForegroundAfterSupersededForegroundStillVerifiesAndReopens() async throws {
+        let harness = makeCoordinator()
+        let gate = Gate()
+        var verificationCalls = 0
+        harness.coordinator.onCheckpointForBackground = {
+            await gate.wait()
+            return true
+        }
+        harness.coordinator.onEnteringForeground = {
+            verificationCalls += 1
+            return true
+        }
+
+        harness.lifecycle.send(.didEnterBackground)
+        harness.lifecycle.send(.willEnterForeground)
+        harness.lifecycle.send(.didEnterBackground)
+        harness.lifecycle.send(.willEnterForeground)
+        harness.lifecycle.send(.didBecomeActive)
+        await gate.open()
+        try await waitUntil("final foreground verifies") { verificationCalls == 1 }
+        try await waitUntil("admission reopens") { harness.coordinator.isMutationAdmissionOpen }
+        XCTAssertFalse(harness.coordinator.isBackgrounded)
+        await harness.coordinator.shutdown()
+    }
+
+    func testForegroundAfterBackgroundDuringVerificationVerifiesAgainWithoutOverlap() async throws {
+        let harness = makeCoordinator()
+        let gate = Gate()
+        var verifying = false
+        var overlapDetected = false
+        var checkpointCalls = 0
+        var verificationCalls = 0
+        harness.coordinator.onEnteringForeground = {
+            verificationCalls += 1
+            overlapDetected = overlapDetected || verifying
+            verifying = true
+            if verificationCalls == 1 { await gate.wait() }
+            verifying = false
+            return true
+        }
+        harness.coordinator.onCheckpointForBackground = {
+            checkpointCalls += 1
+            overlapDetected = overlapDetected || verifying
+            return true
+        }
+
+        harness.lifecycle.send(.willEnterForeground)
+        try await waitUntil("first verification started") { verifying }
+        harness.lifecycle.send(.didEnterBackground)
+        harness.lifecycle.send(.willEnterForeground)
+        await gate.open()
+        try await waitUntil("second verification completes") {
+            verificationCalls == 2 && !verifying && harness.coordinator.isMutationAdmissionOpen
+        }
+        XCTAssertEqual(checkpointCalls, 1)
+        XCTAssertFalse(harness.coordinator.isBackgrounded)
+        XCTAssertFalse(overlapDetected, "lease verification and suspension must not overlap")
+        await harness.coordinator.shutdown()
+    }
+
     func testBackgroundDuringForegroundVerificationWaitsThenCheckpointsAndSuspends() async throws {
         let harness = makeCoordinator()
         let gate = Gate()
