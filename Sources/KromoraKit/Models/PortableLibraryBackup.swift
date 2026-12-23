@@ -203,7 +203,8 @@ struct PortablePackageSnapshotValidation: Equatable, Sendable {
 /// transient recovery state (`Recovery/Transactions/`, `Recovery/Staging/`) are excluded.
 enum PortablePackageSnapshotCopy {
     static let canonicalRoots = [
-        "manifest.json", "Catalog/Membership", "Assets", "Looks", "Recovery/Quarantine",
+        "manifest.json", "Catalog/LibraryID", "Catalog/Membership", "Assets", "Looks",
+        "Recovery/Quarantine",
     ]
     static let transientRoots = ["Recovery/Transactions", "Recovery/Staging"]
 
@@ -284,10 +285,12 @@ enum PortablePackageSnapshotCopy {
         for path in canonicalRoots {
             let url = root.appendingPathComponent(path)
             guard fm.fileExists(atPath: url.path) else { continue }
-            if path == "manifest.json" {
-                try walk(path)
-            } else {
+            var isDirectory = ObjCBool(false)
+            _ = fm.fileExists(atPath: url.path, isDirectory: &isDirectory)
+            if isDirectory.boolValue {
                 try descend(path)
+            } else {
+                try walk(path)
             }
         }
         files.sort { $0.relativePath < $1.relativePath }

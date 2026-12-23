@@ -2005,13 +2005,14 @@ struct PortablePackageTransaction {
     ///
     /// Publication replaces a file with two renames (current file to its journal backup, then
     /// the staged replacement to canonical), so a crash can leave canonical `manifest.json`
-    /// absent. In that rename gap the journal's backup (the pre-transaction manifest) and its
-    /// staged replacement are the only identity evidence, both inside the validated
-    /// transaction directory. Either candidate naming this package verifies the journal and
-    /// the ordinary rollback then restores the backup; a valid canonical manifest naming a
-    /// different package is always a stop, and no candidate match is a stop. The verifying
-    /// candidate must also pass admission, so an incompatible newer package is refused
-    /// before any journal is replayed.
+    /// absent. A present-but-undecodable canonical manifest is treated as the same gap: it
+    /// cannot name the package, so recovery uses the rename-gap path rather than refusing
+    /// immediately. Journal candidates alone are self-attesting, so when `Catalog/LibraryID`
+    /// is present the candidate must also match that independent package identity. Packages
+    /// created before that file existed still recover from a matching journal candidate.
+    /// A valid canonical manifest naming a different package is always a stop, and no
+    /// candidate match is a stop. The verifying candidate must also pass admission, so an
+    /// incompatible newer package is refused before any journal is replayed.
     private static func verifyJournalIdentity(
         _ journal: PortablePackageTransactionJournal, packageID: UUID,
         unsafe: (String) -> PortablePackageTransactionError, packageRoot: URL
@@ -2025,6 +2026,11 @@ struct PortablePackageTransaction {
                 throw unsafe("journal belongs to a different package")
             }
             return
+        }
+        if let recordedID = PortableLibraryPackage.recordedLibraryID(at: packageRoot),
+            recordedID != packageID
+        {
+            throw unsafe("journal belongs to a different package")
         }
         func candidate(at url: URL?) -> PortablePackageManifest? {
             guard let url, let data = try? Data(contentsOf: url) else { return nil }

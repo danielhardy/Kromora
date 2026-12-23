@@ -278,6 +278,7 @@ final class PortableLibrarySession {
                     at: normalizedRoot, asynchronousIndexLoading: asynchronousIndexLoading
                 )
             }
+            try package.writeLibraryIdentity()
         } catch {
             try? lease.release()
             throw error

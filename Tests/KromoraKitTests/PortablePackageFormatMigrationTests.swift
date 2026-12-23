@@ -519,6 +519,38 @@ final class PortablePackageFormatMigrationTests: TempDirectoryTestCase {
 
     // MARK: - Rename gap
 
+    func testRenameGapRefusesForeignJournalAndBackup() throws {
+        let (foreignPackage, foreignURL) = try makePackage(named: "ForeignJournal")
+        var replacement = foreignPackage.manifest
+        replacement.writerVersion = "9.9"
+        let journal = try interruptTransactionBeforeManifestPublish(
+            package: foreignPackage, packageURL: foreignURL,
+            replacementManifest: try foreignPackage.encodedManifest(replacement))
+        let foreignBackup = try simulateRenameGap(packageURL: foreignURL, journal: journal)
+
+        let (destination, destinationURL) = try makePackage(named: "NoManifestDestination")
+        let transactions = destinationURL.appendingPathComponent("Recovery/Transactions")
+        let staging = destinationURL.appendingPathComponent(journal.stagingDirectory)
+        try FileManager.default.createDirectory(at: transactions, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        let file = try XCTUnwrap(journal.files.first(where: { $0.relativePath == "manifest.json" }))
+        let backupPath = try XCTUnwrap(file.backupPath)
+        let destinationBackup = destinationURL.appendingPathComponent(backupPath)
+        try FileManager.default.createDirectory(
+            at: destinationBackup.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: foreignBackup, to: destinationBackup)
+        let journalURL = transactions.appendingPathComponent("\(journal.transactionID.uuidString).json")
+        try PackageJSONCoder.encode(journal).write(to: journalURL)
+        try FileManager.default.removeItem(at: manifestURL(in: destinationURL))
+
+        XCTAssertEqual(
+            PortableLibraryPackage.recordedLibraryID(at: destinationURL),
+            destination.manifest.libraryID)
+        XCTAssertThrowsError(try PortableLibrarySession.acquire(at: destinationURL, now: now))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: lockURL(in: destinationURL).path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: manifestURL(in: destinationURL).path))
+    }
+
     func testSessionOpenRecoversRenameGapToPreTransactionManifest() throws {
         let (package, url) = try makePackage(named: "RenameGap")
         let preTransactionBytes = try Data(contentsOf: manifestURL(in: url))

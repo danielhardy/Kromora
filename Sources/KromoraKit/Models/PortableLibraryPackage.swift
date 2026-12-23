@@ -829,6 +829,28 @@ struct PortableLibraryPackage: Sendable {
     let rootURL: URL
     private(set) var manifest: PortablePackageManifest
 
+    /// Independent package identity kept beside the membership catalog. Unlike `manifest.json`,
+    /// this file is not replaced by the two-rename publication sequence, so rename-gap recovery
+    /// can bind a journal candidate to this package without trusting the journal alone.
+    static let libraryIdentityRelativePath = "Catalog/LibraryID"
+
+    static func recordedLibraryID(at rootURL: URL) -> UUID? {
+        let url = rootURL.appendingPathComponent(libraryIdentityRelativePath)
+        guard let data = try? Data(contentsOf: url),
+            let text = String(data: data, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+            let libraryID = UUID(uuidString: text)
+        else { return nil }
+        return libraryID
+    }
+
+    func writeLibraryIdentity() throws {
+        let url = try packageURL(for: Self.libraryIdentityRelativePath)
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try writeDurably(Data(manifest.libraryID.uuidString.lowercased().utf8), to: url)
+    }
+
     static func create(
         at rootURL: URL,
         manifest: PortablePackageManifest = .init()
@@ -1013,6 +1035,7 @@ struct PortableLibraryPackage: Sendable {
 
     private func writeManifest() throws {
         try writeJSON(manifest, to: packageURL(for: "manifest.json"))
+        try writeLibraryIdentity()
     }
 
     // internal (not private): LibraryQueryControllerTests corrupts a specific shard file on disk

@@ -12,6 +12,7 @@ the storage and architecture guides.
 ```text
 <library>.kromoralibrary/
   manifest.json
+  Catalog/LibraryID                         # independent logical library ID for rename-gap recovery
   Catalog/Membership/00.json … ff.json
   Assets/<first-two-uuid-hex>/<asset-uuid>/asset.json
   Assets/<first-two-uuid-hex>/<asset-uuid>/Original/source.<ext>
@@ -51,13 +52,15 @@ supported version, when `minimumReaderVersion` is numerically greater than this 
 version (`"1.0"`), or when a `true` feature flag is outside the required-feature allowlist (empty
 today: no required feature has shipped, so any `true` flag refuses). The same gate runs before
 transaction recovery replays a journal, including the rename gap where canonical `manifest.json`
-is absent and identity comes from the journal's backup or staged candidate. The edit-revision
+is absent. In that gap a present `Catalog/LibraryID` is the independent package identity; the
+journal's backup or staged candidate must name the same `libraryID`. A present-but-undecodable
+canonical manifest is treated as the same gap. The edit-revision
 envelope `schemaVersion` is likewise enforced on read. The full contract, feature classes and
 release sequencing live in [`mobile-format-compatibility.md`](../research/mobile-format-compatibility.md).
 
 **Manifest migration.** `PortableLibraryPackage.migrateManifest` is the only sanctioned in-place
 format upgrade: under the writer lease it preserves the logical `libraryID`, verifies a
-byte-identical pre-migration copy of the current manifest beside the package before staging,
+byte-identical pre-migration copy of the current manifest in `Recovery/PreMigration` before staging,
 validates the transformed manifest against the same admission gate (a build cannot publish a
 format it cannot itself read), and publishes it as one package transaction. A failed or
 interrupted migration rolls back to the pre-migration bytes from the journal and leaves the
