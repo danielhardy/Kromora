@@ -244,6 +244,48 @@ final class PortableLibraryTransferArchiveTests: TempDirectoryTestCase {
         XCTAssertEqual(try Data(contentsOf: destination), sentinel)
     }
 
+    func testExclusivePublicationPreservesDestinationCreatedAfterPreflight() throws {
+        let source = try package()
+        let archive = tempDirectory.appendingPathComponent("race-export.kromoratransfer")
+        let sentinel = Data("created during publication".utf8)
+        XCTAssertThrowsError(try PortableLibraryTransferArchive.export(
+            snapshotAt: source.rootURL, to: archive,
+            capacityProvider: { _ in UInt64.max },
+            beforePublication: { try sentinel.write(to: archive) }
+        )) { XCTAssertEqual($0 as? PortableLibraryTransferArchive.Failure, .destinationExists) }
+        XCTAssertEqual(try Data(contentsOf: archive), sentinel)
+
+        let normalArchive = tempDirectory.appendingPathComponent("race-import-source.kromoratransfer")
+        _ = try PortableLibraryTransferArchive.export(
+            snapshotAt: source.rootURL, to: normalArchive, capacityProvider: { _ in UInt64.max })
+        let destination = tempDirectory.appendingPathComponent("race-import-destination")
+        XCTAssertThrowsError(try PortableLibraryTransferArchive.importArchive(
+            at: normalArchive, to: destination, capacityProvider: { _ in UInt64.max },
+            beforePublication: { try FileManager.default.createDirectory(
+                at: destination, withIntermediateDirectories: false) }
+        )) { XCTAssertEqual($0 as? PortableLibraryTransferArchive.Failure, .destinationExists) }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: destination.path))
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: destination.appendingPathComponent("manifest.json").path))
+    }
+
+    func testCapacityProviderRejectsInsufficientExportAndImportSpace() throws {
+        let source = try package()
+        let archive = tempDirectory.appendingPathComponent("capacity-source.kromoratransfer")
+        XCTAssertThrowsError(try PortableLibraryTransferArchive.export(
+            snapshotAt: source.rootURL, to: archive, capacityProvider: { _ in 0 }
+        )) { XCTAssertEqual($0 as? PortableLibraryTransferArchive.Failure, .insufficientSpace) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: archive.path))
+
+        _ = try PortableLibraryTransferArchive.export(
+            snapshotAt: source.rootURL, to: archive, capacityProvider: { _ in UInt64.max })
+        let destination = tempDirectory.appendingPathComponent("capacity-import-destination")
+        XCTAssertThrowsError(try PortableLibraryTransferArchive.importArchive(
+            at: archive, to: destination, capacityProvider: { _ in 1 }
+        )) { XCTAssertEqual($0 as? PortableLibraryTransferArchive.Failure, .insufficientSpace) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+    }
+
     func testExportRefusesSnapshotWithUnsafeLinkAndPublishesNothing() throws {
         let source = try package()
         let outside = tempDirectory.appendingPathComponent("outside.bin")

@@ -11,6 +11,22 @@ struct PortableLibraryTransferArchive {
     static let maximumPayloadBytes: UInt64 = 1 << 40
     static let chunkSize = 64 * 1024
 
+    typealias CapacityProvider = @Sendable (URL) throws -> UInt64
+
+    private static let volumeCapacity: CapacityProvider = { url in
+        var volumeURL = url
+        while !FileManager.default.fileExists(atPath: volumeURL.path) {
+            let parent = volumeURL.deletingLastPathComponent()
+            guard parent != volumeURL else { throw Failure.insufficientSpace }
+            volumeURL = parent
+        }
+        guard let capacity = try volumeURL.resourceValues(
+            forKeys: [.volumeAvailableCapacityForImportantUsageKey]
+        ).volumeAvailableCapacityForImportantUsage, capacity >= 0
+        else { throw Failure.insufficientSpace }
+        return UInt64(capacity)
+    }
+
     struct Inventory: Codable, Equatable, Sendable {
         struct Entry: Codable, Equatable, Sendable {
             let path: String
@@ -56,7 +72,9 @@ struct PortableLibraryTransferArchive {
     @discardableResult
     static func export(
         snapshotAt root: URL, to destination: URL,
-        isCancelled: @Sendable () -> Bool = { false }
+        isCancelled: @Sendable () -> Bool = { false },
+        capacityProvider: CapacityProvider = volumeCapacity,
+        beforePublication: @Sendable () throws -> Void = {}
     ) throws -> PortableLibrarySnapshotIdentity {
         let source = try PortableLibraryBackup.verifiedInventory(at: root, isCancelled: isCancelled)
         let inventory = Inventory(
@@ -64,9 +82,13 @@ struct PortableLibraryTransferArchive {
             entries: source.files.map {
                 .init(path: $0.relativePath, size: $0.byteCount, sha256: $0.checksum)
             })
-        _ = try validate(inventory)
+        let total = try validate(inventory)
+        let header = try encoded(inventory)
         let fm = FileManager.default
         guard !fm.fileExists(atPath: destination.path) else { throw Failure.destinationExists }
+        let capacity = try capacityProvider(destination.deletingLastPathComponent())
+        let (required, overflow) = total.addingReportingOverflow(UInt64(header.count + 72))
+        guard !overflow, required <= capacity else { throw Failure.insufficientSpace }
         try fm.createDirectory(
             at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         let staging = destination.deletingLastPathComponent().appendingPathComponent(
@@ -75,7 +97,6 @@ struct PortableLibraryTransferArchive {
         defer { try? fm.removeItem(at: staging) }
         let output = try FileHandle(forWritingTo: staging)
         defer { try? output.close() }
-        let header = try encoded(inventory)
         try output.write(contentsOf: magic)
         try output.write(contentsOf: Data(String(format: "%08x", header.count).utf8))
         try output.write(contentsOf: Data(hash(header).utf8))
@@ -92,7 +113,10 @@ struct PortableLibraryTransferArchive {
         }
         try output.synchronize()
         try output.close()
-        guard rename(staging.path, destination.path) == 0 else { throw Failure.destinationExists }
+        try beforePublication()
+        guard renamex_np(staging.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
+            throw Failure.destinationExists
+        }
         return source.identity
     }
 
@@ -101,8 +125,10 @@ struct PortableLibraryTransferArchive {
     @discardableResult
     static func importArchive(
         at archive: URL, to snapshotDirectory: URL,
-        availableBytes: UInt64 = maximumPayloadBytes,
-        isCancelled: @Sendable () -> Bool = { false }
+        availableBytes: UInt64? = nil,
+        isCancelled: @Sendable () -> Bool = { false },
+        capacityProvider: CapacityProvider = volumeCapacity,
+        beforePublication: @Sendable () throws -> Void = {}
     ) throws -> Inventory {
         let input = try FileHandle(forReadingFrom: archive)
         defer { try? input.close() }
@@ -116,7 +142,9 @@ struct PortableLibraryTransferArchive {
         guard hash(header) == headerDigest else { throw Failure.integrity }
         let inventory = try JSONDecoder().decode(Inventory.self, from: header)
         let total = try validate(inventory)
-        guard total <= availableBytes else { throw Failure.insufficientSpace }
+        let capacity = try availableBytes ?? capacityProvider(snapshotDirectory.deletingLastPathComponent())
+        let (required, overflow) = total.multipliedReportingOverflow(by: 2)
+        guard !overflow, required <= capacity else { throw Failure.insufficientSpace }
         let payloadOffset = try input.offset()
         guard try input.seekToEnd() == payloadOffset + total else { throw Failure.integrity }
         try input.seek(toOffset: payloadOffset)
@@ -152,7 +180,8 @@ struct PortableLibraryTransferArchive {
             throw Failure.integrity
         }
         try checkCancellation(isCancelled)
-        guard rename(staging.path, snapshotDirectory.path) == 0 else {
+        try beforePublication()
+        guard renamex_np(staging.path, snapshotDirectory.path, UInt32(RENAME_EXCL)) == 0 else {
             throw Failure.destinationExists
         }
         return inventory
