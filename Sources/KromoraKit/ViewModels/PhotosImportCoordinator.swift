@@ -120,7 +120,8 @@ final class PhotosPickerImportProvider: FileBackedPhotosImportProviding {
     }
 
     func prepareForNaming() async {
-        _ = await Self.photoKitStatus()
+        // Naming may use picker metadata without touching the user's library. Access is
+        // requested only when a selected original is actually resolved below.
     }
 
     func originalFilename(for selection: PhotosImportSelection) -> String? {
@@ -214,6 +215,7 @@ final class PhotosPickerImportProvider: FileBackedPhotosImportProviding {
     private static func resolveOriginalResource(
         for selection: PhotosImportSelection
     ) async throws -> PHAssetResource {
+        guard selection.localIdentifier != nil else { throw PhotosOriginalError.missingIdentifier }
         let status = await photoKitStatus()
         let asset = selection.localIdentifier.flatMap {
             PHAsset.fetchAssets(withLocalIdentifiers: [$0], options: nil).firstObject
@@ -373,6 +375,7 @@ final class PhotosReviewTransferCache {
 
 enum PhotosOriginalError: LocalizedError, Equatable {
     case accessDenied
+    case missingIdentifier
     case assetNotFound(limitedAccess: Bool)
     case noOriginalResource
     case unavailable(String)
@@ -390,6 +393,8 @@ enum PhotosOriginalError: LocalizedError, Equatable {
         switch self {
         case .accessDenied:
             return "Kromora does not have access to Photos. Allow it in System Settings > Privacy & Security > Photos, then import again."
+        case .missingIdentifier:
+            return "Photos did not provide an asset identifier. Reselect this photo using the Photos library picker."
         case .assetNotFound(let limited):
             return limited
                 ? "This photo is outside the set Kromora may access. Choose Full Access in System Settings > Privacy & Security > Photos, then import again."

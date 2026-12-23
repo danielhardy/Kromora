@@ -1,4 +1,5 @@
 #if os(iOS)
+    import PhotosUI
     import SwiftUI
 
     /// The application scene shared by the iPhone and iPad launcher. The bundle declares a single
@@ -34,6 +35,7 @@
         let launch: AppLaunch
         @State private var state = LibraryShellState()
         @State private var searchText = ""
+        @State private var photosSelection: [PhotosPickerItem] = []
 
         var body: some View {
             @Bindable var state = state
@@ -48,6 +50,31 @@
             } detail: {
                 if let viewModel = launch.viewModel {
                     libraryDetail(viewModel: viewModel)
+                        .id(ObjectIdentifier(viewModel))
+                        .photosPicker(
+                            isPresented: Binding(
+                                get: { viewModel.isPhotosPickerPresented },
+                                set: { viewModel.isPhotosPickerPresented = $0 }
+                            ),
+                            selection: $photosSelection,
+                            maxSelectionCount: 50,
+                            matching: .images,
+                            photoLibrary: .shared()
+                        )
+                        .onChange(of: photosSelection) { _, selection in
+                            guard !selection.isEmpty else { return }
+                            let selections = selection.enumerated().map {
+                                PhotosImportSelection(
+                                    ordinal: $0.offset,
+                                    localIdentifier: $0.element.itemIdentifier
+                                )
+                            }
+                            let provider = PhotosPickerImportProvider(items: selection)
+                            Task { await viewModel.photosImportReview.beginAfterAuthorization(
+                                selections: selections, provider: provider
+                            ) }
+                            photosSelection = []
+                        }
                 } else {
                     ProgressView("Opening library…")
                         .task { launch.open() }
@@ -81,6 +108,14 @@
             .toolbar {
                 selectionModeToolbar(viewModel: viewModel)
                 sortToolbar(viewModel: viewModel)
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        viewModel.importFromPhotos()
+                    } label: {
+                        Label("Import from Photos", systemImage: "photo.badge.plus")
+                    }
+                    .disabled(!viewModel.canImportIntoPortableLibrary)
+                }
             }
             .alert(
                 "Something went wrong",
