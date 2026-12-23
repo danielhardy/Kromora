@@ -74,6 +74,7 @@ struct PortableLibraryTransferArchive {
         snapshotAt root: URL, to destination: URL,
         isCancelled: @Sendable () -> Bool = { false },
         capacityProvider: CapacityProvider = volumeCapacity,
+        afterInventoryVerification: @Sendable () throws -> Void = {},
         beforePublication: @Sendable () throws -> Void = {}
     ) throws -> PortableLibrarySnapshotIdentity {
         let source = try PortableLibraryBackup.verifiedInventory(at: root, isCancelled: isCancelled)
@@ -84,13 +85,22 @@ struct PortableLibraryTransferArchive {
             })
         let total = try validate(inventory)
         let header = try encoded(inventory)
+        try afterInventoryVerification()
         let fm = FileManager.default
         guard !fm.fileExists(atPath: destination.path) else { throw Failure.destinationExists }
         let capacity = try capacityProvider(destination.deletingLastPathComponent())
         let (required, overflow) = total.addingReportingOverflow(UInt64(header.count + 72))
         guard !overflow, required <= capacity else { throw Failure.insufficientSpace }
-        try fm.createDirectory(
-            at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let createdParents = try createMissingDirectories(
+            at: destination.deletingLastPathComponent(), fileManager: fm)
+        var published = false
+        defer {
+            if !published {
+                for directory in createdParents.reversed() {
+                    try? fm.removeItem(at: directory)
+                }
+            }
+        }
         let staging = destination.deletingLastPathComponent().appendingPathComponent(
             ".kromora-transfer-\(UUID().uuidString).staging")
         guard fm.createFile(atPath: staging.path, contents: nil) else { throw Failure.invalid }
@@ -103,7 +113,7 @@ struct PortableLibraryTransferArchive {
         try output.write(contentsOf: header)
         for entry in inventory.entries {
             try checkCancellation(isCancelled)
-            let input = try FileHandle(forReadingFrom: PackagePath(entry.path).url(in: root))
+            let input = try openVerifiedEntry(PackagePath(entry.path), in: root)
             defer { try? input.close() }
             guard
                 try copy(input, to: output, size: entry.size, isCancelled: isCancelled)
@@ -117,6 +127,7 @@ struct PortableLibraryTransferArchive {
         guard renamex_np(staging.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
             throw Failure.destinationExists
         }
+        published = true
         return source.identity
     }
 
@@ -130,7 +141,7 @@ struct PortableLibraryTransferArchive {
         capacityProvider: CapacityProvider = volumeCapacity,
         beforePublication: @Sendable () throws -> Void = {}
     ) throws -> Inventory {
-        let input = try FileHandle(forReadingFrom: archive)
+        let input = try openNoFollow(archive)
         defer { try? input.close() }
         guard try read(input, count: magic.count) == magic,
             let headerLength = Int(
@@ -234,6 +245,49 @@ struct PortableLibraryTransferArchive {
         let data = try encoder.encode(inventory)
         guard data.count <= maximumHeaderBytes else { throw Failure.invalid }
         return data
+    }
+
+    private static func createMissingDirectories(at url: URL, fileManager: FileManager) throws -> [URL] {
+        var missing: [URL] = []
+        var cursor = url.standardizedFileURL
+        while !fileManager.fileExists(atPath: cursor.path) {
+            missing.append(cursor)
+            let parent = cursor.deletingLastPathComponent()
+            guard parent != cursor else { throw Failure.invalid }
+            cursor = parent
+        }
+        try fileManager.createDirectory(at: url, withIntermediateDirectories: true)
+        return missing
+    }
+
+    private static func openVerifiedEntry(_ path: PackagePath, in root: URL) throws -> FileHandle {
+        let resolvedRoot = root.resolvingSymlinksInPath().standardizedFileURL
+        var directoryFD = Darwin.open(resolvedRoot.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        guard directoryFD >= 0 else { throw posixError() }
+        let components = path.relativePath.split(separator: "/").map(String.init)
+        for (index, component) in components.enumerated() {
+            let isLast = index == components.count - 1
+            let fd = component.withCString { name in
+                Darwin.openat(directoryFD, name, O_RDONLY | O_NOFOLLOW | (isLast ? 0 : O_DIRECTORY))
+            }
+            guard fd >= 0 else {
+                _ = Darwin.close(directoryFD)
+                throw posixError()
+            }
+            _ = Darwin.close(directoryFD)
+            directoryFD = fd
+        }
+        return FileHandle(fileDescriptor: directoryFD, closeOnDealloc: true)
+    }
+
+    private static func openNoFollow(_ url: URL) throws -> FileHandle {
+        let fd = url.path.withCString { Darwin.open($0, O_RDONLY | O_NOFOLLOW) }
+        guard fd >= 0 else { throw posixError() }
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    }
+
+    private static func posixError() -> NSError {
+        NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
     }
     private static func hash(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()

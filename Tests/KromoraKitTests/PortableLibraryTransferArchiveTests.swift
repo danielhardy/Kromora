@@ -269,6 +269,39 @@ final class PortableLibraryTransferArchiveTests: TempDirectoryTestCase {
             atPath: destination.appendingPathComponent("manifest.json").path))
     }
 
+    func testFailedExportRemovesOnlyParentDirectoriesItCreated() throws {
+        let source = try package()
+        let existing = tempDirectory.appendingPathComponent("existing")
+        try FileManager.default.createDirectory(at: existing, withIntermediateDirectories: false)
+        let destination = existing.appendingPathComponent("new/nested/export.kromoratransfer")
+        XCTAssertThrowsError(try PortableLibraryTransferArchive.export(
+            snapshotAt: source.rootURL, to: destination,
+            capacityProvider: { _ in UInt64.max },
+            beforePublication: { throw PortableLibraryTransferArchive.Failure.invalid }
+        ))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: existing.appendingPathComponent("new").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: existing.path))
+    }
+
+    func testExportRejectsIntermediateSymlinkSwappedAfterInventoryVerification() throws {
+        let source = try package()
+        let assetDirectory = source.rootURL.appendingPathComponent("Assets")
+        let movedDirectory = tempDirectory.appendingPathComponent("Assets-original")
+        let outside = tempDirectory.appendingPathComponent("outside")
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: false)
+        let archive = tempDirectory.appendingPathComponent("swapped.kromoratransfer")
+        XCTAssertThrowsError(try PortableLibraryTransferArchive.export(
+            snapshotAt: source.rootURL, to: archive,
+            capacityProvider: { _ in UInt64.max },
+            afterInventoryVerification: {
+                try FileManager.default.moveItem(at: assetDirectory, to: movedDirectory)
+                try FileManager.default.createSymbolicLink(at: assetDirectory, withDestinationURL: outside)
+            }
+        ))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: archive.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: movedDirectory.path))
+    }
+
     func testCapacityProviderRejectsInsufficientExportAndImportSpace() throws {
         let source = try package()
         let archive = tempDirectory.appendingPathComponent("capacity-source.kromoratransfer")
