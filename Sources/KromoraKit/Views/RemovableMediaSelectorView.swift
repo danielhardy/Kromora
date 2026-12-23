@@ -19,6 +19,15 @@ struct RemovableMediaSelectorView: View {
 
     private var isFolder: Bool { media.importSource == .folder }
 
+    /// Mac reads the live modifier state at click time; touch platforms inject it.
+    private var extendsRange: Bool {
+        #if os(macOS)
+        NSEvent.modifierFlags.contains(.shift) || selectionModifiers.contains(.shift)
+        #else
+        selectionModifiers.contains(.shift)
+        #endif
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
@@ -43,7 +52,11 @@ struct RemovableMediaSelectorView: View {
             Divider()
             footer
         }
+        #if os(macOS)
+        .frame(minWidth: 720, minHeight: 540)
+        #else
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 480)
+        #endif
         .tint(KromoraTheme.primaryAccent)
     }
 
@@ -142,6 +155,9 @@ struct RemovableMediaSelectorView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
             Toggle("Hide", isOn: $media.hidesInLibraryRemovableMedia)
+                #if os(macOS)
+                .toggleStyle(.checkbox)
+                #endif
                 .help("Hide photos that are already in the library")
                 .accessibilityLabel("Hide photos already in library")
         }
@@ -171,7 +187,7 @@ struct RemovableMediaSelectorView: View {
         let isSelected = media.removableMediaSelection.contains(file)
         let isInLibrary = media.removableMediaInLibrary.contains(file.id)
         return Button {
-            if selectionModifiers.contains(.shift) {
+            if extendsRange {
                 viewModel.selectRemovableMediaRange(to: file)
             } else {
                 viewModel.toggleRemovableMediaSelection(file)
@@ -223,13 +239,7 @@ struct RemovableMediaSelectorView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Button("Cancel") {
-                if media.removableMediaImportProgress == nil {
-                    viewModel.cancelRemovableMediaImport()
-                } else {
-                    media.isRemovableMediaSelectorPresented = false
-                }
-            }
+            Button("Cancel") { viewModel.cancelRemovableMediaImport() }
                 .neutralActionButton()
                 .keyboardShortcut(.cancelAction)
             Button("Import Selected to Library") { viewModel.importSelectedRemovableMedia() }

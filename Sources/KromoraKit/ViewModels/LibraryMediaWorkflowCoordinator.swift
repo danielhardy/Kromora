@@ -140,8 +140,10 @@ final class LibraryMediaWorkflowCoordinator {
         )
     }
 
-    func openFolderImport(_ url: URL) {
-        openFolder(url, access: .systemGranted(for: url))
+    /// Opens a folder chosen through a platform picker that does not start its own security
+    /// scope (the iOS file importer). The selector owns `access` like any other folder source.
+    func openFolderImport(_ url: URL, access: SecurityScopedResourceAccess?) {
+        openFolder(url, access: access)
     }
 
     func handleDroppedURL(_ url: URL) {

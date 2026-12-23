@@ -256,6 +256,42 @@ final class LibraryMediaWorkflowCoordinatorTests: XCTestCase {
         await coordinator.shutdown()
     }
 
+    func testPickerFolderImportOpensFolderSelectorAndHandsItsAccessToTheRequest() async throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kromora-picker-folder-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("one.jpg")
+        try Data(repeating: 3, count: 64).write(to: url)
+        let file = MediaVolumeFile(url: url)
+        let coordinator = LibraryMediaWorkflowCoordinator(
+            provider: WorkflowMediaProvider(
+                volumes: [], result: .success(.init(files: [file], warnings: []))
+            ),
+            fileDialog: WorkflowFileDialog()
+        )
+        var request: RemovableMediaImportRequest?
+        coordinator.onImportRequest = { request = $0 }
+        let stopped = OSAllocatedUnfairLock(initialState: 0)
+        let access = SecurityScopedResourceAccess.systemGranted(for: folder) { _ in
+            stopped.withLock { $0 += 1 }
+        }
+
+        coordinator.openFolderImport(folder, access: access)
+        XCTAssertTrue(coordinator.isRemovableMediaSelectorPresented)
+        XCTAssertEqual(coordinator.importSource, .folder)
+        try await waitUntil { !coordinator.isRemovableMediaScanning }
+        coordinator.importSelectedRemovableMedia()
+        try await waitUntil { request != nil }
+
+        XCTAssertEqual(request?.source, .folder)
+        XCTAssertEqual(request?.files, [file])
+        XCTAssertEqual(stopped.withLock { $0 }, 0, "access moves to the request, not released")
+        request?.access?.release()
+        XCTAssertEqual(stopped.withLock { $0 }, 1)
+        await coordinator.shutdown()
+    }
+
     func testRemovableMediaPanelGrantSurvivesPreflightAndMovesToImportRequest() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("kromora-removable-grant-\(UUID().uuidString)")

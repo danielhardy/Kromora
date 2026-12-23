@@ -2930,9 +2930,12 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         libraryMediaWorkflow.openRemovableMedia(volume)
     }
 
-    func openFolderImport(_ url: URL) {
-        guard requirePortableLibrary() else { return }
-        libraryMediaWorkflow.openFolderImport(url)
+    func openFolderImport(_ url: URL, access: SecurityScopedResourceAccess?) {
+        guard requirePortableLibrary() else {
+            access?.release()
+            return
+        }
+        libraryMediaWorkflow.openFolderImport(url, access: access)
     }
 
     func toggleRemovableMediaSelection(_ file: MediaVolumeFile) {

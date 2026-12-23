@@ -1,5 +1,8 @@
 import Photos
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 /// Confirms a Photos picker selection before import, tagging items already in the library. The
 /// grid mirrors `RemovableMediaSelectorView`: tagged items start unselected, a count and a Hide
@@ -13,6 +16,15 @@ struct PhotosImportReviewView: View {
     init(review: PhotosImportReviewCoordinator, selectionModifiers: EventModifiers = []) {
         self.review = review
         self.selectionModifiers = selectionModifiers
+    }
+
+    /// Mac reads the live modifier state at click time; touch platforms inject it.
+    private var extendsRange: Bool {
+        #if os(macOS)
+        NSEvent.modifierFlags.contains(.shift) || selectionModifiers.contains(.shift)
+        #else
+        selectionModifiers.contains(.shift)
+        #endif
     }
 
     var body: some View {
@@ -49,7 +61,11 @@ struct PhotosImportReviewView: View {
             }
             .padding(16)
         }
+        #if os(macOS)
+        .frame(minWidth: 640, minHeight: 480)
+        #else
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 420)
+        #endif
         .tint(KromoraTheme.primaryAccent)
     }
 
@@ -64,6 +80,9 @@ struct PhotosImportReviewView: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                 Toggle("Hide", isOn: $review.hidesInLibrary)
+                    #if os(macOS)
+                    .toggleStyle(.checkbox)
+                    #endif
                     .help("Hide photos that are already in the library")
                     .accessibilityLabel("Hide photos already in library")
             }
@@ -94,7 +113,7 @@ struct PhotosImportReviewView: View {
         let isSelected = review.selection.contains(id: item.id)
         let isInLibrary = review.inLibrary.contains(item.id)
         return Button {
-            if selectionModifiers.contains(.shift) {
+            if extendsRange {
                 review.selectRange(to: item)
             } else {
                 review.toggle(item)

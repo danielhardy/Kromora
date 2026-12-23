@@ -99,10 +99,17 @@
             ) { result in
                 guard case .success(let urls) = result, !urls.isEmpty,
                       let viewModel = launch.viewModel else { return }
-                let folders = urls.filter { $0.hasDirectoryPath }
-                for folder in folders { viewModel.openFolderImport(folder) }
+                // The importer hands back security-scoped URLs without starting access; the
+                // import operation owns and releases each scope.
                 let images = urls.filter { !$0.hasDirectoryPath }
-                if !images.isEmpty { viewModel.openImages(urls: images) }
+                if !images.isEmpty {
+                    let access = images.compactMap { SecurityScopedResourceAccess.startAccessing($0) }
+                    viewModel.openImages(urls: images, access: access)
+                } else if let folder = urls.first {
+                    // One review sheet at a time: a second folder would supersede the first.
+                    viewModel.openFolderImport(
+                        folder, access: SecurityScopedResourceAccess.startAccessing(folder))
+                }
             }
             .sheet(isPresented: reviewIsPresented) {
                 if let viewModel = launch.viewModel {
