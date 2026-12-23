@@ -150,6 +150,20 @@ final class PhotosImportReviewCoordinator {
     private static func inspect(
         _ item: Item, provider: any PhotosImportProviding, matcher: LibraryMembershipMatcher?
     ) async -> InspectionResult {
+        if provider is any FileBackedPhotosImportProviding {
+            let file: URL?
+            do { file = try await provider.inspectionFile(for: item.selection) }
+            catch { return InspectionResult() }
+            guard let file else { return InspectionResult(wasSkipped: true) }
+            guard await Self.fileAdmissionFailure(file) == nil else {
+                return InspectionResult(mismatch: "The original is damaged or does not match its filename.")
+            }
+            guard let hash = try? PortablePhotoSourceFingerprint.contentHash(ofFileAt: file) else {
+                return InspectionResult()
+            }
+            let isMember = matcher.map { $0.contains(contentHash: hash) } ?? false
+            return InspectionResult(isMember: isMember)
+        }
         if let file = try? await provider.inspectionFile(for: item.selection) {
             guard ManagedFileAdmission.failureReason(forFileAt: file) == nil else {
                 return InspectionResult(mismatch: "The original is damaged or does not match its filename.")
@@ -170,6 +184,10 @@ final class PhotosImportReviewCoordinator {
         let mismatch = OriginalFileTypeCheck.mismatchReason(name: item.name, data: data)
         guard let matcher, !matcher.isEmpty else { return InspectionResult(mismatch: mismatch) }
         return InspectionResult(isMember: await contains(data, in: matcher), mismatch: mismatch)
+    }
+
+    @concurrent private static func fileAdmissionFailure(_ file: URL) async -> String? {
+        ManagedFileAdmission.failureReason(forFileAt: file)
     }
 
     /// `wasSkipped` means the provider declined to transfer (budget spent), which is distinct from

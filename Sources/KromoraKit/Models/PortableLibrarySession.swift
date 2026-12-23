@@ -1549,12 +1549,15 @@ final class PortableLibrarySession {
         _ urls: [URL],
         duplicatePolicy: PortablePackageDuplicatePolicy = .skip,
         access: [SecurityScopedResourceAccess] = [],
-        validateFileSources: Bool = false
+        validateFileSources: Bool = false,
+        rebuildIndex: Bool = true
     ) throws -> PortablePackageImportHandle {
-        try startImport(
+        let state = rebuildIndex ? nil : (asyncImportCatalog ?? ImportCatalogState())
+        if let state, asyncImportCatalog == nil { asyncImportCatalog = state }
+        return try startImport(
             sources: urls.map { .init(url: $0) },
             duplicatePolicy: duplicatePolicy,
-            catalogState: nil,
+            catalogState: state,
             access: access,
             validateFileSources: validateFileSources
         )

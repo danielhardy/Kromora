@@ -324,7 +324,7 @@ final class PhotosReviewTransferCache {
             throw error
         }
         let bytes = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
-        guard bytes > 0, bytes <= byteLimit - retainedBytes else {
+        guard bytes > 0 else {
             try? FileManager.default.removeItem(at: file)
             return false
         }

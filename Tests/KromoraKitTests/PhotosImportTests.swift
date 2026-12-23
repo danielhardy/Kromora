@@ -58,6 +58,32 @@ private final class TestPhotosImportProvider: PhotosImportProviding {
 }
 
 @MainActor
+private final class TestFilePhotosImportProvider: FileBackedPhotosImportProviding {
+    let files: [Int: URL]
+    let names: [Int: String]
+    let errors: [Int: Error]
+    private(set) var transferred: [Int] = []
+    private(set) var dataRequests: [Int] = []
+    init(files: [Int: URL], names: [Int: String], errors: [Int: Error] = [:]) {
+        self.files = files; self.names = names; self.errors = errors
+    }
+    func originalFilename(for selection: PhotosImportSelection) -> String? { names[selection.ordinal] }
+    func transferData(for selection: PhotosImportSelection) async throws -> Data? {
+        dataRequests.append(selection.ordinal)
+        return try Data(contentsOf: files[selection.ordinal]!)
+    }
+    func transferFile(for selection: PhotosImportSelection, to file: URL,
+        progress: @escaping @MainActor @Sendable (Double) -> Void) async throws -> Bool {
+        transferred.append(selection.ordinal)
+        if let error = errors[selection.ordinal] { throw error }
+        guard let source = files[selection.ordinal] else { return false }
+        try FileManager.default.copyItem(at: source, to: file)
+        progress(1)
+        return true
+    }
+}
+
+@MainActor
 private final class TestPhotosImportDestination: PhotosImportDestination {
     var outcomes: [Int: PhotosImportInsertionOutcome] = [:]
     var insertedOrdinals: [Int] = []
@@ -85,6 +111,32 @@ private final class TestPhotosImportDestination: PhotosImportDestination {
 
 @MainActor
 final class PhotosImportTests: TempDirectoryTestCase {
+
+    func testFileBackedProviderStreamsOriginalsAndContinuesAfterPerItemFailure() async throws {
+        let jpeg = try Fixtures.writeJPEG(width: 16, height: 12, orientation: 1,
+            named: "camera.jpg", in: tempDirectory)
+        let mislabeled = try Fixtures.writeJPEG(width: 16, height: 12, orientation: 1,
+            named: "camera.dng", in: tempDirectory)
+        let destination = makeAppViewModel(engine: FakeRenderEngine())
+        let coordinator = PhotosImportCoordinator(destination: destination)
+        let provider = TestFilePhotosImportProvider(
+            files: [0: mislabeled, 1: jpeg, 3: jpeg], names: [0: "CAMERA.DNG", 1: "CAMERA.JPG", 2: "cloud.jpg"],
+            errors: [2: PhotosOriginalError.accessDenied]
+        )
+        coordinator.start(selections: (0..<4).map { PhotosImportSelection(ordinal: $0, localIdentifier: "asset-\($0)") }, provider: provider)
+        try await waitForCoordinator(coordinator)
+
+        XCTAssertEqual(provider.transferred, [0, 1, 2, 3])
+        XCTAssertTrue(provider.dataRequests.isEmpty)
+        XCTAssertEqual(destination.collection.items.map(\.displayName), ["CAMERA.JPG"])
+        XCTAssertEqual(coordinator.failures.map(\.ordinal), [0, 2, 3])
+        XCTAssertTrue(coordinator.failures.last?.reason.contains("supported") == true,
+            "a fallback name without an extension is refused by shared admission")
+        let scratch = FileManager.default.temporaryDirectory
+        let leftovers = (try FileManager.default.contentsOfDirectory(at: scratch, includingPropertiesForKeys: nil))
+            .filter { $0.lastPathComponent.hasPrefix("KromoraPhotosItem-") }
+        XCTAssertTrue(leftovers.isEmpty, "Photos scratch directories are removed after success and failure")
+    }
 
     func testCoordinatorImportsMultipleItemsThroughInjectedProvider() async throws {
         let firstURL = try Fixtures.writeJPEG(

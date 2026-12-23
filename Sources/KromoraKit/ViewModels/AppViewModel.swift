@@ -2876,9 +2876,8 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         name: String, fileURL: URL, rebuildIndex: Bool
     ) async throws -> PortablePackageImportResult {
         _ = name
-        _ = rebuildIndex
         return try await libraryImportCoordinator.startImportURLs(
-            [fileURL], validateFileSources: true
+            [fileURL], validateFileSources: true, rebuildIndex: rebuildIndex
         ).value()
     }
 

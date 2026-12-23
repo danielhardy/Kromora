@@ -81,6 +81,38 @@ private final class BudgetedPhotosProvider: PhotosImportProviding {
 }
 
 @MainActor
+private final class FileReviewProvider: FileBackedPhotosImportProviding {
+    let payloads: [Int: Data]
+    var refuses = Set<Int>()
+    private(set) var fileFetches: [Int: Int] = [:]
+    private(set) var dataFetches: [Int: Int] = [:]
+    private(set) var retained: [Int: URL] = [:]
+    init(payloads: [Int: Data]) { self.payloads = payloads }
+    func originalFilename(for selection: PhotosImportSelection) -> String? { "IMG_\(selection.ordinal).jpg" }
+    func transferData(for selection: PhotosImportSelection) async throws -> Data? {
+        dataFetches[selection.ordinal, default: 0] += 1
+        return payloads[selection.ordinal]
+    }
+    func inspectionFile(for selection: PhotosImportSelection) async throws -> URL? {
+        guard !refuses.contains(selection.ordinal), let data = payloads[selection.ordinal] else { return nil }
+        fileFetches[selection.ordinal, default: 0] += 1
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PhotosReviewFixture-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent("original.jpg")
+        try data.write(to: file)
+        retained[selection.ordinal] = file
+        return file
+    }
+    func discardRetainedTransfers(keeping ordinals: Set<Int>) {
+        for (ordinal, file) in retained where !ordinals.contains(ordinal) {
+            try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+            retained[ordinal] = nil
+        }
+    }
+}
+
+@MainActor
 final class PhotosImportReviewCoordinatorTests: XCTestCase {
     private func selections(_ count: Int) -> [PhotosImportSelection] {
         (0..<count).map { PhotosImportSelection(ordinal: $0, localIdentifier: "id-\($0)") }
@@ -120,6 +152,28 @@ final class PhotosImportReviewCoordinatorTests: XCTestCase {
         XCTAssertEqual(review.selectedItems.map(\.selection.ordinal), [0, 1, 3])
         review.hidesInLibrary = true
         XCTAssertEqual(review.visibleItems.map(\.selection.ordinal), [1, 3])
+    }
+
+    func testFileBackedInspectionHashesFileAndDoesNotFallbackToDataWhenDeclined() async throws {
+        let fixtureDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("photos-review-fixture-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: fixtureDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: fixtureDirectory) }
+        let matching = try Data(contentsOf: Fixtures.writeJPEG(
+            width: 12, height: 8, orientation: 1, named: "review.jpg", in: fixtureDirectory
+        ))
+        let provider = FileReviewProvider(payloads: [0: matching, 1: matching])
+        provider.refuses = [1]
+        let review = PhotosImportReviewCoordinator()
+        review.libraryMatcherLoader = { LibraryMembershipMatcher(knownHashes: [LibraryMembershipMatcher.contentHash(of: matching)]) }
+        review.begin(selections: selections(2), provider: provider)
+        try await waitUntil { !review.isChecking }
+        XCTAssertEqual(review.inLibrary, ["0"])
+        XCTAssertEqual(review.uninspected, ["1"])
+        XCTAssertEqual(provider.fileFetches, [0: 1])
+        XCTAssertTrue(provider.dataFetches.isEmpty, "a file-backed provider is never re-fetched through Data")
+        provider.discardRetainedTransfers(keeping: [])
+        for file in provider.retained.values { XCTAssertFalse(FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path)) }
     }
 
     func testItemsBeyondTheRetentionBudgetAreMarkedUninspected() async throws {
@@ -210,7 +264,7 @@ final class PhotosImportReviewCoordinatorTests: XCTestCase {
         XCTAssertEqual(cache.retainedBytes, 0)
     }
 
-    func testReviewTransferCacheRefusesFileThatWouldExceedBudget() async throws {
+    func testReviewTransferCacheRetainsSingleFileThatCrossesBudget() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("photos-review-budget-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -218,9 +272,13 @@ final class PhotosImportReviewCoordinatorTests: XCTestCase {
         let retained = try await cache.inspectFile(ordinal: 0) { url in
             try Data(repeating: 0x11, count: 129).write(to: url)
         }
-        XCTAssertFalse(retained)
-        XCTAssertEqual(cache.retainedBytes, 0)
-        XCTAssertNil(cache.fileURL(ordinal: 0))
+        XCTAssertTrue(retained)
+        XCTAssertEqual(cache.retainedBytes, 129)
+        XCTAssertNotNil(cache.fileURL(ordinal: 0))
+        let later = try await cache.inspectFile(ordinal: 1) { url in
+            try Data(repeating: 0x22, count: 1).write(to: url)
+        }
+        XCTAssertFalse(later)
     }
 
     func testLateResultsDoNotUndoAnExplicitChoice() async throws {

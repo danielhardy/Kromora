@@ -53,11 +53,12 @@ final class LibraryImportCoordinator {
         _ urls: [URL],
         duplicatePolicy: PortablePackageDuplicatePolicy = .skip,
         access: [SecurityScopedResourceAccess] = [],
-        validateFileSources: Bool = false
+        validateFileSources: Bool = false,
+        rebuildIndex: Bool = true
     ) throws -> PortablePackageImportHandle {
         try requirePackage().startImportURLs(
             urls, duplicatePolicy: duplicatePolicy, access: access,
-            validateFileSources: validateFileSources
+            validateFileSources: validateFileSources, rebuildIndex: rebuildIndex
         )
     }
 

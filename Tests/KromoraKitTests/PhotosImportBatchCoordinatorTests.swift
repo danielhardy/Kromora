@@ -36,7 +36,8 @@ private final class PhotosImportBatchDestinationFake: PhotosImportBatchDestinati
     func writePhotosImportFileAsync(
         name: String, fileURL: URL, rebuildIndex: Bool
     ) async throws -> PortablePackageImportResult {
-        _ = (name, fileURL, rebuildIndex)
+        _ = (name, fileURL)
+        rebuildIndexValues.append(rebuildIndex)
         if let asyncResult { return asyncResult }
         return await withCheckedContinuation { asyncContinuation = $0 }
     }
@@ -121,6 +122,22 @@ final class PhotosImportBatchCoordinatorTests: XCTestCase {
         XCTAssertEqual(destination.refreshCount, 1)
         XCTAssertEqual(destination.openedAssets, [insertedID])
         XCTAssertEqual(destination.inspectorPresentationCount, 1)
+    }
+
+    func testFileInsertionPreservesBatchCatalogPolicy() async {
+        let destination = PhotosImportBatchDestinationFake()
+        destination.asyncResult = result(imported: [importedAsset(PortablePhotoAssetID())])
+        let coordinator = PhotosImportBatchCoordinator(destination: destination)
+        coordinator.begin(operationID: destination.currentOperationID, totalCount: 1,
+            packageWasEmpty: false, packageAvailable: true)
+        let source = FileManager.default.temporaryDirectory.appendingPathComponent("batch-file")
+        XCTAssertTrue(FileManager.default.createFile(atPath: source.path, contents: Data([1])))
+        defer { try? FileManager.default.removeItem(at: source) }
+
+        let outcome = await coordinator.insertFileAsync(name: "batch-file", fileURL: source, ordinal: 0)
+        XCTAssertEqual(outcome,
+            .inserted("portable:\(destination.asyncResult!.imported[0].assetID.raw)"))
+        XCTAssertEqual(destination.rebuildIndexValues, [false])
     }
 
     func testDuplicateOnlyAndEmptyBatchesResetWithoutRefresh() {
