@@ -199,6 +199,8 @@ final class PortableLibrarySessionLifecycleTests: TempDirectoryTestCase {
         XCTAssertFalse(verified, "a clean rival commit invalidates the suspended projection")
         XCTAssertTrue(session.isWriteAdmissionPaused)
         XCTAssertTrue(session.requiresLibraryReopen)
+        let retried = await session.verifyLeaseForForeground()
+        XCTAssertFalse(retried, "a stale projection stays fenced until the library is reopened")
         XCTAssertThrowsError(try session.updateLibraryState(
             for: assetID, rating: 1, flag: .reject)) {
             XCTAssertEqual($0 as? PortablePackageLeaseError, .suspendedForBackground)

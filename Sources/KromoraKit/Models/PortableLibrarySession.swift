@@ -918,6 +918,9 @@ final class PortableLibrarySession {
     @discardableResult
     func verifyLeaseForForeground() async -> Bool {
         guard !isShuttingDown, !lostDuringSession else { return false }
+        // The projection is already known stale; reacquiring would only retake the lock and
+        // rehash every shard to reach the same answer. Only a reopen clears this state.
+        guard !requiresReopenAfterMembershipChange else { return false }
         let wasSuspended = isSuspendedForBackground
         let currentLease = lease
         let renewal = await Self.renewLeaseOffMain(currentLease, now: clock.now)
