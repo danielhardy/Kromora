@@ -1,7 +1,8 @@
-import XCTest
-import CoreImage
 import CoreGraphics
+import CoreImage
+import XCTest
 import simd
+
 @testable import KromoraKit
 
 /// Phase 2 Step 1: the colour seam itself.
@@ -26,7 +27,8 @@ final class WorkingSpaceTests: TempDirectoryTestCase {
     func testEveryCaseResolvesToARealColorSpace() {
         // The accessor force-unwraps; this is what makes that safe.
         for space in WorkingSpace.allCases {
-            XCTAssertNotNil(space.cgColorSpace.name, "\(space) should resolve to a system colour space")
+            XCTAssertNotNil(
+                space.cgColorSpace.name, "\(space) should resolve to a system colour space")
         }
     }
 
@@ -67,10 +69,12 @@ final class WorkingSpaceTests: TempDirectoryTestCase {
     // MARK: - Derive fits in the space it stamps
 
     /// The derive/Save defaults follow `current`, which is Display P3 since KRMA-1121.
-    @MainActor func testAuthoringDefaultsFollowTheWorkingSpace() {
-        XCTAssertEqual(RecipeExtractor.Options().authoringSpace, WorkingSpace.current)
-        XCTAssertEqual(LookSaveCoordinator().authoringSpace, WorkingSpace.current)
-    }
+    #if os(macOS)
+        @MainActor func testAuthoringDefaultsFollowTheWorkingSpace() {
+            XCTAssertEqual(RecipeExtractor.Options().authoringSpace, WorkingSpace.current)
+            XCTAssertEqual(LookSaveCoordinator().authoringSpace, WorkingSpace.current)
+        }
+    #endif
 
     // The histogram used to be a third `ImageProcessor` colour site and was pinned here. Step 6 moved
     // it onto `RenderEngine` along with export, so `testTheHistogramFollowsTheWorkingSpace` in

@@ -2,6 +2,7 @@ import CoreGraphics
 import CoreImage
 import ImageIO
 import XCTest
+
 @testable import KromoraKit
 
 /// Step 2 render seam tests. These exercise the actor boundary and the one shared preview/export
@@ -9,7 +10,8 @@ import XCTest
 final class LocalMaskRenderingTests: TempDirectoryTestCase {
     private func source(width: Int = 8, height: Int = 4) throws -> ImageSource {
         let url = try Fixtures.writeGradientPNG(
-            width: width, height: height, named: "local-mask-\(width)x\(height).png", in: tempDirectory
+            width: width, height: height, named: "local-mask-\(width)x\(height).png",
+            in: tempDirectory
         )
         return ImageSource(url: url, nativeExtent: CGSize(width: width, height: height))
     }
@@ -44,10 +46,14 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
 
         let encoder = JSONEncoder()
         let decoder = JSONDecoder()
-        XCTAssertEqual(try decoder.decode(SemanticMaskDefinition.self, from: encoder.encode(second)), second)
-        XCTAssertEqual(try decoder.decode(SemanticMaskDefinition.self, from: encoder.encode(third)), third)
+        XCTAssertEqual(
+            try decoder.decode(SemanticMaskDefinition.self, from: encoder.encode(second)), second)
+        XCTAssertEqual(
+            try decoder.decode(SemanticMaskDefinition.self, from: encoder.encode(third)), third)
 
-        let legacy = Data(#"{"target":"face","edgeFeather":0,"edgeShift":0,"density":1,"generationVersion":1}"#.utf8)
+        let legacy = Data(
+            #"{"target":"face","edgeFeather":0,"edgeShift":0,"density":1,"generationVersion":1}"#
+                .utf8)
         let decodedLegacy = try decoder.decode(SemanticMaskDefinition.self, from: legacy)
         XCTAssertEqual(decodedLegacy.faceIndex, 0)
         XCTAssertEqual(decodedLegacy.semanticMaskKind, .face)
@@ -80,20 +86,24 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
             semanticMaskPreviewCap: PixelDimensions(width: 32, height: 32)
         )
         let layer = LocalAdjustmentLayer(
-            components: [MaskComponent(
-                source: .semantic(SemanticMaskDefinition(target: .person))
-            )],
+            components: [
+                MaskComponent(
+                    source: .semantic(SemanticMaskDefinition(target: .person))
+                )
+            ],
             adjustments: LocalAdjustments(exposure: 1)
         )
 
-        _ = try await engine.render(RenderRequest(
-            source: source, document: EditDocument(localAdjustments: [layer]),
-            targetSize: CGSize(width: 64, height: 32), quality: .preview, output: .raster
-        ))
-        _ = try await engine.render(RenderRequest(
-            source: source, document: EditDocument(localAdjustments: [layer]),
-            quality: .export, output: .raster
-        ))
+        _ = try await engine.render(
+            RenderRequest(
+                source: source, document: EditDocument(localAdjustments: [layer]),
+                targetSize: CGSize(width: 64, height: 32), quality: .preview, output: .raster
+            ))
+        _ = try await engine.render(
+            RenderRequest(
+                source: source, document: EditDocument(localAdjustments: [layer]),
+                quality: .export, output: .raster
+            ))
 
         let requests = await resolver.requests
         XCTAssertEqual(requests.count, 2)
@@ -161,18 +171,24 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
             values: (0..<768 * 512).map { Float($0 % 768) / 767 }
         )
         let layer = LocalAdjustmentLayer(
-            components: [MaskComponent(
-                source: .semantic(SemanticMaskDefinition(target: .person))
-            )]
+            components: [
+                MaskComponent(
+                    source: .semantic(SemanticMaskDefinition(target: .person))
+                )
+            ]
         )
         let request = MaskOverlayRequest(
             source: source, layers: [layer], selectedLayerID: layer.id, soloLayerID: nil,
-            targetSize: PixelDimensions(width: 6_000, height: 4_000), style: MaskOverlayStyle(
+            targetSize: PixelDimensions(width: 6_000, height: 4_000),
+            style: MaskOverlayStyle(
                 red: 1, green: 0, blue: 0
             )
         )
         let iterations = max(
-            2, Int(ProcessInfo.processInfo.environment["KROMORA_SEMANTIC_MASK_PREVIEW_ITERATIONS"] ?? "3") ?? 3
+            2,
+            Int(
+                ProcessInfo.processInfo.environment["KROMORA_SEMANTIC_MASK_PREVIEW_ITERATIONS"]
+                    ?? "3") ?? 3
         )
 
         func measure(cap: PixelDimensions?) async -> Double {
@@ -192,70 +208,86 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
             cap: PixelDimensions(width: 2_560, height: 2_560)
         )
         let fullMilliseconds = await measure(cap: nil)
-        let configuration = ProcessInfo.processInfo.environment[
-            "KROMORA_SEMANTIC_MASK_PREVIEW_CONFIGURATION"
-        ] ?? "unspecified"
-        print(String(
-            format: "SEMANTIC_MASK_PREVIEW_BENCHMARK configuration=%@ source=6000x4000 capped_4mp_ms=%.3f full_res_ms=%.3f speedup=%.2fx iterations=%d",
-            configuration as NSString, cappedMilliseconds, fullMilliseconds,
-            fullMilliseconds / cappedMilliseconds, iterations
-        ))
+        let configuration =
+            ProcessInfo.processInfo.environment[
+                "KROMORA_SEMANTIC_MASK_PREVIEW_CONFIGURATION"
+            ] ?? "unspecified"
+        print(
+            String(
+                format:
+                    "SEMANTIC_MASK_PREVIEW_BENCHMARK configuration=%@ source=6000x4000 capped_4mp_ms=%.3f full_res_ms=%.3f speedup=%.2fx iterations=%d",
+                configuration as NSString, cappedMilliseconds, fullMilliseconds,
+                fullMilliseconds / cappedMilliseconds, iterations
+            ))
     }
 
     func testSoftMaskBlendsLocalExposureAndPreviewMatchesFullRender() async throws {
         let source = try source()
-        let values: [Float] = [0, 0.25, 0.5, 0.75,
-                               0, 0.25, 0.5, 0.75,
-                               0, 0.25, 0.5, 0.75,
-                               0, 0.25, 0.5, 0.75]
+        let values: [Float] = [
+            0, 0.25, 0.5, 0.75,
+            0, 0.25, 0.5, 0.75,
+            0, 0.25, 0.5, 0.75,
+            0, 0.25, 0.5, 0.75,
+        ]
         let resolver = TestMaskResolver(values: values, sourceFingerprint: source.cacheFingerprint)
         let document = EditDocument(localAdjustments: [layer()])
         let engine = RenderEngine(maskResolver: resolver)
-        let preview = try await engine.render(RenderRequest(
-            source: source, document: document, targetSize: CGSize(width: 8, height: 4),
-            quality: .preview, output: .raster
-        ))
-        let export = try await engine.render(RenderRequest(
-            source: source, document: document, quality: .export, output: .raster
-        ))
+        let preview = try await engine.render(
+            RenderRequest(
+                source: source, document: document, targetSize: CGSize(width: 8, height: 4),
+                quality: .preview, output: .raster
+            ))
+        let export = try await engine.render(
+            RenderRequest(
+                source: source, document: document, quality: .export, output: .raster
+            ))
 
         let previewImage = try image(from: preview)
         let exportImage = try image(from: export)
         XCTAssertEqual(previewImage.width, exportImage.width)
         XCTAssertEqual(previewImage.height, exportImage.height)
-        assertPixelsEqual(try Pixels.bytes(of: previewImage), try Pixels.bytes(of: exportImage), tolerance: 1,
-                          "preview and export must use the same local-mask graph")
-        let base = try await engine.render(RenderRequest(
-            source: source, document: EditDocument(), targetSize: CGSize(width: 8, height: 4),
-            quality: .preview, output: .raster
-        ))
+        assertPixelsEqual(
+            try Pixels.bytes(of: previewImage), try Pixels.bytes(of: exportImage), tolerance: 1,
+            "preview and export must use the same local-mask graph")
+        let base = try await engine.render(
+            RenderRequest(
+                source: source, document: EditDocument(), targetSize: CGSize(width: 8, height: 4),
+                quality: .preview, output: .raster
+            ))
         let pixels = try Pixels.bytes(of: previewImage)
         let basePixels = try Pixels.bytes(of: image(from: base))
-        XCTAssertGreaterThan(Int(pixels[2 * 4]), Int(basePixels[2 * 4]),
-                             "a fractional soft-mask edge should blend the local exposure")
+        XCTAssertGreaterThan(
+            Int(pixels[2 * 4]), Int(basePixels[2 * 4]),
+            "a fractional soft-mask edge should blend the local exposure")
     }
 
     func testOrderedLayersFeedTheNextLayerAndGlobalSliderDoesNotReResolveMasks() async throws {
         let source = try source()
         let firstID = UUID()
         let secondID = UUID()
-        let resolver = TestMaskResolver(values: Array(repeating: 1, count: 16),
-                                        sourceFingerprint: source.cacheFingerprint)
+        let resolver = TestMaskResolver(
+            values: Array(repeating: 1, count: 16),
+            sourceFingerprint: source.cacheFingerprint)
         let first = layer(id: firstID, adjustments: LocalAdjustments(exposure: 1))
         let second = layer(id: secondID, adjustments: LocalAdjustments(exposure: -1))
         let engine = RenderEngine(maskResolver: resolver)
-        _ = try await engine.render(RenderRequest(
-            source: source, document: EditDocument(localAdjustments: [first, second]),
-            targetSize: CGSize(width: 8, height: 4), quality: .preview
-        ))
-        _ = try await engine.render(RenderRequest(
-            source: source, document: EditDocument(
-                light: LightAdjustments(contrast: 25), localAdjustments: [first, second]
-            ), targetSize: CGSize(width: 8, height: 4), quality: .preview
-        ))
+        _ = try await engine.render(
+            RenderRequest(
+                source: source, document: EditDocument(localAdjustments: [first, second]),
+                targetSize: CGSize(width: 8, height: 4), quality: .preview
+            ))
+        _ = try await engine.render(
+            RenderRequest(
+                source: source,
+                document: EditDocument(
+                    light: LightAdjustments(contrast: 25), localAdjustments: [first, second]
+                ), targetSize: CGSize(width: 8, height: 4), quality: .preview
+            ))
         let stats = await engine.cacheStatistics()
-        XCTAssertEqual(stats.localMask.misses, 1, "identical component definitions share one payload")
-        XCTAssertEqual(stats.localMask.hits, 3, "global slider edits must not invalidate mask payloads")
+        XCTAssertEqual(
+            stats.localMask.misses, 1, "identical component definitions share one payload")
+        XCTAssertEqual(
+            stats.localMask.hits, 3, "global slider edits must not invalidate mask payloads")
     }
 
     /// The payload is a reusable derived resource and has no request revision of its own. The
@@ -269,10 +301,11 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
 
         let first = Task { () -> LocalMaskResolutionError? in
             do {
-                _ = try await engine.render(RenderRequest(
-                    source: source, document: document, targetSize: CGSize(width: 8, height: 4),
-                    quality: .preview, output: .raster, requestRevision: 1
-                ))
+                _ = try await engine.render(
+                    RenderRequest(
+                        source: source, document: document, targetSize: CGSize(width: 8, height: 4),
+                        quality: .preview, output: .raster, requestRevision: 1
+                    ))
                 return nil
             } catch let error as LocalMaskResolutionError {
                 return error
@@ -284,10 +317,11 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
 
         let second = Task { () -> Bool in
             do {
-                _ = try await engine.render(RenderRequest(
-                    source: source, document: document, targetSize: CGSize(width: 8, height: 4),
-                    quality: .preview, output: .raster, requestRevision: 2
-                ))
+                _ = try await engine.render(
+                    RenderRequest(
+                        source: source, document: document, targetSize: CGSize(width: 8, height: 4),
+                        quality: .preview, output: .raster, requestRevision: 2
+                    ))
                 return true
             } catch {
                 return false
@@ -307,32 +341,37 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         let engine = RenderEngine(maskResolver: resolver)
         let document = EditDocument(localAdjustments: [layer()])
         let first = Task {
-            try await engine.render(RenderRequest(
-                source: source, document: document, targetSize: CGSize(width: 8, height: 4),
-                quality: .preview, output: .raster, requestRevision: 1
-            ))
+            try await engine.render(
+                RenderRequest(
+                    source: source, document: document, targetSize: CGSize(width: 8, height: 4),
+                    quality: .preview, output: .raster, requestRevision: 1
+                ))
         }
         await resolver.waitForFirstCall()
 
         for index in 0..<70 {
             let visited = try self.source(width: 20 + index, height: 4)
-            _ = try await engine.render(RenderRequest(
-                source: visited, document: EditDocument(), targetSize: CGSize(width: 8, height: 4),
-                quality: .preview, output: .raster, requestRevision: UInt64(index + 1)
-            ))
+            _ = try await engine.render(
+                RenderRequest(
+                    source: visited, document: EditDocument(),
+                    targetSize: CGSize(width: 8, height: 4),
+                    quality: .preview, output: .raster, requestRevision: UInt64(index + 1)
+                ))
         }
 
-        _ = try await engine.render(RenderRequest(
-            source: source, document: document, targetSize: CGSize(width: 8, height: 4),
-            quality: .preview, output: .raster, requestRevision: 2
-        ))
+        _ = try await engine.render(
+            RenderRequest(
+                source: source, document: document, targetSize: CGSize(width: 8, height: 4),
+                quality: .preview, output: .raster, requestRevision: 2
+            ))
         await resolver.releaseFirstCall()
         do {
             _ = try await first.value
             XCTFail("the suspended revision 1 render must not publish after revision 2")
         } catch let error as LocalMaskResolutionError {
-            XCTAssertEqual(error, .cancelled,
-                           "the active fence survives eviction of the source's ledger entry")
+            XCTAssertEqual(
+                error, .cancelled,
+                "the active fence survives eviction of the source's ledger entry")
         }
     }
 
@@ -341,40 +380,47 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         let resolver = SupersedingMaskResolver(sourceFingerprint: source.cacheFingerprint)
         let engine = RenderEngine(maskResolver: resolver)
         let semanticLayer = LocalAdjustmentLayer(
-            components: [MaskComponent(source: .semantic(
-                SemanticMaskDefinition(target: .person)
-            ))]
+            components: [
+                MaskComponent(
+                    source: .semantic(
+                        SemanticMaskDefinition(target: .person)
+                    ))
+            ]
         )
         let style = MaskOverlayStyle(red: 1, green: 0, blue: 0)
         let first = Task {
-            await engine.makeMaskOverlayImage(MaskOverlayRequest(
-                source: source, layers: [semanticLayer], selectedLayerID: semanticLayer.id,
-                soloLayerID: nil, targetSize: PixelDimensions(width: 8, height: 4),
-                style: style, requestRevision: 1
-            ))
+            await engine.makeMaskOverlayImage(
+                MaskOverlayRequest(
+                    source: source, layers: [semanticLayer], selectedLayerID: semanticLayer.id,
+                    soloLayerID: nil, targetSize: PixelDimensions(width: 8, height: 4),
+                    style: style, requestRevision: 1
+                ))
         }
         await resolver.waitForFirstCall()
 
         for index in 0..<18 {
             let visited = try self.source(width: 40 + index, height: 4)
             let visitedLayer = layer()
-            _ = await engine.makeMaskOverlayImage(MaskOverlayRequest(
-                source: visited, layers: [visitedLayer], selectedLayerID: visitedLayer.id,
-                soloLayerID: nil, targetSize: PixelDimensions(width: 8, height: 4),
-                style: style, requestRevision: UInt64(index + 1)
-            ))
+            _ = await engine.makeMaskOverlayImage(
+                MaskOverlayRequest(
+                    source: visited, layers: [visitedLayer], selectedLayerID: visitedLayer.id,
+                    soloLayerID: nil, targetSize: PixelDimensions(width: 8, height: 4),
+                    style: style, requestRevision: UInt64(index + 1)
+                ))
         }
 
-        let replacement = await engine.makeMaskOverlayImage(MaskOverlayRequest(
-            source: source, layers: [semanticLayer], selectedLayerID: semanticLayer.id,
-            soloLayerID: nil, targetSize: PixelDimensions(width: 8, height: 4),
-            style: style, requestRevision: 2
-        ))
+        let replacement = await engine.makeMaskOverlayImage(
+            MaskOverlayRequest(
+                source: source, layers: [semanticLayer], selectedLayerID: semanticLayer.id,
+                soloLayerID: nil, targetSize: PixelDimensions(width: 8, height: 4),
+                style: style, requestRevision: 2
+            ))
         XCTAssertNotNil(replacement)
         await resolver.releaseFirstCall()
         let staleOverlay = await first.value
-        XCTAssertNil(staleOverlay,
-                     "the old mask overlay must not publish after its source fence was evicted")
+        XCTAssertNil(
+            staleOverlay,
+            "the old mask overlay must not publish after its source fence was evicted")
     }
 
     func testNavigatingToAnotherMaskedSourceCancelsTheSupersededCoordinatorWaiter() async throws {
@@ -391,21 +437,25 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         let document = semanticDocument(target: .subject)
 
         let first = Task {
-            try await engine.render(RenderRequest(
-                source: firstSource, assetID: PhotoAnalysisCoordinator.assetID(for: firstSource),
-                document: document, targetSize: firstSource.nativeExtent,
-                quality: .preview, output: .raster, requestRevision: 1
-            ))
+            try await engine.render(
+                RenderRequest(
+                    source: firstSource,
+                    assetID: PhotoAnalysisCoordinator.assetID(for: firstSource),
+                    document: document, targetSize: firstSource.nativeExtent,
+                    quality: .preview, output: .raster, requestRevision: 1
+                ))
         }
         let firstStarted = await provider.waitForStartedCount(1)
         XCTAssertTrue(firstStarted)
 
         let second = Task {
-            try await engine.render(RenderRequest(
-                source: secondSource, assetID: PhotoAnalysisCoordinator.assetID(for: secondSource),
-                document: document, targetSize: secondSource.nativeExtent,
-                quality: .preview, output: .raster, requestRevision: 2
-            ))
+            try await engine.render(
+                RenderRequest(
+                    source: secondSource,
+                    assetID: PhotoAnalysisCoordinator.assetID(for: secondSource),
+                    document: document, targetSize: secondSource.nativeExtent,
+                    quality: .preview, output: .raster, requestRevision: 2
+                ))
         }
         let secondStarted = await provider.waitForStartedCount(2)
         XCTAssertTrue(secondStarted)
@@ -421,8 +471,9 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         }
         _ = try await second.value
         let navigationCompletedCount = await provider.completedCount
-        XCTAssertEqual(navigationCompletedCount, 1,
-                       "only the currently visible source may finish mask work")
+        XCTAssertEqual(
+            navigationCompletedCount, 1,
+            "only the currently visible source may finish mask work")
         await coordinator.shutdown()
     }
 
@@ -440,21 +491,23 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         let secondDocument = semanticDocument(target: .foreground)
 
         let first = Task {
-            try await engine.render(RenderRequest(
-                source: source, assetID: PhotoAnalysisCoordinator.assetID(for: source),
-                document: firstDocument, targetSize: source.nativeExtent,
-                quality: .preview, output: .raster, requestRevision: 1
-            ))
+            try await engine.render(
+                RenderRequest(
+                    source: source, assetID: PhotoAnalysisCoordinator.assetID(for: source),
+                    document: firstDocument, targetSize: source.nativeExtent,
+                    quality: .preview, output: .raster, requestRevision: 1
+                ))
         }
         let firstStarted = await provider.waitForStartedCount(1)
         XCTAssertTrue(firstStarted)
 
         let second = Task {
-            try await engine.render(RenderRequest(
-                source: source, assetID: PhotoAnalysisCoordinator.assetID(for: source),
-                document: secondDocument, targetSize: source.nativeExtent,
-                quality: .preview, output: .raster, requestRevision: 2
-            ))
+            try await engine.render(
+                RenderRequest(
+                    source: source, assetID: PhotoAnalysisCoordinator.assetID(for: source),
+                    document: secondDocument, targetSize: source.nativeExtent,
+                    quality: .preview, output: .raster, requestRevision: 2
+                ))
         }
         let secondStarted = await provider.waitForStartedCount(2)
         XCTAssertTrue(secondStarted)
@@ -482,14 +535,15 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         }
 
         for (index, source) in sources.enumerated() {
-            _ = try await engine.render(RenderRequest(
-                source: source,
-                document: EditDocument(),
-                targetSize: CGSize(width: 8, height: 4),
-                quality: .preview,
-                output: .raster,
-                requestRevision: UInt64(index + 1)
-            ))
+            _ = try await engine.render(
+                RenderRequest(
+                    source: source,
+                    document: EditDocument(),
+                    targetSize: CGSize(width: 8, height: 4),
+                    quality: .preview,
+                    output: .raster,
+                    requestRevision: UInt64(index + 1)
+                ))
         }
 
         let trackedSources = await engine.diagnosticsSnapshot.trackedMaskSourceKeys
@@ -510,14 +564,15 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
             // A distinct width per index gives each navigated photo its own cache fingerprint —
             // the ledger keys on identity, not on how many *calls* were made.
             let navigatedSource = try source(width: 8 + index, height: 4)
-            _ = try await engine.render(RenderRequest(
-                source: navigatedSource,
-                document: EditDocument(),
-                targetSize: CGSize(width: 8, height: 4),
-                quality: .preview,
-                output: .raster,
-                requestRevision: UInt64(index + 1)
-            ))
+            _ = try await engine.render(
+                RenderRequest(
+                    source: navigatedSource,
+                    document: EditDocument(),
+                    targetSize: CGSize(width: 8, height: 4),
+                    quality: .preview,
+                    output: .raster,
+                    requestRevision: UInt64(index + 1)
+                ))
 
             let snapshot = await engine.diagnosticsSnapshot
             XCTAssertLessThanOrEqual(
@@ -545,14 +600,15 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         let engine = RenderEngine()
         let firstSource = try source(width: 8, height: 4)
 
-        _ = try await engine.render(RenderRequest(
-            source: firstSource,
-            document: EditDocument(),
-            targetSize: CGSize(width: 8, height: 4),
-            quality: .preview,
-            output: .raster,
-            requestRevision: 1
-        ))
+        _ = try await engine.render(
+            RenderRequest(
+                source: firstSource,
+                document: EditDocument(),
+                targetSize: CGSize(width: 8, height: 4),
+                quality: .preview,
+                output: .raster,
+                requestRevision: 1
+            ))
         let trackedAfterFirst = await engine.diagnosticsSnapshot.trackedMaskSourceKeys
         XCTAssertEqual(trackedAfterFirst, [firstSource.cacheFingerprint])
 
@@ -564,19 +620,22 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         )
 
         let secondSource = try source(width: 9, height: 4)
-        _ = try await engine.render(RenderRequest(
-            source: secondSource,
-            document: EditDocument(),
-            targetSize: CGSize(width: 9, height: 4),
-            quality: .preview,
-            output: .raster,
-            requestRevision: 1
-        ))
+        _ = try await engine.render(
+            RenderRequest(
+                source: secondSource,
+                document: EditDocument(),
+                targetSize: CGSize(width: 9, height: 4),
+                quality: .preview,
+                output: .raster,
+                requestRevision: 1
+            ))
         let trackedAfterSecond = await engine.diagnosticsSnapshot.trackedMaskSourceKeys
         XCTAssertEqual(trackedAfterSecond, [secondSource.cacheFingerprint])
     }
 
-    func testGlobalOnlyEditHitsTheResolvedSemanticMaskCacheWithoutCallingProviderAgain() async throws {
+    func testGlobalOnlyEditHitsTheResolvedSemanticMaskCacheWithoutCallingProviderAgain()
+        async throws
+    {
         let source = try source()
         let store = MaskStore(directory: tempDirectory.appendingPathComponent("global-edit-masks"))
         let provider = ControllableStoredMaskProvider(store: store)
@@ -593,11 +652,12 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         )
 
         let first = Task {
-            try await engine.render(RenderRequest(
-                source: source, assetID: PhotoAnalysisCoordinator.assetID(for: source),
-                document: firstDocument, targetSize: source.nativeExtent,
-                quality: .preview, output: .raster, requestRevision: 1
-            ))
+            try await engine.render(
+                RenderRequest(
+                    source: source, assetID: PhotoAnalysisCoordinator.assetID(for: source),
+                    document: firstDocument, targetSize: source.nativeExtent,
+                    quality: .preview, output: .raster, requestRevision: 1
+                ))
         }
         let firstStarted = await provider.waitForStartedCount(1)
         XCTAssertTrue(firstStarted)
@@ -605,27 +665,32 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         _ = try await first.value
         let before = await engine.cacheStatistics()
 
-        _ = try await engine.render(RenderRequest(
-            source: source, assetID: PhotoAnalysisCoordinator.assetID(for: source),
-            document: secondDocument, targetSize: source.nativeExtent,
-            quality: .preview, output: .raster, requestRevision: 2
-        ))
+        _ = try await engine.render(
+            RenderRequest(
+                source: source, assetID: PhotoAnalysisCoordinator.assetID(for: source),
+                document: secondDocument, targetSize: source.nativeExtent,
+                quality: .preview, output: .raster, requestRevision: 2
+            ))
         let after = await engine.cacheStatistics()
 
         let globalEditCallCount = await provider.callCount
-        XCTAssertEqual(globalEditCallCount, 1,
-                       "a global-only edit must not re-enter the Vision provider")
-        XCTAssertGreaterThan(after.localMask.hits, before.localMask.hits,
-                             "the unchanged semantic definition must hit the mask payload cache")
+        XCTAssertEqual(
+            globalEditCallCount, 1,
+            "a global-only edit must not re-enter the Vision provider")
+        XCTAssertGreaterThan(
+            after.localMask.hits, before.localMask.hits,
+            "the unchanged semantic definition must hit the mask payload cache")
         await coordinator.shutdown()
     }
 
     private func semanticDocument(target: SemanticTarget) -> EditDocument {
         EditDocument(localAdjustments: [
             LocalAdjustmentLayer(
-                components: [MaskComponent(
-                    source: .semantic(SemanticMaskDefinition(target: target))
-                )],
+                components: [
+                    MaskComponent(
+                        source: .semantic(SemanticMaskDefinition(target: target))
+                    )
+                ],
                 adjustments: LocalAdjustments(exposure: 1)
             )
         ])
@@ -634,15 +699,18 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
     func testSemanticExportRejectsAnUnresolvedMaskWithAnActionableError() async throws {
         let source = try source()
         let semantic = LocalAdjustmentLayer(
-            components: [MaskComponent(source: .semantic(SemanticMaskDefinition(target: .subject)))],
+            components: [
+                MaskComponent(source: .semantic(SemanticMaskDefinition(target: .subject)))
+            ],
             adjustments: LocalAdjustments(exposure: 1)
         )
         let engine = RenderEngine()
         do {
-            _ = try await engine.render(RenderRequest(
-                source: source, document: EditDocument(localAdjustments: [semantic]),
-                quality: .export, output: .raster
-            ))
+            _ = try await engine.render(
+                RenderRequest(
+                    source: source, document: EditDocument(localAdjustments: [semantic]),
+                    quality: .export, output: .raster
+                ))
             XCTFail("unresolved semantic masks must not silently export")
         } catch let error as LocalMaskResolutionError {
             guard case .semanticMaskUnavailable(let target, let quality) = error else {
@@ -656,15 +724,18 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
     func testSemanticPreviewRejectsAnUnavailableMaskInsteadOfSilentlySkippingIt() async throws {
         let source = try source()
         let semantic = LocalAdjustmentLayer(
-            components: [MaskComponent(source: .semantic(SemanticMaskDefinition(target: .foreground)))],
+            components: [
+                MaskComponent(source: .semantic(SemanticMaskDefinition(target: .foreground)))
+            ],
             adjustments: LocalAdjustments(exposure: 1)
         )
 
         do {
-            _ = try await RenderEngine().render(RenderRequest(
-                source: source, document: EditDocument(localAdjustments: [semantic]),
-                targetSize: CGSize(width: 8, height: 4), quality: .preview, output: .raster
-            ))
+            _ = try await RenderEngine().render(
+                RenderRequest(
+                    source: source, document: EditDocument(localAdjustments: [semantic]),
+                    targetSize: CGSize(width: 8, height: 4), quality: .preview, output: .raster
+                ))
             XCTFail("an unavailable semantic mask must not render as an unmasked success")
         } catch let error as LocalMaskResolutionError {
             XCTAssertEqual(
@@ -682,28 +753,35 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
             maskProvider: SplitSemanticMaskProvider(store: store),
             stages: [:]
         )
-        let engine = RenderEngine(maskResolver: CoordinatorLocalMaskResolver(coordinator: coordinator))
-        let base = try await engine.render(RenderRequest(
-            source: source, document: EditDocument(), targetSize: CGSize(width: 8, height: 4),
-            quality: .preview, output: .raster
-        ))
+        let engine = RenderEngine(
+            maskResolver: CoordinatorLocalMaskResolver(coordinator: coordinator))
+        let base = try await engine.render(
+            RenderRequest(
+                source: source, document: EditDocument(), targetSize: CGSize(width: 8, height: 4),
+                quality: .preview, output: .raster
+            ))
 
         func semanticLayer(_ target: SemanticTarget, exposure: Double) -> LocalAdjustmentLayer {
             LocalAdjustmentLayer(
-                components: [MaskComponent(source: .semantic(SemanticMaskDefinition(target: target)))],
+                components: [
+                    MaskComponent(source: .semantic(SemanticMaskDefinition(target: target)))
+                ],
                 adjustments: LocalAdjustments(exposure: exposure)
             )
         }
-        let foreground = try await engine.render(RenderRequest(
-            source: source,
-            document: EditDocument(localAdjustments: [semanticLayer(.foreground, exposure: 2)]),
-            targetSize: CGSize(width: 8, height: 4), quality: .preview, output: .raster
-        ))
-        let background = try await engine.render(RenderRequest(
-            source: source,
-            document: EditDocument(localAdjustments: [semanticLayer(.background, exposure: -2)]),
-            targetSize: CGSize(width: 8, height: 4), quality: .preview, output: .raster
-        ))
+        let foreground = try await engine.render(
+            RenderRequest(
+                source: source,
+                document: EditDocument(localAdjustments: [semanticLayer(.foreground, exposure: 2)]),
+                targetSize: CGSize(width: 8, height: 4), quality: .preview, output: .raster
+            ))
+        let background = try await engine.render(
+            RenderRequest(
+                source: source,
+                document: EditDocument(localAdjustments: [semanticLayer(.background, exposure: -2)]
+                ),
+                targetSize: CGSize(width: 8, height: 4), quality: .preview, output: .raster
+            ))
 
         let basePixels = try Pixels.bytes(of: image(from: base))
         let foregroundPixels = try Pixels.bytes(of: image(from: foreground))
@@ -718,11 +796,12 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         XCTAssertLessThan(difference(backgroundPixels, basePixels, x: 1, y: 2), 3)
         XCTAssertGreaterThan(difference(backgroundPixels, basePixels, x: 6, y: 2), 10)
 
-        let foregroundExport = try await engine.render(RenderRequest(
-            source: source,
-            document: EditDocument(localAdjustments: [semanticLayer(.foreground, exposure: 2)]),
-            quality: .export, output: .raster
-        ))
+        let foregroundExport = try await engine.render(
+            RenderRequest(
+                source: source,
+                document: EditDocument(localAdjustments: [semanticLayer(.foreground, exposure: 2)]),
+                quality: .export, output: .raster
+            ))
         assertPixelsEqual(
             foregroundPixels, try Pixels.bytes(of: image(from: foregroundExport)), tolerance: 1,
             "semantic foreground preview and export must share the local adjustment graph"
@@ -732,25 +811,30 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
     func testSemanticMaskROIKeepsFullSourceCoverageAndMatchesThumbnail() async throws {
         let source = try source(width: 16, height: 8)
         let semantic = LocalAdjustmentLayer(
-            components: [MaskComponent(
-                source: .semantic(SemanticMaskDefinition(target: .foreground))
-            )],
+            components: [
+                MaskComponent(
+                    source: .semantic(SemanticMaskDefinition(target: .foreground))
+                )
+            ],
             adjustments: LocalAdjustments(exposure: 2)
         )
         let document = EditDocument(localAdjustments: [semantic])
         let engine = RenderEngine(
-            maskResolver: FixtureMaskResolver(sourceFingerprint: source.cacheFingerprint, shape: .hard)
+            maskResolver: FixtureMaskResolver(
+                sourceFingerprint: source.cacheFingerprint, shape: .hard)
         )
 
-        let full = try await engine.render(RenderRequest(
-            source: source, document: document, targetSize: CGSize(width: 16, height: 8),
-            quality: .preview, output: .raster
-        ))
-        let roi = try await engine.render(RenderRequest(
-            source: source, document: document, targetSize: CGSize(width: 16, height: 8),
-            sourceROI: CGRect(x: 8, y: 0, width: 8, height: 8),
-            quality: .preview, output: .raster
-        ))
+        let full = try await engine.render(
+            RenderRequest(
+                source: source, document: document, targetSize: CGSize(width: 16, height: 8),
+                quality: .preview, output: .raster
+            ))
+        let roi = try await engine.render(
+            RenderRequest(
+                source: source, document: document, targetSize: CGSize(width: 16, height: 8),
+                sourceROI: CGRect(x: 8, y: 0, width: 8, height: 8),
+                quality: .preview, output: .raster
+            ))
 
         let fullPixels = try Pixels.bytes(of: image(from: full))
         let roiPixels = try Pixels.bytes(of: image(from: roi))
@@ -764,10 +848,11 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
             "a zoomed semantic preview must preserve full-source mask coordinates"
         )
 
-        let thumbnailImage = await engine.makeThumbnailCGImage(RenderRequest(
-            source: source, document: document, targetSize: CGSize(width: 16, height: 8),
-            quality: .thumbnail, output: .raster
-        ))
+        let thumbnailImage = await engine.makeThumbnailCGImage(
+            RenderRequest(
+                source: source, document: document, targetSize: CGSize(width: 16, height: 8),
+                quality: .thumbnail, output: .raster
+            ))
         let thumbnail = try XCTUnwrap(thumbnailImage)
         assertPixelsEqual(
             try Pixels.bytes(of: thumbnail), fullPixels, tolerance: 1,
@@ -782,29 +867,35 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
             components: [MaskComponent(source: .radial(RadialGradientDefinition()))],
             adjustments: LocalAdjustments(saturation: 35)
         )
-        let result = try await RenderEngine().render(RenderRequest(
-            source: source, document: EditDocument(localAdjustments: [linear, radial]),
-            targetSize: CGSize(width: 8, height: 4), quality: .preview, output: .raster
-        ))
+        let result = try await RenderEngine().render(
+            RenderRequest(
+                source: source, document: EditDocument(localAdjustments: [linear, radial]),
+                targetSize: CGSize(width: 8, height: 4), quality: .preview, output: .raster
+            ))
         let pixels = try Pixels.bytes(of: image(from: result))
         XCTAssertTrue(pixels.allSatisfy { $0 <= 255 }, "analytic mask output must stay finite")
     }
 
     func testBrushRasterCacheIsBoundedByBytesAndCanBeFlushed() throws {
-        let renderer = LocalMaskRenderer(maxBrushStrokeCacheCostBytes: 8 * 8 * MemoryLayout<Float>.size)
+        let renderer = LocalMaskRenderer(
+            maxBrushStrokeCacheCostBytes: 8 * 8 * MemoryLayout<Float>.size)
         let extent = CGRect(x: 0, y: 0, width: 8, height: 8)
         func payload(at point: CGPoint) -> LocalMaskPayload {
             LocalMaskPayload(
                 sourceFingerprint: "cache-test",
                 targetSize: PixelDimensions(width: 8, height: 8),
                 quality: .preview,
-                descriptor: .brush(BrushMaskDefinition(strokes: [BrushStroke(
-                    samples: [BrushSample(point: point)], radius: 0.1
-                )]))
+                descriptor: .brush(
+                    BrushMaskDefinition(strokes: [
+                        BrushStroke(
+                            samples: [BrushSample(point: point)], radius: 0.1
+                        )
+                    ]))
             )
         }
 
-        _ = renderer.image(for: payload(at: CGPoint(x: 0.25, y: 0.5)), extent: extent, transform: .identity)
+        _ = renderer.image(
+            for: payload(at: CGPoint(x: 0.25, y: 0.5)), extent: extent, transform: .identity)
         XCTAssertEqual(renderer.diagnosticsSnapshot.cachedBrushStrokeCount, 1)
         XCTAssertLessThan(
             renderer.diagnosticsSnapshot.cachedBrushStrokeCostBytes,
@@ -812,7 +903,8 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
             "a small dab should cache only its touched tile"
         )
 
-        _ = renderer.image(for: payload(at: CGPoint(x: 0.75, y: 0.5)), extent: extent, transform: .identity)
+        _ = renderer.image(
+            for: payload(at: CGPoint(x: 0.75, y: 0.5)), extent: extent, transform: .identity)
         XCTAssertGreaterThanOrEqual(renderer.diagnosticsSnapshot.cachedBrushStrokeCount, 1)
         XCTAssertLessThanOrEqual(
             renderer.diagnosticsSnapshot.cachedBrushStrokeCostBytes,
@@ -828,18 +920,22 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         let renderer = LocalMaskRenderer()
         let payload = LocalMaskPayload(
             sourceFingerprint: "roi-test", targetSize: dimensions, quality: .preview,
-            descriptor: .brush(BrushMaskDefinition(strokes: [BrushStroke(
-                samples: [
-                    BrushSample(point: CGPoint(x: 0.22, y: 0.63)),
-                    BrushSample(point: CGPoint(x: 0.28, y: 0.64)),
-                ], radius: 0.03, feather: 0.7
-            )]))
+            descriptor: .brush(
+                BrushMaskDefinition(strokes: [
+                    BrushStroke(
+                        samples: [
+                            BrushSample(point: CGPoint(x: 0.22, y: 0.63)),
+                            BrushSample(point: CGPoint(x: 0.28, y: 0.64)),
+                        ], radius: 0.03, feather: 0.7
+                    )
+                ]))
         )
         let origin = CGRect(x: 19, y: 7, width: 128, height: 64)
         guard let shifted = renderer.image(for: payload, extent: origin, transform: .identity),
-              let zeroOrigin = renderer.image(
-                  for: payload, extent: CGRect(origin: .zero, size: origin.size), transform: .identity
-              ) else {
+            let zeroOrigin = renderer.image(
+                for: payload, extent: CGRect(origin: .zero, size: origin.size), transform: .identity
+            )
+        else {
             return XCTFail("brush ROI did not render")
         }
 
@@ -863,9 +959,10 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
             sourceFingerprint: "malformed-extent", targetSize: PixelDimensions(width: 8, height: 4),
             quality: .preview, descriptor: .brush(BrushMaskDefinition(strokes: []))
         )
-        XCTAssertNotNil(renderer.image(
-            for: payload, extent: CGRect(x: 0, y: 0, width: 8, height: 4), transform: .identity
-        ), "the finite control must render")
+        XCTAssertNotNil(
+            renderer.image(
+                for: payload, extent: CGRect(x: 0, y: 0, width: 8, height: 4), transform: .identity
+            ), "the finite control must render")
 
         let malformed: [(name: String, extent: CGRect)] = [
             ("NaN width", CGRect(x: 0, y: 0, width: CGFloat.nan, height: 4)),
@@ -888,13 +985,20 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         let renderer = LocalMaskRenderer()
         let payload = LocalMaskPayload(
             sourceFingerprint: "tall-brush", targetSize: dimensions, quality: .preview,
-            descriptor: .brush(BrushMaskDefinition(strokes: [BrushStroke(
-                samples: [BrushSample(point: CGPoint(x: 0.5, y: 0.1))], radius: 0.2, feather: 0
-            )]))
+            descriptor: .brush(
+                BrushMaskDefinition(strokes: [
+                    BrushStroke(
+                        samples: [BrushSample(point: CGPoint(x: 0.5, y: 0.1))], radius: 0.2,
+                        feather: 0
+                    )
+                ]))
         )
-        guard let image = renderer.image(
-            for: payload, extent: CGRect(x: 0, y: 0, width: 64, height: 600), transform: .identity
-        ) else {
+        guard
+            let image = renderer.image(
+                for: payload, extent: CGRect(x: 0, y: 0, width: 64, height: 600),
+                transform: .identity
+            )
+        else {
             return XCTFail("tall brush did not render")
         }
         let pixels = try Pixels.bytes(of: image)
@@ -920,11 +1024,13 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
             ],
             radius: 0.18, feather: 0.6, flow: 0.7, density: 0.85)
         let payload = LocalMaskPayload(
-            sourceFingerprint: "reference", targetSize: PixelDimensions(width: width, height: height),
+            sourceFingerprint: "reference",
+            targetSize: PixelDimensions(width: width, height: height),
             quality: .preview, descriptor: .brush(BrushMaskDefinition(strokes: [stroke])))
-        let image = try XCTUnwrap(LocalMaskRenderer().image(
-            for: payload, extent: CGRect(x: 0, y: 0, width: width, height: height),
-            transform: .identity))
+        let image = try XCTUnwrap(
+            LocalMaskRenderer().image(
+                for: payload, extent: CGRect(x: 0, y: 0, width: width, height: height),
+                transform: .identity))
         let pixels = try Pixels.bytes(of: image)
         XCTAssertEqual(pixels.count, width * height * 4)
         guard pixels.count == width * height * 4 else { return }
@@ -938,10 +1044,11 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
             for x in 0..<width {
                 var opacity = 0.0
                 for sample in samples {
-                    let distance = hypot(
-                        ((Double(x) + 0.5) / Double(width) - sample.point.x) * Double(width),
-                        ((Double(y) + 0.5) / Double(height) - sample.point.y) * Double(height)
-                    ) / shorterSide
+                    let distance =
+                        hypot(
+                            ((Double(x) + 0.5) / Double(width) - sample.point.x) * Double(width),
+                            ((Double(y) + 0.5) / Double(height) - sample.point.y) * Double(height)
+                        ) / shorterSide
                     opacity = BrushMaskMath.accumulatedOpacity(
                         current: opacity,
                         stamp: BrushMaskMath.stampAlpha(
@@ -964,19 +1071,25 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         let source = try source(width: width, height: height)
         let layer = LocalAdjustmentLayer(
             components: [
-                MaskComponent(mode: .replace, source: .brush(BrushMaskDefinition(strokes: [
-                    BrushStroke(
-                        samples: [BrushSample(point: CGPoint(x: 0.5, y: 0.5))],
-                        radius: 2, feather: 0)
-                ]))),
-                MaskComponent(mode: .subtract, source: .brush(BrushMaskDefinition(strokes: [
-                    BrushStroke(
-                        samples: [
-                            BrushSample(point: CGPoint(x: 0.2, y: 0.12)),
-                            BrushSample(point: CGPoint(x: 0.8, y: 0.12)),
-                        ],
-                        radius: 0.15, feather: 0)
-                ]))),
+                MaskComponent(
+                    mode: .replace,
+                    source: .brush(
+                        BrushMaskDefinition(strokes: [
+                            BrushStroke(
+                                samples: [BrushSample(point: CGPoint(x: 0.5, y: 0.5))],
+                                radius: 2, feather: 0)
+                        ]))),
+                MaskComponent(
+                    mode: .subtract,
+                    source: .brush(
+                        BrushMaskDefinition(strokes: [
+                            BrushStroke(
+                                samples: [
+                                    BrushSample(point: CGPoint(x: 0.2, y: 0.12)),
+                                    BrushSample(point: CGPoint(x: 0.8, y: 0.12)),
+                                ],
+                                radius: 0.15, feather: 0)
+                        ]))),
             ],
             adjustments: LocalAdjustments(exposure: -4)
         )
@@ -990,7 +1103,8 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         let original = try Pixels.bytes(
             of: image(from: try await engine.render(request(EditDocument()))))
         let edited = try Pixels.bytes(
-            of: image(from: try await engine.render(request(EditDocument(localAdjustments: [layer])))))
+            of: image(
+                from: try await engine.render(request(EditDocument(localAdjustments: [layer])))))
         guard original.count == width * height * 4, edited.count == original.count else {
             return XCTFail("unexpected raster sizes \(original.count) / \(edited.count)")
         }
@@ -1019,10 +1133,15 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
             sourceFingerprint: "separated-strokes", targetSize: dimensions, quality: .preview,
             descriptor: .brush(definition)
         )
-        guard let image = renderer.image(
-            for: payload, extent: CGRect(origin: .zero, size: CGSize(
-                width: dimensions.width, height: dimensions.height)), transform: .identity
-        ) else {
+        guard
+            let image = renderer.image(
+                for: payload,
+                extent: CGRect(
+                    origin: .zero,
+                    size: CGSize(
+                        width: dimensions.width, height: dimensions.height)), transform: .identity
+            )
+        else {
             return XCTFail("separated brush strokes did not render")
         }
         let pixels = try Pixels.bytes(of: image)
@@ -1034,8 +1153,11 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
             for: LocalMaskPayload(
                 sourceFingerprint: "single-stroke", targetSize: dimensions, quality: .preview,
                 descriptor: .brush(BrushMaskDefinition(strokes: [definition.strokes[0]]))
-            ), extent: CGRect(origin: .zero, size: CGSize(
-                width: dimensions.width, height: dimensions.height)), transform: .identity
+            ),
+            extent: CGRect(
+                origin: .zero,
+                size: CGSize(
+                    width: dimensions.width, height: dimensions.height)), transform: .identity
         ) {
             let firstPixels = try Pixels.bytes(of: firstOnly)
             let firstAlpha = stride(from: 3, to: firstPixels.count, by: 4).map { firstPixels[$0] }
@@ -1064,42 +1186,57 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         let engine = RenderEngine(maskResolver: resolver)
         let style = MaskOverlayStyle(inspection: .colorWash, red: 1, green: 0, blue: 0)
 
-        guard let normal = await engine.makeMaskOverlayImage(MaskOverlayRequest(
-            source: source, layers: [linear, radial], selectedLayerID: linear.id,
-            soloLayerID: nil, targetSize: PixelDimensions(width: 4, height: 2), style: style
-        )) else { return XCTFail("linear mask overlay did not render") }
-        guard let solo = await engine.makeMaskOverlayImage(MaskOverlayRequest(
-            source: source, layers: [linear, radial], selectedLayerID: linear.id,
-            soloLayerID: radial.id, targetSize: PixelDimensions(width: 4, height: 2), style: style
-        )) else { return XCTFail("solo mask overlay did not render") }
+        guard
+            let normal = await engine.makeMaskOverlayImage(
+                MaskOverlayRequest(
+                    source: source, layers: [linear, radial], selectedLayerID: linear.id,
+                    soloLayerID: nil, targetSize: PixelDimensions(width: 4, height: 2), style: style
+                ))
+        else { return XCTFail("linear mask overlay did not render") }
+        guard
+            let solo = await engine.makeMaskOverlayImage(
+                MaskOverlayRequest(
+                    source: source, layers: [linear, radial], selectedLayerID: linear.id,
+                    soloLayerID: radial.id, targetSize: PixelDimensions(width: 4, height: 2),
+                    style: style
+                ))
+        else { return XCTFail("solo mask overlay did not render") }
         let normalPixel = try Pixels.bytes(of: normal)
         let soloPixel = try Pixels.bytes(of: solo)
         XCTAssertLessThanOrEqual(abs(Int(normalPixel[3]) - 51), 2)
         XCTAssertLessThanOrEqual(abs(Int(soloPixel[3]) - 204), 2)
         XCTAssertGreaterThan(Int(soloPixel[3]), Int(normalPixel[3]))
 
-        guard let grayscale = await engine.makeMaskOverlayImage(MaskOverlayRequest(
-            source: source, layers: [linear], selectedLayerID: linear.id,
-            soloLayerID: nil, targetSize: PixelDimensions(width: 4, height: 2),
-            style: MaskOverlayStyle(inspection: .grayscale, red: 1, green: 0, blue: 0)
-        )) else { return XCTFail("grayscale mask overlay did not render") }
+        guard
+            let grayscale = await engine.makeMaskOverlayImage(
+                MaskOverlayRequest(
+                    source: source, layers: [linear], selectedLayerID: linear.id,
+                    soloLayerID: nil, targetSize: PixelDimensions(width: 4, height: 2),
+                    style: MaskOverlayStyle(inspection: .grayscale, red: 1, green: 0, blue: 0)
+                ))
+        else { return XCTFail("grayscale mask overlay did not render") }
         let grayscalePixel = try Pixels.bytes(of: grayscale)
         XCTAssertEqual(grayscalePixel[0], grayscalePixel[1])
         XCTAssertEqual(grayscalePixel[1], grayscalePixel[2])
         XCTAssertEqual(grayscalePixel[3], 255)
 
-        let before = try await engine.render(RenderRequest(
-            source: source, document: EditDocument(), targetSize: CGSize(width: 8, height: 4),
-            quality: .preview, output: .raster
-        ))
-        guard await engine.makeMaskOverlayImage(MaskOverlayRequest(
-            source: source, layers: [linear], selectedLayerID: linear.id,
-            soloLayerID: nil, targetSize: PixelDimensions(width: 4, height: 2), style: style
-        )) != nil else { return XCTFail("mask overlay did not render") }
-        let after = try await engine.render(RenderRequest(
-            source: source, document: EditDocument(), targetSize: CGSize(width: 8, height: 4),
-            quality: .preview, output: .raster
-        ))
+        let before = try await engine.render(
+            RenderRequest(
+                source: source, document: EditDocument(), targetSize: CGSize(width: 8, height: 4),
+                quality: .preview, output: .raster
+            ))
+        guard
+            await engine.makeMaskOverlayImage(
+                MaskOverlayRequest(
+                    source: source, layers: [linear], selectedLayerID: linear.id,
+                    soloLayerID: nil, targetSize: PixelDimensions(width: 4, height: 2), style: style
+                )) != nil
+        else { return XCTFail("mask overlay did not render") }
+        let after = try await engine.render(
+            RenderRequest(
+                source: source, document: EditDocument(), targetSize: CGSize(width: 8, height: 4),
+                quality: .preview, output: .raster
+            ))
         assertPixelsEqual(
             try Pixels.bytes(of: image(from: before)), try Pixels.bytes(of: image(from: after)),
             "presentation-only mask inspection must not alter exported/rendered pixels"
@@ -1111,27 +1248,36 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         let baseID = UUID()
         let semanticID = UUID()
         let layer = LocalAdjustmentLayer(components: [
-            MaskComponent(id: baseID, mode: .replace,
-                          source: .linear(LinearGradientDefinition())),
-            MaskComponent(id: semanticID, mode: .subtract,
-                          source: .semantic(SemanticMaskDefinition(target: .foreground))),
+            MaskComponent(
+                id: baseID, mode: .replace,
+                source: .linear(LinearGradientDefinition())),
+            MaskComponent(
+                id: semanticID, mode: .subtract,
+                source: .semantic(SemanticMaskDefinition(target: .foreground))),
         ])
-        let engine = RenderEngine(maskResolver: OverlayMaskResolver(
-            sourceFingerprint: source.cacheFingerprint,
-            values: [baseID: 0.2, semanticID: 0.8]
-        ))
+        let engine = RenderEngine(
+            maskResolver: OverlayMaskResolver(
+                sourceFingerprint: source.cacheFingerprint,
+                values: [baseID: 0.2, semanticID: 0.8]
+            ))
         let style = MaskOverlayStyle(red: 1, green: 0, blue: 0)
 
-        guard let selected = await engine.makeMaskOverlayImage(MaskOverlayRequest(
-            source: source, layers: [layer], selectedLayerID: layer.id, soloLayerID: nil,
-            targetSize: PixelDimensions(width: 4, height: 2), style: style,
-            selectedComponentID: semanticID
-        )) else { return XCTFail("selected component overlay did not render") }
-        guard let solo = await engine.makeMaskOverlayImage(MaskOverlayRequest(
-            source: source, layers: [layer], selectedLayerID: layer.id, soloLayerID: nil,
-            targetSize: PixelDimensions(width: 4, height: 2), style: style,
-            selectedComponentID: baseID, soloComponentID: semanticID
-        )) else { return XCTFail("solo component overlay did not render") }
+        guard
+            let selected = await engine.makeMaskOverlayImage(
+                MaskOverlayRequest(
+                    source: source, layers: [layer], selectedLayerID: layer.id, soloLayerID: nil,
+                    targetSize: PixelDimensions(width: 4, height: 2), style: style,
+                    selectedComponentID: semanticID
+                ))
+        else { return XCTFail("selected component overlay did not render") }
+        guard
+            let solo = await engine.makeMaskOverlayImage(
+                MaskOverlayRequest(
+                    source: source, layers: [layer], selectedLayerID: layer.id, soloLayerID: nil,
+                    targetSize: PixelDimensions(width: 4, height: 2), style: style,
+                    selectedComponentID: baseID, soloComponentID: semanticID
+                ))
+        else { return XCTFail("solo component overlay did not render") }
 
         XCTAssertLessThanOrEqual(abs(Int(try Pixels.bytes(of: selected)[3]) - 204), 2)
         XCTAssertLessThanOrEqual(abs(Int(try Pixels.bytes(of: solo)[3]) - 204), 2)
@@ -1149,10 +1295,13 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         let style = MaskOverlayStyle(red: 1, green: 0, blue: 0)
         let targetSize = PixelDimensions(width: 4, height: 4)
 
-        guard let wash = await engine.makeMaskOverlayImage(MaskOverlayRequest(
-            source: source, layers: [draft], selectedLayerID: draft.id, soloLayerID: nil,
-            targetSize: targetSize, style: style, selectedComponentID: UUID()
-        )) else {
+        guard
+            let wash = await engine.makeMaskOverlayImage(
+                MaskOverlayRequest(
+                    source: source, layers: [draft], selectedLayerID: draft.id, soloLayerID: nil,
+                    targetSize: targetSize, style: style, selectedComponentID: UUID()
+                ))
+        else {
             return XCTFail("stale selection must fall back to usable components")
         }
         // Default definition fades top-zero to bottom-full: corners must differ. (Pixel
@@ -1177,19 +1326,21 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         let targetSize = PixelDimensions(width: 8, height: 4)
         var document = EditDocument()
         document.localAdjustments = [layer]
-        _ = try await engine.render(RenderRequest(
-            source: source, document: document,
-            targetSize: CGSize(width: 8, height: 4),
-            quality: .preview, requestRevision: 5
-        ))
+        _ = try await engine.render(
+            RenderRequest(
+                source: source, document: document,
+                targetSize: CGSize(width: 8, height: 4),
+                quality: .preview, requestRevision: 5
+            ))
 
         func overlay(revision: UInt64) async -> CGImage? {
-            await engine.makeMaskOverlayImage(MaskOverlayRequest(
-                source: source, layers: [layer], selectedLayerID: layer.id,
-                soloLayerID: nil, targetSize: targetSize, style: style,
-                requestRevision: revision, selectedComponentID: component.id,
-                soloComponentID: nil
-            ))
+            await engine.makeMaskOverlayImage(
+                MaskOverlayRequest(
+                    source: source, layers: [layer], selectedLayerID: layer.id,
+                    soloLayerID: nil, targetSize: targetSize, style: style,
+                    requestRevision: revision, selectedComponentID: component.id,
+                    soloComponentID: nil
+                ))
         }
         let supersededWash = await overlay(revision: 1)
         XCTAssertNil(
@@ -1203,35 +1354,38 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         )
     }
 
-    @MainActor
-    func testProductionOverlayPathSurvivesPreviewRenders() async throws {
-        // End-to-end through AppViewModel.renderMaskOverlay: the production overlay request
-        // must resolve after main-preview renders noted higher revisions on the shared engine.
-        let url = try Fixtures.writeGradientPNG(
-            width: 64, height: 48, named: "exempt-overlay.png", in: tempDirectory)
-        let engine = RenderEngine()
-        let viewModel = makeAppViewModel(engine: engine, editStore: makeInMemoryEditStore())
-        viewModel.openImage(url: url)
-        try await waitForOverlayTest("the image to load") { viewModel.sourceImage != nil }
-        let source = try XCTUnwrap(viewModel.maskingSource)
-        var document = EditDocument()
-        let component = MaskComponent(source: .linear(LinearGradientDefinition()))
-        let layer = LocalAdjustmentLayer(components: [component])
-        document.localAdjustments = [layer]
-        _ = try await engine.render(RenderRequest(
-            source: source, document: document,
-            targetSize: CGSize(width: 64, height: 48),
-            quality: .preview, requestRevision: 9
-        ))
+    #if os(macOS)
+        @MainActor
+        func testProductionOverlayPathSurvivesPreviewRenders() async throws {
+            // End-to-end through AppViewModel.renderMaskOverlay: the production overlay request
+            // must resolve after main-preview renders noted higher revisions on the shared engine.
+            let url = try Fixtures.writeGradientPNG(
+                width: 64, height: 48, named: "exempt-overlay.png", in: tempDirectory)
+            let engine = RenderEngine()
+            let viewModel = makeAppViewModel(engine: engine, editStore: makeInMemoryEditStore())
+            viewModel.openImage(url: url)
+            try await waitForOverlayTest("the image to load") { viewModel.sourceImage != nil }
+            let source = try XCTUnwrap(viewModel.maskingSource)
+            var document = EditDocument()
+            let component = MaskComponent(source: .linear(LinearGradientDefinition()))
+            let layer = LocalAdjustmentLayer(components: [component])
+            document.localAdjustments = [layer]
+            _ = try await engine.render(
+                RenderRequest(
+                    source: source, document: document,
+                    targetSize: CGSize(width: 64, height: 48),
+                    quality: .preview, requestRevision: 9
+                ))
 
-        let wash = await viewModel.renderMaskOverlay(
-            layers: [layer], selectedLayerID: layer.id, soloLayerID: nil,
-            targetSize: PixelDimensions(width: 64, height: 48),
-            style: MaskOverlayStyle(red: 1, green: 0, blue: 0),
-            selectedComponentID: component.id, soloComponentID: nil
-        )
-        XCTAssertNotNil(wash, "production overlay must survive noted preview revisions")
-    }
+            let wash = await viewModel.renderMaskOverlay(
+                layers: [layer], selectedLayerID: layer.id, soloLayerID: nil,
+                targetSize: PixelDimensions(width: 64, height: 48),
+                style: MaskOverlayStyle(red: 1, green: 0, blue: 0),
+                selectedComponentID: component.id, soloComponentID: nil
+            )
+            XCTAssertNotNil(wash, "production overlay must survive noted preview revisions")
+        }
+    #endif
 
     @MainActor
     private func waitForOverlayTest(
@@ -1253,12 +1407,13 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         let engine = RenderEngine()
         let style = MaskOverlayStyle(red: 1, green: 0, blue: 0)
 
-        let wash = await engine.makeMaskOverlayImage(MaskOverlayRequest(
-            source: source, layers: [draft], selectedLayerID: draft.id,
-            soloLayerID: draft.id,
-            targetSize: PixelDimensions(width: 4, height: 4), style: style,
-            selectedComponentID: nil, soloComponentID: UUID()
-        ))
+        let wash = await engine.makeMaskOverlayImage(
+            MaskOverlayRequest(
+                source: source, layers: [draft], selectedLayerID: draft.id,
+                soloLayerID: draft.id,
+                targetSize: PixelDimensions(width: 4, height: 4), style: style,
+                selectedComponentID: nil, soloComponentID: UUID()
+            ))
         XCTAssertNil(wash, "stale solo selection must stay strict")
     }
 
@@ -1269,9 +1424,11 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         // through the same RGBAf + blend + createCGImage chain the overlay uses.
         let source = try source()
         let componentID = UUID()
-        let layer = LocalAdjustmentLayer(components: [MaskComponent(
-            id: componentID, source: .semantic(SemanticMaskDefinition(target: .subject))
-        )])
+        let layer = LocalAdjustmentLayer(components: [
+            MaskComponent(
+                id: componentID, source: .semantic(SemanticMaskDefinition(target: .subject))
+            )
+        ])
         // Only the top row of the mask has coverage.
         struct TopRowResolver: LocalMaskResolving {
             let sourceFingerprint: String
@@ -1291,13 +1448,17 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
                 )
             }
         }
-        let engine = RenderEngine(maskResolver: TopRowResolver(
-            sourceFingerprint: source.cacheFingerprint))
-        guard let overlay = await engine.makeMaskOverlayImage(MaskOverlayRequest(
-            source: source, layers: [layer], selectedLayerID: layer.id, soloLayerID: nil,
-            targetSize: PixelDimensions(width: 8, height: 4),
-            style: MaskOverlayStyle(inspection: .grayscale, red: 1, green: 0, blue: 0)
-        )) else { return XCTFail("overlay did not render") }
+        let engine = RenderEngine(
+            maskResolver: TopRowResolver(
+                sourceFingerprint: source.cacheFingerprint))
+        guard
+            let overlay = await engine.makeMaskOverlayImage(
+                MaskOverlayRequest(
+                    source: source, layers: [layer], selectedLayerID: layer.id, soloLayerID: nil,
+                    targetSize: PixelDimensions(width: 8, height: 4),
+                    style: MaskOverlayStyle(inspection: .grayscale, red: 1, green: 0, blue: 0)
+                ))
+        else { return XCTFail("overlay did not render") }
         let pixels = try Pixels.bytes(of: overlay)
         // Grayscale inspection copies coverage into RGB and forces alpha opaque.
         let coverageAt = { (x: Int, y: Int) in pixels[(y * 8 + x) * 4] }
@@ -1336,16 +1497,20 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
             }
         }
 
-        let engine = RenderEngine(maskResolver: FeatheredResolver(
-            sourceFingerprint: source.cacheFingerprint,
-            values: values,
-            size: PixelDimensions(width: width, height: height)
-        ))
+        let engine = RenderEngine(
+            maskResolver: FeatheredResolver(
+                sourceFingerprint: source.cacheFingerprint,
+                values: values,
+                size: PixelDimensions(width: width, height: height)
+            ))
         let style = MaskOverlayStyle(red: 0.85, green: 0.2, blue: 0.05)
-        guard let actual = await engine.makeMaskOverlayImage(MaskOverlayRequest(
-            source: source, layers: [layer], selectedLayerID: layer.id, soloLayerID: nil,
-            targetSize: PixelDimensions(width: width, height: height), style: style
-        )) else { return XCTFail("feathered raster overlay did not render") }
+        guard
+            let actual = await engine.makeMaskOverlayImage(
+                MaskOverlayRequest(
+                    source: source, layers: [layer], selectedLayerID: layer.id, soloLayerID: nil,
+                    targetSize: PixelDimensions(width: width, height: height), style: style
+                ))
+        else { return XCTFail("feathered raster overlay did not render") }
 
         // Recreate the pre-LUMO-266 RGBAf bitmap path as the independent reference. The two
         // images then take the same blendWithAlphaMask and RGBA8 output path end-to-end.
@@ -1357,19 +1522,23 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
             bytesPerRow: width * 4 * MemoryLayout<Float>.size,
             size: CGSize(width: width, height: height), format: .RGBAf, colorSpace: nil
         )
-        let color = CIImage(color: CIColor(red: style.red, green: style.green,
-                                            blue: style.blue, alpha: 1))
-            .cropped(to: CGRect(x: 0, y: 0, width: width, height: height))
+        let color = CIImage(
+            color: CIColor(
+                red: style.red, green: style.green,
+                blue: style.blue, alpha: 1)
+        )
+        .cropped(to: CGRect(x: 0, y: 0, width: width, height: height))
         let clear = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0))
             .cropped(to: CGRect(x: 0, y: 0, width: width, height: height))
         let blend = CIFilter.blendWithAlphaMask()
         blend.inputImage = color
         blend.backgroundImage = clear
         blend.maskImage = floatMask
-        let expected = try XCTUnwrap(Pixels.context.createCGImage(
-            try XCTUnwrap(blend.outputImage), from: floatMask.extent,
-            format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)
-        ))
+        let expected = try XCTUnwrap(
+            Pixels.context.createCGImage(
+                try XCTUnwrap(blend.outputImage), from: floatMask.extent,
+                format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)
+            ))
 
         assertPixelsEqual(
             try Pixels.bytes(of: actual), try Pixels.bytes(of: expected), tolerance: 1,
@@ -1382,15 +1551,20 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         let definition = LinearGradientDefinition(
             zeroStrengthPoint: CGPoint(x: 0.5, y: 0.2),
             fullStrengthPoint: CGPoint(x: 0.5, y: 0.8))
-        let layer = LocalAdjustmentLayer(components: [MaskComponent(
-            source: .linear(definition)
-        )])
+        let layer = LocalAdjustmentLayer(components: [
+            MaskComponent(
+                source: .linear(definition)
+            )
+        ])
         let style = MaskOverlayStyle(red: 1, green: 0, blue: 0)
 
-        guard let overlay = await RenderEngine().makeMaskOverlayImage(MaskOverlayRequest(
-            source: source, layers: [layer], selectedLayerID: layer.id, soloLayerID: nil,
-            targetSize: PixelDimensions(width: 1, height: 9), style: style
-        )) else { return XCTFail("linear color-wash overlay did not render") }
+        guard
+            let overlay = await RenderEngine().makeMaskOverlayImage(
+                MaskOverlayRequest(
+                    source: source, layers: [layer], selectedLayerID: layer.id, soloLayerID: nil,
+                    targetSize: PixelDimensions(width: 1, height: 9), style: style
+                ))
+        else { return XCTFail("linear color-wash overlay did not render") }
 
         let pixels = try Pixels.bytes(of: overlay)
         let alphaAtRow = { (row: Int) in pixels[row * 4 + 3] }
@@ -1406,9 +1580,11 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
     func testMaskOverlayPreservesPartialCoverageInColorAndGrayscaleModes() async throws {
         let source = try source()
         let componentID = UUID()
-        let layer = LocalAdjustmentLayer(components: [MaskComponent(
-            id: componentID, source: .linear(LinearGradientDefinition())
-        )])
+        let layer = LocalAdjustmentLayer(components: [
+            MaskComponent(
+                id: componentID, source: .linear(LinearGradientDefinition())
+            )
+        ])
 
         struct CoverageResolver: LocalMaskResolving {
             let sourceFingerprint: String
@@ -1431,8 +1607,9 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
             }
         }
 
-        let engine = RenderEngine(maskResolver: CoverageResolver(
-            sourceFingerprint: source.cacheFingerprint))
+        let engine = RenderEngine(
+            maskResolver: CoverageResolver(
+                sourceFingerprint: source.cacheFingerprint))
         let colorRequest = MaskOverlayRequest(
             source: source, layers: [layer], selectedLayerID: layer.id, soloLayerID: nil,
             targetSize: PixelDimensions(width: 3, height: 1),
@@ -1446,13 +1623,15 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         XCTAssertLessThanOrEqual(abs(Int(colorPixels[7]) - 128), 2)
         XCTAssertEqual(colorPixels[11], 255)
 
-        guard let grayscale = await engine.makeMaskOverlayImage(
-            MaskOverlayRequest(
-                source: source, layers: [layer], selectedLayerID: layer.id, soloLayerID: nil,
-                targetSize: PixelDimensions(width: 3, height: 1),
-                style: MaskOverlayStyle(inspection: .grayscale, red: 1, green: 0, blue: 0)
+        guard
+            let grayscale = await engine.makeMaskOverlayImage(
+                MaskOverlayRequest(
+                    source: source, layers: [layer], selectedLayerID: layer.id, soloLayerID: nil,
+                    targetSize: PixelDimensions(width: 3, height: 1),
+                    style: MaskOverlayStyle(inspection: .grayscale, red: 1, green: 0, blue: 0)
+                )
             )
-        ) else { return XCTFail("grayscale coverage overlay did not render") }
+        else { return XCTFail("grayscale coverage overlay did not render") }
         let grayscalePixels = try Pixels.bytes(of: grayscale)
         XCTAssertEqual(grayscalePixels[0], grayscalePixels[1])
         XCTAssertEqual(grayscalePixels[1], grayscalePixels[2])
@@ -1464,11 +1643,16 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
 
     func testMaskOverlayUsesTheSharedResolverForBrushAndSemanticLayers() async throws {
         let source = try source()
-        let brush = LocalAdjustmentLayer(components: [MaskComponent(source: .brush(
-            BrushMaskDefinition(strokes: [BrushStroke(
-                samples: [BrushSample(point: CGPoint(x: 0.5, y: 0.5))], radius: 0.4
-            )])
-        ))])
+        let brush = LocalAdjustmentLayer(components: [
+            MaskComponent(
+                source: .brush(
+                    BrushMaskDefinition(strokes: [
+                        BrushStroke(
+                            samples: [BrushSample(point: CGPoint(x: 0.5, y: 0.5))], radius: 0.4
+                        )
+                    ])
+                ))
+        ])
         let linear = LocalAdjustmentLayer(
             components: [MaskComponent(source: .linear(LinearGradientDefinition()))]
         )
@@ -1478,16 +1662,21 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         let semantic = LocalAdjustmentLayer(
             components: [MaskComponent(source: .semantic(SemanticMaskDefinition(target: .subject)))]
         )
-        let engine = RenderEngine(maskResolver: RepresentativeOverlayResolver(
-            sourceFingerprint: source.cacheFingerprint
-        ))
+        let engine = RenderEngine(
+            maskResolver: RepresentativeOverlayResolver(
+                sourceFingerprint: source.cacheFingerprint
+            ))
         let style = MaskOverlayStyle(red: 1, green: 0, blue: 0)
 
         for layer in [brush, linear, radial, semantic] {
-            guard let image = await engine.makeMaskOverlayImage(MaskOverlayRequest(
-                source: source, layers: [layer], selectedLayerID: layer.id,
-                soloLayerID: nil, targetSize: PixelDimensions(width: 8, height: 4), style: style
-            )) else {
+            guard
+                let image = await engine.makeMaskOverlayImage(
+                    MaskOverlayRequest(
+                        source: source, layers: [layer], selectedLayerID: layer.id,
+                        soloLayerID: nil, targetSize: PixelDimensions(width: 8, height: 4),
+                        style: style
+                    ))
+            else {
                 return XCTFail("overlay did not render (layer.maskingTypeTitle)")
             }
             XCTAssertEqual(image.width, 8)
@@ -1503,14 +1692,18 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         let disabledID = UUID()
         let layer = LocalAdjustmentLayer(
             components: [
-                MaskComponent(id: firstID, mode: .replace,
-                              source: .linear(LinearGradientDefinition())),
-                MaskComponent(id: subtractID, mode: .subtract,
-                              source: .brush(BrushMaskDefinition(strokes: [BrushStroke()]))),
-                MaskComponent(id: intersectID, mode: .intersect,
-                              source: .radial(RadialGradientDefinition())),
-                MaskComponent(id: disabledID, mode: .add, isEnabled: false,
-                              source: .linear(LinearGradientDefinition())),
+                MaskComponent(
+                    id: firstID, mode: .replace,
+                    source: .linear(LinearGradientDefinition())),
+                MaskComponent(
+                    id: subtractID, mode: .subtract,
+                    source: .brush(BrushMaskDefinition(strokes: [BrushStroke()]))),
+                MaskComponent(
+                    id: intersectID, mode: .intersect,
+                    source: .radial(RadialGradientDefinition())),
+                MaskComponent(
+                    id: disabledID, mode: .add, isEnabled: false,
+                    source: .linear(LinearGradientDefinition())),
             ])
         let resolver = OverlayMaskResolver(
             sourceFingerprint: source.cacheFingerprint,
@@ -1518,19 +1711,26 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         let engine = RenderEngine(maskResolver: resolver)
         let style = MaskOverlayStyle(red: 1, green: 0, blue: 0)
 
-        guard let normal = await engine.makeMaskOverlayImage(MaskOverlayRequest(
-            source: source, layers: [layer], selectedLayerID: layer.id, soloLayerID: nil,
-            targetSize: PixelDimensions(width: 4, height: 2), style: style
-        )) else { return XCTFail("composed mask did not render") }
+        guard
+            let normal = await engine.makeMaskOverlayImage(
+                MaskOverlayRequest(
+                    source: source, layers: [layer], selectedLayerID: layer.id, soloLayerID: nil,
+                    targetSize: PixelDimensions(width: 4, height: 2), style: style
+                ))
+        else { return XCTFail("composed mask did not render") }
         let normalPixel = try Pixels.bytes(of: normal)
         XCTAssertLessThanOrEqual(abs(Int(normalPixel[3]) - 153), 2)
 
         var inverted = layer
         inverted.isInverted = true
-        guard let invertedImage = await engine.makeMaskOverlayImage(MaskOverlayRequest(
-            source: source, layers: [inverted], selectedLayerID: inverted.id, soloLayerID: nil,
-            targetSize: PixelDimensions(width: 4, height: 2), style: style
-        )) else { return XCTFail("inverted composed mask did not render") }
+        guard
+            let invertedImage = await engine.makeMaskOverlayImage(
+                MaskOverlayRequest(
+                    source: source, layers: [inverted], selectedLayerID: inverted.id,
+                    soloLayerID: nil,
+                    targetSize: PixelDimensions(width: 4, height: 2), style: style
+                ))
+        else { return XCTFail("inverted composed mask did not render") }
         let invertedPixel = try Pixels.bytes(of: invertedImage)
         XCTAssertLessThanOrEqual(abs(Int(invertedPixel[3]) - 102), 2)
     }
@@ -1555,17 +1755,20 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
                 adjustments: LocalAdjustments(exposure: -1)
             ),
         ])
-        let base = try await engine.render(request(
-            source: source, document: document, maskResolution: .deferSemantic
-        ))
+        let base = try await engine.render(
+            request(
+                source: source, document: document, maskResolution: .deferSemantic
+            ))
         var seen = await resolver.resolved
-        XCTAssertEqual(seen, [linear],
-                       "the base frame must not ask the semantic resolver for anything")
+        XCTAssertEqual(
+            seen, [linear],
+            "the base frame must not ask the semantic resolver for anything")
 
         let refined = try await engine.render(request(source: source, document: document))
         seen = await resolver.resolved
-        XCTAssertEqual(seen, [linear, semantic],
-                       "the refinement resolves the semantic component that the base frame skipped")
+        XCTAssertEqual(
+            seen, [linear, semantic],
+            "the refinement resolves the semantic component that the base frame skipped")
         assertPixelsDiffer(
             try Pixels.bytes(of: image(from: base)), try Pixels.bytes(of: image(from: refined)),
             "the refinement must actually add the semantic layer's look"
@@ -1590,9 +1793,10 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
                 adjustments: LocalAdjustments(exposure: 1)
             )
         ])
-        let base = try await engine.render(request(
-            source: source, document: document, maskResolution: .deferSemantic
-        ))
+        let base = try await engine.render(
+            request(
+                source: source, document: document, maskResolution: .deferSemantic
+            ))
         let seen = await resolver.resolved
         XCTAssertTrue(seen.isEmpty, "a layer deferred whole resolves none of its components")
 
@@ -1614,9 +1818,11 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         let source = try source(width: 16, height: 8)
         let document = EditDocument(localAdjustments: [
             LocalAdjustmentLayer(
-                components: [MaskComponent(
-                    source: .semantic(SemanticMaskDefinition(target: .person))
-                )],
+                components: [
+                    MaskComponent(
+                        source: .semantic(SemanticMaskDefinition(target: .person))
+                    )
+                ],
                 adjustments: LocalAdjustments(exposure: 1)
             )
         ])
@@ -1627,12 +1833,14 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
             RenderRequest(source: source, document: document, quality: .export).maskResolution,
             .resolved, "an export request defaults to the exact path"
         )
-        let exported = try await engine.render(RenderRequest(
-            source: source, document: document, quality: .export, output: .raster
-        ))
-        let full = try await engine.render(RenderRequest(
-            source: source, document: document, quality: .fullResolution, output: .raster
-        ))
+        let exported = try await engine.render(
+            RenderRequest(
+                source: source, document: document, quality: .export, output: .raster
+            ))
+        let full = try await engine.render(
+            RenderRequest(
+                source: source, document: document, quality: .fullResolution, output: .raster
+            ))
         assertPixelsEqual(
             try Pixels.bytes(of: image(from: exported)), try Pixels.bytes(of: image(from: full)),
             "export and full-resolution renders must agree with the resolved graph"
@@ -1650,8 +1858,9 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
             LocalAdjustmentLayer(isInverted: inverted, components: components)
         }
 
-        XCTAssertTrue(layer([MaskComponent(source: linear)]).allowsDeferredSemanticPreview,
-                      "a layer without semantic components resolves fully in the base frame")
+        XCTAssertTrue(
+            layer([MaskComponent(source: linear)]).allowsDeferredSemanticPreview,
+            "a layer without semantic components resolves fully in the base frame")
         XCTAssertTrue(
             layer([MaskComponent(mode: .replace, source: semantic)]).allowsDeferredSemanticPreview,
             "a semantic-only layer contributes nothing to the base frame, which is a subset"
@@ -1685,10 +1894,12 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
             "a later replace discards the components the base frame would have drawn"
         )
         XCTAssertFalse(
-            layer([
-                MaskComponent(mode: .replace, source: semantic),
-                MaskComponent(mode: .add, source: linear),
-            ], inverted: true).allowsDeferredSemanticPreview,
+            layer(
+                [
+                    MaskComponent(mode: .replace, source: semantic),
+                    MaskComponent(mode: .add, source: linear),
+                ], inverted: true
+            ).allowsDeferredSemanticPreview,
             "layer inversion turns the base frame's subset back into a superset"
         )
         var disabledSemantic = MaskComponent(mode: .subtract, source: semantic)
@@ -1741,10 +1952,11 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         quality: RenderQuality,
         sourceROI: CGRect? = nil
     ) async throws -> [UInt8] {
-        let result = try await engine.render(RenderRequest(
-            source: source, document: document, targetSize: CGSize(width: 32, height: 20),
-            sourceROI: sourceROI, quality: quality, output: .raster
-        ))
+        let result = try await engine.render(
+            RenderRequest(
+                source: source, document: document, targetSize: CGSize(width: 32, height: 20),
+                sourceROI: sourceROI, quality: quality, output: .raster
+            ))
         return try Pixels.bytes(of: image(from: result))
     }
 
@@ -1764,11 +1976,13 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
             let reference = try await renderPixels(
                 RenderEngine(), source: source, document: document, quality: .preview
             )
-            assertPixelsEqual(interactive, reference, tolerance: 2,
-                              "a reused earlier-layer input must match the lazy stack at exposure \(exposure)")
+            assertPixelsEqual(
+                interactive, reference, tolerance: 2,
+                "a reused earlier-layer input must match the lazy stack at exposure \(exposure)")
         }
-        XCTAssertGreaterThanOrEqual(reusedInputs, 1,
-                                    "a repeated last-layer key must reuse the earlier-layer input")
+        XCTAssertGreaterThanOrEqual(
+            reusedInputs, 1,
+            "a repeated last-layer key must reuse the earlier-layer input")
     }
 
     func testEarlierLayerEditNeverServesTheSnapshotOfTheOldStack() async throws {
@@ -1777,18 +1991,22 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         let engine = RenderEngine()
         for _ in 0..<2 {
             _ = try await renderPixels(
-                engine, source: source, document: EditDocument(localAdjustments: stack), quality: .interactive
+                engine, source: source, document: EditDocument(localAdjustments: stack),
+                quality: .interactive
             )
         }
 
         stack[0].adjustments.exposure = -0.8
         let document = EditDocument(localAdjustments: stack)
         let hitsBefore = await engine.cacheStatistics().processingPrefix.hits
-        let edited = try await renderPixels(engine, source: source, document: document, quality: .interactive)
+        let edited = try await renderPixels(
+            engine, source: source, document: document, quality: .interactive)
         let hitsAfter = await engine.cacheStatistics().processingPrefix.hits
         XCTAssertEqual(hitsAfter, hitsBefore, "a changed earlier layer must miss the snapshot")
-        let reference = try await renderPixels(RenderEngine(), source: source, document: document, quality: .preview)
-        assertPixelsEqual(edited, reference, tolerance: 2, "an earlier-layer edit must render the new stack")
+        let reference = try await renderPixels(
+            RenderEngine(), source: source, document: document, quality: .preview)
+        assertPixelsEqual(
+            edited, reference, tolerance: 2, "an earlier-layer edit must render the new stack")
 
         // Memory pressure drops the snapshot with the other prefixes. The next stable drag rebuilds
         // it from the same inputs and must still match the lazy stack.
@@ -1796,14 +2014,17 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
         var rebuilt = document
         rebuilt.localAdjustments[2].adjustments.exposure = 0.9
         for _ in 0..<2 {
-            _ = try await renderPixels(engine, source: source, document: rebuilt, quality: .interactive)
+            _ = try await renderPixels(
+                engine, source: source, document: rebuilt, quality: .interactive)
         }
         let rebuiltReference = try await renderPixels(
             RenderEngine(), source: source, document: rebuilt, quality: .preview
         )
-        let rebuiltPixels = try await renderPixels(engine, source: source, document: rebuilt, quality: .interactive)
-        assertPixelsEqual(rebuiltPixels, rebuiltReference, tolerance: 2,
-                          "a snapshot rebuilt after eviction must match the lazy stack")
+        let rebuiltPixels = try await renderPixels(
+            engine, source: source, document: rebuilt, quality: .interactive)
+        assertPixelsEqual(
+            rebuiltPixels, rebuiltReference, tolerance: 2,
+            "a snapshot rebuilt after eviction must match the lazy stack")
     }
 
     func testReusedEarlierLayersMatchTheLazyStackAcrossRotationFlipAndZoom() async throws {
@@ -1825,13 +2046,16 @@ final class LocalMaskRenderingTests: TempDirectoryTestCase {
                     document.crop = flipped
                 }
                 let interactive = try await renderPixels(
-                    engine, source: source, document: document, quality: .interactive, sourceROI: variant.roi
+                    engine, source: source, document: document, quality: .interactive,
+                    sourceROI: variant.roi
                 )
                 let reference = try await renderPixels(
-                    RenderEngine(), source: source, document: document, quality: .preview, sourceROI: variant.roi
+                    RenderEngine(), source: source, document: document, quality: .preview,
+                    sourceROI: variant.roi
                 )
-                assertPixelsEqual(interactive, reference, tolerance: 2,
-                                  "\(variant.name) at exposure \(exposure) must match the lazy stack")
+                assertPixelsEqual(
+                    interactive, reference, tolerance: 2,
+                    "\(variant.name) at exposure \(exposure) must match the lazy stack")
             }
         }
     }
@@ -1871,8 +2095,10 @@ private struct TestMaskResolver: LocalMaskResolving {
 
     func resolve(_ request: LocalMaskResolveRequest) async throws -> LocalMaskPayload {
         let count = max(0, request.targetSize.width * request.targetSize.height)
-        let payloadValues = values.isEmpty ? Array(repeating: Float(0), count: count) :
-            (0..<count).map { values[$0 % values.count] }
+        let payloadValues =
+            values.isEmpty
+            ? Array(repeating: Float(0), count: count)
+            : (0..<count).map { values[$0 % values.count] }
         let mask = try NormalizedMask(size: request.targetSize, values: payloadValues)
         return LocalMaskPayload(
             sourceFingerprint: sourceFingerprint,
@@ -1980,7 +2206,8 @@ private actor ControllableStoredMaskProvider: SemanticMaskProviding {
             while !isReleased {
                 try Task.checkCancellation()
                 if ContinuousClock.now >= deadline {
-                    throw TestSynchronizationError.timedOut("mask release", "gate was never released")
+                    throw TestSynchronizationError.timedOut(
+                        "mask release", "gate was never released")
                 }
                 try await Task.sleep(for: .milliseconds(5))
             }
@@ -1992,7 +2219,8 @@ private actor ControllableStoredMaskProvider: SemanticMaskProviding {
 
         let pixels = try NormalizedMask(
             size: image.dimensions,
-            values: Array(repeating: Float(1), count: image.dimensions.width * image.dimensions.height)
+            values: Array(
+                repeating: Float(1), count: image.dimensions.width * image.dimensions.height)
         )
         let key = MaskCacheKey(
             assetID: image.assetID ?? PhotoAnalysisCoordinator.assetID(for: image.source),
@@ -2122,7 +2350,9 @@ private actor SplitSemanticMaskProvider: SemanticMaskProviding {
 
     init(store: MaskStore) { self.store = store }
 
-    func mask(for kind: SemanticMaskKind, image: AnalysisImage, quality: MaskQuality) async throws -> RegionMask {
+    func mask(for kind: SemanticMaskKind, image: AnalysisImage, quality: MaskQuality) async throws
+        -> RegionMask
+    {
         guard kind == .foreground || kind == .subject || kind == .person else {
             throw VisionSemanticMaskError.unsupported(kind)
         }

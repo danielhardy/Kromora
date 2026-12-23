@@ -1,6 +1,7 @@
-import XCTest
-import CoreImage
 import CoreGraphics
+import CoreImage
+import XCTest
+
 @testable import KromoraKit
 
 /// The histogram moved in Step 6.
@@ -21,11 +22,11 @@ final class HistogramTests: TempDirectoryTestCase {
     /// high, negative (out-of-gamut) channels clip as shadows, and NaN reads as 0.
     func testFloatTallyBinsAndClipsKnownPatches() throws {
         let patches: [[Float]] = [
-            [0.5, 0.5, 0.5, 1],       // mid grey → bin 128, no clipping
-            [1.0, 0.2, 0.2, 1],       // exactly 1.0 → red clipped
-            [1.4, 0.2, 0.2, 1],       // extended above 1.0 → red clipped, bins at 255
-            [-0.1, -0.2, 0, 1],       // negative → shadow clip
-            [.nan, 0, 0, 1],          // NaN → 0, shadow clip
+            [0.5, 0.5, 0.5, 1],  // mid grey → bin 128, no clipping
+            [1.0, 0.2, 0.2, 1],  // exactly 1.0 → red clipped
+            [1.4, 0.2, 0.2, 1],  // extended above 1.0 → red clipped, bins at 255
+            [-0.1, -0.2, 0, 1],  // negative → shadow clip
+            [.nan, 0, 0, 1],  // NaN → 0, shadow clip
         ]
         let floats = patches.flatMap { $0 }
         let h = try XCTUnwrap(HistogramData(rgbaFloat: floats, width: patches.count, height: 1))
@@ -47,8 +48,10 @@ final class HistogramTests: TempDirectoryTestCase {
     func testHalfTallyMatchesFloatTallyAndHonorsRowPadding() throws {
         // Two pixels per row plus one padding pixel per row.
         let row: [Float16] = [-0.2, 0, 0, 1, 1.3, 0.5, 0.5, 1, 9, 9, 9, 9]
-        let h = try XCTUnwrap(HistogramData(
-            rgbaHalf: row + row, width: 2, height: 2, bytesPerRow: 12 * MemoryLayout<Float16>.stride))
+        let h = try XCTUnwrap(
+            HistogramData(
+                rgbaHalf: row + row, width: 2, height: 2,
+                bytesPerRow: 12 * MemoryLayout<Float16>.stride))
         XCTAssertEqual(h.totalPixelCount, 4)
         XCTAssertEqual(h.clippedRed, 2)
         XCTAssertEqual(h.clippedShadows, 2)
@@ -75,7 +78,6 @@ final class HistogramTests: TempDirectoryTestCase {
         XCTAssertNil(HistogramData(rgbaFloat: [0, 0, 0, 1], width: 2, height: 1))
     }
 
-
     /// Pure red, 32×16. Every pixel counted once per channel, and the Rec.709 luma of pure red
     /// (0.2126) landing in bin 54.
     ///
@@ -83,11 +85,12 @@ final class HistogramTests: TempDirectoryTestCase {
     /// wanted, so an assertion on exact bin *indices* was always partly measuring Core Image. This
     /// measures the arithmetic.
     func testTallyCountsEveryPixelAndComputesRec709Luma() throws {
-        let width = 32, height = 16
+        let width = 32
+        let height = 16
         var bytes = [UInt8](repeating: 0, count: width * height * 4)
         for i in stride(from: 0, to: bytes.count, by: 4) {
-            bytes[i] = 255       // R
-            bytes[i + 3] = 255   // A
+            bytes[i] = 255  // R
+            bytes[i + 3] = 255  // A
         }
 
         let histogram = try XCTUnwrap(HistogramData(rgba8: bytes, width: width, height: height))
@@ -115,7 +118,7 @@ final class HistogramTests: TempDirectoryTestCase {
 
     func testClippingFractionsCountEachPixelOnceAgainstTheSampleTotal() throws {
         let pixels: [[UInt8]] = [
-            [255, 255, 255, 255], // Multiple clipped channels still count once.
+            [255, 255, 255, 255],  // Multiple clipped channels still count once.
             [255, 17, 0, 255],
             [0, 0, 0, 255],
             [0, 0, 255, 255],
@@ -134,13 +137,19 @@ final class HistogramTests: TempDirectoryTestCase {
     /// Rows can be padded, and reading past the end of a row would silently tally the wrong bytes.
     /// Two distinct rows plus padding bytes that must never be counted.
     func testTallyHonorsBytesPerRow() throws {
-        let width = 2, height = 2, bytesPerRow = 16  // 8 bytes of pixels + 8 of padding
+        let width = 2
+        let height = 2
+        let bytesPerRow = 16  // 8 bytes of pixels + 8 of padding
         var bytes = [UInt8](repeating: 0, count: height * bytesPerRow)
         // Row 0: two mid-grey pixels. Row 1: two white pixels. Padding: 0x77, which is neither.
         for x in 0..<width {
-            bytes[x * 4] = 128; bytes[x * 4 + 1] = 128; bytes[x * 4 + 2] = 128
+            bytes[x * 4] = 128
+            bytes[x * 4 + 1] = 128
+            bytes[x * 4 + 2] = 128
             let row1 = bytesPerRow + x * 4
-            bytes[row1] = 255; bytes[row1 + 1] = 255; bytes[row1 + 2] = 255
+            bytes[row1] = 255
+            bytes[row1 + 1] = 255
+            bytes[row1 + 2] = 255
         }
         for row in 0..<height {
             for pad in (width * 4)..<bytesPerRow { bytes[row * bytesPerRow + pad] = 0x77 }
@@ -163,9 +172,11 @@ final class HistogramTests: TempDirectoryTestCase {
         XCTAssertEqual(histogram.red[240], 1)
         XCTAssertEqual(histogram.green[34], 1)
         XCTAssertEqual(histogram.blue[12], 1)
-        XCTAssertEqual(Array(histogram.samples), [
-            Float16(240.0 / 255), Float16(34.0 / 255), Float16(12.0 / 255),
-        ])
+        XCTAssertEqual(
+            Array(histogram.samples),
+            [
+                Float16(240.0 / 255), Float16(34.0 / 255), Float16(12.0 / 255),
+            ])
     }
 
     func testPresentationSampleSizePreservesAspectRatioAndCapsLongEdgeAt512() throws {
@@ -181,11 +192,13 @@ final class HistogramTests: TempDirectoryTestCase {
 
     func testTallyRejectsABufferTooSmallForItsGeometry() {
         let bytes = [UInt8](repeating: 0, count: 4 * 4)  // enough for 4 pixels
-        XCTAssertNil(HistogramData(rgba8: bytes, width: 4, height: 4),
-                     "16 bytes cannot hold a 4×4 RGBA8 image")
+        XCTAssertNil(
+            HistogramData(rgba8: bytes, width: 4, height: 4),
+            "16 bytes cannot hold a 4×4 RGBA8 image")
         XCTAssertNil(HistogramData(rgba8: bytes, width: 0, height: 4))
-        XCTAssertNil(HistogramData(rgba8: bytes, width: 2, height: 2, bytesPerRow: 4),
-                     "a row stride narrower than the row itself is not a valid buffer")
+        XCTAssertNil(
+            HistogramData(rgba8: bytes, width: 2, height: 2, bytesPerRow: 4),
+            "a row stride narrower than the row itself is not a valid buffer")
     }
 
     func testNormalizationIgnoresClippingSpikes() {
@@ -194,15 +207,17 @@ final class HistogramTests: TempDirectoryTestCase {
         red[0] = 1_000_000
         let data = HistogramData(red: red, green: red, blue: red, luma: red)
         let normalized = data.normalized(.red)
-        XCTAssertEqual(normalized[1], 1.0, accuracy: 0.001,
-                       "interior bins should scale to the interior max, not the clipping spike")
+        XCTAssertEqual(
+            normalized[1], 1.0, accuracy: 0.001,
+            "interior bins should scale to the interior max, not the clipping spike")
         XCTAssertEqual(normalized[0], 1.0, "the spike itself clamps to full height")
     }
 
     // MARK: - The render, through the engine
 
     private func makeSource(width: Int, height: Int, named name: String) throws -> ImageSource {
-        let url = try Fixtures.writeGradientPNG(width: width, height: height, named: name, in: tempDirectory)
+        let url = try Fixtures.writeGradientPNG(
+            width: width, height: height, named: name, in: tempDirectory)
         return ImageSource(url: url, nativeExtent: CGSize(width: width, height: height))
     }
 
@@ -249,8 +264,9 @@ final class HistogramTests: TempDirectoryTestCase {
 
         let total = histogram.red.reduce(0, +)
         XCTAssertGreaterThan(total, 0)
-        XCTAssertGreaterThan(histogram.red[255], 0,
-                             "the completed frame should be the tally input")
+        XCTAssertGreaterThan(
+            histogram.red[255], 0,
+            "the completed frame should be the tally input")
         XCTAssertGreaterThan(histogram.green[0], 0)
         XCTAssertLessThanOrEqual(total, 64 * 64)
     }
@@ -268,15 +284,18 @@ final class HistogramTests: TempDirectoryTestCase {
             engine, source, EditDocument(adjustments: [.exposure(ev: 1.5)])
         )
         let graded = try await tally(
-            engine, source, EditDocument(lut: LUTSettings(lutID: warm.lutID, intensity: 1)), lut: warm
+            engine, source, EditDocument(lut: LUTSettings(lutID: warm.lutID, intensity: 1)),
+            lut: warm
         )
 
-        XCTAssertEqual(neutral.red.reduce(0, +), brightened.red.reduce(0, +),
-                       "both should still tally every pixel")
+        XCTAssertEqual(
+            neutral.red.reduce(0, +), brightened.red.reduce(0, +),
+            "both should still tally every pixel")
         XCTAssertNotEqual(neutral.red, brightened.red, "an adjustment must move the histogram")
         XCTAssertNotEqual(neutral.red, graded.red, "the LUT must move the histogram")
-        XCTAssertNotEqual(brightened.red, graded.red,
-                          "…and the two must not be collapsing to the same render")
+        XCTAssertNotEqual(
+            brightened.red, graded.red,
+            "…and the two must not be collapsing to the same render")
     }
 
     /// The Info histogram consumes the completed preview texture, while the engine's standalone
@@ -372,7 +391,8 @@ final class HistogramTests: TempDirectoryTestCase {
         let inSRGB = try await tally(engine, source, EditDocument(), space: .sRGB)
         let inP3 = try await tally(engine, source, EditDocument(), space: .displayP3)
 
-        XCTAssertEqual(inSRGB.red.reduce(0, +), inP3.red.reduce(0, +), "both should tally every pixel")
+        XCTAssertEqual(
+            inSRGB.red.reduce(0, +), inP3.red.reduce(0, +), "both should tally every pixel")
         XCTAssertNotEqual(inSRGB.red, inP3.red, "the histogram should follow the render space")
     }
 
@@ -393,7 +413,8 @@ final class HistogramTests: TempDirectoryTestCase {
 
     func testAnUndecodableSourceHasNoHistogram() async {
         let engine = RenderEngine()
-        let junk = ImageSource(backing: .data(Data("not an image".utf8)), kind: .standard, nativeExtent: .zero)
+        let junk = ImageSource(
+            backing: .data(Data("not an image".utf8)), kind: .standard, nativeExtent: .zero)
         let histogram = await engine.histogram(
             source: junk, document: EditDocument(), lut: nil, scale: .full,
             space: .current, maxDimension: 64
@@ -401,10 +422,12 @@ final class HistogramTests: TempDirectoryTestCase {
         XCTAssertNil(histogram)
     }
 
-    func testClippingPercentText() {
-        XCTAssertEqual(InfoInspectorView.clippingPercentText(0), "0%")
-        XCTAssertEqual(InfoInspectorView.clippingPercentText(0.00001), "<0.01%")
-        XCTAssertEqual(InfoInspectorView.clippingPercentText(0.0025), "0.25%")
-        XCTAssertEqual(InfoInspectorView.clippingPercentText(1.5), "100%")
-    }
+    #if os(macOS)
+        func testClippingPercentText() {
+            XCTAssertEqual(InfoInspectorView.clippingPercentText(0), "0%")
+            XCTAssertEqual(InfoInspectorView.clippingPercentText(0.00001), "<0.01%")
+            XCTAssertEqual(InfoInspectorView.clippingPercentText(0.0025), "0.25%")
+            XCTAssertEqual(InfoInspectorView.clippingPercentText(1.5), "100%")
+        }
+    #endif
 }

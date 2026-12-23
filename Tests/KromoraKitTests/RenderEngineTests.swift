@@ -1,8 +1,9 @@
-import XCTest
-import CoreImage
 import CoreGraphics
+import CoreImage
 import Metal
 import UniformTypeIdentifiers
+import XCTest
+
 @testable import KromoraKit
 
 /// Phase 2 Step 4. The engine is the only thing in the stack that owns a `CIContext`, so what is
@@ -19,7 +20,8 @@ final class RenderEngineTests: TempDirectoryTestCase {
 
     override func setUpWithError() throws {
         try super.setUpWithError()
-        sourceURL = try Fixtures.writeGradientPNG(width: 96, height: 64, named: "src.png", in: tempDirectory)
+        sourceURL = try Fixtures.writeGradientPNG(
+            width: 96, height: 64, named: "src.png", in: tempDirectory)
         source = ImageSource(url: sourceURL, nativeExtent: CGSize(width: 96, height: 64))
     }
 
@@ -91,7 +93,8 @@ final class RenderEngineTests: TempDirectoryTestCase {
         let maybeImage = await engine.makeCIImage(request)
         let image = try XCTUnwrap(maybeImage)
 
-        XCTAssertEqual(image.colorSpace?.name as String?, WorkingSpace.current.cgColorSpace.name as String?)
+        XCTAssertEqual(
+            image.colorSpace?.name as String?, WorkingSpace.current.cgColorSpace.name as String?)
         XCTAssertEqual(image.extent.integral.size, CGSize(width: 48, height: 32))
         let displayed = try await MainActor.run {
             try XCTUnwrap(
@@ -105,8 +108,9 @@ final class RenderEngineTests: TempDirectoryTestCase {
         let reference = try await render(
             engine, EditDocument(), scale: .preview(maxSize: CGSize(width: 48, height: 48))
         )
-        assertPixelsEqual(try Pixels.bytes(of: displayed), try Pixels.bytes(of: reference),
-                          "completed preview pixels must match the actor-owned raster path")
+        assertPixelsEqual(
+            try Pixels.bytes(of: displayed), try Pixels.bytes(of: reference),
+            "completed preview pixels must match the actor-owned raster path")
     }
 
     func testCompletedTexturePreservesTaggedJPEGOrientation() async throws {
@@ -125,9 +129,10 @@ final class RenderEngineTests: TempDirectoryTestCase {
         )
         let actualCandidate = await RenderEngine().makeCIImage(request)
         let actual = try XCTUnwrap(actualCandidate)
-        let expected = try XCTUnwrap(RenderPipeline.buildImage(
-            source: source, document: EditDocument(), lut: nil, scale: .full
-        ))
+        let expected = try XCTUnwrap(
+            RenderPipeline.buildImage(
+                source: source, document: EditDocument(), lut: nil, scale: .full
+            ))
         assertPixelsEqual(
             try Pixels.bytes(of: actual), try Pixels.bytes(of: expected),
             "completed preview texture must preserve the JPG's display orientation"
@@ -139,9 +144,11 @@ final class RenderEngineTests: TempDirectoryTestCase {
             width: 2_400, height: 1_600, named: "cropped-thumbnail-detail.png", in: tempDirectory
         )
         let source = ImageSource(url: url, nativeExtent: CGSize(width: 2_400, height: 1_600))
-        let document = EditDocument(crop: CropAdjustments(normalizedRect: CGRect(
-            x: 0.25, y: 0.25, width: 0.25, height: 0.25
-        )))
+        let document = EditDocument(
+            crop: CropAdjustments(
+                normalizedRect: CGRect(
+                    x: 0.25, y: 0.25, width: 0.25, height: 0.25
+                )))
         let engine = RenderEngine()
         let request = RenderRequest(
             source: source, document: document,
@@ -150,25 +157,29 @@ final class RenderEngineTests: TempDirectoryTestCase {
         let croppedCandidate = await engine.makeThumbnailCGImage(request)
         let cropped = try XCTUnwrap(croppedCandidate)
 
-        let uncroppedCandidate = await engine.makeThumbnailCGImage(RenderRequest(
-            source: source, document: EditDocument(),
-            targetSize: CGSize(width: 240, height: 240), quality: .thumbnail, output: .raster
-        ))
+        let uncroppedCandidate = await engine.makeThumbnailCGImage(
+            RenderRequest(
+                source: source, document: EditDocument(),
+                targetSize: CGSize(width: 240, height: 240), quality: .thumbnail, output: .raster
+            ))
         let uncropped = try XCTUnwrap(uncroppedCandidate)
 
-        XCTAssertEqual(cropped.width, uncropped.width,
-                       "a settled crop must retain the source thumbnail width")
-        XCTAssertEqual(cropped.height, uncropped.height,
-                       "a settled crop must retain the source thumbnail height")
+        XCTAssertEqual(
+            cropped.width, uncropped.width,
+            "a settled crop must retain the source thumbnail width")
+        XCTAssertEqual(
+            cropped.height, uncropped.height,
+            "a settled crop must retain the source thumbnail height")
         XCTAssertEqual(cropped.width, 240)
         XCTAssertEqual(cropped.height, 160)
 
         // The old fixed full-image scale produced a 60×40 crop. Upsampling that result cannot
         // contain the fine alternating detail retained by the crop-aware render.
-        let lowResolutionCandidate = await engine.makeThumbnailCGImage(RenderRequest(
-            source: source, document: document,
-            targetSize: CGSize(width: 60, height: 60), quality: .thumbnail, output: .raster
-        ))
+        let lowResolutionCandidate = await engine.makeThumbnailCGImage(
+            RenderRequest(
+                source: source, document: document,
+                targetSize: CGSize(width: 60, height: 60), quality: .thumbnail, output: .raster
+            ))
         let lowResolution = try XCTUnwrap(lowResolutionCandidate)
         XCTAssertLessThan(lowResolution.width, cropped.width)
         XCTAssertLessThan(lowResolution.height, cropped.height)
@@ -184,10 +195,11 @@ final class RenderEngineTests: TempDirectoryTestCase {
             ),
             rotation: .clockwise90
         )
-        let rendered = await RenderEngine().makeThumbnailCGImage(RenderRequest(
-            source: source, document: document,
-            targetSize: CGSize(width: 240, height: 240), quality: .thumbnail, output: .raster
-        ))
+        let rendered = await RenderEngine().makeThumbnailCGImage(
+            RenderRequest(
+                source: source, document: document,
+                targetSize: CGSize(width: 240, height: 240), quality: .thumbnail, output: .raster
+            ))
         let image = try XCTUnwrap(rendered)
         let pixels = try Pixels.bytes(of: image)
         let bytesPerRow = image.width * 4
@@ -223,9 +235,11 @@ final class RenderEngineTests: TempDirectoryTestCase {
         guard MTLCreateSystemDefaultDevice() != nil else {
             throw XCTSkip("Metal is unavailable on this host")
         }
-        guard let embeddedPreview = Thumbnails.generateCGImage(
-            from: rawURL, maxPixelSize: Thumbnails.defaultMaxPixelSize
-        ) else {
+        guard
+            let embeddedPreview = Thumbnails.generateCGImage(
+                from: rawURL, maxPixelSize: Thumbnails.defaultMaxPixelSize
+            )
+        else {
             throw XCTSkip("the local RAW has no ImageIO-readable embedded preview")
         }
         guard let filter = CIRAWFilter(imageURL: rawURL) else {
@@ -245,7 +259,7 @@ final class RenderEngineTests: TempDirectoryTestCase {
             output: .raster
         )
 
-        guard case let .preview(maxSize) = request.renderScale else {
+        guard case .preview(let maxSize) = request.renderScale else {
             return XCTFail("RAW thumbnails must use a preview scale")
         }
         XCTAssertEqual(
@@ -263,7 +277,8 @@ final class RenderEngineTests: TempDirectoryTestCase {
             request.renderScale.factor(for: nativeExtent), expectedFactor,
             "RAW scale must be computed from the crop-expanded source box"
         )
-        XCTAssertGreaterThan(max(embeddedPreview.rasterSize.width, embeddedPreview.rasterSize.height), 0)
+        XCTAssertGreaterThan(
+            max(embeddedPreview.rasterSize.width, embeddedPreview.rasterSize.height), 0)
 
         let settled = await RenderEngine().makeThumbnailCGImage(request)
         XCTAssertNotNil(settled, "the real RAW crop path must settle after the embedded preview")
@@ -272,91 +287,96 @@ final class RenderEngineTests: TempDirectoryTestCase {
     /// A nonzero vignette must remain one frame-wide field after the completed texture is handed
     /// to the presentation context. This intentionally uses a large source and crosses the same
     /// fit/zoom transitions that move the production planner between preview detail levels.
-    @MainActor
-    func testLargeVignetteCompletedTextureHasNoZoomTileSeams() async throws {
-        guard MTLCreateSystemDefaultDevice() != nil else {
-            throw XCTSkip("Metal is unavailable on this host")
-        }
+    #if os(macOS)
+        @MainActor
+        func testLargeVignetteCompletedTextureHasNoZoomTileSeams() async throws {
+            guard MTLCreateSystemDefaultDevice() != nil else {
+                throw XCTSkip("Metal is unavailable on this host")
+            }
 
-        let largeURL = try Fixtures.writeGradientPNG(
-            width: 2048, height: 1365, named: "large-vignette.png", in: tempDirectory
-        )
-        let largeSource = ImageSource(
-            url: largeURL, nativeExtent: CGSize(width: 2048, height: 1365)
-        )
-        let document = EditDocument(effects: EffectsAdjustments(
-            vignette: VignetteAdjustments(amount: 15.947309, midpoint: 50, feather: 55)
-        ))
-        let engine = RenderEngine()
-        let maybeImage = await engine.makeCIImage(RenderRequest(
-            source: largeSource,
-            document: document,
-            targetSize: CGSize(width: 2048, height: 1365),
-            quality: .preview,
-            output: .raster
-        ))
-        let image = try XCTUnwrap(maybeImage)
-        let maybeBaseline = await engine.makeCIImage(RenderRequest(
-            source: largeSource,
-            document: EditDocument(),
-            targetSize: CGSize(width: 2048, height: 1365),
-            quality: .preview,
-            output: .raster
-        ))
-        let baseline = try XCTUnwrap(maybeBaseline)
-        let destination = CGRect(x: 0, y: 0, width: 640, height: 426)
+            let largeURL = try Fixtures.writeGradientPNG(
+                width: 2048, height: 1365, named: "large-vignette.png", in: tempDirectory
+            )
+            let largeSource = ImageSource(
+                url: largeURL, nativeExtent: CGSize(width: 2048, height: 1365)
+            )
+            let document = EditDocument(
+                effects: EffectsAdjustments(
+                    vignette: VignetteAdjustments(amount: 15.947309, midpoint: 50, feather: 55)
+                ))
+            let engine = RenderEngine()
+            let maybeImage = await engine.makeCIImage(
+                RenderRequest(
+                    source: largeSource,
+                    document: document,
+                    targetSize: CGSize(width: 2048, height: 1365),
+                    quality: .preview,
+                    output: .raster
+                ))
+            let image = try XCTUnwrap(maybeImage)
+            let maybeBaseline = await engine.makeCIImage(
+                RenderRequest(
+                    source: largeSource,
+                    document: EditDocument(),
+                    targetSize: CGSize(width: 2048, height: 1365),
+                    quality: .preview,
+                    output: .raster
+                ))
+            let baseline = try XCTUnwrap(maybeBaseline)
+            let destination = CGRect(x: 0, y: 0, width: 640, height: 426)
 
-        for zoom in [1.0, 3.0, 8.0, 1.25, 4.0, 1.0, 6.0, 1.0] {
-            var navigation = CanvasNavigation()
-            navigation.setZoom(zoom)
-            let presentation = try XCTUnwrap(
-                PreviewSurfaceView.Coordinator.presentationImage(
-                    image, navigation: navigation, destination: destination
-                )
-            )
-            let rendered = try XCTUnwrap(
-                RenderEngine.presentationContext.createCGImage(presentation, from: destination)
-            )
-            let bytes = try Pixels.bytes(of: rendered)
-            let middleY = rendered.height / 2
-            let middleX = rendered.width / 2
-            if zoom == 1.0 {
-                let baselinePresentation = try XCTUnwrap(
+            for zoom in [1.0, 3.0, 8.0, 1.25, 4.0, 1.0, 6.0, 1.0] {
+                var navigation = CanvasNavigation()
+                navigation.setZoom(zoom)
+                let presentation = try XCTUnwrap(
                     PreviewSurfaceView.Coordinator.presentationImage(
-                        baseline, navigation: navigation, destination: destination
+                        image, navigation: navigation, destination: destination
                     )
                 )
-                let baselineRendered = try XCTUnwrap(
-                    RenderEngine.presentationContext.createCGImage(
-                        baselinePresentation, from: destination
+                let rendered = try XCTUnwrap(
+                    RenderEngine.presentationContext.createCGImage(presentation, from: destination)
+                )
+                let bytes = try Pixels.bytes(of: rendered)
+                let middleY = rendered.height / 2
+                let middleX = rendered.width / 2
+                if zoom == 1.0 {
+                    let baselinePresentation = try XCTUnwrap(
+                        PreviewSurfaceView.Coordinator.presentationImage(
+                            baseline, navigation: navigation, destination: destination
+                        )
                     )
-                )
-                assertPixelsDiffer(
-                    bytes, try Pixels.bytes(of: baselineRendered),
-                    "the large-frame regression must exercise a nonzero vignette"
-                )
-            }
+                    let baselineRendered = try XCTUnwrap(
+                        RenderEngine.presentationContext.createCGImage(
+                            baselinePresentation, from: destination
+                        )
+                    )
+                    assertPixelsDiffer(
+                        bytes, try Pixels.bytes(of: baselineRendered),
+                        "the large-frame regression must exercise a nonzero vignette"
+                    )
+                }
 
-            // A tile boundary cannot introduce a visible step into this smooth gradient. Check
-            // the largest local step on the center scan lines around likely GPU tile boundaries.
-            for x in [159, 160, 319, 320, 479, 480] where x + 1 < rendered.width {
-                let left = (middleY * rendered.width + x) * 4
-                let right = left + 4
-                XCTAssertLessThanOrEqual(
-                    abs(Int(bytes[right]) - Int(bytes[left])), 12,
-                    "zoom \(zoom) introduced a horizontal presentation seam at x=\(x)"
-                )
-            }
-            for y in [105, 106, 212, 213, 319, 320] where y + 1 < rendered.height {
-                let upper = (y * rendered.width + middleX) * 4
-                let lower = ((y + 1) * rendered.width + middleX) * 4
-                XCTAssertLessThanOrEqual(
-                    abs(Int(bytes[lower]) - Int(bytes[upper])), 12,
-                    "zoom \(zoom) introduced a vertical presentation seam at y=\(y)"
-                )
+                // A tile boundary cannot introduce a visible step into this smooth gradient. Check
+                // the largest local step on the center scan lines around likely GPU tile boundaries.
+                for x in [159, 160, 319, 320, 479, 480] where x + 1 < rendered.width {
+                    let left = (middleY * rendered.width + x) * 4
+                    let right = left + 4
+                    XCTAssertLessThanOrEqual(
+                        abs(Int(bytes[right]) - Int(bytes[left])), 12,
+                        "zoom \(zoom) introduced a horizontal presentation seam at x=\(x)"
+                    )
+                }
+                for y in [105, 106, 212, 213, 319, 320] where y + 1 < rendered.height {
+                    let upper = (y * rendered.width + middleX) * 4
+                    let lower = ((y + 1) * rendered.width + middleX) * 4
+                    XCTAssertLessThanOrEqual(
+                        abs(Int(bytes[lower]) - Int(bytes[upper])), 12,
+                        "zoom \(zoom) introduced a vertical presentation seam at y=\(y)"
+                    )
+                }
             }
         }
-    }
+    #endif
 
     /// A nonzero grain field must remain continuous after a large render crosses the completed
     /// texture and presentation boundaries. The low-frequency settings make an accidental tile
@@ -373,25 +393,28 @@ final class RenderEngineTests: TempDirectoryTestCase {
         let largeSource = ImageSource(
             url: largeURL, nativeExtent: CGSize(width: 2048, height: 1365)
         )
-        let document = EditDocument(effects: EffectsAdjustments(
-            grain: GrainAdjustments(amount: 64, size: 100, roughness: 0)
-        ))
+        let document = EditDocument(
+            effects: EffectsAdjustments(
+                grain: GrainAdjustments(amount: 64, size: 100, roughness: 0)
+            ))
         let engine = RenderEngine()
-        let maybeImage = await engine.makeCIImage(RenderRequest(
-            source: largeSource,
-            document: document,
-            targetSize: CGSize(width: 2048, height: 1365),
-            quality: .preview,
-            output: .raster
-        ))
+        let maybeImage = await engine.makeCIImage(
+            RenderRequest(
+                source: largeSource,
+                document: document,
+                targetSize: CGSize(width: 2048, height: 1365),
+                quality: .preview,
+                output: .raster
+            ))
         let image = try XCTUnwrap(maybeImage)
-        let maybeBaseline = await engine.makeCIImage(RenderRequest(
-            source: largeSource,
-            document: EditDocument(),
-            targetSize: CGSize(width: 2048, height: 1365),
-            quality: .preview,
-            output: .raster
-        ))
+        let maybeBaseline = await engine.makeCIImage(
+            RenderRequest(
+                source: largeSource,
+                document: EditDocument(),
+                targetSize: CGSize(width: 2048, height: 1365),
+                quality: .preview,
+                output: .raster
+            ))
         let baseline = try XCTUnwrap(maybeBaseline)
         let destination = CGRect(x: 0, y: 0, width: 640, height: 426)
 
@@ -478,7 +501,9 @@ final class RenderEngineTests: TempDirectoryTestCase {
             let maybeImage = await engine.makeCIImage(request)
             let image = try XCTUnwrap(maybeImage)
             let cgImage = try await MainActor.run {
-                try XCTUnwrap(RenderEngine.presentationContext.createCGImage(image, from: image.extent.integral))
+                try XCTUnwrap(
+                    RenderEngine.presentationContext.createCGImage(
+                        image, from: image.extent.integral))
             }
             return try Pixels.bytes(of: cgImage)
         }
@@ -564,8 +589,9 @@ final class RenderEngineTests: TempDirectoryTestCase {
 
         XCTAssertEqual(preview.width, decoded.width)
         XCTAssertEqual(preview.height, decoded.height)
-        assertPixelsEqual(try Pixels.bytes(of: preview), try Pixels.bytes(of: decoded),
-                          "preview and export must rasterize to the same pixels")
+        assertPixelsEqual(
+            try Pixels.bytes(of: preview), try Pixels.bytes(of: decoded),
+            "preview and export must rasterize to the same pixels")
     }
 
     /// The badge path rasterizes directly to a CGImage, while the encoded thumbnail API remains
@@ -576,8 +602,9 @@ final class RenderEngineTests: TempDirectoryTestCase {
         let request = RenderRequest(
             source: source,
             document: EditDocument(adjustments: [.exposure(ev: 0.35)]),
-            targetSize: CGSize(width: Thumbnails.defaultMaxPixelSize,
-                               height: Thumbnails.defaultMaxPixelSize),
+            targetSize: CGSize(
+                width: Thumbnails.defaultMaxPixelSize,
+                height: Thumbnails.defaultMaxPixelSize),
             quality: .thumbnail,
             output: .raster,
             space: .current
@@ -590,8 +617,9 @@ final class RenderEngineTests: TempDirectoryTestCase {
 
         XCTAssertEqual(direct.width, decoded.width)
         XCTAssertEqual(direct.height, decoded.height)
-        assertPixelsEqual(try Pixels.bytes(of: direct), try Pixels.bytes(of: decoded),
-                          "direct thumbnail raster must preserve encoded thumbnail pixels")
+        assertPixelsEqual(
+            try Pixels.bytes(of: direct), try Pixels.bytes(of: decoded),
+            "direct thumbnail raster must preserve encoded thumbnail pixels")
     }
 
     func testExportMetadataPolicyRoundTripsSourceMetadataForEveryFormat() async throws {
@@ -632,12 +660,17 @@ final class RenderEngineTests: TempDirectoryTestCase {
             let tiff = try XCTUnwrap(properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any])
             let gps = try XCTUnwrap(properties[kCGImagePropertyGPSDictionary] as? [CFString: Any])
 
-            XCTAssertEqual(exif[kCGImagePropertyExifLensModel] as? String, "Kromora Prime 35mm", format.rawValue)
-            XCTAssertEqual(exif[kCGImagePropertyExifDateTimeOriginal] as? String, "2026:09:02 12:34:56", format.rawValue)
+            XCTAssertEqual(
+                exif[kCGImagePropertyExifLensModel] as? String, "Kromora Prime 35mm",
+                format.rawValue)
+            XCTAssertEqual(
+                exif[kCGImagePropertyExifDateTimeOriginal] as? String, "2026:09:02 12:34:56",
+                format.rawValue)
             XCTAssertEqual(tiff[kCGImagePropertyTIFFMake] as? String, "Kromora", format.rawValue)
             XCTAssertEqual(tiff[kCGImagePropertyTIFFModel] as? String, "Test Body", format.rawValue)
-            XCTAssertEqual(tiff[kCGImagePropertyTIFFSoftware] as? String,
-                           ExportAttribution().editorIdentity, format.rawValue)
+            XCTAssertEqual(
+                tiff[kCGImagePropertyTIFFSoftware] as? String,
+                ExportAttribution().editorIdentity, format.rawValue)
             let latitude = try XCTUnwrap(gps[kCGImagePropertyGPSLatitude] as? Double)
             let longitude = try XCTUnwrap(gps[kCGImagePropertyGPSLongitude] as? Double)
             XCTAssertEqual(latitude, 43.6150, accuracy: 0.0001, format.rawValue)
@@ -678,9 +711,11 @@ final class RenderEngineTests: TempDirectoryTestCase {
                         try XCTUnwrap(CGImageSourceCreateWithData(excluded as CFData, nil)), 0, nil
                     ) as? [CFString: Any]
                 )
-                let excludedExif = excludedProperties[kCGImagePropertyExifDictionary]
+                let excludedExif =
+                    excludedProperties[kCGImagePropertyExifDictionary]
                     as? [CFString: Any]
-                let excludedGPS = excludedProperties[kCGImagePropertyGPSDictionary]
+                let excludedGPS =
+                    excludedProperties[kCGImagePropertyGPSDictionary]
                     as? [CFString: Any]
                 XCTAssertEqual(
                     excludedExif?[kCGImagePropertyExifLensModel] as? String,
@@ -779,7 +814,9 @@ final class RenderEngineTests: TempDirectoryTestCase {
     func testPreservedExportsCarryEditorAttributionInTIFFAndXMP() async throws {
         let url = try Fixtures.writeJPEG(
             named: "attribution-source.jpg", in: tempDirectory,
-            tiff: [kCGImagePropertyTIFFMake: "Kromora", kCGImagePropertyTIFFSoftware: "Camera FW 1"]
+            tiff: [
+                kCGImagePropertyTIFFMake: "Kromora", kCGImagePropertyTIFFSoftware: "Camera FW 1",
+            ]
         )
         let source = ImageSource(url: url, nativeExtent: CGSize(width: 64, height: 48))
         let identity = ExportAttribution().editorIdentity
@@ -809,7 +846,8 @@ final class RenderEngineTests: TempDirectoryTestCase {
                 )
             }
             if format != .png {
-                XCTAssertEqual(tiff?[kCGImagePropertyTIFFMake] as? String, "Kromora", format.rawValue)
+                XCTAssertEqual(
+                    tiff?[kCGImagePropertyTIFFMake] as? String, "Kromora", format.rawValue)
             }
 
             let xmp = try XCTUnwrap(CGImageSourceCopyMetadataAtIndex(imageSource, 0, nil))
@@ -839,7 +877,9 @@ final class RenderEngineTests: TempDirectoryTestCase {
             XCTAssertNil(png?[kCGImagePropertyPNGSoftware], format.rawValue)
             let xmp = CGImageSourceCopyMetadataAtIndex(imageSource, 0, nil)
             XCTAssertNil(
-                xmp.flatMap { CGImageMetadataCopyTagWithPath($0, nil, "xmp:CreatorTool" as CFString) },
+                xmp.flatMap {
+                    CGImageMetadataCopyTagWithPath($0, nil, "xmp:CreatorTool" as CFString)
+                },
                 format.rawValue
             )
         }
@@ -862,8 +902,9 @@ final class RenderEngineTests: TempDirectoryTestCase {
             CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any]
         )
 
-        XCTAssertEqual(Fixtures.storedSize(of: write(result, named: "oriented-output.jpg")),
-                       CGSize(width: 60, height: 80))
+        XCTAssertEqual(
+            Fixtures.storedSize(of: write(result, named: "oriented-output.jpg")),
+            CGSize(width: 60, height: 80))
         let orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue
         XCTAssertTrue(orientation != 6)
         let tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
@@ -890,9 +931,10 @@ final class RenderEngineTests: TempDirectoryTestCase {
                 source: source, document: document, lut: lut, scale: .full,
                 format: .png, quality: 1, space: space
             )
-            assertPixelsEqual(try Pixels.bytes(of: preview),
-                              try Pixels.bytes(of: try Pixels.decode(exported)),
-                              "preview and export disagree in \(space.rawValue)")
+            assertPixelsEqual(
+                try Pixels.bytes(of: preview),
+                try Pixels.bytes(of: try Pixels.decode(exported)),
+                "preview and export disagree in \(space.rawValue)")
         }
     }
 
@@ -913,13 +955,15 @@ final class RenderEngineTests: TempDirectoryTestCase {
 
         for space in WorkingSpace.allCases {
             let viaEngine = try await render(engine, document, lut: lut, space: space)
-            let graph = try XCTUnwrap(RenderPipeline.buildImage(
-                source: source, document: document, lut: lut, scale: .full, space: space
-            ))
+            let graph = try XCTUnwrap(
+                RenderPipeline.buildImage(
+                    source: source, document: document, lut: lut, scale: .full, space: space
+                ))
 
-            assertPixelsEqual(try Pixels.bytes(of: viaEngine),
-                              try Pixels.bytes(of: graph, space: space, workingSpace: .current),
-                              "the engine should evaluate the graph unchanged in \(space.rawValue)")
+            assertPixelsEqual(
+                try Pixels.bytes(of: viaEngine),
+                try Pixels.bytes(of: graph, space: space, workingSpace: .current),
+                "the engine should evaluate the graph unchanged in \(space.rawValue)")
         }
     }
 
@@ -931,19 +975,23 @@ final class RenderEngineTests: TempDirectoryTestCase {
         let p3LUT = TestImages.warmLUT(authoringSpace: .displayP3)
         let document = EditDocument(lut: LUTSettings(lutID: srgbLUT.lutID, intensity: 1))
 
-        let inSRGB = try XCTUnwrap(RenderPipeline.buildImage(
-            source: source, document: document, lut: srgbLUT, scale: .full, space: .sRGB
-        ))
-        let inP3 = try XCTUnwrap(RenderPipeline.buildImage(
-            source: source, document: document, lut: p3LUT, scale: .full, space: .sRGB
-        ))
-        assertPixelsDiffer(try Pixels.bytes(of: inSRGB, space: .sRGB),
-                           try Pixels.bytes(of: inP3, space: .sRGB),
-                           "the authoring space must change the cube's result")
+        let inSRGB = try XCTUnwrap(
+            RenderPipeline.buildImage(
+                source: source, document: document, lut: srgbLUT, scale: .full, space: .sRGB
+            ))
+        let inP3 = try XCTUnwrap(
+            RenderPipeline.buildImage(
+                source: source, document: document, lut: p3LUT, scale: .full, space: .sRGB
+            ))
+        assertPixelsDiffer(
+            try Pixels.bytes(of: inSRGB, space: .sRGB),
+            try Pixels.bytes(of: inP3, space: .sRGB),
+            "the authoring space must change the cube's result")
 
         let engineSRGB = try await render(engine, document, lut: srgbLUT, space: .sRGB)
-        assertPixelsEqual(try Pixels.bytes(of: engineSRGB), try Pixels.bytes(of: inSRGB, space: .sRGB),
-                          "the engine's render should match the graph for the same authoring space")
+        assertPixelsEqual(
+            try Pixels.bytes(of: engineSRGB), try Pixels.bytes(of: inSRGB, space: .sRGB),
+            "the engine's render should match the graph for the same authoring space")
     }
 
     // MARK: - The cache lives on the actor
@@ -993,8 +1041,9 @@ final class RenderEngineTests: TempDirectoryTestCase {
 
         await engine.invalidateLUTCache()
         let after = await engine.cacheStatistics()
-        XCTAssertEqual(after.preview.count, 0,
-                       "a LUT refresh must not leave an old final preview cached")
+        XCTAssertEqual(
+            after.preview.count, 0,
+            "a LUT refresh must not leave an old final preview cached")
     }
 
     /// The staleness the cache flush exists to prevent, asserted in **pixels** rather than in counts.
@@ -1011,7 +1060,8 @@ final class RenderEngineTests: TempDirectoryTestCase {
         let engine = RenderEngine()
         let path = tempDirectory.appendingPathComponent("Look.cube")
 
-        try Fixtures.writeCube(Fixtures.identityCubeText(size: 4), named: "Look.cube", in: tempDirectory)
+        try Fixtures.writeCube(
+            Fixtures.identityCubeText(size: 4), named: "Look.cube", in: tempDirectory)
         let identity = try CubeLUT(url: path)
         let document = EditDocument(lut: LUTSettings(lutID: identity.lutID, intensity: 1))
         let first = try Pixels.bytes(of: try await render(engine, document, lut: identity))
@@ -1026,8 +1076,9 @@ final class RenderEngineTests: TempDirectoryTestCase {
         await engine.invalidateLUTCache()
         let second = try Pixels.bytes(of: try await render(engine, document, lut: replaced))
 
-        assertPixelsDiffer(first, second,
-                           "after a flush the replaced cube must reach the screen")
+        assertPixelsDiffer(
+            first, second,
+            "after a flush the replaced cube must reach the screen")
     }
 
     // MARK: - Actor isolation
@@ -1051,9 +1102,12 @@ final class RenderEngineTests: TempDirectoryTestCase {
         let results: [[UInt8]] = await withTaskGroup(of: [UInt8]?.self) { group in
             for _ in 0..<20 {
                 group.addTask {
-                    guard let cg = await engine.makeCGImage(
-                        source: source, document: document, lut: lut, scale: .full, space: .current
-                    ) else { return nil }
+                    guard
+                        let cg = await engine.makeCGImage(
+                            source: source, document: document, lut: lut, scale: .full,
+                            space: .current
+                        )
+                    else { return nil }
                     return try? Pixels.bytes(of: cg)
                 }
             }
@@ -1143,8 +1197,9 @@ final class RenderEngineTests: TempDirectoryTestCase {
         let viaProcessor = try ImageDecoder.load(from: sourceURL)
         let oldRaster = try Pixels.bytes(of: viaProcessor)
 
-        assertPixelsEqual(try Pixels.bytes(of: viaEngine), oldRaster,
-                          "the new engine and the old loader should agree on an unedited image")
+        assertPixelsEqual(
+            try Pixels.bytes(of: viaEngine), oldRaster,
+            "the new engine and the old loader should agree on an unedited image")
     }
 
     // MARK: - Interactive RAW session (LUMO-070)
@@ -1175,7 +1230,8 @@ final class RenderEngineTests: TempDirectoryTestCase {
 
         // First tick: an extreme exposure push, establishing the session and writing a
         // non-default value onto the shared filter.
-        let pushedImage = await engine.makeCGImage(interactiveRequest(RAWDevelopSettings(exposure: 4)))
+        let pushedImage = await engine.makeCGImage(
+            interactiveRequest(RAWDevelopSettings(exposure: 4)))
         let pushed = try XCTUnwrap(pushedImage)
         // Second tick, same session: back to neutral. If `exposure` were not restored first, the
         // filter would still carry the +4 EV push from the tick above.
@@ -1200,8 +1256,9 @@ final class RenderEngineTests: TempDirectoryTestCase {
         let work = await engine.workStatistics()
         XCTAssertEqual(work.rawFilterConstructions, 1)
         XCTAssertEqual(work.rawOutputRequests, 2)
-        XCTAssertEqual(work.rawPropertyWrites, 2,
-                       "the exposure write and its optional reset should be the only decoder writes")
+        XCTAssertEqual(
+            work.rawPropertyWrites, 2,
+            "the exposure write and its optional reset should be the only decoder writes")
     }
 
     func testInteractiveRAWDownstreamEditsReuseTheCompletedOutput() async throws {
@@ -1227,8 +1284,9 @@ final class RenderEngineTests: TempDirectoryTestCase {
 
         let work = await engine.workStatistics()
         XCTAssertEqual(work.rawFilterConstructions, 1)
-        XCTAssertEqual(work.rawOutputRequests, 1,
-                       "a grain-only interactive edit must reuse the developed RAW output")
+        XCTAssertEqual(
+            work.rawOutputRequests, 1,
+            "a grain-only interactive edit must reuse the developed RAW output")
         XCTAssertEqual(work.rawPropertyWrites, 1)
     }
 }

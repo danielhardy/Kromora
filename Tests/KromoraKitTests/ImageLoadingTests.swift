@@ -1,7 +1,8 @@
-import XCTest
 import CoreImage
 import ImageIO
 import SwiftUI
+import XCTest
+
 @testable import KromoraKit
 
 /// Regression coverage for B1 — EXIF orientation being ignored on every non-RAW
@@ -25,14 +26,17 @@ final class ImageLoadingTests: TempDirectoryTestCase {
                 width: 80, height: 60, orientation: orientation,
                 named: "portrait-\(orientation).jpg", in: tempDirectory
             )
-            XCTAssertEqual(Fixtures.storedSize(of: url), CGSize(width: 80, height: 60),
-                           "fixture should keep a landscape pixel buffer")
+            XCTAssertEqual(
+                Fixtures.storedSize(of: url), CGSize(width: 80, height: 60),
+                "fixture should keep a landscape pixel buffer")
 
             let image = try ImageDecoder.load(from: url)
-            XCTAssertEqual(image.extent.width, 60,
-                           "orientation \(orientation) should display 60 wide")
-            XCTAssertEqual(image.extent.height, 80,
-                           "orientation \(orientation) should display 80 tall")
+            XCTAssertEqual(
+                image.extent.width, 60,
+                "orientation \(orientation) should display 60 wide")
+            XCTAssertEqual(
+                image.extent.height, 80,
+                "orientation \(orientation) should display 80 tall")
         }
     }
 
@@ -79,9 +83,10 @@ final class ImageLoadingTests: TempDirectoryTestCase {
         let complete = try Data(contentsOf: url)
         let truncated = complete.prefix(max(1, complete.count / 2))
 
-        XCTAssertThrowsError(try ImageDecoder.load(
-            from: Data(truncated), name: "truncated-source.jpg"
-        ))
+        XCTAssertThrowsError(
+            try ImageDecoder.load(
+                from: Data(truncated), name: "truncated-source.jpg"
+            ))
     }
 
     func testLoadFromURLThrowsOnMissingFile() {
@@ -111,8 +116,9 @@ final class ImageLoadingTests: TempDirectoryTestCase {
 
         let loadedIsPortrait = loaded.extent.height > loaded.extent.width
         let thumbIsPortrait = thumbnail.rasterSize.height > thumbnail.rasterSize.width
-        XCTAssertEqual(loadedIsPortrait, thumbIsPortrait,
-                       "canvas and filmstrip must not disagree about orientation")
+        XCTAssertEqual(
+            loadedIsPortrait, thumbIsPortrait,
+            "canvas and filmstrip must not disagree about orientation")
         XCTAssertTrue(loadedIsPortrait, "both should be portrait for orientation 6")
     }
 
@@ -136,8 +142,9 @@ final class ImageLoadingTests: TempDirectoryTestCase {
                 format: format, quality: 0.95, space: .current
             )
             try data.write(to: out)
-            XCTAssertEqual(Fixtures.storedSize(of: out), CGSize(width: 60, height: 80),
-                           "\(format.rawValue) export should be written upright")
+            XCTAssertEqual(
+                Fixtures.storedSize(of: out), CGSize(width: 60, height: 80),
+                "\(format.rawValue) export should be written upright")
         }
     }
 
@@ -218,8 +225,9 @@ final class ImageLoadingTests: TempDirectoryTestCase {
         XCTAssertNotNil(prepared, "a known-good RAW must remain admissible")
 
         XCTAssertEqual(viaLoad.extent, viaNeutral.extent)
-        assertPixelsEqual(try Pixels.bytes(of: viaLoad), try Pixels.bytes(of: viaNeutral),
-                          "opening a RAW must demosaic it, not hand it to the standard decoder")
+        assertPixelsEqual(
+            try Pixels.bytes(of: viaLoad), try Pixels.bytes(of: viaNeutral),
+            "opening a RAW must demosaic it, not hand it to the standard decoder")
     }
 
     // MARK: - Format routing
@@ -235,16 +243,19 @@ final class ImageLoadingTests: TempDirectoryTestCase {
         XCTAssertFalse(ImageDecoder.supportedExtensions.contains("pdf"))
 
         XCTAssertTrue(ImageDecoder.rawExtensions.isSubset(of: ImageDecoder.supportedExtensions))
-        XCTAssertFalse(ImageDecoder.rawExtensions.contains("jpg"),
-                       "a RAW/standard overlap would send JPEGs through CIRAWFilter")
-        XCTAssertTrue(ImageDecoder.supportedExtensions.allSatisfy { $0 == $0.lowercased() },
-                      "extensions are matched lowercased at the call sites")
+        XCTAssertFalse(
+            ImageDecoder.rawExtensions.contains("jpg"),
+            "a RAW/standard overlap would send JPEGs through CIRAWFilter")
+        XCTAssertTrue(
+            ImageDecoder.supportedExtensions.allSatisfy { $0 == $0.lowercased() },
+            "extensions are matched lowercased at the call sites")
     }
 
     func testSupportedTypesIncludeRawAndAreUnique() {
         let identifiers = ImageDecoder.supportedTypes.map(\.identifier)
         XCTAssertTrue(identifiers.contains("public.camera-raw-image"))
-        XCTAssertEqual(identifiers.count, Set(identifiers).count, "open panel types should not repeat")
+        XCTAssertEqual(
+            identifiers.count, Set(identifiers).count, "open panel types should not repeat")
     }
 
     // MARK: - Where the preview-scaling tests went
@@ -316,36 +327,38 @@ final class GPSCoordinateTests: XCTestCase {
         XCTAssertEqual(PhotoAssetMetadata(imageMetadata: m), PhotoAssetMetadata.empty)
     }
 
-    @MainActor
-    func testLocationCardHostsMapAndMonospacedSelectableCoordinates() throws {
-        let card = InfoLocationCard(
-            coordinate: try XCTUnwrap(GPSCoordinate(latitude: 37.7749, longitude: -122.4194))
-        )
-        let host = NSHostingView(rootView: card)
-        host.frame = NSRect(x: 0, y: 0, width: 280, height: 220)
-        host.layoutSubtreeIfNeeded()
-        XCTAssertGreaterThan(host.fittingSize.height, 120)
+    #if os(macOS)
+        @MainActor
+        func testLocationCardHostsMapAndMonospacedSelectableCoordinates() throws {
+            let card = InfoLocationCard(
+                coordinate: try XCTUnwrap(GPSCoordinate(latitude: 37.7749, longitude: -122.4194))
+            )
+            let host = NSHostingView(rootView: card)
+            host.frame = NSRect(x: 0, y: 0, width: 280, height: 220)
+            host.layoutSubtreeIfNeeded()
+            XCTAssertGreaterThan(host.fittingSize.height, 120)
 
-        let packageRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let source = try String(
-            contentsOf: packageRoot.appendingPathComponent(
-                "Sources/KromoraKit/Views/InfoInspectorView.swift"
-            ),
-            encoding: .utf8
-        )
-        let cardStart = try XCTUnwrap(source.range(of: "struct InfoLocationCard: View {"))
-        let cardSource = String(source[cardStart.lowerBound...])
+            let packageRoot = URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            let source = try String(
+                contentsOf: packageRoot.appendingPathComponent(
+                    "Sources/KromoraKit/Views/InfoInspectorView.swift"
+                ),
+                encoding: .utf8
+            )
+            let cardStart = try XCTUnwrap(source.range(of: "struct InfoLocationCard: View {"))
+            let cardSource = String(source[cardStart.lowerBound...])
 
-        // SwiftUI's opaque child tree does not expose these modifier values to the test host.
-        // Keep structural assertions alongside the host check so the important presentation
-        // behavior cannot disappear while the card still occupies space.
-        XCTAssertTrue(cardSource.contains("Map("))
-        XCTAssertTrue(cardSource.contains("Marker(\"\", coordinate: position)"))
-        XCTAssertTrue(cardSource.contains("Text(coordinate.latitudeLabel)"))
-        XCTAssertTrue(cardSource.contains("Text(coordinate.longitudeLabel)"))
-        XCTAssertTrue(cardSource.contains(".monospaced()"))
-        XCTAssertTrue(cardSource.contains(".textSelection(.enabled)"))
-        XCTAssertTrue(source.contains("let coordinate = viewModel.info.metadata.gpsCoordinate"))
-    }
+            // SwiftUI's opaque child tree does not expose these modifier values to the test host.
+            // Keep structural assertions alongside the host check so the important presentation
+            // behavior cannot disappear while the card still occupies space.
+            XCTAssertTrue(cardSource.contains("Map("))
+            XCTAssertTrue(cardSource.contains("Marker(\"\", coordinate: position)"))
+            XCTAssertTrue(cardSource.contains("Text(coordinate.latitudeLabel)"))
+            XCTAssertTrue(cardSource.contains("Text(coordinate.longitudeLabel)"))
+            XCTAssertTrue(cardSource.contains(".monospaced()"))
+            XCTAssertTrue(cardSource.contains(".textSelection(.enabled)"))
+            XCTAssertTrue(source.contains("let coordinate = viewModel.info.metadata.gpsCoordinate"))
+        }
+    #endif
 }

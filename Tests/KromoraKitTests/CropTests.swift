@@ -401,8 +401,9 @@ final class CropModelTests: XCTestCase {
             pixelAspectRatio: 1.5)
 
         for frame in [moved, resized] {
-            XCTAssertTrue(CropOverlayInteraction.isContained(
-                frame, inRotatedImageOf: sourceSize, angle: angle))
+            XCTAssertTrue(
+                CropOverlayInteraction.isContained(
+                    frame, inRotatedImageOf: sourceSize, angle: angle))
             XCTAssertEqual(
                 frame.width * bounding.width / (frame.height * bounding.height), 1.5,
                 accuracy: 0.000001)
@@ -421,8 +422,9 @@ final class CropModelTests: XCTestCase {
         let restoredArea = restored.width * sourceSize.width * restored.height * sourceSize.height
 
         XCTAssertLessThanOrEqual(restoredArea, initialArea + 0.000001)
-        XCTAssertTrue(CropOverlayInteraction.isContained(
-            restored, inRotatedImageOf: sourceSize, angle: 0))
+        XCTAssertTrue(
+            CropOverlayInteraction.isContained(
+                restored, inRotatedImageOf: sourceSize, angle: 0))
         XCTAssertEqual(
             restored.width * sourceSize.width / (restored.height * sourceSize.height), 1.5,
             accuracy: 0.000001)
@@ -512,10 +514,11 @@ final class CropPipelineTests: TempDirectoryTestCase {
         for angle in [-45.0, -30.0, 15.0, 45.0] {
             let frame = CropOverlayInteraction.largestInscribedRect(
                 sourceSize: sourceSize, angle: angle, pixelAspectRatio: 1.5)
-            let document = EditDocument(crop: CropAdjustments(
-                normalizedRect: frame, aspectRatio: .threeToTwo,
-                orientation: .landscape, straightenAngle: angle
-            ))
+            let document = EditDocument(
+                crop: CropAdjustments(
+                    normalizedRect: frame, aspectRatio: .threeToTwo,
+                    orientation: .landscape, straightenAngle: angle
+                ))
             let renderedPreview = await engine.makeCGImage(
                 source: source, document: document, lut: nil, scale: .full, space: .current
             )
@@ -547,11 +550,12 @@ final class CropPipelineTests: TempDirectoryTestCase {
 
     func testFlipAndStraightenComposeBeforeCrop() async throws {
         let engine = RenderEngine()
-        let document = EditDocument(crop: CropAdjustments(
-            normalizedRect: CGRect(x: 0.1, y: 0.1, width: 0.8, height: 0.8),
-            straightenAngle: 12,
-            flipHorizontal: true
-        ))
+        let document = EditDocument(
+            crop: CropAdjustments(
+                normalizedRect: CGRect(x: 0.1, y: 0.1, width: 0.8, height: 0.8),
+                straightenAngle: 12,
+                flipHorizontal: true
+            ))
         let rendered = await engine.makeCGImage(
             source: source, document: document, lut: nil, scale: .full, space: .current)
         let image = try XCTUnwrap(rendered)
@@ -565,9 +569,10 @@ final class CropPipelineTests: TempDirectoryTestCase {
         let identity = await engine.makeCGImage(
             source: source, document: EditDocument(), lut: nil, scale: .full, space: .current
         )
-        let perspectiveOnly = EditDocument(crop: CropAdjustments(
-            verticalPerspective: 0.35, horizontalPerspective: -0.25
-        ))
+        let perspectiveOnly = EditDocument(
+            crop: CropAdjustments(
+                verticalPerspective: 0.35, horizontalPerspective: -0.25
+            ))
         let perspectiveOnlyRendered = await engine.makeCGImage(
             source: source, document: perspectiveOnly, lut: nil, scale: .full, space: .current
         )
@@ -579,13 +584,14 @@ final class CropPipelineTests: TempDirectoryTestCase {
             perspectiveOnlyImage.dataProvider?.data,
             "perspective must change preview pixels"
         )
-        let document = EditDocument(crop: CropAdjustments(
-            normalizedRect: CGRect(x: 0.1, y: 0.1, width: 0.8, height: 0.8),
-            straightenAngle: 7,
-            flipHorizontal: true,
-            verticalPerspective: 0.35,
-            horizontalPerspective: -0.25
-        ))
+        let document = EditDocument(
+            crop: CropAdjustments(
+                normalizedRect: CGRect(x: 0.1, y: 0.1, width: 0.8, height: 0.8),
+                straightenAngle: 7,
+                flipHorizontal: true,
+                verticalPerspective: 0.35,
+                horizontalPerspective: -0.25
+            ))
         let renderedImage = await engine.makeCGImage(
             source: source, document: document, lut: nil, scale: .full, space: .current
         )
@@ -630,8 +636,9 @@ extension CropPipelineTests {
             let image = try await frame(crop)
             XCTAssertEqual(image.width, identity.width, name)
             XCTAssertEqual(image.height, identity.height, name)
-            XCTAssertNotEqual(try Pixels.bytes(of: image), identityBytes,
-                              "\(name) interactive perspective must change the frame")
+            XCTAssertNotEqual(
+                try Pixels.bytes(of: image), identityBytes,
+                "\(name) interactive perspective must change the frame")
         }
     }
 }
@@ -719,8 +726,9 @@ final class CropWorkflowTests: TempDirectoryTestCase {
         viewModel.selectCropAspectRatio(.threeToTwo, orientation: .landscape)
         viewModel.setCropStraightenAngle(30)
         let frame = try XCTUnwrap(viewModel.cropDraft)
-        XCTAssertTrue(CropOverlayInteraction.isContained(
-            frame, inRotatedImageOf: viewModel.sourceSize, angle: 30))
+        XCTAssertTrue(
+            CropOverlayInteraction.isContained(
+                frame, inRotatedImageOf: viewModel.sourceSize, angle: 30))
         let rotatedSize = CropOverlayInteraction.rotatedImageExtent(
             of: viewModel.sourceSize, angle: 30)
         XCTAssertEqual(
@@ -728,9 +736,10 @@ final class CropWorkflowTests: TempDirectoryTestCase {
             accuracy: 0.000001)
 
         viewModel.commitCrop()
-        XCTAssertTrue(CropOverlayInteraction.isContained(
-            try XCTUnwrap(viewModel.document.crop.normalizedRect),
-            inRotatedImageOf: viewModel.sourceSize, angle: 30))
+        XCTAssertTrue(
+            CropOverlayInteraction.isContained(
+                try XCTUnwrap(viewModel.document.crop.normalizedRect),
+                inRotatedImageOf: viewModel.sourceSize, angle: 30))
         XCTAssertEqual(viewModel.document.crop.straightenAngle, 30, accuracy: 0.000001)
     }
 
@@ -774,7 +783,9 @@ final class CropWorkflowTests: TempDirectoryTestCase {
         )
     }
 
-    func testCropGeometrySliderChangesKeepOneDisplayGenerationPerDragAndSettleAfterRelease() async throws {
+    func testCropGeometrySliderChangesKeepOneDisplayGenerationPerDragAndSettleAfterRelease()
+        async throws
+    {
         let fake = FakeRenderEngine()
         let url = try Fixtures.writeGradientPNG(
             width: 32, height: 24, named: "interactive-geometry.png", in: tempDirectory)
@@ -788,18 +799,30 @@ final class CropWorkflowTests: TempDirectoryTestCase {
         let previousRevision = viewModel.displayRevision
 
         let changes: [(@MainActor () -> Void, (FakeRenderEngine.Request) -> Bool)] = [
-            ({ viewModel.setCropStraightenAngle(12) }, { request in
-                request.document.crop.straightenAngle == 0
-            }),
-            ({ viewModel.setCropStraightenAngle(24) }, { request in
-                request.document.crop.straightenAngle == 0
-            }),
-            ({ viewModel.setCropVerticalPerspective(0.2) }, { request in
-                request.document.crop.verticalPerspective == 0.2
-            }),
-            ({ viewModel.setCropHorizontalPerspective(-0.15) }, { request in
-                request.document.crop.horizontalPerspective == -0.15
-            }),
+            (
+                { viewModel.setCropStraightenAngle(12) },
+                { request in
+                    request.document.crop.straightenAngle == 0
+                }
+            ),
+            (
+                { viewModel.setCropStraightenAngle(24) },
+                { request in
+                    request.document.crop.straightenAngle == 0
+                }
+            ),
+            (
+                { viewModel.setCropVerticalPerspective(0.2) },
+                { request in
+                    request.document.crop.verticalPerspective == 0.2
+                }
+            ),
+            (
+                { viewModel.setCropHorizontalPerspective(-0.15) },
+                { request in
+                    request.document.crop.horizontalPerspective == -0.15
+                }
+            ),
         ]
 
         for (change, matches) in changes {
@@ -836,11 +859,12 @@ final class CropWorkflowTests: TempDirectoryTestCase {
     /// presented surface as a new frame whose pixels differ from the previous one.
     func testLivePerspectiveReachesThePresentedSurfaceOnBothAxes() async throws {
         let size = 160
-        let context = try XCTUnwrap(CGContext(
-            data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
+        let context = try XCTUnwrap(
+            CGContext(
+                data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
         context.setFillColor(CGColor(gray: 1, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: size, height: size))
         context.setFillColor(CGColor(gray: 0, alpha: 1))
@@ -886,11 +910,12 @@ final class CropWorkflowTests: TempDirectoryTestCase {
     /// The drawn texture, not just the published image, must change with each live perspective value.
     func testLivePerspectiveChangesTheDrawnTextureOnBothAxes() async throws {
         let size = 160
-        let context = try XCTUnwrap(CGContext(
-            data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
+        let context = try XCTUnwrap(
+            CGContext(
+                data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
         context.setFillColor(CGColor(gray: 1, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: size, height: size))
         context.setFillColor(CGColor(gray: 0, alpha: 1))
@@ -911,9 +936,10 @@ final class CropWorkflowTests: TempDirectoryTestCase {
         func drawnBytes() async throws -> [UInt8] {
             let surface = viewModel.previewSurface
             try await waitUntil("a materialized texture") { surface.presentationTexture != nil }
-            let texture = try XCTUnwrap(coordinator.renderRetainedTexture(
-                surface: surface, navigation: viewModel.canvasState.navigation,
-                destinationSize: CGSize(width: 160, height: 160)))
+            let texture = try XCTUnwrap(
+                coordinator.renderRetainedTexture(
+                    surface: surface, navigation: viewModel.canvasState.navigation,
+                    destinationSize: CGSize(width: 160, height: 160)))
             var bytes = [UInt8](repeating: 0, count: texture.width * texture.height * 4)
             bytes.withUnsafeMutableBytes { raw in
                 texture.getBytes(
@@ -949,11 +975,12 @@ final class CropWorkflowTests: TempDirectoryTestCase {
     /// keeps returning the unwarped image.
     func testLivePerspectiveStillAppliesAfterAToneCurveEdit() async throws {
         let size = 600
-        let context = try XCTUnwrap(CGContext(
-            data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
+        let context = try XCTUnwrap(
+            CGContext(
+                data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
         context.setFillColor(CGColor(gray: 1, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: size, height: size))
         context.setFillColor(CGColor(gray: 0.2, alpha: 1))
@@ -975,7 +1002,8 @@ final class CropWorkflowTests: TempDirectoryTestCase {
         let ciContext = CIContext()
         func presentedBytes() throws -> [UInt8] {
             let image = try XCTUnwrap(viewModel.previewSurface.image)
-            return try Pixels.bytes(of: try XCTUnwrap(ciContext.createCGImage(image, from: image.extent)))
+            return try Pixels.bytes(
+                of: try XCTUnwrap(ciContext.createCGImage(image, from: image.extent)))
         }
         try await Task.sleep(for: .seconds(1))
         viewModel.setCropHorizontalPerspective(0)
@@ -985,11 +1013,15 @@ final class CropWorkflowTests: TempDirectoryTestCase {
         viewModel.setCropHorizontalPerspective(0.65)
         try await waitUntil("the perspective frame") { viewModel.previewSurface.revision > before }
         try await Task.sleep(for: .milliseconds(800))
-        XCTAssertNotEqual(try presentedBytes(), neutral, "perspective must change the frame with a tone curve applied")
+        XCTAssertNotEqual(
+            try presentedBytes(), neutral,
+            "perspective must change the frame with a tone curve applied")
         viewModel.endPreviewInteraction()
     }
 
-    func testCropStraightenUsesViewSpaceRotationWhileThePreviewRequestStaysUnstraightened() async throws {
+    func testCropStraightenUsesViewSpaceRotationWhileThePreviewRequestStaysUnstraightened()
+        async throws
+    {
         let fake = FakeRenderEngine()
         let url = try Fixtures.writeGradientPNG(
             width: 32, height: 24, named: "view-space-straighten.png", in: tempDirectory)
@@ -1367,7 +1399,8 @@ extension CropWorkflowTests {
         viewModel.setCropVerticalPerspective(-0.2)
         viewModel.setCropHorizontalPerspective(0.15)
         viewModel.cancelCrop()
-        XCTAssertEqual(viewModel.document.crop, committed, "Cancel must restore committed perspective")
+        XCTAssertEqual(
+            viewModel.document.crop, committed, "Cancel must restore committed perspective")
 
         viewModel.beginCrop()
         XCTAssertEqual(viewModel.cropVerticalPerspective, 0.35)
@@ -1384,103 +1417,107 @@ extension CropWorkflowTests {
 
 }
 
-@MainActor
-final class CropOverlayViewTests: XCTestCase {
-    private func makeOverlay() -> CropOverlayView {
-        CropOverlayView(
-            normalizedRect: CGRect(x: 0, y: 0, width: 1, height: 1),
-            imageSize: CGSize(width: 400, height: 300),
-            sourceImageSize: CGSize(width: 400, height: 300),
-            aspectRatio: .freeform,
-            orientation: .automatic,
-            straightenAngle: 0,
-            pixelAspectRatio: nil,
-            onChange: { _ in }
-        )
-    }
+#if os(macOS)
+    @MainActor
+    final class CropOverlayViewTests: XCTestCase {
+        private func makeOverlay() -> CropOverlayView {
+            CropOverlayView(
+                normalizedRect: CGRect(x: 0, y: 0, width: 1, height: 1),
+                imageSize: CGSize(width: 400, height: 300),
+                sourceImageSize: CGSize(width: 400, height: 300),
+                aspectRatio: .freeform,
+                orientation: .automatic,
+                straightenAngle: 0,
+                pixelAspectRatio: nil,
+                onChange: { _ in }
+            )
+        }
 
-    // KRMA-387: the top-left handle's hit target must sit inside the crop rect (inset by half
-    // the hit-target size), not on the boundary where it can be clipped or covered.
-    func testHandleHitPositionsAreInsetFromEveryCorner() {
-        let overlay = makeOverlay()
-        let rect = CGRect(x: 10, y: 20, width: 200, height: 150)
-        let inset = overlay.handleHitTargetSize / 2
+        // KRMA-387: the top-left handle's hit target must sit inside the crop rect (inset by half
+        // the hit-target size), not on the boundary where it can be clipped or covered.
+        func testHandleHitPositionsAreInsetFromEveryCorner() {
+            let overlay = makeOverlay()
+            let rect = CGRect(x: 10, y: 20, width: 200, height: 150)
+            let inset = overlay.handleHitTargetSize / 2
 
-        XCTAssertEqual(
-            overlay.handleHitPosition(.topLeading, in: rect),
-            CGPoint(x: rect.minX + inset, y: rect.minY + inset)
-        )
-        XCTAssertEqual(
-            overlay.handleHitPosition(.topTrailing, in: rect),
-            CGPoint(x: rect.maxX - inset, y: rect.minY + inset)
-        )
-        XCTAssertEqual(
-            overlay.handleHitPosition(.bottomLeading, in: rect),
-            CGPoint(x: rect.minX + inset, y: rect.maxY - inset)
-        )
-        XCTAssertEqual(
-            overlay.handleHitPosition(.bottomTrailing, in: rect),
-            CGPoint(x: rect.maxX - inset, y: rect.maxY - inset)
-        )
-    }
+            XCTAssertEqual(
+                overlay.handleHitPosition(.topLeading, in: rect),
+                CGPoint(x: rect.minX + inset, y: rect.minY + inset)
+            )
+            XCTAssertEqual(
+                overlay.handleHitPosition(.topTrailing, in: rect),
+                CGPoint(x: rect.maxX - inset, y: rect.minY + inset)
+            )
+            XCTAssertEqual(
+                overlay.handleHitPosition(.bottomLeading, in: rect),
+                CGPoint(x: rect.minX + inset, y: rect.maxY - inset)
+            )
+            XCTAssertEqual(
+                overlay.handleHitPosition(.bottomTrailing, in: rect),
+                CGPoint(x: rect.maxX - inset, y: rect.maxY - inset)
+            )
+        }
 
-    // A crop rect smaller than the hit-target size must still produce hit positions within the
-    // rect's bounds rather than overshooting past the opposite edge.
-    func testHandleHitPositionClampsInsetForTinyCropRects() {
-        let overlay = makeOverlay()
-        let rect = CGRect(x: 0, y: 0, width: 10, height: 8)
+        // A crop rect smaller than the hit-target size must still produce hit positions within the
+        // rect's bounds rather than overshooting past the opposite edge.
+        func testHandleHitPositionClampsInsetForTinyCropRects() {
+            let overlay = makeOverlay()
+            let rect = CGRect(x: 0, y: 0, width: 10, height: 8)
 
-        for handle in CropHandle.allCases {
-            let point = overlay.handleHitPosition(handle, in: rect)
-            XCTAssertGreaterThanOrEqual(point.x, rect.minX)
-            XCTAssertLessThanOrEqual(point.x, rect.maxX)
-            XCTAssertGreaterThanOrEqual(point.y, rect.minY)
-            XCTAssertLessThanOrEqual(point.y, rect.maxY)
+            for handle in CropHandle.allCases {
+                let point = overlay.handleHitPosition(handle, in: rect)
+                XCTAssertGreaterThanOrEqual(point.x, rect.minX)
+                XCTAssertLessThanOrEqual(point.x, rect.maxX)
+                XCTAssertGreaterThanOrEqual(point.y, rect.minY)
+                XCTAssertLessThanOrEqual(point.y, rect.maxY)
+            }
+        }
+
+        // A press on the visible top-left handle of a full-image crop must resize, not translate.
+        // Translation of a unit crop is clamped, so a stolen move gesture looks like a dead handle.
+        func testPressOnTopLeftCornerOfFullImageCropResizesRatherThanMoves() {
+            let bounds = CGRect(x: 0, y: 0, width: 800, height: 500)
+            XCTAssertEqual(
+                CropOverlayInteraction.hit(at: .zero, cropRect: bounds, bounds: bounds),
+                .resize(.topLeading)
+            )
+            XCTAssertEqual(
+                CropOverlayInteraction.hit(
+                    at: CGPoint(x: 8, y: 6), cropRect: bounds, bounds: bounds),
+                .resize(.topLeading)
+            )
+        }
+
+        func testPressInCropInteriorMoves() {
+            let bounds = CGRect(x: 0, y: 0, width: 800, height: 500)
+            let crop = CGRect(x: 40, y: 30, width: 400, height: 300)
+            XCTAssertEqual(
+                CropOverlayInteraction.hit(
+                    at: CGPoint(x: crop.midX, y: crop.midY), cropRect: crop, bounds: bounds),
+                .move
+            )
+        }
+
+        func testPressOutsideCropAndHandlesIsIgnored() {
+            let bounds = CGRect(x: 0, y: 0, width: 800, height: 500)
+            let crop = CGRect(x: 200, y: 150, width: 200, height: 150)
+            XCTAssertNil(
+                CropOverlayInteraction.hit(
+                    at: CGPoint(x: 10, y: 10), cropRect: crop, bounds: bounds)
+            )
+        }
+
+        func testTopLeftHandleHitRectStaysInsideOverlayAndCoversTheVisibleCorner() {
+            let bounds = CGRect(x: 0, y: 0, width: 800, height: 500)
+            let crop = bounds
+            let rect = CropOverlayInteraction.handleHitRect(
+                .topLeading, cropRect: crop, bounds: bounds)
+            XCTAssertTrue(bounds.contains(rect))
+            XCTAssertTrue(
+                rect.minX <= crop.minX && rect.maxX >= crop.minX
+                    && rect.minY <= crop.minY && rect.maxY >= crop.minY)
+            XCTAssertEqual(rect.width, CropOverlayInteraction.handleHitTargetSize)
+            XCTAssertEqual(rect.height, CropOverlayInteraction.handleHitTargetSize)
         }
     }
-
-    // A press on the visible top-left handle of a full-image crop must resize, not translate.
-    // Translation of a unit crop is clamped, so a stolen move gesture looks like a dead handle.
-    func testPressOnTopLeftCornerOfFullImageCropResizesRatherThanMoves() {
-        let bounds = CGRect(x: 0, y: 0, width: 800, height: 500)
-        XCTAssertEqual(
-            CropOverlayInteraction.hit(at: .zero, cropRect: bounds, bounds: bounds),
-            .resize(.topLeading)
-        )
-        XCTAssertEqual(
-            CropOverlayInteraction.hit(at: CGPoint(x: 8, y: 6), cropRect: bounds, bounds: bounds),
-            .resize(.topLeading)
-        )
-    }
-
-    func testPressInCropInteriorMoves() {
-        let bounds = CGRect(x: 0, y: 0, width: 800, height: 500)
-        let crop = CGRect(x: 40, y: 30, width: 400, height: 300)
-        XCTAssertEqual(
-            CropOverlayInteraction.hit(
-                at: CGPoint(x: crop.midX, y: crop.midY), cropRect: crop, bounds: bounds),
-            .move
-        )
-    }
-
-    func testPressOutsideCropAndHandlesIsIgnored() {
-        let bounds = CGRect(x: 0, y: 0, width: 800, height: 500)
-        let crop = CGRect(x: 200, y: 150, width: 200, height: 150)
-        XCTAssertNil(
-            CropOverlayInteraction.hit(at: CGPoint(x: 10, y: 10), cropRect: crop, bounds: bounds)
-        )
-    }
-
-    func testTopLeftHandleHitRectStaysInsideOverlayAndCoversTheVisibleCorner() {
-        let bounds = CGRect(x: 0, y: 0, width: 800, height: 500)
-        let crop = bounds
-        let rect = CropOverlayInteraction.handleHitRect(
-            .topLeading, cropRect: crop, bounds: bounds)
-        XCTAssertTrue(bounds.contains(rect))
-        XCTAssertTrue(
-            rect.minX <= crop.minX && rect.maxX >= crop.minX
-                && rect.minY <= crop.minY && rect.maxY >= crop.minY)
-        XCTAssertEqual(rect.width, CropOverlayInteraction.handleHitTargetSize)
-        XCTAssertEqual(rect.height, CropOverlayInteraction.handleHitTargetSize)
-    }
-}
+#endif

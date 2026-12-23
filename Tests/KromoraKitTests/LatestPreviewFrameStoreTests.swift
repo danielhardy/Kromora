@@ -1,8 +1,9 @@
-import XCTest
 import CoreGraphics
 import CoreImage
 import ImageIO
 import Synchronization
+import XCTest
+
 @testable import KromoraKit
 
 private actor PlaceholderSweepGate {
@@ -83,11 +84,15 @@ final class LatestPreviewFrameStoreTests: TempDirectoryTestCase {
         XCTAssertEqual(hit.image.height, 1536)
         XCTAssertEqual(hit.frame.metadata, frame.metadata)
         XCTAssertEqual(hit.frame.perceptualDigest, canonical.perceptualDigest)
-        let expected = try Pixels.bytes(of: try XCTUnwrap(
-            RenderEngineResources.canonicalPreviewRaster(from: source, space: .sRGB, longEdge: 2048)
-        ))
+        let expected = try Pixels.bytes(
+            of: try XCTUnwrap(
+                RenderEngineResources.canonicalPreviewRaster(
+                    from: source, space: .sRGB, longEdge: 2048)
+            ))
         let actual = try Pixels.bytes(of: hit.image)
-        let total = zip(expected, actual).reduce(0.0) { $0 + abs(Double($1.0) - Double($1.1)) / 255.0 }
+        let total = zip(expected, actual).reduce(0.0) {
+            $0 + abs(Double($1.0) - Double($1.1)) / 255.0
+        }
         XCTAssertLessThan(total / Double(expected.count), 3.0 / 255.0)
     }
 
@@ -208,7 +213,8 @@ final class LatestPreviewFrameStoreTests: TempDirectoryTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: legacyURL.path))
         XCTAssertEqual(try frameFiles(in: directory).count, identities.count)
         for identity in identities {
-            let expected = try PresentationFrameEnvelope.encode(FrameFixtures.frame(identity: identity))
+            let expected = try PresentationFrameEnvelope.encode(
+                FrameFixtures.frame(identity: identity))
             XCTAssertEqual(try Data(contentsOf: fileURL(for: identity, in: directory)), expected)
         }
 
@@ -223,7 +229,8 @@ final class LatestPreviewFrameStoreTests: TempDirectoryTestCase {
         let directory = cacheDirectory("scheduled-placeholder-sweep")
         let scheduler = ImageWorkScheduler()
         let gate = PlaceholderSweepGate()
-        scheduler.enqueue(id: .init("visible-editor-work"), lane: .editor, priority: .activeEditor) {
+        scheduler.enqueue(id: .init("visible-editor-work"), lane: .editor, priority: .activeEditor)
+        {
             await gate.wait()
         }
         try await waitUntil("visible editor work to start") { scheduler.runningEditorCount == 1 }
@@ -277,7 +284,9 @@ final class LatestPreviewFrameStoreTests: TempDirectoryTestCase {
         XCTAssertGreaterThan(filesExamined, 8)
         let realAfterSweep = await store.read(for: realIdentity)
         XCTAssertNotNil(realAfterSweep)
-        XCTAssertTrue(try FileManager.default.fileExists(atPath: fileURL(for: realIdentity, in: directory).path))
+        XCTAssertTrue(
+            try FileManager.default.fileExists(
+                atPath: fileURL(for: realIdentity, in: directory).path))
         await scheduler.cancelAllAndWait()
     }
 
@@ -285,7 +294,9 @@ final class LatestPreviewFrameStoreTests: TempDirectoryTestCase {
         let directory = cacheDirectory("scheduled-thumbnail-sweep")
         let scheduler = ImageWorkScheduler()
         let gate = PlaceholderSweepGate()
-        scheduler.enqueue(id: .init("visible-thumbnail-work"), lane: .editor, priority: .activeEditor) {
+        scheduler.enqueue(
+            id: .init("visible-thumbnail-work"), lane: .editor, priority: .activeEditor
+        ) {
             await gate.wait()
         }
         try await waitUntil("visible thumbnail work to start") { scheduler.runningEditorCount == 1 }
@@ -301,18 +312,22 @@ final class LatestPreviewFrameStoreTests: TempDirectoryTestCase {
         }
         let realIdentity = FrameFixtures.identity()
         let packed = try PortablePackagePackedThumbnailStore(at: directory)
-        let records = try identities.map { identity -> PortablePackagePackedThumbnailStore.Record in
-            let key = try XCTUnwrap(ThumbnailFrameStore.key(.original, for: identity.assetID))
-            return .init(
-                key: key,
-                data: try PresentationFrameEnvelope.encode(FrameFixtures.frame(identity: identity))
-            )
-        } + [
-            .init(
-                key: try XCTUnwrap(ThumbnailFrameStore.key(.original, for: realIdentity.assetID)),
-                data: try PresentationFrameEnvelope.encode(FrameFixtures.frame(identity: realIdentity))
-            )
-        ]
+        let records =
+            try identities.map { identity -> PortablePackagePackedThumbnailStore.Record in
+                let key = try XCTUnwrap(ThumbnailFrameStore.key(.original, for: identity.assetID))
+                return .init(
+                    key: key,
+                    data: try PresentationFrameEnvelope.encode(
+                        FrameFixtures.frame(identity: identity))
+                )
+            } + [
+                .init(
+                    key: try XCTUnwrap(
+                        ThumbnailFrameStore.key(.original, for: realIdentity.assetID)),
+                    data: try PresentationFrameEnvelope.encode(
+                        FrameFixtures.frame(identity: realIdentity))
+                )
+            ]
         let realRecord = try XCTUnwrap(records.last?.data)
         try packed.append(records: records)
 
@@ -400,7 +415,8 @@ final class LatestPreviewFrameStoreTests: TempDirectoryTestCase {
         let store = LatestPreviewFrameStore(directory: directory)
         let identity = FrameFixtures.identity()
         for index in 0..<8 {
-            await store.enqueueWrite(try FrameFixtures.frame(identity: identity, edit: "edit-\(index)"))
+            await store.enqueueWrite(
+                try FrameFixtures.frame(identity: identity, edit: "edit-\(index)"))
         }
         await store.waitForPendingWrites()
         XCTAssertEqual(try frameFiles(in: directory).count, 1)
@@ -425,7 +441,8 @@ final class LatestPreviewFrameStoreTests: TempDirectoryTestCase {
         XCTAssertEqual(
             FrameClassifier.classify(
                 hit.frame.metadata,
-                against: FrameCurrentInputs(source: identity, editHash: "edit", look: LookSignature.none)
+                against: FrameCurrentInputs(
+                    source: identity, editHash: "edit", look: LookSignature.none)
             ),
             .staleCompatible
         )
@@ -560,7 +577,8 @@ final class LatestPreviewFrameStoreTests: TempDirectoryTestCase {
         let first = FrameFixtures.identity()
         let second = FrameFixtures.identity()
         let uncapped = LatestPreviewFrameStore(directory: directory)
-        await uncapped.enqueueWrite(try FrameFixtures.frame(identity: first, width: 256, height: 192))
+        await uncapped.enqueueWrite(
+            try FrameFixtures.frame(identity: first, width: 256, height: 192))
         await uncapped.waitForPendingWrites()
         let firstURL = try fileURL(for: first, in: directory)
         let firstSize = try XCTUnwrap(firstURL.resourceValues(forKeys: [.fileSizeKey]).fileSize)
@@ -569,7 +587,8 @@ final class LatestPreviewFrameStoreTests: TempDirectoryTestCase {
         )
 
         let capped = LatestPreviewFrameStore(directory: directory, capBytes: Int64(firstSize) + 1)
-        await capped.enqueueWrite(try FrameFixtures.frame(identity: second, width: 256, height: 192))
+        await capped.enqueueWrite(
+            try FrameFixtures.frame(identity: second, width: 256, height: 192))
         await capped.waitForPendingWrites()
         let awaited14 = await capped.read(for: first)
         XCTAssertNil(awaited14)
@@ -850,18 +869,21 @@ final class LatestPreviewFrameStoreTests: TempDirectoryTestCase {
             reason: .noSpace, retry: .lost, at: start, reportInterval: interval
         )
         XCTAssertTrue(try XCTUnwrap(first).contains("suppressed=0"))
-        XCTAssertNil(diagnostics.record(
-            reason: .noSpace, retry: .lost, at: start.advanced(by: .seconds(1)),
-            reportInterval: interval
-        ))
-        XCTAssertNil(diagnostics.record(
-            reason: .noSpace, retry: .lost, at: start.advanced(by: .seconds(2)),
-            reportInterval: interval
-        ))
-        let due = try XCTUnwrap(diagnostics.record(
-            reason: .readOnly, retry: .recovered, at: start.advanced(by: interval),
-            reportInterval: interval
-        ))
+        XCTAssertNil(
+            diagnostics.record(
+                reason: .noSpace, retry: .lost, at: start.advanced(by: .seconds(1)),
+                reportInterval: interval
+            ))
+        XCTAssertNil(
+            diagnostics.record(
+                reason: .noSpace, retry: .lost, at: start.advanced(by: .seconds(2)),
+                reportInterval: interval
+            ))
+        let due = try XCTUnwrap(
+            diagnostics.record(
+                reason: .readOnly, retry: .recovered, at: start.advanced(by: interval),
+                reportInterval: interval
+            ))
 
         XCTAssertTrue(due.contains("failedWrites=4"), due)
         XCTAssertTrue(due.contains("lostWrites=3"), due)
@@ -888,92 +910,104 @@ final class LatestPreviewFrameStoreTests: TempDirectoryTestCase {
         XCTAssertEqual(diagnostics.reasonCounts[.noSpace], .max)
     }
 
-    func testSettledHitSkipsTheRendererAndStillAdmitsHistogram() async throws {
-        let imageURL = try Fixtures.writeGradientPNG(
-            width: 64, height: 48, named: "cache-hit.png", in: tempDirectory
-        )
-        let data = try Data(contentsOf: imageURL)
-        let rendered = try XCTUnwrap(
-            CGImageSourceCreateWithURL(imageURL as CFURL, nil).flatMap {
-                CGImageSourceCreateImageAtIndex($0, 0, nil)
+    #if os(macOS)
+        func testSettledHitSkipsTheRendererAndStillAdmitsHistogram() async throws {
+            let imageURL = try Fixtures.writeGradientPNG(
+                width: 64, height: 48, named: "cache-hit.png", in: tempDirectory
+            )
+            let data = try Data(contentsOf: imageURL)
+            let rendered = try XCTUnwrap(
+                CGImageSourceCreateWithURL(imageURL as CFURL, nil).flatMap {
+                    CGImageSourceCreateImageAtIndex($0, 0, nil)
+                }
+            )
+            let fake = FakeRenderEngine(previewResult: rendered)
+            let cacheDirectory = tempDirectory.appendingPathComponent("shared-preview-cache")
+            let viewModel = makeAppViewModel(
+                engine: fake, previewFrameStoreDirectory: cacheDirectory
+            )
+
+            viewModel.openImage(data: data, name: "cache-hit.png")
+            try await waitUntil("first preview") { viewModel.previewState == .ready }
+            try await waitUntil("disk cache write") {
+                guard
+                    let files = try? FileManager.default.contentsOfDirectory(
+                        at: cacheDirectory, includingPropertiesForKeys: nil
+                    )
+                else { return false }
+                return files.contains { $0.pathExtension == "kframe" }
             }
-        )
-        let fake = FakeRenderEngine(previewResult: rendered)
-        let cacheDirectory = tempDirectory.appendingPathComponent("shared-preview-cache")
-        let viewModel = makeAppViewModel(
-            engine: fake, previewFrameStoreDirectory: cacheDirectory
-        )
+            let firstRenderCount = await fake.previewRequests.count
+            XCTAssertGreaterThan(firstRenderCount, 0)
 
-        viewModel.openImage(data: data, name: "cache-hit.png")
-        try await waitUntil("first preview") { viewModel.previewState == .ready }
-        try await waitUntil("disk cache write") {
-            guard let files = try? FileManager.default.contentsOfDirectory(
-                at: cacheDirectory, includingPropertiesForKeys: nil
-            ) else { return false }
-            return files.contains { $0.pathExtension == "kframe" }
+            viewModel.openImage(data: data, name: "cache-hit.png")
+            try await waitUntil("warm preview") { viewModel.previewState == .ready }
+            let warmRenderCount = await fake.previewRequests.count
+            XCTAssertEqual(
+                warmRenderCount, firstRenderCount,
+                "a settled disk hit must not call the render engine")
+
+            viewModel.inspectorState.isPresented = true
+            viewModel.inspectorState.tab = .info
+            try await waitUntil("histogram from warm presentation") {
+                viewModel.info.histogram != nil
+            }
         }
-        let firstRenderCount = await fake.previewRequests.count
-        XCTAssertGreaterThan(firstRenderCount, 0)
-
-        viewModel.openImage(data: data, name: "cache-hit.png")
-        try await waitUntil("warm preview") { viewModel.previewState == .ready }
-        let warmRenderCount = await fake.previewRequests.count
-        XCTAssertEqual(warmRenderCount, firstRenderCount,
-                       "a settled disk hit must not call the render engine")
-
-        viewModel.inspectorState.isPresented = true
-        viewModel.inspectorState.tab = .info
-        try await waitUntil("histogram from warm presentation") { viewModel.info.histogram != nil }
-    }
+    #endif
 
     /// A cached entry is the whole photo at the canonical long edge. A zoomed request asks for an
     /// ROI, so reusing that entry would publish the complete frame through ROI geometry — which is
     /// what made a double-click in the editor look like a jump back to Fit.
-    func testZoomedSettledRequestRendersInsteadOfAdoptingTheCanonicalDiskEntry() async throws {
-        let imageURL = try Fixtures.writeGradientPNG(
-            width: 64, height: 48, named: "zoom-cache.png", in: tempDirectory
-        )
-        let data = try Data(contentsOf: imageURL)
-        let rendered = try XCTUnwrap(
-            CGImageSourceCreateWithURL(imageURL as CFURL, nil).flatMap {
-                CGImageSourceCreateImageAtIndex($0, 0, nil)
+    #if os(macOS)
+        func testZoomedSettledRequestRendersInsteadOfAdoptingTheCanonicalDiskEntry() async throws {
+            let imageURL = try Fixtures.writeGradientPNG(
+                width: 64, height: 48, named: "zoom-cache.png", in: tempDirectory
+            )
+            let data = try Data(contentsOf: imageURL)
+            let rendered = try XCTUnwrap(
+                CGImageSourceCreateWithURL(imageURL as CFURL, nil).flatMap {
+                    CGImageSourceCreateImageAtIndex($0, 0, nil)
+                }
+            )
+            let fake = FakeRenderEngine(previewResult: rendered)
+            let cacheDirectory = tempDirectory.appendingPathComponent("zoom-preview-cache")
+            let viewModel = makeAppViewModel(
+                engine: fake, previewFrameStoreDirectory: cacheDirectory
+            )
+
+            viewModel.openImage(data: data, name: "zoom-cache.png")
+            try await waitUntil("first preview") { viewModel.previewState == .ready }
+            try await waitUntil("disk cache write") {
+                guard
+                    let files = try? FileManager.default.contentsOfDirectory(
+                        at: cacheDirectory, includingPropertiesForKeys: nil
+                    )
+                else { return false }
+                return files.contains { $0.pathExtension == "kframe" }
             }
-        )
-        let fake = FakeRenderEngine(previewResult: rendered)
-        let cacheDirectory = tempDirectory.appendingPathComponent("zoom-preview-cache")
-        let viewModel = makeAppViewModel(
-            engine: fake, previewFrameStoreDirectory: cacheDirectory
-        )
+            let warmCount = await fake.previewRequests.count
 
-        viewModel.openImage(data: data, name: "zoom-cache.png")
-        try await waitUntil("first preview") { viewModel.previewState == .ready }
-        try await waitUntil("disk cache write") {
-            guard let files = try? FileManager.default.contentsOfDirectory(
-                at: cacheDirectory, includingPropertiesForKeys: nil
-            ) else { return false }
-            return files.contains { $0.pathExtension == "kframe" }
+            viewModel.toggleCanvasZoom()
+            XCTAssertEqual(viewModel.canvasState.navigation.mode, .custom)
+            XCTAssertGreaterThan(viewModel.canvasState.navigation.zoom, 1)
+
+            let deadline = Date().addingTimeInterval(5)
+            var renderCount = await fake.previewRequests.count
+            while renderCount <= warmCount, Date() < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+                renderCount = await fake.previewRequests.count
+            }
+            XCTAssertGreaterThan(
+                renderCount, warmCount,
+                "a zoomed settled request must reach the renderer")
+            let requests = await fake.previewRequests
+            let zoomed = try XCTUnwrap(requests.last)
+            XCTAssertNotNil(
+                zoomed.sourceROI,
+                "the zoomed frame must be rendered as an ROI rather than taken from the full-photo cache"
+            )
         }
-        let warmCount = await fake.previewRequests.count
-
-        viewModel.toggleCanvasZoom()
-        XCTAssertEqual(viewModel.canvasState.navigation.mode, .custom)
-        XCTAssertGreaterThan(viewModel.canvasState.navigation.zoom, 1)
-
-        let deadline = Date().addingTimeInterval(5)
-        var renderCount = await fake.previewRequests.count
-        while renderCount <= warmCount, Date() < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-            renderCount = await fake.previewRequests.count
-        }
-        XCTAssertGreaterThan(renderCount, warmCount,
-                             "a zoomed settled request must reach the renderer")
-        let requests = await fake.previewRequests
-        let zoomed = try XCTUnwrap(requests.last)
-        XCTAssertNotNil(
-            zoomed.sourceROI,
-            "the zoomed frame must be rendered as an ROI rather than taken from the full-photo cache"
-        )
-    }
+    #endif
 
     private func waitUntil(
         _ description: String, timeout: TimeInterval = 5,
