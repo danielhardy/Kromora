@@ -400,7 +400,7 @@ final class PortablePackageFormatMigrationTests: TempDirectoryTestCase {
         XCTAssertEqual(
             try Data(contentsOf: copyURL), preMigrationBytes,
             "the verified pre-migration copy is byte-identical")
-        XCTAssertTrue(copyURL.path.contains("pre-migration-"))
+        XCTAssertTrue(copyURL.path.contains("Recovery/PreMigration/"))
 
         let reopened = try PortableLibraryPackage.open(at: url)
         XCTAssertEqual(reopened.manifest.libraryID, libraryID)
@@ -430,17 +430,53 @@ final class PortablePackageFormatMigrationTests: TempDirectoryTestCase {
         XCTAssertEqual(
             try Data(contentsOf: manifestURL(in: url)), preMigrationBytes,
             "an interrupted migration leaves the pre-migration manifest in place")
-        let copies = try FileManager.default.contentsOfDirectory(atPath: tempDirectory.path)
-            .filter { $0.contains("MigrableFailure.kromoralibrary.pre-migration-") }
+        let copies = try FileManager.default.contentsOfDirectory(
+            atPath: url.appendingPathComponent("Recovery/PreMigration").path)
+            .filter { $0.hasSuffix(".manifest.json") }
         XCTAssertEqual(copies.count, 1, "the verified copy remains as a second resort")
         XCTAssertEqual(
-            try Data(contentsOf: tempDirectory.appendingPathComponent(try XCTUnwrap(copies.first))),
+            try Data(contentsOf: url.appendingPathComponent("Recovery/PreMigration")
+                .appendingPathComponent(try XCTUnwrap(copies.first))),
             preMigrationBytes)
         XCTAssertNoThrow(try PortableLibraryPackage.open(at: url))
         let transactions = url.appendingPathComponent("Recovery/Transactions")
         let journals =
             (try? FileManager.default.contentsOfDirectory(atPath: transactions.path)) ?? []
         XCTAssertTrue(journals.isEmpty, "abort must clean the migration journal: \(journals)")
+    }
+
+    func testMigrationRemovesCopyWhenTransactionCannotBegin() throws {
+        let (package, url) = try makePackage(named: "MigrableBeginFailure")
+        let lease = try PortablePackageLease.acquire(at: url, ownerID: UUID(), now: now)
+        try lease.release()
+        XCTAssertThrowsError(try package.migrateManifest(lease: lease, now: now) { manifest in
+            manifest.writerVersion = "1.1"
+        })
+        let directory = url.appendingPathComponent("Recovery/PreMigration")
+        let leftovers =
+            (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        XCTAssertTrue(leftovers.isEmpty, "a migration that never staged must not leave a copy: \(leftovers)")
+    }
+
+    func testMigrationSucceedsWhenThePackageSiblingDirectoryIsReadOnly() throws {
+        let (package, url) = try makePackage(named: "MigrableReadOnlySibling")
+        let parent = url.deletingLastPathComponent()
+        let originalPermissions = try XCTUnwrap(
+            FileManager.default.attributesOfItem(atPath: parent.path)[.posixPermissions] as? NSNumber)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o555], ofItemAtPath: parent.path)
+        defer {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: originalPermissions], ofItemAtPath: parent.path)
+        }
+
+        let lease = try PortablePackageLease.acquire(at: url, ownerID: UUID(), now: now)
+        defer { try? lease.release() }
+        let copyURL = try package.migrateManifest(lease: lease, now: now) { manifest in
+            manifest.writerVersion = "1.1"
+        }
+        XCTAssertTrue(copyURL.path.contains("Recovery/PreMigration/"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: copyURL.path))
     }
 
     func testMigrationRejectsIdentityChangeAndUnreadableTargetBeforeStaging() throws {
@@ -475,8 +511,9 @@ final class PortablePackageFormatMigrationTests: TempDirectoryTestCase {
         var expected = before
         expected.removeValue(forKey: "manifest.lock")
         XCTAssertEqual(after, expected, "rejected migrations stage and publish nothing")
-        let copies = try FileManager.default.contentsOfDirectory(atPath: tempDirectory.path)
-            .filter { $0.contains("pre-migration-") }
+        let copyDirectory = url.appendingPathComponent("Recovery/PreMigration")
+        let copies =
+            (try? FileManager.default.contentsOfDirectory(atPath: copyDirectory.path)) ?? []
         XCTAssertTrue(copies.isEmpty, "no copy is made for a transform refused up front: \(copies)")
     }
 

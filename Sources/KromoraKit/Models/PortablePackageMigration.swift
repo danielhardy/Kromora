@@ -6,7 +6,7 @@ extension PortableLibraryPackage {
     /// The transform mutates a copy of the current manifest; the logical `libraryID` must be
     /// preserved, and the result must pass the same validation and admission gate as any open,
     /// so this build cannot publish a format it cannot itself read. Before anything is staged,
-    /// the current manifest bytes are copied beside the package (outside it) and verified by
+    /// the current manifest bytes are copied to package recovery storage and verified by
     /// read-back; that copy is returned for the caller to keep until the migrated package has
     /// been reopened and validated, then delete. The migrated manifest is staged in the
     /// transaction journal and published by the transaction machinery, which publishes
@@ -15,8 +15,9 @@ extension PortableLibraryPackage {
     /// pre-migration package selectable and recoverable. `stageAdditionalFiles` stages any
     /// further files the migration must publish atomically with the manifest.
     ///
-    /// The returned copy URL is a sibling of the package root. Deleting it is the caller's
-    /// decision after reopen validation; a failed migration also leaves it in place.
+    /// The returned copy is inside `Recovery/PreMigration`. Deleting it is the caller's
+    /// decision after reopen validation; it remains after a transaction has started, even
+    /// when that transaction needs recovery.
     @discardableResult
     func migrateManifest(
         lease: PortablePackageLease,
@@ -53,21 +54,28 @@ extension PortableLibraryPackage {
         let migratedData = try encodedManifest(migrated)
 
         let transactionID = UUID()
-        let preMigrationCopyURL = rootURL.deletingLastPathComponent().appendingPathComponent(
-            "\(rootURL.lastPathComponent).pre-migration-\(transactionID.uuidString).manifest.json")
+        let copyDirectory = rootURL.appendingPathComponent("Recovery/PreMigration")
+        try FileManager.default.createDirectory(
+            at: copyDirectory, withIntermediateDirectories: true)
+        let preMigrationCopyURL = copyDirectory.appendingPathComponent(
+            "\(transactionID.uuidString).manifest.json")
         let currentData = try Data(
             contentsOf: try packageURL(for: "manifest.json"))
-        try currentData.write(to: preMigrationCopyURL, options: .atomic)
-        // Verify the copy reads back byte-for-byte before anything is staged.
+        try writeDurably(currentData, to: preMigrationCopyURL)
         guard (try? Data(contentsOf: preMigrationCopyURL)) == currentData else {
             try? FileManager.default.removeItem(at: preMigrationCopyURL)
-            throw PortablePackageError.invalidManifest(
-                "pre-migration copy could not be verified")
+            throw PortablePackageError.invalidManifest("pre-migration copy could not be verified")
         }
 
-        var transaction = try beginTransaction(
-            lease: lease, transactionID: transactionID, now: now,
-            faultInjector: faultInjector)
+        var transaction: PortablePackageTransaction
+        do {
+            transaction = try beginTransaction(
+                lease: lease, transactionID: transactionID, now: now,
+                faultInjector: faultInjector)
+        } catch {
+            try? FileManager.default.removeItem(at: preMigrationCopyURL)
+            throw error
+        }
         do {
             try transaction.stage(data: migratedData, at: "manifest.json")
             if let stageAdditionalFiles {
@@ -76,7 +84,7 @@ extension PortableLibraryPackage {
             try transaction.commit(now: now)
         } catch {
             // Rollback restores every staged file (manifest included) from its journal
-            // backup; the verified copy outside the package remains as a second resort.
+            // backup; the verified copy in Recovery/PreMigration remains as a second resort.
             try? transaction.abort(now: now)
             throw error
         }
