@@ -157,6 +157,10 @@ struct LocalLibraryRegistry: Sendable {
         url.standardizedFileURL.resolvingSymlinksInPath().path
     }
 
+    private static func isSymbolicLink(at url: URL) -> Bool {
+        (try? FileManager.default.destinationOfSymbolicLink(atPath: url.standardizedFileURL.path)) != nil
+    }
+
     private struct RootIdentity: Equatable {
         var volume: String?
         var file: String?
@@ -187,11 +191,19 @@ struct LocalLibraryRegistry: Sendable {
     // MARK: - Persistence
 
     /// Loads the registry. A missing file is an empty registry with a fresh installation ID
-    /// that the first save persists; a present but unreadable, duplicated, or dangling file
-    /// fails closed rather than discarding registrations.
+    /// persisted immediately so even read-only callers observe a stable installation ID; a
+    /// present but unreadable, duplicated, or dangling file fails closed.
     func loadSnapshot() throws -> LocalLibraryRegistrySnapshot {
+        Self.diskLock.lock()
+        defer { Self.diskLock.unlock() }
+        return try loadSnapshotWhileLocked()
+    }
+
+    private func loadSnapshotWhileLocked() throws -> LocalLibraryRegistrySnapshot {
         guard FileManager.default.fileExists(atPath: registryURL.path) else {
-            return LocalLibraryRegistrySnapshot(installationID: UUID())
+            let snapshot = LocalLibraryRegistrySnapshot(installationID: UUID())
+            try save(snapshot)
+            return snapshot
         }
         let snapshot: LocalLibraryRegistrySnapshot
         do {
@@ -232,7 +244,7 @@ struct LocalLibraryRegistry: Sendable {
     ) throws -> T {
         Self.diskLock.lock()
         defer { Self.diskLock.unlock() }
-        var snapshot = try loadSnapshot()
+        var snapshot = try loadSnapshotWhileLocked()
         let result = try transform(&snapshot)
         try save(snapshot)
         return result
@@ -305,7 +317,9 @@ struct LocalLibraryRegistry: Sendable {
         expectedLogicalID: UUID? = nil,
         provenance: LocalLibraryInstanceProvenance? = nil
     ) throws -> LocalLibraryInstanceEntry {
-        guard Self.canonicalPath(url) == Self.canonicalPath(packageURL(forInstanceID: instanceID))
+        let ownedURL = packageURL(forInstanceID: instanceID)
+        guard !Self.isSymbolicLink(at: ownedURL), !Self.isSymbolicLink(at: url),
+            Self.canonicalPath(url) == Self.canonicalPath(ownedURL)
         else {
             throw LocalLibraryRegistryError.rootOutsideOwnedStorage(instanceID: instanceID)
         }
@@ -449,7 +463,7 @@ struct LocalLibraryRegistry: Sendable {
                 ? SecurityScopedResourceAccess.startAccessing(candidate.url) : nil
             var resolvedEntry = entry
             if entry.rootPath != Self.canonicalPath(candidate.url) {
-                resolvedEntry = try adoptExternalRoot(candidate.url, for: entry, access: access)
+                resolvedEntry = (try? adoptExternalRoot(candidate.url, for: entry, access: access)) ?? entry
             }
             return ResolvedLocalLibraryInstance(
                 entry: resolvedEntry, url: candidate.url, access: access)
@@ -459,7 +473,7 @@ struct LocalLibraryRegistry: Sendable {
         // caller must not create a replacement there.
         if let renamed = findRenamedExternalRoot(for: entry) {
             let access = SecurityScopedResourceAccess.startAccessing(renamed)
-            let adopted = try adoptExternalRoot(renamed, for: entry, access: access)
+            let adopted = (try? adoptExternalRoot(renamed, for: entry, access: access)) ?? entry
             return ResolvedLocalLibraryInstance(entry: adopted, url: renamed, access: access)
         }
         throw LocalLibraryRegistryError.missingPackage(instanceID: entry.instanceID)
@@ -547,4 +561,5 @@ struct LocalLibraryRegistry: Sendable {
             return snapshot.entries[index]
         }
     }
+
 }

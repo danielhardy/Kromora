@@ -61,6 +61,17 @@ final class LocalLibraryRegistryTests: TempDirectoryTestCase {
         XCTAssertNil(restarted.activeInstanceID)
     }
 
+    func testFirstReadPersistsStableInstallationID() throws {
+        let registry = makeRegistry()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: registry.registryURL.path))
+
+        let first = try registry.loadSnapshot()
+        let second = try makeRegistry().loadSnapshot()
+
+        XCTAssertEqual(first.installationID, second.installationID)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: registry.registryURL.path))
+    }
+
     func testActiveSelectionPersistsAcrossRegistryInstances() throws {
         let registry = makeRegistry()
         let first = try registry.createInstance()
@@ -238,6 +249,25 @@ final class LocalLibraryRegistryTests: TempDirectoryTestCase {
         XCTAssertEqual(
             registryError {
                 _ = try registry.registerAppLocalPackage(at: providerURL, instanceID: instanceID)
+            },
+            .rootOutsideOwnedStorage(instanceID: instanceID))
+        XCTAssertTrue(try registry.loadSnapshot().entries.isEmpty)
+    }
+
+    func testAppLocalRegistrationRejectsOwnedPathThatIsSymlinkToProviderPackage() throws {
+        let registry = makeRegistry()
+        let instanceID = UUID()
+        let providerURL = tempDirectory.appendingPathComponent(
+            "Provider.kromoralibrary", isDirectory: true)
+        _ = try makePackage(at: providerURL, logicalID: UUID())
+        let ownedURL = registry.packageURL(forInstanceID: instanceID)
+        try FileManager.default.createDirectory(
+            at: ownedURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: ownedURL, withDestinationURL: providerURL)
+
+        XCTAssertEqual(
+            registryError {
+                _ = try registry.registerAppLocalPackage(at: ownedURL, instanceID: instanceID)
             },
             .rootOutsideOwnedStorage(instanceID: instanceID))
         XCTAssertTrue(try registry.loadSnapshot().entries.isEmpty)
