@@ -66,9 +66,6 @@ final class MobileLibraryBrowsingTests: XCTestCase {
             "Degenerate columns never divide by zero.")
     }
 
-    /// Row identity is the first photo's stable ID plus the column count: inserting or
-    /// removing photos elsewhere does not rebuild a row, and the anchor photo's row keeps
-    /// its identity across a column change apart from the count itself.
     /// A remount restores the persisted photo's row, waits while entries are still empty,
     /// and treats a missing ID as stale only after the library has published photos.
     func testPersistedAnchorResolvesToItsRowAndClearsOnlyWhenStale() {
@@ -98,6 +95,9 @@ final class MobileLibraryBrowsingTests: XCTestCase {
             "a filter or library change that drops the photo falls back to row 0")
     }
 
+    /// Row identity is the first photo's stable ID plus the column count: inserting or
+    /// removing photos elsewhere does not rebuild a row, and the anchor photo's row keeps
+    /// its identity across a column change apart from the count itself.
     func testRowIdentityIsStableByFirstAssetID() {
         let ids = assetIDs(100)
         let entries = thumbnailEntries(ids)

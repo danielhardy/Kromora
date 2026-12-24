@@ -172,6 +172,9 @@ struct LibraryGridView: View {
                                 anchoredAssetID = id
                                 if let id { persistedAnchorAssetIDRaw = id.raw }
                             }
+                            // The ScrollView exists only once entries do, so one restore per
+                            // appearance is enough. Reconciling on every entries change would
+                            // snap the viewport to a row boundary as pages and imports arrive.
                             .onAppear {
                                 restorePersistedAnchor(
                                     entries: entries, columns: metrics.columns, proxy: proxy)
@@ -181,12 +184,6 @@ struct LibraryGridView: View {
                                 // the top so the viewport follows the photo, not the offset.
                                 restoreScrollPosition(
                                     activeAnchor, entries: entries, columns: columns, proxy: proxy)
-                            }
-                            .onChange(of: entries.map(\.id)) { _, _ in
-                                // Scene storage can be restored before a portable/windowed library
-                                // finishes loading. Reconcile the anchor whenever its entries change.
-                                restorePersistedAnchor(
-                                    entries: entries, columns: metrics.columns, proxy: proxy)
                             }
                         }
                         .accessibilityLabel(
@@ -253,15 +250,19 @@ struct LibraryGridView: View {
             hasCompletedAnchorRestore = true
             return
         }
-        if LibraryGridScrollAnchor.rowID(
-            for: anchor, entries: entries, columns: columns, layout: layout) != nil
+        if let rowID = LibraryGridScrollAnchor.rowID(
+            for: anchor, entries: entries, columns: columns, layout: layout)
         {
             anchoredAssetID = anchor
-            restoreScrollPosition(anchor, entries: entries, columns: columns, proxy: proxy)
+            // A new ScrollView already shows the first row; scrolling to it would clip the
+            // padding above it.
+            if rowID.firstAsset != entries.first?.id {
+                proxy.scrollTo(rowID, anchor: .top)
+            }
             hasCompletedAnchorRestore = true
             return
         }
-        // An empty grid may still be loading. Keep the saved ID until entries arrive.
+        // An empty collection may still be loading, so it never discards the saved ID.
         guard LibraryGridScrollAnchor.shouldClearMissingAnchor(anchor, entryIDs: entries.map(\.id))
         else { return }
         anchoredAssetID = nil

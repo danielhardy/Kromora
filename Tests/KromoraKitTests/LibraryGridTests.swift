@@ -879,6 +879,50 @@ final class LibraryGridTests: TempDirectoryTestCase {
         window.contentView = nil
     }
 
+    /// Restoring the persisted anchor belongs to mounting the grid. A page appended while the
+    /// user is between two rows must not pull the viewport back to a row boundary.
+    func testAppendingAPageKeepsTheScrollOffset() throws {
+        let collection = ImageCollection()
+        let assets = (0..<600).map {
+            PhotoAsset(url: tempDirectory.appendingPathComponent("append-\($0).jpg"))
+        }
+        collection.loadPortableWindow(
+            assets: Array(assets[..<500]), totalCount: 600, pageIndex: 0, pageSize: 500,
+            query: .all)
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine())
+        let hosting = NSHostingView(
+            rootView: LibraryGridView(
+                collection: collection, viewModel: viewModel, onOpen: { _ in }
+            ))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 720, height: 560),
+            styleMask: [.titled], backing: .buffered, defer: false
+        )
+        window.contentView = hosting
+        hosting.frame = window.contentView?.bounds ?? .zero
+        window.layoutIfNeeded()
+        Self.pumpRunLoop()
+        let scrollView = try XCTUnwrap(Self.firstScrollView(in: hosting))
+        let clip = scrollView.contentView
+        XCTAssertEqual(clip.bounds.origin.y, 0, "a mount with nothing to restore stays at the top")
+
+        for offset in stride(from: 100.0, through: 1_100.0, by: 100.0) {
+            clip.scroll(to: NSPoint(x: 0, y: offset))
+            scrollView.reflectScrolledClipView(clip)
+            Self.pumpRunLoop(seconds: 0.02)
+        }
+        Self.pumpRunLoop()
+        let before = clip.bounds.origin.y
+        XCTAssertGreaterThan(before, 1_000, "the scripted scroll must move the content")
+
+        XCTAssertTrue(
+            collection.appendPortableWindow(assets: Array(assets[500...]), pageIndex: 1))
+        Self.pumpRunLoop()
+
+        XCTAssertEqual(clip.bounds.origin.y, before)
+        window.contentView = nil
+    }
+
     /// The grid's vertical scroller: the tallest scroll view (the culling bar hosts a small one).
     private static func firstScrollView(in view: NSView) -> NSScrollView? {
         var best: NSScrollView?
