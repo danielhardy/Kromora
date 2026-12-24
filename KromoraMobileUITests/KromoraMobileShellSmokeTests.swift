@@ -21,6 +21,7 @@ final class KromoraMobileShellSmokeTests: XCTestCase {
         static let collections = ["All Photos", "Picks", "Rejected"]
         static let selectButton = "Select photos"
         static let cancelSelectionButton = "Cancel selection"
+        static let doneSelectionButton = "Done selecting"
         static let sortButton = "Sort order"
     }
 
@@ -98,6 +99,8 @@ final class KromoraMobileShellSmokeTests: XCTestCase {
 
         let cancel = app.buttons[Shell.cancelSelectionButton]
         XCTAssertTrue(cancel.waitForExistence(timeout: 5), "Selection mode must offer Cancel.")
+        // A compact-width navigation bar moves Done into its overflow menu.
+        if isPad { XCTAssertTrue(app.buttons[Shell.doneSelectionButton].exists) }
         attachScreenshot(named: "selection-mode-\(formFactor)")
 
         cancel.tap()

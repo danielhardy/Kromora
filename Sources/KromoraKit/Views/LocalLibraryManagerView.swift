@@ -345,7 +345,7 @@ struct LocalLibraryManagerView: View {
             entries = snapshot.entries
             activeID = snapshot.activeInstanceID
             let packageURLs = snapshot.entries.map {
-                ($0.instanceID, registry.packageURL(forInstanceID: $0.instanceID))
+                ($0.instanceID, registry.managedPackageURL(for: $0))
             }
             let cachesURL = KromoraStorage.cachesRoot()
             let sizes = await Self.measureStorage(packages: packageURLs, caches: cachesURL)

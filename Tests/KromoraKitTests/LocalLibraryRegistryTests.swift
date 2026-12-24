@@ -91,7 +91,33 @@ final class LocalLibraryRegistryTests: TempDirectoryTestCase {
         XCTAssertEqual(try restarted.activeEntry().instanceID, second.instanceID)
     }
 
-    #if os(iOS)
+    // Simulator only: these replace the package at the real Pictures default.
+    #if os(iOS) && targetEnvironment(simulator)
+    func testMobileDefaultEntrySurvivesContainerRelocation() throws {
+        let packageURL = KromoraStorage.defaultPortableLibraryPackageURL
+        try? FileManager.default.removeItem(at: packageURL)
+        defer { try? FileManager.default.removeItem(at: packageURL) }
+        _ = try PortableLibraryPackage.create(at: packageURL)
+        let registry = makeRegistry()
+        let entry = try registry.registerMobileDefaultPackage(at: packageURL)
+        XCTAssertNil(entry.rootPath, "An absolute container path must not be persisted.")
+
+        // An entry written with a path from the container's previous location still resolves.
+        var snapshot = try registry.loadSnapshot()
+        snapshot.entries[0].rootPath = "/previous-container/Pictures/Kromora Library.kromoralibrary"
+        snapshot.entries[0].volumeIdentifier = "previous-volume"
+        snapshot.entries[0].fileIdentifier = "previous-file"
+        try JSONEncoder().encode(snapshot).write(to: registry.registryURL, options: .atomic)
+
+        XCTAssertEqual(
+            try registry.registerMobileDefaultPackage(at: packageURL).instanceID, entry.instanceID)
+        XCTAssertEqual(try registry.resolve(entry.instanceID).url, packageURL)
+
+        // A manifest left absent by a kill mid-commit is the opener's to recover.
+        try FileManager.default.removeItem(at: packageURL.appendingPathComponent("manifest.json"))
+        XCTAssertEqual(try registry.resolve(entry.instanceID).url, packageURL)
+    }
+
     func testMobileLaunchMigratesLegacyDefaultLeaseAndOpensActiveRegistryInstance() async throws {
         let packageURL = KromoraStorage.defaultPortableLibraryPackageURL
         try? FileManager.default.removeItem(at: packageURL)
@@ -123,7 +149,7 @@ final class LocalLibraryRegistryTests: TempDirectoryTestCase {
             from: Data(contentsOf: packageURL.appendingPathComponent("manifest.lock")))
         XCTAssertEqual(witness.instanceID, active.instanceID)
         await model.shutdown()
-        _ = previousWriter
+        withExtendedLifetime(previousWriter) {}
     }
     #endif
 

@@ -40,6 +40,24 @@ final class PortablePackageTransactionTests: TempDirectoryTestCase {
         XCTAssertFalse(previous.isSessionLifetime)
         try reopened.lease.release()
     }
+
+    func testMobileSessionLockRefusesHeartbeatLockCarryingMacHostIdentity() throws {
+        let packageURL = try makePackage()
+        let instanceID = UUID()
+        let macWriter = try PortablePackageLease.acquire(
+            at: packageURL, ownerID: UUID(), writerHostID: "mac-host", now: now, duration: 180)
+        let lockURL = packageURL.appendingPathComponent("manifest.lock")
+        let before = try Data(contentsOf: lockURL)
+
+        XCTAssertThrowsError(try PortableLibrarySession.acquire(
+            at: packageURL, now: now.addingTimeInterval(1_000), instanceID: instanceID,
+            leasePolicy: .sessionLifetime(
+                instanceID: instanceID, allowsLegacyHeartbeatRecovery: true))) { error in
+            XCTAssertEqual(error as? PortablePackageLeaseError, .ownershipUncertain)
+        }
+        XCTAssertEqual(try Data(contentsOf: lockURL), before)
+        try macWriter.release()
+    }
     #endif
 
     func testCommitJournalsStagesChecksumsAndPublishesAtomically() throws {

@@ -160,7 +160,8 @@ rebuilt from the membership shards.
 Writer ownership has two policies, selected by opening route. The established Mac lease keeps
 its `manifest.lock` heartbeat info file (180-second expiry; a conclusively dead same-host
 writer is recoverable early, an expired lease under a live or unverifiable writer only after
-explicit confirmation). App-local instances opened on iOS instead take the session-lifetime
+explicit confirmation). App-local instances and the mobile default (the iOS starter package at
+its Pictures location, KRMA-1411) opened on iOS instead take the session-lifetime
 OS lock (KRMA-1316): an exclusive non-blocking `flock` on the open package directory held for
 the whole writable session, a process-local registry keyed by the directory inode, and a fresh
 owner token in the `manifest.lock` witness. Elapsed time never revokes that ownership — a
@@ -172,6 +173,10 @@ symlinked root, unavailable storage — opening or writing stops instead of gues
 policies are fail-closed toward each other: a Mac heartbeat lock is a recovery stop for the
 session policy at any age, and a session witness (left only by a crash, since clean release
 removes it under ownership) denies the Mac lease rather than being broken or expired away.
+The one exception is the upgrade of the mobile default: under its lock, a heartbeat file with
+no host identity or process start time (what earlier iOS builds wrote) is replaced by the
+session witness. The registry records no absolute path for that entry, because iOS can move the
+app's data container across updates and restores; it is identified by its logical library ID.
 Journal backup paths are recorded relative to the package root, so a dirty package relocated
 as a unit still recovers at its new location; older journals with absolute in-root backup paths
 remain readable while the package stays at its recorded root.

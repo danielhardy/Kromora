@@ -589,12 +589,14 @@ final class PortablePackageLease: Sendable {
         { return }
 
         // Upgrade path for the registered mobile default only: the prior iOS launch wrote an
-        // ordinary heartbeat lease without an instance identity. Malformed or foreign session
-        // witnesses still fail closed.
+        // ordinary heartbeat lease without an instance identity. iOS writers record neither a
+        // host identity nor a process start time, so a lock carrying either came from a Mac.
+        // The lock stays in place until the session witness atomically replaces it, so a
+        // failed journal recovery leaves it untouched. Anything else fails closed.
         if allowsLegacyHeartbeatRecovery,
-            (try? readInfo(at: lockURL(at: packageRoot))) != nil
+            let legacy = try? PackageJSONCoder.decode(PortablePackageLeaseInfo.self, from: data),
+            legacy.hostID == nil, legacy.processStartedAt == nil
         {
-            try? FileManager.default.removeItem(at: lockURL(at: packageRoot))
             return
         }
         throw PortablePackageLeaseError.ownershipUncertain

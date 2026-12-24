@@ -121,11 +121,7 @@ final class AppLaunch {
         }
         let model = makeViewModel(settings, packageURL)
         viewModel = model
-        let mobileDefaultInstance = launchInstanceID.flatMap { id in
-            (try? launchRegistry?.resolve(id).entry.kind) == .mobileDefault
-        } ?? false
         libraryOpenTask = model.beginOpeningLibrary(takeOver: { [sheets] in
-            if mobileDefaultInstance { return true }
             if let notice {
                 _ = await sheets.confirm(
                     message: "Opened the default library",

@@ -144,6 +144,13 @@ struct LocalLibraryRegistry: Sendable {
         KromoraStorage.libraryPackageURL(forInstanceID: instanceID, in: rootURL)
     }
 
+    /// Where an app-managed entry's package lives. The mobile default sits outside Libraries/.
+    func managedPackageURL(for entry: LocalLibraryInstanceEntry) -> URL {
+        entry.kind == .mobileDefault
+            ? KromoraStorage.defaultPortableLibraryPackageURL
+            : packageURL(forInstanceID: entry.instanceID)
+    }
+
     func indexURL(forInstanceID instanceID: UUID) -> URL {
         KromoraStorage.indexURL(forInstanceID: instanceID, in: rootURL)
     }
@@ -335,19 +342,16 @@ struct LocalLibraryRegistry: Sendable {
 
     /// Registers the iOS starter package at its stable Pictures location. This exact path
     /// is the only package outside Libraries/ that receives mobile session-lock recovery.
+    /// No absolute path is recorded: iOS can move the app's data container across updates
+    /// and device restores, so the entry always means "the current Pictures default", and
+    /// ``resolve(_:)`` checks its logical library ID.
     func registerMobileDefaultPackage(at url: URL) throws -> LocalLibraryInstanceEntry {
         guard Self.canonicalPath(url) == Self.canonicalPath(KromoraStorage.defaultPortableLibraryPackageURL),
             !Self.isSymbolicLink(at: url)
         else {
             throw LocalLibraryRegistryError.rootOutsideOwnedStorage(instanceID: UUID())
         }
-        let path = Self.canonicalPath(url)
-        let identity = Self.rootIdentity(at: url)
-        let snapshot = try loadSnapshot()
-        if let existing = snapshot.entries.first(where: { $0.kind == .mobileDefault }) {
-            guard Self.sameRoot(existing, path: path, identity: identity) else {
-                throw LocalLibraryRegistryError.instanceConflict(instanceID: existing.instanceID)
-            }
+        if let existing = try loadSnapshot().entries.first(where: { $0.kind == .mobileDefault }) {
             return existing
         }
         return try register(
@@ -416,7 +420,7 @@ struct LocalLibraryRegistry: Sendable {
                 displayName: displayName,
                 relativeRootPath: kind == .appLocal
                     ? "Libraries/\(instanceID.uuidString.lowercased()).kromoralibrary" : nil,
-                rootPath: kind == .external || kind == .mobileDefault ? path : nil,
+                rootPath: kind == .external ? path : nil,
                 rootBookmark: bookmark,
                 volumeIdentifier: identity.volume,
                 fileIdentifier: identity.file,
@@ -457,12 +461,19 @@ struct LocalLibraryRegistry: Sendable {
             return ResolvedLocalLibraryInstance(entry: entry, url: url, access: nil)
         case .mobileDefault:
             let url = KromoraStorage.defaultPortableLibraryPackageURL
-            guard Self.canonicalPath(url) == entry.rootPath || entry.rootPath == nil,
-                FileManager.default.fileExists(atPath: url.path), !Self.isSymbolicLink(at: url)
-            else { throw LocalLibraryRegistryError.displacedPackage(instanceID: instanceID) }
-            guard let package = try? PortableLibraryPackage.openForQuery(at: url),
-                package.manifest.libraryID == entry.logicalLibraryID
-            else { throw LocalLibraryRegistryError.displacedPackage(instanceID: instanceID) }
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                throw LocalLibraryRegistryError.missingPackage(instanceID: instanceID)
+            }
+            guard !Self.isSymbolicLink(at: url) else {
+                throw LocalLibraryRegistryError.rootOutsideOwnedStorage(instanceID: instanceID)
+            }
+            // As for app-local roots, an unreadable package is left for the opener: a process
+            // killed mid-commit can leave the manifest absent until journal recovery runs.
+            if let package = try? PortableLibraryPackage.openForQuery(at: url) {
+                guard package.manifest.libraryID == entry.logicalLibraryID else {
+                    throw LocalLibraryRegistryError.displacedPackage(instanceID: instanceID)
+                }
+            }
             return ResolvedLocalLibraryInstance(entry: entry, url: url, access: nil)
         case .external:
             return try resolveExternal(entry)
