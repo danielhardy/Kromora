@@ -91,6 +91,42 @@ final class LocalLibraryRegistryTests: TempDirectoryTestCase {
         XCTAssertEqual(try restarted.activeEntry().instanceID, second.instanceID)
     }
 
+    #if os(iOS)
+    func testMobileLaunchMigratesLegacyDefaultLeaseAndOpensActiveRegistryInstance() async throws {
+        let packageURL = KromoraStorage.defaultPortableLibraryPackageURL
+        try? FileManager.default.removeItem(at: packageURL)
+        defer { try? FileManager.default.removeItem(at: packageURL) }
+        _ = try PortableLibraryPackage.create(at: packageURL)
+        let sentinelURL = packageURL.appendingPathComponent("State/sentinel.txt")
+        try FileManager.default.createDirectory(
+            at: sentinelURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("preserved".utf8).write(to: sentinelURL)
+
+        let registry = makeRegistry()
+        let active = try registry.registerMobileDefaultPackage(at: packageURL)
+        _ = try registry.setActiveInstance(active.instanceID)
+        let previousWriter = try PortablePackageLease.acquire(
+            at: packageURL, ownerID: UUID(), now: Date(), duration: 180)
+
+        let defaults = UserDefaults(suiteName: "MobileLaunch-\(UUID().uuidString)")!
+        let launch = AppLaunch(
+            settings: KromoraSettings(preferences: defaults), instanceRegistry: registry)
+        let model = launch.open()
+        await launch.waitForLibraryOpen()
+
+        XCTAssertEqual(model.libraryOpen.state, .ready)
+        XCTAssertEqual(model.portableLibrary?.instanceID, active.instanceID)
+        XCTAssertEqual(try registry.loadSnapshot().activeInstanceID, active.instanceID)
+        XCTAssertEqual(try String(contentsOf: sentinelURL, encoding: .utf8), "preserved")
+        let witness = try PackageJSONCoder.decode(
+            PortablePackageSessionWitness.self,
+            from: Data(contentsOf: packageURL.appendingPathComponent("manifest.lock")))
+        XCTAssertEqual(witness.instanceID, active.instanceID)
+        await model.shutdown()
+        _ = previousWriter
+    }
+    #endif
+
     func testDeleteAppLocalInstanceRemovesPackageAndProjectionButProtectsActiveInstance() throws {
         let registry = makeRegistry()
         let active = try registry.createInstance(displayName: "Active")

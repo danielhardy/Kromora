@@ -188,7 +188,8 @@ final class PortableLibraryLeaseHeldSnapshotTests: TempDirectoryTestCase {
     func testSessionLifetimeLeasePolicyAlsoSnapshotsAndKeepsOwnership() throws {
         let instanceID = UUID()
         let session = try makeSession(
-            policy: .sessionLifetimeOSLock(instanceID: instanceID, isAvailable: { true }),
+            policy: .sessionLifetimeOSLock(
+                instanceID: instanceID, allowsLegacyHeartbeatRecovery: false, isAvailable: { true }),
             instanceID: instanceID)
         defer { try? session.lease.release() }
         XCTAssertTrue(session.lease.isSessionLifetime)

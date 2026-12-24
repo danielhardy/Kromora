@@ -7,6 +7,41 @@ import os.lock
 final class PortablePackageTransactionTests: TempDirectoryTestCase {
     private let now = Date(timeIntervalSince1970: 1_000_000)
 
+    #if os(iOS)
+    func testMobileSessionLockRejectsLiveOwnerThenReopensImmediatelyAfterRelease() throws {
+        let packageURL = try makePackage()
+        let instanceID = UUID()
+        let first = try PortableLibrarySession.acquire(
+            at: packageURL, now: now, instanceID: instanceID)
+        XCTAssertThrowsError(try PortableLibrarySession.acquire(
+            at: packageURL, now: now.addingTimeInterval(1), instanceID: instanceID)) { error in
+            XCTAssertEqual(error as? PortablePackageLeaseError, .sessionLockHeld)
+        }
+
+        // Releasing models the previous process dying and the OS closing its directory
+        // descriptor. The next process can claim the same instance without any timer wait.
+        try first.lease.release()
+        let relaunched = try PortableLibrarySession.acquire(
+            at: packageURL, now: now.addingTimeInterval(1), instanceID: instanceID)
+        XCTAssertTrue(relaunched.lease.isSessionLifetime)
+        try relaunched.lease.release()
+    }
+
+    func testMobileSessionLockMigratesLegacyHeartbeatWitness() throws {
+        let packageURL = try makePackage()
+        let instanceID = UUID()
+        let previous = try PortablePackageLease.acquire(
+            at: packageURL, ownerID: UUID(), now: now, duration: 180)
+        let reopened = try PortableLibrarySession.acquire(
+            at: packageURL, now: now.addingTimeInterval(1), instanceID: instanceID,
+            leasePolicy: .sessionLifetime(
+                instanceID: instanceID, allowsLegacyHeartbeatRecovery: true))
+        XCTAssertTrue(reopened.lease.isSessionLifetime)
+        XCTAssertFalse(previous.isSessionLifetime)
+        try reopened.lease.release()
+    }
+    #endif
+
     func testCommitJournalsStagesChecksumsAndPublishesAtomically() throws {
         let packageURL = try makePackage()
         let lease = try PortablePackageLease.acquire(at: packageURL, ownerID: UUID(), now: now)

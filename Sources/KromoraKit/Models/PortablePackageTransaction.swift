@@ -113,12 +113,16 @@ enum PortablePackageLeasePolicy: Sendable {
     /// so heartbeat renewal is diagnostic only. If ownership cannot be established
     /// conclusively, acquisition fails and no writer starts.
     case sessionLifetimeOSLock(
-        instanceID: UUID, isAvailable: @Sendable () -> Bool)
+        instanceID: UUID, allowsLegacyHeartbeatRecovery: Bool,
+        isAvailable: @Sendable () -> Bool)
 
     static func sessionLifetime(
-        instanceID: UUID, isAvailable: @escaping @Sendable () -> Bool = { true }
+        instanceID: UUID, allowsLegacyHeartbeatRecovery: Bool = false,
+        isAvailable: @escaping @Sendable () -> Bool = { true }
     ) -> PortablePackageLeasePolicy {
-        .sessionLifetimeOSLock(instanceID: instanceID, isAvailable: isAvailable)
+        .sessionLifetimeOSLock(
+            instanceID: instanceID, allowsLegacyHeartbeatRecovery: allowsLegacyHeartbeatRecovery,
+            isAvailable: isAvailable)
     }
 
     /// The policy a newly opened session uses unless a caller overrides it. On iOS, an
@@ -130,8 +134,9 @@ enum PortablePackageLeasePolicy: Sendable {
         instanceID: UUID?, kind: LocalLibraryInstanceEntry.Kind?
     ) -> PortablePackageLeasePolicy {
         #if os(iOS)
-            if let instanceID, kind == .appLocal {
-                return .sessionLifetime(instanceID: instanceID)
+            if let instanceID, kind == .appLocal || kind == .mobileDefault {
+                return .sessionLifetime(
+                    instanceID: instanceID, allowsLegacyHeartbeatRecovery: kind == .mobileDefault)
             }
         #endif
         return .expiringHeartbeat
@@ -438,9 +443,12 @@ final class PortablePackageLease: Sendable {
         duration: TimeInterval = PortablePackageLease.defaultDuration,
         leasePolicy: PortablePackageLeasePolicy = .expiringHeartbeat
     ) throws -> Self {
-        if case .sessionLifetimeOSLock(let instanceID, let isAvailable) = leasePolicy {
+        if case .sessionLifetimeOSLock(
+            let instanceID, let allowsLegacyHeartbeatRecovery, let isAvailable) = leasePolicy
+        {
             return try acquireSessionLifetime(
                 at: packageRoot, instanceID: instanceID, ownerID: ownerID, now: now,
+                allowsLegacyHeartbeatRecovery: allowsLegacyHeartbeatRecovery,
                 isAvailable: isAvailable)
         }
         let fm = FileManager.default
@@ -502,6 +510,7 @@ final class PortablePackageLease: Sendable {
     /// the descriptor and the registry reservation and leaves package bytes untouched.
     private static func acquireSessionLifetime(
         at packageRoot: URL, instanceID: UUID, ownerID: UUID, now: Date,
+        allowsLegacyHeartbeatRecovery: Bool,
         isAvailable: @escaping @Sendable () -> Bool
     ) throws -> Self {
         guard isAvailable() else { throw PortablePackageLeaseError.ownershipUncertain }
@@ -527,7 +536,9 @@ final class PortablePackageLease: Sendable {
                     ? PortablePackageLeaseError.sessionLockHeld
                     : PortablePackageLeaseError.ownershipUncertain
             }
-            try validateExistingSessionWitness(at: packageRoot, instanceID: instanceID)
+            try validateExistingSessionWitness(
+                at: packageRoot, instanceID: instanceID,
+                allowsLegacyHeartbeatRecovery: allowsLegacyHeartbeatRecovery)
             guard isAvailable() else { throw PortablePackageLeaseError.ownershipUncertain }
             _ = try PortablePackageTransaction.recover(at: packageRoot)
             let witness = PortablePackageSessionWitness(
@@ -561,7 +572,7 @@ final class PortablePackageLease: Sendable {
     /// instance; a matching-instance witness is reclaimable; anything else — a different
     /// instance, a legacy Mac heartbeat lock, or malformed bytes — is a recovery stop.
     private static func validateExistingSessionWitness(
-        at packageRoot: URL, instanceID: UUID
+        at packageRoot: URL, instanceID: UUID, allowsLegacyHeartbeatRecovery: Bool
     ) throws {
         let data: Data
         do {
@@ -571,13 +582,22 @@ final class PortablePackageLease: Sendable {
         } catch {
             throw PortablePackageLeaseError.ownershipUncertain
         }
-        guard let witness = try? PackageJSONCoder.decode(
+        if let witness = try? PackageJSONCoder.decode(
             PortablePackageSessionWitness.self, from: data),
             witness.version == PortablePackageSessionWitness.currentVersion,
             witness.instanceID == instanceID
-        else {
-            throw PortablePackageLeaseError.ownershipUncertain
+        { return }
+
+        // Upgrade path for the registered mobile default only: the prior iOS launch wrote an
+        // ordinary heartbeat lease without an instance identity. Malformed or foreign session
+        // witnesses still fail closed.
+        if allowsLegacyHeartbeatRecovery,
+            (try? readInfo(at: lockURL(at: packageRoot))) != nil
+        {
+            try? FileManager.default.removeItem(at: lockURL(at: packageRoot))
+            return
         }
+        throw PortablePackageLeaseError.ownershipUncertain
     }
 
     private static func sessionWitness(at url: URL) -> PortablePackageSessionWitness? {

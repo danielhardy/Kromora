@@ -74,17 +74,58 @@ final class AppLaunch {
         if let viewModel { return viewModel }
         let packageURL: URL
         var notice: String?
+        var launchInstanceID: UUID?
+        var launchRegistry: LocalLibraryRegistry?
         if let injected = self.packageURL ?? Self.libraryPackageOverride() {
             packageURL = injected
+            launchInstanceID = nil
+            launchRegistry = nil
         } else {
             let resolution = settings.activeLibrary.resolve()
-            packageURL = resolution.url
+            var selectedURL = resolution.url
             libraryAccess = resolution.access
             notice = resolution.notice
+#if os(iOS)
+            if selectedURL.standardizedFileURL == KromoraStorage.defaultPortableLibraryPackageURL.standardizedFileURL {
+                do {
+                    if !FileManager.default.fileExists(atPath: selectedURL.path) {
+                        _ = try PortableLibraryPackage.create(at: selectedURL)
+                    }
+                    let registered = try instanceRegistry.registerMobileDefaultPackage(at: selectedURL)
+                    if try instanceRegistry.loadSnapshot().activeInstanceID == nil {
+                        _ = try instanceRegistry.setActiveInstance(registered.instanceID)
+                    }
+                    let active = try instanceRegistry.resolveActive()
+                    selectedURL = active.url
+                    launchInstanceID = active.instanceID
+                    launchRegistry = instanceRegistry
+                } catch {
+                    // The original path route remains fail-closed if registration cannot
+                    // establish the precise default-package identity.
+                    launchInstanceID = nil
+                    launchRegistry = nil
+                }
+            } else if let active = try? instanceRegistry.resolveActive() {
+                selectedURL = active.url
+                launchInstanceID = active.instanceID
+                launchRegistry = instanceRegistry
+            } else {
+                launchInstanceID = nil
+                launchRegistry = nil
+            }
+#else
+            launchInstanceID = nil
+            launchRegistry = nil
+#endif
+            packageURL = selectedURL
         }
         let model = makeViewModel(settings, packageURL)
         viewModel = model
-        libraryOpenTask = model.beginOpeningLibrary { [sheets] in
+        let mobileDefaultInstance = launchInstanceID.flatMap { id in
+            (try? launchRegistry?.resolve(id).entry.kind) == .mobileDefault
+        } ?? false
+        libraryOpenTask = model.beginOpeningLibrary(takeOver: { [sheets] in
+            if mobileDefaultInstance { return true }
             if let notice {
                 _ = await sheets.confirm(
                     message: "Opened the default library",
@@ -92,7 +133,7 @@ final class AppLaunch {
             }
             return await PortablePackageLeaseRecoveryPrompt(sheets: sheets)
                 .decision(for: packageURL)?.allowBreak == true
-        }
+        }, instanceID: launchInstanceID, registry: launchRegistry)
         return model
     }
 

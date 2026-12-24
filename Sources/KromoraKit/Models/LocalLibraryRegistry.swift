@@ -16,6 +16,8 @@ struct LocalLibraryInstanceEntry: Codable, Equatable, Sendable {
     enum Kind: String, Codable, Sendable {
         /// App-owned package under the Libraries root, named by instance ID.
         case appLocal
+        /// Kromora's iOS starter package at its stable Pictures location.
+        case mobileDefault
         /// User-chosen package outside app-owned storage (the existing Mac library choice).
         case external
     }
@@ -331,6 +333,28 @@ struct LocalLibraryRegistry: Sendable {
             displayName: displayName, expectedLogicalID: expectedLogicalID, provenance: provenance)
     }
 
+    /// Registers the iOS starter package at its stable Pictures location. This exact path
+    /// is the only package outside Libraries/ that receives mobile session-lock recovery.
+    func registerMobileDefaultPackage(at url: URL) throws -> LocalLibraryInstanceEntry {
+        guard Self.canonicalPath(url) == Self.canonicalPath(KromoraStorage.defaultPortableLibraryPackageURL),
+            !Self.isSymbolicLink(at: url)
+        else {
+            throw LocalLibraryRegistryError.rootOutsideOwnedStorage(instanceID: UUID())
+        }
+        let path = Self.canonicalPath(url)
+        let identity = Self.rootIdentity(at: url)
+        let snapshot = try loadSnapshot()
+        if let existing = snapshot.entries.first(where: { $0.kind == .mobileDefault }) {
+            guard Self.sameRoot(existing, path: path, identity: identity) else {
+                throw LocalLibraryRegistryError.instanceConflict(instanceID: existing.instanceID)
+            }
+            return existing
+        }
+        return try register(
+            instanceID: UUID(), kind: .mobileDefault, at: url, bookmark: nil,
+            displayName: "Library", expectedLogicalID: nil, provenance: nil)
+    }
+
     /// Registers a user-chosen Mac package outside app-owned storage. The root identity
     /// (volume + file identifiers) is recorded so a later replacement at the same path is
     /// detected instead of silently adopted.
@@ -392,7 +416,7 @@ struct LocalLibraryRegistry: Sendable {
                 displayName: displayName,
                 relativeRootPath: kind == .appLocal
                     ? "Libraries/\(instanceID.uuidString.lowercased()).kromoralibrary" : nil,
-                rootPath: kind == .external ? path : nil,
+                rootPath: kind == .external || kind == .mobileDefault ? path : nil,
                 rootBookmark: bookmark,
                 volumeIdentifier: identity.volume,
                 fileIdentifier: identity.file,
@@ -430,6 +454,15 @@ struct LocalLibraryRegistry: Sendable {
                     throw LocalLibraryRegistryError.displacedPackage(instanceID: instanceID)
                 }
             }
+            return ResolvedLocalLibraryInstance(entry: entry, url: url, access: nil)
+        case .mobileDefault:
+            let url = KromoraStorage.defaultPortableLibraryPackageURL
+            guard Self.canonicalPath(url) == entry.rootPath || entry.rootPath == nil,
+                FileManager.default.fileExists(atPath: url.path), !Self.isSymbolicLink(at: url)
+            else { throw LocalLibraryRegistryError.displacedPackage(instanceID: instanceID) }
+            guard let package = try? PortableLibraryPackage.openForQuery(at: url),
+                package.manifest.libraryID == entry.logicalLibraryID
+            else { throw LocalLibraryRegistryError.displacedPackage(instanceID: instanceID) }
             return ResolvedLocalLibraryInstance(entry: entry, url: url, access: nil)
         case .external:
             return try resolveExternal(entry)

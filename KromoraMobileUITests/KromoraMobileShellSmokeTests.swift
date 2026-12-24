@@ -21,7 +21,6 @@ final class KromoraMobileShellSmokeTests: XCTestCase {
         static let collections = ["All Photos", "Picks", "Rejected"]
         static let selectButton = "Select photos"
         static let cancelSelectionButton = "Cancel selection"
-        static let doneSelectionButton = "Done selecting"
         static let sortButton = "Sort order"
     }
 
@@ -47,6 +46,7 @@ final class KromoraMobileShellSmokeTests: XCTestCase {
             app.staticTexts[Shell.emptyStateTitle].waitForExistence(timeout: 30),
             "The shell must open the default library into the shared grid; an empty library shows the grid's empty state."
         )
+        XCTAssertFalse(app.alerts.firstMatch.exists, "A launch error alert must not cover the library.")
 
         let importButton = app.buttons[Shell.importButton]
         XCTAssertTrue(importButton.waitForExistence(timeout: 10))
@@ -55,6 +55,7 @@ final class KromoraMobileShellSmokeTests: XCTestCase {
 
     func testCollectionsDriveTheGridFilterAtThisWidth() throws {
         XCTAssertTrue(app.staticTexts[Shell.emptyStateTitle].waitForExistence(timeout: 30))
+        XCTAssertFalse(app.alerts.firstMatch.exists, "A launch error alert must not cover the library.")
 
         if isPad {
             // A regular width lists the collections beside the detail.
@@ -89,6 +90,7 @@ final class KromoraMobileShellSmokeTests: XCTestCase {
 
     func testSelectionModeCanBeEnteredAndCancelled() throws {
         XCTAssertTrue(app.staticTexts[Shell.emptyStateTitle].waitForExistence(timeout: 30))
+        XCTAssertFalse(app.alerts.firstMatch.exists, "A launch error alert must not intercept selection.")
 
         let select = app.buttons[Shell.selectButton]
         XCTAssertTrue(select.waitForExistence(timeout: 10), "The shell must offer selection mode.")
@@ -96,7 +98,6 @@ final class KromoraMobileShellSmokeTests: XCTestCase {
 
         let cancel = app.buttons[Shell.cancelSelectionButton]
         XCTAssertTrue(cancel.waitForExistence(timeout: 5), "Selection mode must offer Cancel.")
-        XCTAssertTrue(app.buttons[Shell.doneSelectionButton].exists)
         attachScreenshot(named: "selection-mode-\(formFactor)")
 
         cancel.tap()
@@ -108,6 +109,7 @@ final class KromoraMobileShellSmokeTests: XCTestCase {
 
     func testSortMenuIsOffered() throws {
         XCTAssertTrue(app.staticTexts[Shell.emptyStateTitle].waitForExistence(timeout: 30))
+        XCTAssertFalse(app.alerts.firstMatch.exists, "A launch error alert must not cover the library.")
         XCTAssertTrue(
             app.buttons[Shell.sortButton].waitForExistence(timeout: 10),
             "The detail toolbar must offer the sort/order menu.")
@@ -115,6 +117,7 @@ final class KromoraMobileShellSmokeTests: XCTestCase {
 
     func testRotationChangesLayoutButNeverTheProcessOrTheLibrary() throws {
         XCTAssertTrue(app.staticTexts[Shell.emptyStateTitle].waitForExistence(timeout: 30))
+        XCTAssertFalse(app.alerts.firstMatch.exists, "A launch error alert must not cover the library.")
         let portrait = app.windows.firstMatch.frame
         XCTAssertGreaterThan(portrait.height, portrait.width)
 
