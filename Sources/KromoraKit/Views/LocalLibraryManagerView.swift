@@ -30,10 +30,12 @@ struct LocalLibraryManagerView: View {
     @State private var restoreConfirmation = false
     @State private var retryAction: TransferRetryAction = .importArchive
     @State private var transferService: LibraryTransferService
+    @State private var exportEstimateText: String?
 
     init(launch: AppLaunch) {
         self.launch = launch
-        _transferService = State(initialValue: LibraryTransferService(registry: launch.localLibraryRegistry))
+        _transferService = State(
+            initialValue: LibraryTransferService(registry: launch.localLibraryRegistry))
     }
 
     private var registry: LocalLibraryRegistry { launch.localLibraryRegistry }
@@ -111,6 +113,10 @@ struct LocalLibraryManagerView: View {
             .disabled(transferTask != nil)
             Text("Imports create a separate local copy. Existing libraries are never replaced.")
                 .font(.caption).foregroundStyle(.secondary)
+            if let exportEstimateText {
+                Text(exportEstimateText)
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -139,24 +145,38 @@ struct LocalLibraryManagerView: View {
         let destination: URL
         let accessURL: URL
         #if os(macOS)
-        guard
-            let chosen = await launch.fileDialog.chooseSaveFile(
-                title: "Export Verified Library",
-                suggestedName: "Kromora-Library-\(activeID.uuidString.prefix(8)).kromoratransfer",
-                allowedContentTypes: [.kromoraTransfer], startingAt: nil)
-        else { return }
-        destination = chosen
-        accessURL = chosen
+            guard
+                let chosen = await launch.fileDialog.chooseSaveFile(
+                    title: "Export Verified Library",
+                    suggestedName: LibraryTransferService.uniqueExportName(for: activeID),
+                    allowedContentTypes: [.kromoraTransfer], startingAt: nil)
+            else { return }
+            destination = chosen
+            accessURL = chosen
         #else
-        guard
-            let folder = await launch.fileDialog.chooseFolder(
-                title: "Export Verified Library", prompt: "Choose Export Folder", startingAt: nil,
-                canCreateDirectories: false)
-        else { return }
-        destination = folder.appendingPathComponent(
-            "Kromora-Library-\(activeID.uuidString.prefix(8)).kromoratransfer")
-        accessURL = folder
+            guard
+                let folder = await launch.fileDialog.chooseFolder(
+                    title: "Export Verified Library", prompt: "Choose Export Folder",
+                    startingAt: nil,
+                    canCreateDirectories: false)
+            else { return }
+            destination = folder.appendingPathComponent(
+                LibraryTransferService.uniqueExportName(for: activeID))
+            accessURL = folder
         #endif
+        let estimate: (snapshot: Int64, peak: Int64, available: Int64?)
+        do {
+            estimate = try transferService.exportSpaceEstimate(
+                for: package.rootURL, destination: accessURL)
+        } catch {
+            errorMessage = "Could not check free space for this library export."
+            return
+        }
+        if let available = estimate.available, estimate.peak > available {
+            errorMessage =
+                "Export needs about \(byteDescription(estimate.peak)); only \(byteDescription(available)) is available on the destination volume."
+            return
+        }
         let access = SecurityScopedResourceAccess.systemGranted(for: accessURL)
         transferError = nil
         transferMessage = "Exporting and verifying library…"
@@ -348,6 +368,15 @@ struct LocalLibraryManagerView: View {
                 .volumeAvailableCapacityForImportantUsageKey
             ])
             availableBytes = values.volumeAvailableCapacityForImportantUsage.map { Int64($0) }
+            if let packageURL = launch.viewModel?.portablePackageURL,
+                let estimate = try? transferService.exportSpaceEstimate(
+                    for: packageURL, destination: packageURL)
+            {
+                exportEstimateText =
+                    "Export needs about \(byteDescription(estimate.peak)) at peak (snapshot plus archive)."
+            } else {
+                exportEstimateText = nil
+            }
         } catch { errorMessage = error.localizedDescription }
     }
 

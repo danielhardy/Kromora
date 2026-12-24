@@ -137,6 +137,51 @@ final class LibraryTransferServiceTests: TempDirectoryTestCase {
         XCTAssertTrue(try registry.loadSnapshot().entries.isEmpty)
     }
 
+    func testInsufficientImportSpaceRejectsBeforeStagingAndRemovesTemporaryDirectory() async throws
+    {
+        let registry = LocalLibraryRegistry(
+            rootURL: tempDirectory.appendingPathComponent("registry"))
+        let archive = try transferArchive(of: try makeLibrary(named: "remote"), named: "remote")
+        let stagingBefore = try FileManager.default.contentsOfDirectory(
+            at: FileManager.default.temporaryDirectory, includingPropertiesForKeys: nil
+        )
+        .filter { $0.lastPathComponent.hasPrefix("KromoraTransfer-") }
+        let service = LibraryTransferService(registry: registry, availableSpace: { _ in 1 })
+
+        do {
+            _ = try await service.prepareImport(archive: archive)
+            XCTFail("Insufficient space must reject the import")
+        } catch {
+            XCTAssertEqual(error as? PortableLibraryTransferArchive.Failure, .insufficientSpace)
+        }
+
+        let stagingAfter = try FileManager.default.contentsOfDirectory(
+            at: FileManager.default.temporaryDirectory, includingPropertiesForKeys: nil
+        )
+        .filter { $0.lastPathComponent.hasPrefix("KromoraTransfer-") }
+        XCTAssertEqual(stagingAfter, stagingBefore)
+        XCTAssertTrue(try registry.loadSnapshot().entries.isEmpty)
+    }
+
+    func testExportSpaceEstimateUsesDestinationCapacityAndSnapshotTwice() throws {
+        let package = try makeLibrary(named: "estimate")
+        let destination = tempDirectory.appendingPathComponent("external")
+        let service = LibraryTransferService(
+            registry: LocalLibraryRegistry(
+                rootURL: tempDirectory.appendingPathComponent("registry")),
+            availableSpace: { url in
+                XCTAssertEqual(url, destination)
+                return 1234
+            })
+
+        let estimate = try service.exportSpaceEstimate(
+            for: package.rootURL, destination: destination)
+
+        XCTAssertGreaterThan(estimate.snapshot, 0)
+        XCTAssertEqual(estimate.peak, estimate.snapshot * 2)
+        XCTAssertEqual(estimate.available, 1234)
+    }
+
     func testExportOfOpenSessionKeepsLeaseAndNeverOverwritesDestination() async throws {
         let package = try makeLibrary(named: "open")
         let lease = try PortablePackageLease.acquire(at: package.rootURL)
@@ -158,6 +203,70 @@ final class LibraryTransferServiceTests: TempDirectoryTestCase {
         } catch {}
         XCTAssertEqual(try Data(contentsOf: destination), existing)
         XCTAssertFalse(service.isBusy)
+    }
+
+    func testUniqueExportNameIncludesLibraryPrefixAndTimestamp() {
+        let id = UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!
+        let first = LibraryTransferService.uniqueExportName(
+            for: id, now: Date(timeIntervalSince1970: 1_700_000_000))
+        let second = LibraryTransferService.uniqueExportName(
+            for: id, now: Date(timeIntervalSince1970: 1_700_000_001))
+        XCTAssertTrue(first.hasPrefix("Kromora-Library-AAAAAAAA-"))
+        XCTAssertTrue(first.hasSuffix(".kromoratransfer"))
+        XCTAssertNotEqual(first, second)
+    }
+
+    func testExportRefusesWhenDestinationLacksPeakSpace() async throws {
+        let package = try makeLibrary(named: "tight")
+        let lease = try PortablePackageLease.acquire(at: package.rootURL)
+        defer { try? lease.release() }
+        let registry = LocalLibraryRegistry(
+            rootURL: tempDirectory.appendingPathComponent("registry"))
+        let service = LibraryTransferService(registry: registry, availableSpace: { _ in 1 })
+        let destination = tempDirectory.appendingPathComponent("tight.kromoratransfer")
+
+        do {
+            _ = try await service.exportLibrary(package: package, lease: lease, to: destination)
+            XCTFail("Export must refuse a destination without peak space")
+        } catch {
+            XCTAssertEqual(error as? PortableLibraryTransferArchive.Failure, .insufficientSpace)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        XCTAssertFalse(service.isBusy)
+    }
+
+    func testCancelPreparedImportRemovesStagingAndLeavesRegistryUnchanged() async throws {
+        let registry = LocalLibraryRegistry(
+            rootURL: tempDirectory.appendingPathComponent("registry"))
+        let archive = try transferArchive(of: try makeLibrary(named: "remote"), named: "remote")
+        let service = LibraryTransferService(registry: registry)
+        let prepared = try await service.prepareImport(archive: archive)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: prepared.stagingRoot.path))
+
+        service.cancel(prepared)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: prepared.stagingRoot.path))
+        XCTAssertTrue(try registry.loadSnapshot().entries.isEmpty)
+    }
+
+    func testRetryAfterFailedImportCanPrepareAgain() async throws {
+        let registry = LocalLibraryRegistry(
+            rootURL: tempDirectory.appendingPathComponent("registry"))
+        let archive = try transferArchive(of: try makeLibrary(named: "remote"), named: "remote")
+        let failing = LibraryTransferService(registry: registry, availableSpace: { _ in 1 })
+
+        do {
+            _ = try await failing.prepareImport(archive: archive)
+            XCTFail("The first import must fail the space check")
+        } catch {
+            XCTAssertEqual(error as? PortableLibraryTransferArchive.Failure, .insufficientSpace)
+        }
+
+        let succeeding = LibraryTransferService(registry: registry)
+        let prepared = try await succeeding.prepareImport(archive: archive)
+        XCTAssertFalse(prepared.isIdenticalToRegisteredCopy)
+        succeeding.cancel(prepared)
+        XCTAssertTrue(try registry.loadSnapshot().entries.isEmpty)
     }
 
 }
