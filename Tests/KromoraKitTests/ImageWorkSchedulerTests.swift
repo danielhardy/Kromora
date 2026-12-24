@@ -233,6 +233,42 @@ final class ImageWorkSchedulerTests: XCTestCase {
         XCTAssertEqual(outcomes, [.completed])
     }
 
+    func testMemoryPressureCancelsSpeculativeWorkButKeepsPinnedSupport() async throws {
+        let scheduler = ImageWorkScheduler(
+            configuration: .init(maxConcurrentThumbnails: 1, maxQueuedThumbnails: 8))
+        let gate = Gate()
+        var started: [String] = []
+        scheduler.enqueue(id: .init("running"), lane: .thumbnail, priority: .visibleGrid) {
+            started.append("running")
+            await gate.wait()
+        }
+        try await waitUntil("the visible thumbnail") { started == ["running"] }
+
+        scheduler.enqueue(id: .init("speculative"), lane: .thumbnail, priority: .background) {
+            started.append("speculative")
+        }
+        scheduler.enqueue(
+            id: .init("pinned"), lane: .thumbnail, priority: .background, pinned: true
+        ) { started.append("pinned") }
+        scheduler.updateResourceConditions(.init(memoryPressure: true))
+        XCTAssertEqual(scheduler.pendingThumbnailCount, 1)
+        await gate.releaseAll()
+        try await waitUntil("the scheduler to drain") { scheduler.isIdle }
+        XCTAssertEqual(started, ["running", "pinned"])
+    }
+
+    func testMobileBudgetsAreTieredAndPressureOnlyReducesAdmission() {
+        let low = ImageWorkScheduler.Configuration.mobile(physicalMemory: 6 * 1024 * 1024 * 1024)
+        let high = ImageWorkScheduler.Configuration.mobile(physicalMemory: 12 * 1024 * 1024 * 1024)
+        XCTAssertLessThan(low.maxConcurrentThumbnails, high.maxConcurrentThumbnails)
+        XCTAssertLessThan(low.maxQueuedFrameReads, high.maxQueuedFrameReads)
+
+        let constrained = high.constrained(for: .init(lowPowerModeEnabled: true))
+        XCTAssertLessThanOrEqual(constrained.maxConcurrentThumbnails, high.maxConcurrentThumbnails)
+        XCTAssertEqual(constrained.maxQueuedPackageIO, high.maxQueuedPackageIO)
+        XCTAssertEqual(constrained.maxQueuedEditorJobs, high.maxQueuedEditorJobs)
+    }
+
     func testThumbnailRunsImmediatelyWhenTheQueueIsDisabled() async throws {
         let scheduler = ImageWorkScheduler(
             configuration: .init(

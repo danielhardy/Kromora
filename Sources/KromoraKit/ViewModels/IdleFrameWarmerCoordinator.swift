@@ -1,6 +1,9 @@
 import CoreGraphics
 import CoreImage
 import Foundation
+#if os(iOS)
+import UIKit
+#endif
 
 struct IdleFrameWarmerConditions: Sendable, Equatable {
     let isLowPowerModeEnabled: Bool
@@ -115,6 +118,7 @@ protocol IdleFrameWarmerDestination: AnyObject {
     var idleFrameWarmerIsReady: Bool { get }
     var idleFrameWarmerIsBlocked: Bool { get }
     var idleFrameWarmerConditions: IdleFrameWarmerConditions { get }
+    func idleFrameWarmerApplyResourceConditions(_ conditions: ImageWorkScheduler.ResourceConditions)
     /// An immutable snapshot for ranking, or nil when there is no library to warm.
     func idleFrameWarmerPlanInput() -> IdleFrameWarmPlanInput?
     /// Whether a plan captured at `generation` still matches the published library.
@@ -128,6 +132,10 @@ protocol IdleFrameWarmerDestination: AnyObject {
     func idleFrameWarmerCanonicalRequest(
         source: ImageSource, assetID: PhotoAssetID, document: EditDocument, lut: CubeLUT?
     ) -> RenderRequest
+}
+
+extension IdleFrameWarmerDestination {
+    func idleFrameWarmerApplyResourceConditions(_ conditions: ImageWorkScheduler.ResourceConditions) {}
 }
 
 /// Sequentially fills the three persisted presentation tiers for package photos. Cache metadata
@@ -222,6 +230,7 @@ final class IdleFrameWarmerCoordinator {
     }
 
     func schedule() {
+        applyResourceConditions()
         guard idleTask == nil, canStartNow else { return }
         generation &+= 1
         let scheduledGeneration = generation
@@ -558,14 +567,51 @@ final class IdleFrameWarmerCoordinator {
                 }
             )
         }
+        #if os(iOS)
+        environmentObservers.append(
+            notificationCenter.addObserver(
+                forName: UIApplication.didReceiveMemoryWarningNotification, object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.memoryPressureChanged() }
+            }
+        )
+        #endif
     }
 
     private func systemConditionsChanged() {
         guard let destination else { return }
+        applyResourceConditions()
         if !destination.idleFrameWarmerConditions.permitsWork {
             cancel()
         } else {
             schedule()
         }
+    }
+
+    private func memoryPressureChanged() {
+        let conditions = ImageWorkScheduler.ResourceConditions(memoryPressure: true)
+        scheduler.updateResourceConditions(conditions)
+        destination?.idleFrameWarmerApplyResourceConditions(conditions)
+        cancel()
+    }
+
+    private func applyResourceConditions() {
+        guard let destination else { return }
+        let conditions = destination.idleFrameWarmerConditions
+        let thermal: ImageWorkScheduler.ThermalState
+        switch ProcessInfo.processInfo.thermalState {
+        case .nominal: thermal = .nominal
+        case .fair: thermal = .fair
+        case .serious: thermal = .serious
+        case .critical: thermal = .critical
+        @unknown default: thermal = .nominal
+        }
+        let resources = ImageWorkScheduler.ResourceConditions(
+            lowPowerModeEnabled: conditions.isLowPowerModeEnabled,
+            thermalState: thermal
+        )
+        scheduler.updateResourceConditions(resources)
+        destination.idleFrameWarmerApplyResourceConditions(resources)
     }
 }

@@ -39,8 +39,8 @@ final class EditorDocumentCoordinator {
     @ObservationIgnored private var nextTick: UInt64 = 0
     @ObservationIgnored private var activeAssetID: PhotoAssetID?
 
-    @ObservationIgnored let maximumResidentSessions: Int
-    @ObservationIgnored let maximumResidentSessionBytes: Int
+    @ObservationIgnored private(set) var maximumResidentSessions: Int
+    @ObservationIgnored private(set) var maximumResidentSessionBytes: Int
     /// Assets that must stay resident besides the active one (outstanding source requests).
     @ObservationIgnored var pinnedAssetIDs: () -> Set<PhotoAssetID> = { [] }
     /// Whether an asset has unsaved, queued, in-flight, or failed-save edits.
@@ -224,6 +224,14 @@ final class EditorDocumentCoordinator {
             }
             entries.removeValue(forKey: candidate.key)
         }
+    }
+
+    /// Tighten the clean working set during resource pressure. Dirty, active and in-flight
+    /// sessions remain pinned even when they put the resident set above these targets.
+    func updateRetentionBudget(maximumSessions: Int, maximumBytes: Int) {
+        maximumResidentSessions = max(1, maximumSessions)
+        maximumResidentSessionBytes = max(1, maximumBytes)
+        evictIfNeeded()
     }
 
     func undo(current: EditDocument) -> EditDocument? {

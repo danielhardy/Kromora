@@ -101,6 +101,23 @@ final class EditorSessionEvictionTests: TempDirectoryTestCase {
         XCTAssertEqual(rig.editor.retainedSessionCount, 2)
     }
 
+    func testPressureCanTightenRetentionWithoutEvictingDirtySessions() throws {
+        let editor = EditorDocumentCoordinator(maximumResidentSessions: 8)
+        var ids: [PhotoAssetID] = []
+        for index in 0..<5 {
+            let id = try reference(index).1
+            ids.append(id)
+            editor.apply(document(Double(index + 1) / 10), to: id)
+        }
+        editor.isDirty = { $0 == ids[0] }
+
+        editor.updateRetentionBudget(maximumSessions: 2, maximumBytes: 1 << 30)
+
+        XCTAssertEqual(editor.maximumResidentSessions, 2)
+        XCTAssertEqual(editor.session(for: ids[0])?.document.light.exposure, 0.1)
+        XCTAssertLessThanOrEqual(editor.retainedSessionCount, 2)
+    }
+
     // MARK: Active undo and grouping
 
     func testActiveSessionKeepsUndoAndOpenGroupAcrossEvictionPasses() async throws {

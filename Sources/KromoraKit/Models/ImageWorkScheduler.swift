@@ -86,6 +86,45 @@ final class ImageWorkScheduler {
         var maxQueuedFrameReads: Int = 96
 
         static let `default` = Configuration()
+
+        static func mobile(physicalMemory: UInt64) -> Configuration {
+            let gigabyte = UInt64(1024 * 1024 * 1024)
+            let tier = physicalMemory >= 12 * gigabyte ? 2 : physicalMemory >= 8 * gigabyte ? 1 : 0
+            return Configuration(
+                maxConcurrentThumbnails: [2, 3, 4][tier], maxQueuedThumbnails: [12, 18, 24][tier],
+                maxQueuedEditorJobs: 2, maxConcurrentPackageIO: 1,
+                maxQueuedPackageIO: 16, maxConcurrentFrameReads: [1, 2, 3][tier],
+                maxQueuedFrameReads: [32, 48, 64][tier]
+            )
+        }
+
+        func constrained(for conditions: ResourceConditions) -> Configuration {
+            var result = self
+            if conditions.memoryPressure {
+                result.maxConcurrentThumbnails = min(result.maxConcurrentThumbnails, 1)
+                result.maxQueuedThumbnails = min(result.maxQueuedThumbnails, 4)
+                result.maxConcurrentFrameReads = min(result.maxConcurrentFrameReads, 1)
+                result.maxQueuedFrameReads = min(result.maxQueuedFrameReads, 8)
+            } else if conditions.thermalState >= .serious || conditions.lowPowerModeEnabled {
+                result.maxConcurrentThumbnails = min(result.maxConcurrentThumbnails, 1)
+                result.maxQueuedThumbnails = min(result.maxQueuedThumbnails, 8)
+                result.maxConcurrentFrameReads = min(result.maxConcurrentFrameReads, 1)
+                result.maxQueuedFrameReads = min(result.maxQueuedFrameReads, 16)
+            }
+            return result
+        }
+    }
+
+    enum ThermalState: Int, Sendable, Comparable {
+        case nominal, fair, serious, critical
+        static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+    }
+
+    struct ResourceConditions: Sendable, Equatable {
+        var lowPowerModeEnabled = false
+        var thermalState: ThermalState = .nominal
+        var memoryPressure = false
+        static let normal = ResourceConditions()
     }
 
     struct Admission: Sendable, Equatable {
@@ -147,7 +186,9 @@ final class ImageWorkScheduler {
         var isSuperseded = false
     }
 
-    private let configuration: Configuration
+    private let baselineConfiguration: Configuration
+    private var configuration: Configuration
+    private(set) var resourceConditions = ResourceConditions.normal
     private var queued: [JobID: Job] = [:]
     private var running: [JobID: Running] = [:]
     /// Cancelled operations whose task has not yet returned, keyed by token. A cancelled job
@@ -186,16 +227,40 @@ final class ImageWorkScheduler {
         }
     }
 
-    init(configuration: Configuration = .default) {
-        self.configuration = Configuration(
-            maxConcurrentThumbnails: max(0, configuration.maxConcurrentThumbnails),
-            maxQueuedThumbnails: max(0, configuration.maxQueuedThumbnails),
-            maxQueuedEditorJobs: max(0, configuration.maxQueuedEditorJobs),
-            maxConcurrentPackageIO: max(0, configuration.maxConcurrentPackageIO),
-            maxQueuedPackageIO: max(0, configuration.maxQueuedPackageIO),
-            maxConcurrentFrameReads: max(0, configuration.maxConcurrentFrameReads),
-            maxQueuedFrameReads: max(0, configuration.maxQueuedFrameReads)
+    init(configuration: Configuration? = nil) {
+        #if os(iOS)
+        let base = configuration
+            ?? Configuration.mobile(physicalMemory: ProcessInfo.processInfo.physicalMemory)
+        #else
+        let base = configuration ?? .default
+        #endif
+        let selected = Configuration(
+            maxConcurrentThumbnails: max(0, base.maxConcurrentThumbnails),
+            maxQueuedThumbnails: max(0, base.maxQueuedThumbnails),
+            maxQueuedEditorJobs: max(0, base.maxQueuedEditorJobs),
+            maxConcurrentPackageIO: max(0, base.maxConcurrentPackageIO),
+            maxQueuedPackageIO: max(0, base.maxQueuedPackageIO),
+            maxConcurrentFrameReads: max(0, base.maxConcurrentFrameReads),
+            maxQueuedFrameReads: max(0, base.maxQueuedFrameReads)
         )
+        self.baselineConfiguration = selected
+        self.configuration = selected
+    }
+
+    /// Apply runtime pressure without changing editor, user-requested package I/O, or accepted
+    /// visible work. Speculative thumbnail and frame-read work is cancelled when memory is tight.
+    func updateResourceConditions(_ conditions: ResourceConditions) {
+        resourceConditions = conditions
+        configuration = baselineConfiguration.constrained(for: conditions)
+        if conditions.memoryPressure || conditions.thermalState >= .serious
+            || conditions.lowPowerModeEnabled {
+            let speculative = queued.values.filter {
+                ($0.lane == .thumbnail || $0.lane == .frameRead)
+                    && $0.priority.rawValue >= Priority.adjacentFilmstrip.rawValue && !$0.isPinned
+            }.map(\.id)
+            for id in speculative { cancel(id: id, countAsCancellation: true) }
+        }
+        pump()
     }
 
     var pendingCount: Int { queued.count }
