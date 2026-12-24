@@ -35,11 +35,16 @@ struct LibraryGridView: View {
     /// The anchor's scene-storage mirror: the reactive `@State` above drives the body,
     /// this persists the same ID across scene restoration (rotation rebuilds, relaunch).
     @SceneStorage("libraryGridAnchorAssetID") private var persistedAnchorAssetIDRaw = ""
+    /// True until the persisted photo has been scrolled into place, or shown to be stale.
+    /// Geometry callbacks at offset 0 would otherwise replace the saved ID before restore.
+    @State private var hasCompletedAnchorRestore = false
     @State private var admittedThumbnailIDs: [PhotoAssetID] = []
 
     var body: some View {
         let _ = RenderDiagnostics.noteGridBody()
         let entries = collection.thumbnailEntries
+        let activeAnchor = LibraryGridScrollAnchor.resolvedID(
+            current: anchoredAssetID, persistedRaw: persistedAnchorAssetIDRaw)
 
         return VStack(spacing: 0) {
             HStack(spacing: 0) {
@@ -70,116 +75,135 @@ struct LibraryGridView: View {
                 #endif
                 // `deletionCandidates` copies asset names for the confirmation sheet. The
                 // button only needs to know whether a selection exists.
-                .disabled(collection.selection.selectedIDs.isEmpty && collection.selection.activeID == nil)
+                .disabled(
+                    collection.selection.selectedIDs.isEmpty && collection.selection.activeID == nil
+                )
                 .padding(.horizontal, 12)
             }
             .background(KromoraTheme.secondaryChrome)
             Divider()
             LibraryImportProgressBar(viewModel: viewModel)
             HStack(spacing: 0) {
-            GeometryReader { geometry in
-                if entries.isEmpty {
-                    LibraryEmptyState(collection: collection, viewModel: viewModel)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    let contentWidth = max(1, geometry.size.width - contentPadding * 2)
-                    let metrics = layout.metrics(for: contentWidth)
-                    let pitch = layout.rowHeight(for: metrics) + layout.spacing
-                    let rowCount = layout.rowCount(itemCount: entries.count, columns: metrics.columns)
-                    let window = 0..<rowCount
-                    let rows = LibraryGridRowModel.rows(
-                        in: window, itemCount: entries.count, columns: metrics.columns, entries: entries)
-                    let rowHeight = CGFloat(layout.rowHeight(for: metrics))
-                    let spacing = CGFloat(layout.spacing)
-                    let visibleIDs = visibleThumbnailIDs(
-                        entries: entries,
-                        width: contentWidth,
-                        viewportHeight: geometry.size.height,
-                        pitch: pitch,
-                        columns: metrics.columns
-                    )
-                    ScrollViewReader { proxy in
-                    ScrollView {
-                        // Every row is declared; LazyVStack realizes only those near the viewport.
-                        // Swapping rows for gap spacers as the scroll position changed made the
-                        // pane's hosting view re-invalidate its constraints until AppKit aborted
-                        // (see the Library grid note in docs/architecture/engineering.md).
-                        LazyVStack(alignment: .leading, spacing: spacing) {
-                            ForEach(rows) { row in
-                                LibraryGridRow(
-                                    indices: row.indices,
-                                    entries: entries,
-                                    collection: collection,
-                                    settings: viewModel.settings,
-                                    cellEdge: metrics.cellEdge,
-                                    rowHeight: rowHeight,
-                                    spacing: layout.spacing,
-                                    admittedThumbnailIDs: admittedThumbnailIDs,
-                                    onSelect: select(id:flags:),
-                                    onOpen: onOpen,
-                                    isSelectionMode: isSelectionMode,
-                                    viewModel: viewModel,
-                                    onAppearIndex: { viewModel.loadMorePortableIfNeeded(currentIndex: $0) }
+                GeometryReader { geometry in
+                    if entries.isEmpty {
+                        LibraryEmptyState(collection: collection, viewModel: viewModel)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        let contentWidth = max(1, geometry.size.width - contentPadding * 2)
+                        let metrics = layout.metrics(for: contentWidth)
+                        let pitch = layout.rowHeight(for: metrics) + layout.spacing
+                        let rowCount = layout.rowCount(
+                            itemCount: entries.count, columns: metrics.columns)
+                        let window = 0..<rowCount
+                        let rows = LibraryGridRowModel.rows(
+                            in: window, itemCount: entries.count, columns: metrics.columns,
+                            entries: entries)
+                        let rowHeight = CGFloat(layout.rowHeight(for: metrics))
+                        let spacing = CGFloat(layout.spacing)
+                        let visibleIDs = visibleThumbnailIDs(
+                            entries: entries,
+                            width: contentWidth,
+                            viewportHeight: geometry.size.height,
+                            pitch: pitch,
+                            columns: metrics.columns,
+                            anchoredAssetID: activeAnchor
+                        )
+                        ScrollViewReader { proxy in
+                            ScrollView {
+                                // Every row is declared; LazyVStack realizes only those near the viewport.
+                                // Swapping rows for gap spacers as the scroll position changed made the
+                                // pane's hosting view re-invalidate its constraints until AppKit aborted
+                                // (see the Library grid note in docs/architecture/engineering.md).
+                                LazyVStack(alignment: .leading, spacing: spacing) {
+                                    ForEach(rows) { row in
+                                        LibraryGridRow(
+                                            indices: row.indices,
+                                            entries: entries,
+                                            collection: collection,
+                                            settings: viewModel.settings,
+                                            cellEdge: metrics.cellEdge,
+                                            rowHeight: rowHeight,
+                                            spacing: layout.spacing,
+                                            admittedThumbnailIDs: admittedThumbnailIDs,
+                                            onSelect: select(id:flags:),
+                                            onOpen: onOpen,
+                                            isSelectionMode: isSelectionMode,
+                                            viewModel: viewModel,
+                                            onAppearIndex: {
+                                                viewModel.loadMorePortableIfNeeded(currentIndex: $0)
+                                            }
+                                        )
+                                    }
+                                }
+                                .padding(CGFloat(contentPadding))
+                                .frame(
+                                    maxWidth: .infinity,
+                                    minHeight: geometry.size.height,
+                                    alignment: .top
                                 )
+                                .onAppear {
+                                    collection.libraryGridColumns = metrics.columns
+                                    admitVisibleThumbnails(visibleIDs)
+                                }
+                                .onChange(of: metrics.columns) { _, columns in
+                                    collection.libraryGridColumns = columns
+                                }
+                                .onChange(of: visibleIDs) { _, ids in
+                                    admitVisibleThumbnails(ids)
+                                }
+                            }
+                            .onScrollGeometryChange(for: PhotoAssetID?.self) { scroll in
+                                // Reduce the continuous offset to a row index so the action fires only
+                                // when the viewport crosses a row boundary, then anchor by the stable
+                                // ID of that row's first photo. The ID survives column-count changes
+                                // that a row number would not.
+                                let top = max(
+                                    0,
+                                    scroll.contentOffset.y + scroll.contentInsets.top
+                                        - contentPadding)
+                                let row = Int(top / pitch)
+                                let index = min(entries.count - 1, max(0, row * metrics.columns))
+                                return entries.isEmpty ? nil : entries[index].id
+                            } action: { _, id in
+                                // A remount starts at offset 0. Ignore that first geometry until the
+                                // persisted photo has been restored, or the saved ID would be lost.
+                                guard hasCompletedAnchorRestore || persistedAnchorAssetIDRaw.isEmpty
+                                else { return }
+                                anchoredAssetID = id
+                                if let id { persistedAnchorAssetIDRaw = id.raw }
+                            }
+                            .onAppear {
+                                restorePersistedAnchor(
+                                    entries: entries, columns: metrics.columns, proxy: proxy)
+                            }
+                            .onChange(of: metrics.columns) { _, columns in
+                                // A resize re-packs the rows; scroll the anchored photo's row back to
+                                // the top so the viewport follows the photo, not the offset.
+                                restoreScrollPosition(
+                                    activeAnchor, entries: entries, columns: columns, proxy: proxy)
+                            }
+                            .onChange(of: entries.map(\.id)) { _, _ in
+                                // Scene storage can be restored before a portable/windowed library
+                                // finishes loading. Reconcile the anchor whenever its entries change.
+                                restorePersistedAnchor(
+                                    entries: entries, columns: metrics.columns, proxy: proxy)
                             }
                         }
-                        .padding(CGFloat(contentPadding))
-                        .frame(
-                            maxWidth: .infinity,
-                            minHeight: geometry.size.height,
-                            alignment: .top
+                        .accessibilityLabel(
+                            "\(collection.portableTotalCount ?? collection.items.count) photos"
                         )
-                        .onAppear {
-                            collection.libraryGridColumns = metrics.columns
-                            admitVisibleThumbnails(visibleIDs)
-                        }
-                        .onChange(of: metrics.columns) { _, columns in
-                            collection.libraryGridColumns = columns
-                        }
-                        .onChange(of: visibleIDs) { _, ids in
-                            admitVisibleThumbnails(ids)
-                        }
+                        .background(KromoraTheme.windowBackground)
                     }
-                    .onScrollGeometryChange(for: PhotoAssetID?.self) { scroll in
-                        // Reduce the continuous offset to a row index so the action fires only
-                        // when the viewport crosses a row boundary, then anchor by the stable
-                        // ID of that row's first photo. The ID survives column-count changes
-                        // that a row number would not.
-                        let top = max(0, scroll.contentOffset.y + scroll.contentInsets.top - contentPadding)
-                        let row = Int(top / pitch)
-                        let index = min(entries.count - 1, max(0, row * metrics.columns))
-                        return entries.isEmpty ? nil : entries[index].id
-                    } action: { _, id in
-                        anchoredAssetID = id
-                        if let id { persistedAnchorAssetIDRaw = id.raw }
-                    }
-                    .onChange(of: metrics.columns) { _, columns in
-                        // A resize re-packs the rows; scroll the anchored photo's row back to
-                        // the top so the viewport follows the photo, not the offset.
-                        guard let anchoredAssetID,
-                            let anchorIndex = entries.firstIndex(where: { $0.id == anchoredAssetID }),
-                            columns > 0
-                        else { return }
-                        let rowStart = layout.row(containingItemIndex: anchorIndex, columns: columns) * columns
-                        guard entries.indices.contains(rowStart) else { return }
-                        proxy.scrollTo(
-                            LibraryGridRowModel.ID(firstAsset: entries[rowStart].id, columns: columns),
-                            anchor: .top)
-                    }
-                    }
-                    .accessibilityLabel("\(collection.portableTotalCount ?? collection.items.count) photos")
-                    .background(KromoraTheme.windowBackground)
                 }
-            }
-            #if os(macOS)
-                if isFacetSidebarPresented, collection.isPortableWindowed {
-                    HStack(spacing: 0) {
-                        Divider()
-                        LibraryFacetSidebar(viewModel: viewModel)
+                #if os(macOS)
+                    if isFacetSidebarPresented, collection.isPortableWindowed {
+                        HStack(spacing: 0) {
+                            Divider()
+                            LibraryFacetSidebar(viewModel: viewModel)
+                        }
+                        .transition(accessibilityReduceMotion ? .opacity : .move(edge: .trailing))
                     }
-                    .transition(accessibilityReduceMotion ? .opacity : .move(edge: .trailing))
-                }
-            #endif
+                #endif
             }
             .clipped()
             .animation(
@@ -218,16 +242,58 @@ struct LibraryGridView: View {
         }
     }
 
+    private func restorePersistedAnchor(
+        entries: [ImageCollection.ThumbnailEntry],
+        columns: Int,
+        proxy: ScrollViewProxy
+    ) {
+        let anchor = LibraryGridScrollAnchor.resolvedID(
+            current: anchoredAssetID, persistedRaw: persistedAnchorAssetIDRaw)
+        guard let anchor else {
+            hasCompletedAnchorRestore = true
+            return
+        }
+        if LibraryGridScrollAnchor.rowID(
+            for: anchor, entries: entries, columns: columns, layout: layout) != nil
+        {
+            anchoredAssetID = anchor
+            restoreScrollPosition(anchor, entries: entries, columns: columns, proxy: proxy)
+            hasCompletedAnchorRestore = true
+            return
+        }
+        // An empty grid may still be loading. Keep the saved ID until entries arrive.
+        guard LibraryGridScrollAnchor.shouldClearMissingAnchor(anchor, entryIDs: entries.map(\.id))
+        else { return }
+        anchoredAssetID = nil
+        persistedAnchorAssetIDRaw = ""
+        hasCompletedAnchorRestore = true
+    }
+
+    private func restoreScrollPosition(
+        _ id: PhotoAssetID?,
+        entries: [ImageCollection.ThumbnailEntry],
+        columns: Int,
+        proxy: ScrollViewProxy
+    ) {
+        guard let id,
+            let rowID = LibraryGridScrollAnchor.rowID(
+                for: id, entries: entries, columns: columns, layout: layout)
+        else { return }
+        proxy.scrollTo(rowID, anchor: .top)
+    }
+
     private func visibleThumbnailIDs(
         entries: [ImageCollection.ThumbnailEntry],
         width: Double,
         viewportHeight: Double,
         pitch: Double,
-        columns: Int
+        columns: Int,
+        anchoredAssetID: PhotoAssetID?
     ) -> [PhotoAssetID] {
         // Resolve the anchored photo to its row at the current column count, so the
         // admitted window follows the anchor across a resize instead of a row number.
-        let anchorRow = anchoredAssetID
+        let anchorRow =
+            anchoredAssetID
             .flatMap { id in entries.firstIndex(where: { $0.id == id }) }
             .map { layout.row(containingItemIndex: $0, columns: columns) } ?? 0
         return layout.visibleIndices(
@@ -307,6 +373,35 @@ private struct LibraryImportProgressBar: View {
     }
 }
 
+/// Resolves the persisted Library grid photo to the row that should sit at the top of
+/// the viewport after a remount, relaunch, or column-count change.
+enum LibraryGridScrollAnchor {
+    static func resolvedID(current: PhotoAssetID?, persistedRaw: String) -> PhotoAssetID? {
+        if let current { return current }
+        guard !persistedRaw.isEmpty else { return nil }
+        return PhotoAssetID(rawValue: persistedRaw)
+    }
+
+    /// Empty entries can mean the library has not loaded yet, so a missing ID is stale
+    /// only after at least one photo is present.
+    static func shouldClearMissingAnchor(_ id: PhotoAssetID, entryIDs: [PhotoAssetID]) -> Bool {
+        !entryIDs.isEmpty && !entryIDs.contains(id)
+    }
+
+    static func rowID(
+        for id: PhotoAssetID,
+        entries: [ImageCollection.ThumbnailEntry],
+        columns: Int,
+        layout: LibraryGridLayout
+    ) -> LibraryGridRowModel.ID? {
+        guard columns > 0, let anchorIndex = entries.firstIndex(where: { $0.id == id })
+        else { return nil }
+        let rowStart = layout.row(containingItemIndex: anchorIndex, columns: columns) * columns
+        guard entries.indices.contains(rowStart) else { return nil }
+        return LibraryGridRowModel.ID(firstAsset: entries[rowStart].id, columns: columns)
+    }
+}
+
 /// One laid-out row, identified by its first asset and the column count so inserted or removed
 /// items elsewhere in the library do not rebuild unrelated rows.
 struct LibraryGridRowModel: Identifiable {
@@ -320,7 +415,8 @@ struct LibraryGridRowModel: Identifiable {
 
     /// Builds models only for the rows in `window`; work is O(window), not O(itemCount).
     static func rows(
-        in window: Range<Int>, itemCount: Int, columns: Int, entries: [ImageCollection.ThumbnailEntry]
+        in window: Range<Int>, itemCount: Int, columns: Int,
+        entries: [ImageCollection.ThumbnailEntry]
     ) -> [LibraryGridRowModel] {
         guard itemCount > 0, columns > 0 else { return [] }
         return window.compactMap { row in
@@ -379,44 +475,48 @@ private struct LibraryGridRow: View {
                         collection.releaseThumbnail(for: item.id)
                     }
                     #if os(macOS)
-                    .overlay {
-                        LibraryCellClickSurface(
-                            onSelect: { onSelect(item.id, $0) },
-                            onOpen: { onOpen(item.id) },
-                            onOpenFrame: { frame in
-                                viewModel.libraryHandoff.pendingOpenFrame = frame.map {
-                                    CGRect(x: $0.minX, y: $0.minY, width: cellEdge, height: cellEdge)
+                        .overlay {
+                            LibraryCellClickSurface(
+                                onSelect: { onSelect(item.id, $0) },
+                                onOpen: { onOpen(item.id) },
+                                onOpenFrame: { frame in
+                                    viewModel.libraryHandoff.pendingOpenFrame = frame.map {
+                                        CGRect(
+                                            x: $0.minX, y: $0.minY, width: cellEdge,
+                                            height: cellEdge)
+                                    }
+                                },
+                                isSelected: collection.selection.selectedIDs.contains(item.id),
+                                makeDrag: {
+                                    LibraryPhotoDrag(
+                                        providers: viewModel.libraryDragProviders(
+                                            startingAt: item.id),
+                                        preview: item.thumbnail.map(AppKitRasterDisplay.nsImage)
+                                    )
                                 }
-                            },
-                            isSelected: collection.selection.selectedIDs.contains(item.id),
-                            makeDrag: {
-                                LibraryPhotoDrag(
-                                    providers: viewModel.libraryDragProviders(startingAt: item.id),
-                                    preview: item.thumbnail.map(AppKitRasterDisplay.nsImage)
-                                )
-                            }
-                        )
-                        .accessibilityHidden(true)
-                    }
+                            )
+                            .accessibilityHidden(true)
+                        }
                     #endif
                     .background {
                         // Only the return target reports its frame, so scrolling stays free.
                         if viewModel.libraryHandoff.returnTargetID == item.id {
                             Color.clear.onGeometryChange(for: CGRect.self) {
                                 let frame = $0.frame(in: .global)
-                                return CGRect(x: frame.minX, y: frame.minY, width: cellEdge, height: cellEdge)
+                                return CGRect(
+                                    x: frame.minX, y: frame.minY, width: cellEdge, height: cellEdge)
                             } action: { frame in
                                 viewModel.libraryHandoff.updateReturnCellFrame(frame, for: item.id)
                             }
                         }
                     }
                     #if os(macOS)
-                    .overlay {
-                        LibraryContextClickRetarget {
-                            viewModel.retargetLibrarySelection(toContext: item.id)
+                        .overlay {
+                            LibraryContextClickRetarget {
+                                viewModel.retargetLibrarySelection(toContext: item.id)
+                            }
+                            .accessibilityHidden(true)
                         }
-                        .accessibilityHidden(true)
-                    }
                     #endif
                     #if os(iOS)
                         // Touch uses taps and the selection mode instead of the Mac click
@@ -439,14 +539,17 @@ private struct LibraryGridRow: View {
                     #if os(macOS)
                         .accessibilityHint("Double-click to edit")
                     #else
-                        .accessibilityHint(isSelectionMode ? "Tap to toggle selection" : "Double-tap to edit")
-                        .accessibilityLabel(LibraryGridCell.accessibilityLabel(
-                            displayName: item.displayName,
-                            rating: item.asset.rating,
-                            flag: item.asset.flag,
-                            isSelected: collection.selection.selectedIDs.contains(item.id),
-                            isActive: collection.selection.activeID == item.id,
-                            isSelectionMode: isSelectionMode))
+                        .accessibilityHint(
+                            isSelectionMode ? "Tap to toggle selection" : "Double-tap to edit"
+                        )
+                        .accessibilityLabel(
+                            LibraryGridCell.accessibilityLabel(
+                                displayName: item.displayName,
+                                rating: item.asset.rating,
+                                flag: item.asset.flag,
+                                isSelected: collection.selection.selectedIDs.contains(item.id),
+                                isActive: collection.selection.activeID == item.id,
+                                isSelectionMode: isSelectionMode))
                     #endif
                 }
             }
@@ -454,7 +557,8 @@ private struct LibraryGridRow: View {
         // Pin each row to the height `LibraryGridLayout` budgets for: without names the caption
         // block is shorter than the budget and a badge makes one row taller than its neighbours,
         // which would make the scroll extent depend on which rows are realized.
-        .frame(maxWidth: .infinity, minHeight: rowHeight, maxHeight: rowHeight, alignment: .topLeading)
+        .frame(
+            maxWidth: .infinity, minHeight: rowHeight, maxHeight: rowHeight, alignment: .topLeading)
     }
 }
 
@@ -464,11 +568,17 @@ private struct LibraryEmptyState: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            Image(systemName: collection.items.isEmpty ? "photo.on.rectangle.angled" : "line.3.horizontal.decrease.circle")
-                .font(.system(size: 32))
-                .foregroundStyle(.secondary)
-            Text(collection.items.isEmpty ? "No photos in this library" : "No photos match these filters")
-                .font(.headline)
+            Image(
+                systemName: collection.items.isEmpty
+                    ? "photo.on.rectangle.angled" : "line.3.horizontal.decrease.circle"
+            )
+            .font(.system(size: 32))
+            .foregroundStyle(.secondary)
+            Text(
+                collection.items.isEmpty
+                    ? "No photos in this library" : "No photos match these filters"
+            )
+            .font(.headline)
             if collection.filter.isFiltered {
                 Button("Clear filters") { collection.clearFilter() }
                     .neutralActionButton()
@@ -547,15 +657,17 @@ struct LibraryGridCell: View {
                             .padding(7)
                     }
                 }
-            .overlay {
-                if isActive || isSelected {
-                    RoundedRectangle(cornerRadius: 6)
-                        .strokeBorder(
-                            isActive ? KromoraTheme.primaryAccent : KromoraTheme.primaryAccent.opacity(0.7),
-                            lineWidth: isActive ? 3 : 2
-                        )
+                .overlay {
+                    if isActive || isSelected {
+                        RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(
+                                isActive
+                                    ? KromoraTheme.primaryAccent
+                                    : KromoraTheme.primaryAccent.opacity(0.7),
+                                lineWidth: isActive ? 3 : 2
+                            )
+                    }
                 }
-            }
 
             HStack(spacing: 5) {
                 if settings.showPhotoNames {

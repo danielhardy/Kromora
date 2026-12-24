@@ -69,6 +69,35 @@ final class MobileLibraryBrowsingTests: XCTestCase {
     /// Row identity is the first photo's stable ID plus the column count: inserting or
     /// removing photos elsewhere does not rebuild a row, and the anchor photo's row keeps
     /// its identity across a column change apart from the count itself.
+    /// A remount restores the persisted photo's row, waits while entries are still empty,
+    /// and treats a missing ID as stale only after the library has published photos.
+    func testPersistedAnchorResolvesToItsRowAndClearsOnlyWhenStale() {
+        let layout = LibraryGridLayout()
+        let ids = assetIDs(100)
+        let entries = thumbnailEntries(ids)
+        let persisted = ids[37]
+        XCTAssertEqual(
+            LibraryGridScrollAnchor.resolvedID(current: nil, persistedRaw: persisted.raw),
+            persisted)
+        XCTAssertNil(LibraryGridScrollAnchor.resolvedID(current: nil, persistedRaw: ""))
+        XCTAssertEqual(
+            LibraryGridScrollAnchor.rowID(
+                for: persisted, entries: entries, columns: 3, layout: layout)?.firstAsset,
+            ids[36])
+        XCTAssertNil(
+            LibraryGridScrollAnchor.rowID(
+                for: persisted, entries: [], columns: 3, layout: layout))
+        XCTAssertFalse(
+            LibraryGridScrollAnchor.shouldClearMissingAnchor(persisted, entryIDs: []),
+            "an unloaded library must keep the saved photo until entries arrive")
+        XCTAssertFalse(
+            LibraryGridScrollAnchor.shouldClearMissingAnchor(persisted, entryIDs: ids))
+        XCTAssertTrue(
+            LibraryGridScrollAnchor.shouldClearMissingAnchor(
+                persisted, entryIDs: Array(ids.prefix(10))),
+            "a filter or library change that drops the photo falls back to row 0")
+    }
+
     func testRowIdentityIsStableByFirstAssetID() {
         let ids = assetIDs(100)
         let entries = thumbnailEntries(ids)
