@@ -3,9 +3,9 @@ import MetalKit
 import SwiftUI
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #elseif os(iOS)
-import UIKit
+    import UIKit
 #endif
 
 /// Persistent CAMetalLayer/MTKView destination for the completed preview texture.
@@ -133,7 +133,9 @@ extension PreviewSurfaceView {
         /// The fragment shader returns premultiplied color scaled by the transition alpha, so the
         /// source factor is `.one`; `.sourceAlpha` would apply coverage a second time and darken
         /// partially covered edges.
-        static func configurePremultipliedBlending(_ attachment: MTLRenderPipelineColorAttachmentDescriptor) {
+        static func configurePremultipliedBlending(
+            _ attachment: MTLRenderPipelineColorAttachmentDescriptor
+        ) {
             attachment.isBlendingEnabled = true
             attachment.sourceRGBBlendFactor = .one
             attachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
@@ -244,12 +246,15 @@ extension PreviewSurfaceView {
             displayConfigurationChanged()
         }
 
-        private static func metalFrames(in stack: PreviewSurface.PresentationStack) -> [PreviewSurface.PresentationFrame] {
+        private static func metalFrames(in stack: PreviewSurface.PresentationStack)
+            -> [PreviewSurface.PresentationFrame]
+        {
             var frames: [PreviewSurface.PresentationFrame] = []
             if let transition = stack.transition {
                 frames.append(transition)
             }
-            if let underlay = stack.underlay, underlay.texture != nil, underlay.textureExtent != nil {
+            if let underlay = stack.underlay, underlay.texture != nil, underlay.textureExtent != nil
+            {
                 frames.append(underlay)
             }
             if stack.detail.texture != nil, stack.detail.textureExtent != nil {
@@ -260,7 +265,8 @@ extension PreviewSurfaceView {
             return frames
         }
 
-        private static func textureGeneration(for stack: PreviewSurface.PresentationStack) -> UInt64 {
+        private static func textureGeneration(for stack: PreviewSurface.PresentationStack) -> UInt64
+        {
             stack.detail.generation &+ (stack.underlay?.generation ?? 0)
         }
 
@@ -389,9 +395,11 @@ extension PreviewSurfaceView {
                 navigation = updatedNavigation
             }
             onDrawableSizeChange?(backingSize)
-            guard let stack = surface.presentationStack(
-                for: navigation, viewport: viewportBackingSize
-            ) else { return }
+            guard
+                let stack = surface.presentationStack(
+                    for: navigation, viewport: viewportBackingSize
+                )
+            else { return }
             let frame = stack.detail
             let drawNavigation = frame.navigation
             let drawTextureGeneration = Self.textureGeneration(for: stack)
@@ -481,11 +489,14 @@ extension PreviewSurfaceView {
                 // Compatibility seam for a host without a usable Metal texture/pipeline. The
                 // production path above never evaluates this graph on presentation-only redraws.
                 let fullDestination = CGRect(origin: .zero, size: backingSize)
-                let topAligned = output.transformed(by: CGAffineTransform(
-                    translationX: 0, y: backingSize.height - destination.height))
-                let background = CIImage(color: CIColor(
-                    red: CGFloat(clearColor.red), green: CGFloat(clearColor.green),
-                    blue: CGFloat(clearColor.blue), alpha: 1)).cropped(to: fullDestination)
+                let topAligned = output.transformed(
+                    by: CGAffineTransform(
+                        translationX: 0, y: backingSize.height - destination.height))
+                let background = CIImage(
+                    color: CIColor(
+                        red: CGFloat(clearColor.red), green: CGFloat(clearColor.green),
+                        blue: CGFloat(clearColor.blue), alpha: 1)
+                ).cropped(to: fullDestination)
                 context.render(
                     topAligned.composited(over: background), to: drawable.texture,
                     commandBuffer: commandBuffer, bounds: fullDestination,
@@ -563,12 +574,12 @@ extension PreviewSurfaceView {
             handler: @escaping @Sendable (TimeInterval) -> Void
         ) {
             #if targetEnvironment(simulator)
-            commandBuffer.addCompletedHandler { buffer in
-                guard buffer.status == .completed else { return handler(0) }
-                handler(buffer.gpuEndTime > 0 ? buffer.gpuEndTime : LiveEditTelemetryClock.now)
-            }
+                commandBuffer.addCompletedHandler { buffer in
+                    guard buffer.status == .completed else { return handler(0) }
+                    handler(buffer.gpuEndTime > 0 ? buffer.gpuEndTime : LiveEditTelemetryClock.now)
+                }
             #else
-            drawable.addPresentedHandler { handler($0.presentedTime) }
+                drawable.addPresentedHandler { handler($0.presentedTime) }
             #endif
         }
 
@@ -618,7 +629,8 @@ extension PreviewSurfaceView {
             } else {
                 presentationImage = image
             }
-            let transformed = presentationImage
+            let transformed =
+                presentationImage
                 .transformed(by: transform.affineTransform(for: transformExtent))
             // Core Image's transformed image can sample transparent pixels just beyond its
             // finite extent while the destination compositor filters the perimeter. The Metal
@@ -631,7 +643,8 @@ extension PreviewSurfaceView {
                 dx: -samplingPadding, dy: -samplingPadding
             )
             let edgeExtended = presentationImage.clampedToExtent().cropped(to: paddedExtent)
-            let displayed = edgeExtended
+            let displayed =
+                edgeExtended
                 .transformed(by: transform.affineTransform(for: transformExtent))
                 .cropped(to: transformed.extent)
                 .cropped(to: destination)
@@ -689,7 +702,8 @@ extension PreviewSurfaceView {
             else { return nil }
 
             let isRotated = abs(viewSpaceRotationAngle) > 0.000001
-            let imageOrigin = isRotated
+            let imageOrigin =
+                isRotated
                 ? CGPoint(
                     x: (transformExtent.width - imageExtent.width) / 2,
                     y: (transformExtent.height - imageExtent.height) / 2)
@@ -706,8 +720,9 @@ extension PreviewSurfaceView {
             let origin = CGPoint(
                 x: transformOrigin.x + imageOrigin.x * transform.scale,
                 y: transformOrigin.y + imageOrigin.y * transform.scale)
-            let size = CGSize(width: imageExtent.width * transform.scale,
-                              height: imageExtent.height * transform.scale)
+            let size = CGSize(
+                width: imageExtent.width * transform.scale,
+                height: imageExtent.height * transform.scale)
             let center = CGPoint(
                 x: transformOrigin.x + transformExtent.width * transform.scale / 2,
                 y: transformOrigin.y + transformExtent.height * transform.scale / 2)
@@ -995,12 +1010,14 @@ extension PreviewSurfaceView {
         }
 
         private static func setViewport(_ size: CGSize, encoder: MTLRenderCommandEncoder) {
-            encoder.setViewport(MTLViewport(
-                originX: 0, originY: 0, width: size.width, height: size.height,
-                znear: 0, zfar: 1))
-            encoder.setScissorRect(MTLScissorRect(
-                x: 0, y: 0, width: max(1, Int(size.width.rounded(.up))),
-                height: max(1, Int(size.height.rounded(.up)))))
+            encoder.setViewport(
+                MTLViewport(
+                    originX: 0, originY: 0, width: size.width, height: size.height,
+                    znear: 0, zfar: 1))
+            encoder.setScissorRect(
+                MTLScissorRect(
+                    x: 0, y: 0, width: max(1, Int(size.width.rounded(.up))),
+                    height: max(1, Int(size.height.rounded(.up)))))
         }
 
         /// Encode and commit one retained presentation texture into an offscreen target using the

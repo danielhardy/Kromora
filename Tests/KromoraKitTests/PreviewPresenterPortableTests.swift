@@ -152,7 +152,8 @@ final class PreviewPresenterPortableTests: XCTestCase {
     }
 
     private func canvas(_ harness: Harness) -> MTLClearColor {
-        PreviewSurfaceView.Coordinator.canvasBackgroundClearColor(for: harness.view.canvasAppearance)
+        PreviewSurfaceView.Coordinator.canvasBackgroundClearColor(
+            for: harness.view.canvasAppearance)
     }
 
     private func assertCanvas(
@@ -160,7 +161,8 @@ final class PreviewPresenterPortableTests: XCTestCase {
         file: StaticString = #filePath, line: UInt = #line
     ) {
         XCTAssertEqual(Double(pixel.r), clear.red, accuracy: 0.01, message, file: file, line: line)
-        XCTAssertEqual(Double(pixel.g), clear.green, accuracy: 0.01, message, file: file, line: line)
+        XCTAssertEqual(
+            Double(pixel.g), clear.green, accuracy: 0.01, message, file: file, line: line)
         XCTAssertEqual(Double(pixel.b), clear.blue, accuracy: 0.01, message, file: file, line: line)
     }
 
@@ -234,7 +236,8 @@ final class PreviewPresenterPortableTests: XCTestCase {
         let pixels = try await draw(harness)
 
         // 2:1 photo fitted into the square drawable: rows 50..<150 are the photo.
-        assertCanvas(pixels.at(100, 10), canvas(harness), "above the photo is canvas, not clear black")
+        assertCanvas(
+            pixels.at(100, 10), canvas(harness), "above the photo is canvas, not clear black")
         assertCanvas(pixels.at(100, 190), canvas(harness), "below the photo is canvas")
         assertRed(pixels.at(100, 70), "the top of the photo is the top of the image")
         assertBlue(pixels.at(100, 130), "the bottom of the photo is the bottom of the image")
@@ -340,7 +343,8 @@ final class PreviewPresenterPortableTests: XCTestCase {
         harness.coordinator.drawableReportedPresentation(
             revision: oldRevision, time: 1, on: harness.surface, generation: oldGeneration)
 
-        XCTAssertTrue(oldConfirmed, "the surface that submitted the frame still hears its own result")
+        XCTAssertTrue(
+            oldConfirmed, "the surface that submitted the frame still hears its own result")
         XCTAssertEqual(harness.coordinator.fencedPresentationCallbacks, 1)
         XCTAssertEqual(
             tracking.redrawRequestCount, baseline,
@@ -409,18 +413,19 @@ final class PreviewPresenterPortableTests: XCTestCase {
         for _ in 0..<200 where tracking.redrawRequestCount == baseline {
             try await Task.sleep(nanoseconds: 5_000_000)
         }
-        XCTAssertEqual(tracking.redrawRequestCount, baseline + 1, "the starved draw schedules a retry")
+        XCTAssertEqual(
+            tracking.redrawRequestCount, baseline + 1, "the starved draw schedules a retry")
 
         harness.coordinator.drawableSource = { harness.log.record($0.currentDrawable) }
         harness.coordinator.draw(in: harness.view)
         XCTAssertNil(harness.surface.pendingPresentationRevision(), "the retry submits the frame")
         try await settle(harness.coordinator)
-        // Command-buffer completion alone is not presentation; only the drawable's presented
-        // handler (or the explicit callback below) confirms.
+        // Confirmation is asynchronous. Devices and the Mac confirm from the drawable's presented
+        // handler; the simulator SDK has none, so command-buffer completion stands in there.
         for _ in 0..<400 where !confirmed {
             try await Task.sleep(nanoseconds: 5_000_000)
         }
-        XCTAssertTrue(confirmed, "the submitted frame confirms through the drawable's presented handler")
+        XCTAssertTrue(confirmed, "the submitted frame confirms through the presentation callback")
     }
 
     // MARK: Foreground replay
@@ -446,31 +451,35 @@ final class PreviewPresenterPortableTests: XCTestCase {
     }
 
     #if os(iOS)
-    // MARK: UIKit host
+        // MARK: UIKit host
 
-    func testDrawableTracksBoundsTimesNativeScale() throws {
-        let view = PreviewMTKView(
-            frame: CGRect(x: 0, y: 0, width: 80, height: 60), device: RenderEngine.presentationDevice)
-        view.autoResizeDrawable = true
-        view.contentScaleFactor = 3
-        view.setNeedsLayout()
-        view.layoutIfNeeded()
-        XCTAssertEqual(view.drawableSize, CGSize(width: 240, height: 180))
+        func testDrawableTracksBoundsTimesNativeScale() throws {
+            let view = PreviewMTKView(
+                frame: CGRect(x: 0, y: 0, width: 80, height: 60),
+                device: RenderEngine.presentationDevice)
+            view.autoResizeDrawable = true
+            view.contentScaleFactor = 3
+            view.setNeedsLayout()
+            view.layoutIfNeeded()
+            XCTAssertEqual(view.drawableSize, CGSize(width: 240, height: 180))
 
-        view.frame = CGRect(x: 0, y: 0, width: 40, height: 30)
-        view.layoutIfNeeded()
-        XCTAssertEqual(view.drawableSize, CGSize(width: 120, height: 90))
-    }
+            view.frame = CGRect(x: 0, y: 0, width: 40, height: 30)
+            view.layoutIfNeeded()
+            XCTAssertEqual(view.drawableSize, CGSize(width: 120, height: 90))
+        }
 
-    func testHitTestingHonoursIgnoresHitsAndTheStableViewport() {
-        let view = PreviewMTKView(
-            frame: CGRect(x: 0, y: 0, width: 100, height: 100), device: RenderEngine.presentationDevice)
-        XCTAssertTrue(view.hitTest(CGPoint(x: 50, y: 50), with: nil) === view)
-        view.viewportSize = CGSize(width: 100, height: 40)
-        XCTAssertNil(view.hitTest(CGPoint(x: 50, y: 80), with: nil), "below the visible viewport")
-        XCTAssertTrue(view.hitTest(CGPoint(x: 50, y: 20), with: nil) === view)
-        view.ignoresHits = true
-        XCTAssertNil(view.hitTest(CGPoint(x: 50, y: 20), with: nil), "an overlay owns the touch")
-    }
+        func testHitTestingHonoursIgnoresHitsAndTheStableViewport() {
+            let view = PreviewMTKView(
+                frame: CGRect(x: 0, y: 0, width: 100, height: 100),
+                device: RenderEngine.presentationDevice)
+            XCTAssertTrue(view.hitTest(CGPoint(x: 50, y: 50), with: nil) === view)
+            view.viewportSize = CGSize(width: 100, height: 40)
+            XCTAssertNil(
+                view.hitTest(CGPoint(x: 50, y: 80), with: nil), "below the visible viewport")
+            XCTAssertTrue(view.hitTest(CGPoint(x: 50, y: 20), with: nil) === view)
+            view.ignoresHits = true
+            XCTAssertNil(
+                view.hitTest(CGPoint(x: 50, y: 20), with: nil), "an overlay owns the touch")
+        }
     #endif
 }
