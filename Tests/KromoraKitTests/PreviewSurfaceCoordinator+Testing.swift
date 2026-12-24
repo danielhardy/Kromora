@@ -1,4 +1,4 @@
-import AppKit
+import CoreGraphics
 import Metal
 
 @testable import KromoraKit
@@ -9,7 +9,7 @@ extension PreviewSurfaceView.Coordinator {
     func renderRetainedTexture(
         surface: PreviewSurface, navigation: CanvasNavigation, destinationSize: CGSize,
         viewSpaceRotationAngle: Double = 0,
-        appearance: NSAppearance? = nil,
+        appearance: PreviewSurfaceView.CanvasAppearance? = nil,
         viewportSize: CGSize? = nil
     ) -> MTLTexture? {
         guard

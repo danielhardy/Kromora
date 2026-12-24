@@ -294,9 +294,19 @@ enum KromoraTheme {
             dynamic(light: srgb(249, 249, 249), dark: srgb(42, 42, 42))
         }
 
-        static var canvasBackground: Color {
-            dynamic(light: srgb(238, 238, 238), dark: srgb(20, 20, 20))
+        static var canvasBackground: Color { Color(uiColor: canvasBackgroundUIColor) }
+
+        /// Resolve the canvas surface against an explicit trait collection so Metal and SwiftUI use
+        /// the same appearance-specific color. With no traits the light value is returned, matching
+        /// the Mac branch's aqua default.
+        static func resolvedCanvasBackgroundColor(for traits: UITraitCollection? = nil) -> UIColor {
+            canvasBackgroundUIColor.resolvedColor(
+                with: traits ?? UITraitCollection(userInterfaceStyle: .light))
         }
+
+        private static let canvasBackgroundUIColor = UIColor(dynamicProvider: { traits in
+            traits.userInterfaceStyle == .dark ? srgb(20, 20, 20) : srgb(238, 238, 238)
+        })
 
         static var adjustmentLabel: Color {
             Color(

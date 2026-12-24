@@ -519,9 +519,15 @@ Shared values that both shells need stay in unguarded files:
   the native input surface (`EventModifiers.current` for the sample being delivered).
 - `PreviewSurface` owns frame identity, the presentation stack, telemetry and the draw seam
   (`presentationStack(for:)`, `markPresentationSubmitted`, and the related marks, now internal rather
-  than file-private). `PreviewSurfaceView`, its `Coordinator`, and `PreviewMTKView` are the Mac host
-  and live in `Views/PreviewSurfaceView.swift`. Splitting `Coordinator.draw(in:)` from the AppKit
-  display observers for an iOS host is P3-03.
+  than file-private). `PreviewSurfaceView` and its `Coordinator` are one shared presenter in
+  `Views/PreviewSurfaceView.swift` (Metal pipeline, quad geometry, mip chains, underlay and
+  transition drawing, submitted-draw completion, attachment fencing, skipped-drawable retry, and the
+  Core Image fallback); there is no second draw path. Each platform supplies only its representable,
+  `PreviewMTKView` input, layer colour tag, canvas appearance and display observation, in
+  `PreviewSurfaceView+AppKit.swift` and `PreviewSurfaceView+UIKit.swift`. The iOS Simulator SDK has no
+  `MTLDrawable.addPresentedHandler`, so there the completed command buffer stands in for it. Touch
+  gestures for the iOS host belong to P3-05 (KRMA-1336) and white-balance sampling to P3-13
+  (KRMA-1344); the mobile `PreviewView` is P3-05.
 - `CommandVocabulary.swift` holds the command shortcut values and notification names,
   `SliderTrackStyle` and the slider animation values are plain values, and
   `NeutralControlModifiers.swift` holds the tint-reset view helpers. `TerminationGuard` keeps its

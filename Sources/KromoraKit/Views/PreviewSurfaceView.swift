@@ -1,10 +1,21 @@
-#if os(macOS)
 import CoreImage
 import MetalKit
 import SwiftUI
 
+#if os(macOS)
+import AppKit
+#elseif os(iOS)
+import UIKit
+#endif
+
 /// Persistent CAMetalLayer/MTKView destination for the completed preview texture.
-struct PreviewSurfaceView: NSViewRepresentable {
+///
+/// The inputs, the presenter (`Coordinator`: Metal pipeline, quad geometry, mip chains, underlay and
+/// transition drawing, submitted-draw completion, attachment fencing, skipped-drawable retry and the
+/// Core Image fallback) and the draw state are shared by both platforms. Only the representable
+/// host, the `PreviewMTKView` input handling and the appearance/scene observation are per platform:
+/// `PreviewSurfaceView+AppKit.swift` and `PreviewSurfaceView+UIKit.swift`.
+struct PreviewSurfaceView {
     let surface: PreviewSurface
     var navigation: CanvasNavigation = CanvasNavigation()
     /// Point-space visible area inside the stable, top-aligned drawable.
@@ -25,17 +36,11 @@ struct PreviewSurfaceView: NSViewRepresentable {
     /// Crop-mode Straighten is deliberately a view-space transform. The render request remains
     /// unstraightened so the photo can turn beneath the stable, axis-aligned crop overlay.
     var viewSpaceRotationAngle: Double = 0
-    /// When true, the MTKView declines AppKit hit testing so an overlay (crop) can own pointer
-    /// input. SwiftUI `allowsHitTesting(false)` is not enough on its own because the representable
-    /// still participates in the NSView hit-test walk.
+    /// When true, the MTKView declines native hit testing so an overlay (crop) can own pointer or
+    /// touch input. SwiftUI `allowsHitTesting(false)` is not enough on its own because the
+    /// representable still participates in the NSView/UIView hit-test walk.
     var ignoresHits: Bool = false
     var reduceMotion: Bool = false
-
-    /// The canvas is sized by its surrounding SwiftUI frames. Supplying that proposal directly
-    /// avoids asking AppKit to infer an intrinsic size for MTKView during layout.
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: MTKView, context: Context) -> CGSize? {
-        Self.layoutSize(for: proposal)
-    }
 
     static func layoutSize(for proposal: ProposedViewSize) -> CGSize {
         CGSize(width: proposedDimension(proposal.width), height: proposedDimension(proposal.height))
@@ -45,79 +50,9 @@ struct PreviewSurfaceView: NSViewRepresentable {
         guard let dimension, dimension.isFinite else { return 1 }
         return dimension
     }
+}
 
-    func makeNSView(context: Context) -> MTKView {
-        let view = PreviewMTKView(frame: .zero, device: context.coordinator.device)
-        surface.attachPresentationLifecycle()
-        surface.attachDisplayView(view)
-        surface.setReduceMotion(reduceMotion)
-        context.coordinator.attach(surface)
-        context.coordinator.navigation = navigation
-        context.coordinator.viewSpaceRotationAngle = viewSpaceRotationAngle
-        context.coordinator.onDrawableSizeChange = onDrawableSizeChange
-        context.coordinator.onCanvasGeometryChange = onCanvasGeometryChange
-        view.viewportSize = viewportSize
-        view.onScrollZoom = onScrollZoom
-        view.onDoubleClick = onDoubleClick
-        view.onCanvasInteractionBegan = onCanvasInteractionBegan
-        view.onCanvasInteractionEnded = onCanvasInteractionEnded
-        view.onPan = onPan
-        view.onMagnify = onMagnify
-        view.isWhiteBalanceSampling = isWhiteBalanceSampling
-        view.onWhiteBalanceSamplePoint = onWhiteBalanceSamplePoint
-        view.ignoresHits = ignoresHits
-        view.delegate = context.coordinator
-        view.enableSetNeedsDisplay = true
-        view.isPaused = true
-        view.framebufferOnly = false
-        view.colorPixelFormat = PreviewSurface.presentationPixelFormat
-        view.colorspace = WorkingSpace.current.cgColorSpace
-        view.autoResizeDrawable = true
-        view.onEffectiveAppearanceChange = { [weak coordinator = context.coordinator] appearance in
-            coordinator?.appearanceDidChange(appearance)
-        }
-        context.coordinator.startDisplayObservation()
-        return view
-    }
-
-    func updateNSView(_ view: MTKView, context: Context) {
-        if context.coordinator.surface !== surface {
-            context.coordinator.surface?.detachDisplayView(view)
-            surface.attachDisplayView(view)
-        }
-        context.coordinator.attach(surface)
-        surface.setReduceMotion(reduceMotion)
-        // Reading the revision makes SwiftUI call this update for every published frame.
-        _ = surface.revision
-        context.coordinator.navigation = navigation
-        context.coordinator.viewSpaceRotationAngle = viewSpaceRotationAngle
-        context.coordinator.onDrawableSizeChange = onDrawableSizeChange
-        context.coordinator.onCanvasGeometryChange = onCanvasGeometryChange
-        if let view = view as? PreviewMTKView {
-            view.viewportSize = viewportSize
-            view.onScrollZoom = onScrollZoom
-            view.onDoubleClick = onDoubleClick
-            view.onCanvasInteractionBegan = onCanvasInteractionBegan
-            view.onCanvasInteractionEnded = onCanvasInteractionEnded
-            view.onPan = onPan
-            view.onMagnify = onMagnify
-            view.isWhiteBalanceSampling = isWhiteBalanceSampling
-            view.onWhiteBalanceSamplePoint = onWhiteBalanceSamplePoint
-            view.ignoresHits = ignoresHits
-        }
-        // SwiftUI may call updateNSView before the MTKView has a drawable (notably while a
-        // NavigationSplitView is replacing the selected image). The delegate will retry when the
-        // view is laid out and when it receives its next drawable instead of losing this revision.
-        view.setNeedsDisplay(view.bounds)
-    }
-
-    static func dismantleNSView(_ view: MTKView, coordinator: Coordinator) {
-        coordinator.stopDisplayObservation()
-        coordinator.surface?.detachDisplayView(view)
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
+extension PreviewSurfaceView {
     @MainActor final class Coordinator: NSObject, MTKViewDelegate {
         let context: CIContext = RenderEngine.presentationContext
         let device: MTLDevice = RenderEngine.presentationDevice
@@ -163,7 +98,8 @@ struct PreviewSurfaceView: NSViewRepresentable {
         /// Keep one drawable submission in flight and redraw only the newest surface state when it
         /// completes. Processing has already completed on RenderEngine's queue; this pacer bounds
         /// only the small transform/compositing pass and drawable submissions.
-        private var isDrawing = false
+        /// Read by tests that wait for a submitted draw to report back.
+        private(set) var isDrawing = false
         private var needsDisplayAfterInFlightDraw = false
         /// Textures whose mip chain this presenter has generated on the presentation queue. Only
         /// textures in the current stack are kept; the strong references also keep a retired
@@ -263,18 +199,14 @@ struct PreviewSurfaceView: NSViewRepresentable {
         /// A screen move can change the drawable's backing/color space without changing the
         /// published image. Repaint the retained texture into the new drawable, while keeping the
         /// settled-frame confirmation attached to the publication rather than to each repaint.
+        /// The notifications are per platform (`displayChangeNotifications`); on iOS they include
+        /// the scene returning to the foreground, which is when a draw skipped in the background
+        /// is replayed.
         func startDisplayObservation() {
             isStopped = false
             guard displayNotificationTokens.isEmpty else { return }
             let center = NotificationCenter.default
-            let names: [Notification.Name] = [
-                NSWindow.didChangeScreenNotification,
-                NSWindow.didChangeBackingPropertiesNotification,
-                NSApplication.didChangeScreenParametersNotification,
-                NSWindow.didChangeOcclusionStateNotification,
-                NSWindow.didBecomeKeyNotification,
-            ]
-            displayNotificationTokens = names.map { name in
+            displayNotificationTokens = Self.displayChangeNotifications.map { name in
                 center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                     Task { @MainActor in self?.displayConfigurationChanged() }
                 }
@@ -428,10 +360,16 @@ struct PreviewSurfaceView: NSViewRepresentable {
                 return
             }
             guard let surface else { return }
+            // A scene in the background cannot submit GPU work, and a buffer the system rejects would
+            // fail and roll the candidate back. Leave the publication pending: the foreground
+            // notification (`displayChangeNotifications`) invalidates the view and replays it.
+            guard view.canSubmitPresentation else { return }
             // The drawable is written in the published frame's space (texture blit and the Core
             // Image fallback alike), so the layer tag must follow it rather than a global default.
             let frameColorSpace = surface.space.cgColorSpace
-            if view.colorspace?.name != frameColorSpace.name { view.colorspace = frameColorSpace }
+            if view.presentationColorSpace?.name != frameColorSpace.name {
+                view.presentationColorSpace = frameColorSpace
+            }
             let drawableAcquisitionStart = LiveEditTelemetryClock.now
             guard let drawable = drawableSource(view),
                 let commandBuffer = commandQueue.makeCommandBuffer()
@@ -500,7 +438,7 @@ struct PreviewSurfaceView: NSViewRepresentable {
             isDrawing = true
             let presentationEncodingStart = LiveEditTelemetryClock.now
             let renderPass = view.currentRenderPassDescriptor
-            let appearance = view.effectiveAppearance
+            let appearance = view.canvasAppearance
             let clearColor = Self.canvasBackgroundClearColor(for: appearance)
             renderPass?.colorAttachments[0].clearColor = clearColor
             renderPass?.colorAttachments[0].loadAction = .clear
@@ -591,8 +529,8 @@ struct PreviewSurfaceView: NSViewRepresentable {
             }
             if let revision = presentationRevision {
                 let generation = attachmentGeneration
-                drawable.addPresentedHandler { [weak self, weak surface] drawable in
-                    let presentationTime = drawable.presentedTime
+                Self.reportPresentation(of: drawable, commandBuffer: commandBuffer) {
+                    [weak self, weak surface] presentationTime in
                     Task { @MainActor in
                         self?.drawableReportedPresentation(
                             revision: revision, time: presentationTime,
@@ -612,6 +550,28 @@ struct PreviewSurfaceView: NSViewRepresentable {
             }
         }
 
+        /// Calls `handler` once with the time `drawable` reached the screen, or zero when it was
+        /// skipped. Must be called before `commandBuffer` is committed.
+        ///
+        /// The iOS Simulator SDK declares neither `MTLDrawable.addPresentedHandler` nor
+        /// `presentedTime`, and a simulated layer has no display link to report from. There the
+        /// completed command buffer is the latest event the host exposes, so its GPU end time stands
+        /// in for the presentation time and a failed buffer reports the skipped-drawable value.
+        /// Devices and the Mac use the drawable's own presented callback.
+        private static func reportPresentation(
+            of drawable: any CAMetalDrawable, commandBuffer: MTLCommandBuffer,
+            handler: @escaping @Sendable (TimeInterval) -> Void
+        ) {
+            #if targetEnvironment(simulator)
+            commandBuffer.addCompletedHandler { buffer in
+                guard buffer.status == .completed else { return handler(0) }
+                handler(buffer.gpuEndTime > 0 ? buffer.gpuEndTime : LiveEditTelemetryClock.now)
+            }
+            #else
+            drawable.addPresentedHandler { handler($0.presentedTime) }
+            #endif
+        }
+
         /// Build the bounded image graph sent to the drawable.
         ///
         /// A native-resolution candidate can be much larger than the drawable once navigation
@@ -623,7 +583,7 @@ struct PreviewSurfaceView: NSViewRepresentable {
         static func presentationImage(
             _ image: CIImage, navigation: CanvasNavigation, destination: CGRect,
             virtualExtent: CGRect? = nil, viewSpaceRotationAngle: Double = 0,
-            appearance: NSAppearance? = nil
+            appearance: CanvasAppearance? = nil
         ) -> CIImage? {
             guard destination.width > 0, destination.height > 0,
                 destination.width.isFinite, destination.height.isFinite,
@@ -685,15 +645,6 @@ struct PreviewSurfaceView: NSViewRepresentable {
                     blue: CGFloat(clear.blue), alpha: 1)
             ).cropped(to: destination)
             return displayed.composited(over: background).cropped(to: destination)
-        }
-
-        static func canvasBackgroundClearColor(for appearance: NSAppearance? = nil) -> MTLClearColor
-        {
-            let color = KromoraTheme.resolvedCanvasBackgroundColor(for: appearance)
-            return MTLClearColor(
-                red: Double(color.redComponent),
-                green: Double(color.greenComponent),
-                blue: Double(color.blueComponent), alpha: 1)
         }
 
         /// At an integer effective scale an unrotated quad's texels map onto whole device pixels, so
@@ -1060,7 +1011,7 @@ struct PreviewSurfaceView: NSViewRepresentable {
         func commitRetainedTextureRender(
             surface: PreviewSurface, navigation: CanvasNavigation, destinationSize: CGSize,
             viewSpaceRotationAngle: Double = 0,
-            appearance: NSAppearance? = nil,
+            appearance: CanvasAppearance? = nil,
             viewportSize: CGSize? = nil
         ) -> (texture: MTLTexture, commandBuffer: MTLCommandBuffer)? {
             guard destinationSize.width > 0, destinationSize.height > 0,
@@ -1108,359 +1059,8 @@ struct PreviewSurfaceView: NSViewRepresentable {
             return (target, commandBuffer)
         }
 
-        func appearanceDidChange(_ _: NSAppearance) {
+        func appearanceDidChange(_ _: CanvasAppearance) {
             displayConfigurationChanged()
         }
     }
 }
-
-/// A paused MTKView still needs a display request after it first enters a window. This subclass
-/// covers the case where SwiftUI's update arrived before the view had a drawable.
-// Internal so the AppKit mouse-down seam can be exercised with a real NSEvent in tests.
-final class PreviewMTKView: MTKView {
-    var viewportSize: CGSize?
-    var effectiveViewportSize: CGSize {
-        CanvasViewportGeometry(surfaceSize: bounds.size, viewportSize: viewportSize).viewportSize
-    }
-    var onScrollZoom: ((CGFloat, CGPoint, CGSize) -> Void)?
-    var onDoubleClick: ((CGPoint, CGSize) -> Void)?
-    var onCanvasInteractionBegan: (() -> Void)?
-    var onCanvasInteractionEnded: (() -> Void)?
-    var onPan: ((CGSize, CGSize) -> Void)?
-    var onMagnify: ((CGFloat, CGPoint, CGSize) -> Void)?
-    var isWhiteBalanceSampling = false {
-        didSet { updateTrackingAreas() }
-    }
-    /// The final argument is true for the click that commits the sample.
-    var onWhiteBalanceSamplePoint: ((CGPoint, CGSize, Bool) -> Void)?
-    private var pointerTrackingArea: NSTrackingArea?
-    var onEffectiveAppearanceChange: ((NSAppearance) -> Void)?
-    var ignoresHits = false
-
-    /// Matches the SwiftUI `DragGesture(minimumDistance: 2)` slop so a double-click does not pan.
-    private static let panSlop: CGFloat = 2
-    private var dragStartPoint: CGPoint?
-    private var lastDragPoint: CGPoint?
-    private var isPanning = false
-    private var isMagnifying = false
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        guard !ignoresHits else { return nil }
-        var local = convert(point, from: superview)
-        if !isFlipped { local.y = bounds.height - local.y }
-        guard CGRect(origin: .zero, size: effectiveViewportSize).contains(local) else { return nil }
-        return super.hitTest(point)
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        if isWhiteBalanceSampling {
-            onWhiteBalanceSamplePoint?(canvasPoint(for: event), effectiveViewportSize, true)
-            return
-        }
-        if event.clickCount == 2 {
-            cancelPanWithoutEndingInteraction()
-            onDoubleClick?(canvasPoint(for: event), effectiveViewportSize)
-            return
-        }
-        let point = canvasPoint(for: event)
-        dragStartPoint = point
-        lastDragPoint = point
-        isPanning = false
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        if isWhiteBalanceSampling {
-            onWhiteBalanceSamplePoint?(canvasPoint(for: event), effectiveViewportSize, false)
-            return
-        }
-        let point = canvasPoint(for: event)
-        guard let start = dragStartPoint else { return }
-        if !isPanning {
-            let distance = hypot(point.x - start.x, point.y - start.y)
-            guard distance >= Self.panSlop else { return }
-            isPanning = true
-            onCanvasInteractionBegan?()
-            publishPan(from: start, to: point)
-            lastDragPoint = point
-            return
-        }
-        if let last = lastDragPoint {
-            publishPan(from: last, to: point)
-        }
-        lastDragPoint = point
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        if isWhiteBalanceSampling { return }
-        // The last mouseDragged sample is the pointer position. mouseUp can arrive in a
-        // different coordinate space than mouseDragged (SwiftUI hosting vs AppKit y-up), and
-        // applying that delta inverts the vertical pan — landing near the start plus the
-        // opposite of the drag. Do not pan here.
-        if isPanning {
-            onCanvasInteractionEnded?()
-        }
-        dragStartPoint = nil
-        lastDragPoint = nil
-        isPanning = false
-    }
-
-    override func magnify(with event: NSEvent) {
-        let factor = 1 + event.magnification
-        if event.phase == .began || (!isMagnifying && event.phase != .ended && event.phase != .cancelled)
-        {
-            isMagnifying = true
-            onCanvasInteractionBegan?()
-        }
-        if factor.isFinite, factor > 0, event.phase != .ended, event.phase != .cancelled {
-            onMagnify?(factor, canvasPoint(for: event), effectiveViewportSize)
-        }
-        if event.phase == .ended || event.phase == .cancelled {
-            guard isMagnifying else { return }
-            isMagnifying = false
-            onCanvasInteractionEnded?()
-        }
-    }
-
-    override func scrollWheel(with event: NSEvent) {
-        let delta = event.scrollingDeltaY
-        if delta.isFinite, abs(delta) > 0.001 {
-            onScrollZoom?(pow(1.01, delta), canvasPoint(for: event), effectiveViewportSize)
-        } else {
-            super.scrollWheel(with: event)
-        }
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        updateTrackingAreas()
-        onEffectiveAppearanceChange?(effectiveAppearance)
-        setNeedsDisplay(bounds)
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        onEffectiveAppearanceChange?(effectiveAppearance)
-        setNeedsDisplay(bounds)
-    }
-
-    override func layout() {
-        super.layout()
-        updateTrackingAreas()
-        setNeedsDisplay(bounds)
-    }
-
-    override func updateTrackingAreas() {
-        if let pointerTrackingArea { removeTrackingArea(pointerTrackingArea) }
-        pointerTrackingArea = nil
-        super.updateTrackingAreas()
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        pointerTrackingArea = area
-    }
-
-    override func mouseMoved(with event: NSEvent) {
-        let point = canvasPoint(for: event)
-        if isWhiteBalanceSampling { onWhiteBalanceSamplePoint?(point, effectiveViewportSize, false) }
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        let point = canvasPoint(for: event)
-        if isWhiteBalanceSampling { onWhiteBalanceSamplePoint?(point, effectiveViewportSize, false) }
-    }
-
-    private func canvasPoint(for event: NSEvent) -> CGPoint {
-        var point = convert(event.locationInWindow, from: nil)
-        if !isFlipped {
-            point.y = bounds.height - point.y
-        }
-        return point
-    }
-
-    private func publishPan(from last: CGPoint, to point: CGPoint) {
-        let viewport = effectiveViewportSize
-        guard viewport.width > 0, viewport.height > 0 else { return }
-        onPan?(
-            CGSize(width: point.x - last.x, height: point.y - last.y),
-            viewport
-        )
-    }
-
-    private func cancelPanWithoutEndingInteraction() {
-        dragStartPoint = nil
-        lastDragPoint = nil
-        if isPanning {
-            isPanning = false
-            onCanvasInteractionEnded?()
-        }
-    }
-}
-#elseif os(iOS)
-import CoreImage
-import MetalKit
-import SwiftUI
-import UIKit
-
-/// iOS drawable host for the same published `PreviewSurface` frames used by the Mac canvas.
-/// MTKView is paused and invalidated only when SwiftUI publishes or geometry changes.
-struct PreviewSurfaceView: UIViewRepresentable {
-    let surface: PreviewSurface
-    var navigation: CanvasNavigation = CanvasNavigation()
-    var viewportSize: CGSize?
-    var onScrollZoom: ((CGFloat, CGPoint, CGSize) -> Void)?
-    var onDoubleClick: ((CGPoint, CGSize) -> Void)?
-    var onCanvasInteractionBegan: (() -> Void)?
-    var onCanvasInteractionEnded: (() -> Void)?
-    var onPan: ((CGSize, CGSize) -> Void)?
-    var onMagnify: ((CGFloat, CGPoint, CGSize) -> Void)?
-    var isWhiteBalanceSampling = false
-    var onWhiteBalanceSamplePoint: ((CGPoint, CGSize, Bool) -> Void)?
-    var onDrawableSizeChange: ((CGSize) -> Void)?
-    var onCanvasGeometryChange: ((CGSize) -> CanvasNavigation?)?
-    var viewSpaceRotationAngle: Double = 0
-    var ignoresHits = false
-    var reduceMotion = false
-
-    func makeUIView(context: Context) -> MTKView {
-        let view = MTKView(frame: .zero, device: context.coordinator.device)
-        view.delegate = context.coordinator
-        view.enableSetNeedsDisplay = true
-        view.isPaused = true
-        view.framebufferOnly = false
-        view.colorPixelFormat = PreviewSurface.presentationPixelFormat
-        view.autoResizeDrawable = true
-        context.coordinator.update(self, view: view)
-        surface.attachPresentationLifecycle()
-        surface.attachDisplayView(view)
-        return view
-    }
-
-    func updateUIView(_ view: MTKView, context: Context) {
-        if context.coordinator.surface !== surface {
-            context.coordinator.surface?.detachDisplayView(view)
-            surface.attachDisplayView(view)
-        }
-        context.coordinator.update(self, view: view)
-        surface.setReduceMotion(reduceMotion)
-        _ = surface.revision
-        view.setNeedsDisplay(view.bounds)
-    }
-
-    static func dismantleUIView(_ view: MTKView, coordinator: Coordinator) {
-        coordinator.stop()
-        coordinator.surface?.detachDisplayView(view)
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    @MainActor final class Coordinator: NSObject, MTKViewDelegate {
-        let device = RenderEngine.presentationDevice
-        let context = RenderEngine.presentationContext
-        weak var surface: PreviewSurface?
-        weak var view: MTKView?
-        var navigation = CanvasNavigation()
-        var viewportSize: CGSize?
-        var onDrawableSizeChange: ((CGSize) -> Void)?
-        var onCanvasGeometryChange: ((CGSize) -> CanvasNavigation?)?
-        var rotation = 0.0
-        private var stopped = false
-        private var drawing = false
-        private var redrawPending = false
-        private var lastRevision: UInt64?
-        private var lastNavigation: CanvasNavigation?
-        private var lastSize: CGSize?
-
-        func update(_ representable: PreviewSurfaceView, view: MTKView) {
-            self.view = view
-            surface = representable.surface
-            navigation = representable.navigation
-            viewportSize = representable.viewportSize
-            onDrawableSizeChange = representable.onDrawableSizeChange
-            onCanvasGeometryChange = representable.onCanvasGeometryChange
-            rotation = representable.viewSpaceRotationAngle
-            stopped = false
-        }
-
-        func stop() { stopped = true; redrawPending = false }
-
-        func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
-            lastSize = nil
-            let backing = CGSize(width: size.width.rounded(.down), height: size.height.rounded(.down))
-            let visible = CanvasViewportGeometry(surfaceSize: view.bounds.size, viewportSize: viewportSize)
-                .backingSize(drawableSize: backing)
-            if let changed = onCanvasGeometryChange?(visible) { navigation = changed }
-            onDrawableSizeChange?(backing)
-            view.setNeedsDisplay(view.bounds)
-        }
-
-        func draw(in view: MTKView) {
-            guard !stopped else { return }
-            guard !drawing else { redrawPending = true; return }
-            guard let surface, let drawable = view.currentDrawable,
-                let buffer = RenderEngine.presentationQueue.makeCommandBuffer(),
-                let stack = surface.presentationStack(for: navigation,
-                    viewport: CanvasViewportGeometry(surfaceSize: view.bounds.size,
-                        viewportSize: viewportSize).backingSize(drawableSize: view.drawableSize)),
-                stack.detail.image.extent.width > 0, stack.detail.image.extent.height > 0
-            else { return }
-            let size = CGSize(width: drawable.texture.width, height: drawable.texture.height)
-            let visible = CanvasViewportGeometry(surfaceSize: view.bounds.size,
-                viewportSize: viewportSize).backingSize(drawableSize: size)
-            if surface.revision == lastRevision, navigation == lastNavigation, size == lastSize { return }
-            if let revision = surface.pendingPresentationRevision() {
-                surface.setEffectiveDimensions(revision: revision, width: drawable.texture.width,
-                    height: drawable.texture.height)
-            }
-            let pending = surface.pendingPresentationRevision()
-            let display = surface.pendingDisplayRevision()
-            let frame = stack.detail
-            let destination = CGRect(origin: .zero, size: visible)
-            let transformExtent = frame.presentationImageExtent ?? frame.image.extent
-            let transform = frame.navigation.transform(
-                imageExtent: transformExtent, viewportSize: destination.size)
-            guard transform.scale.isFinite, transform.scale > 0 else { return }
-            let image = frame.image.transformed(by: transform.affineTransform(for: transformExtent))
-                .cropped(to: destination)
-            context.render(image, to: drawable.texture, commandBuffer: buffer,
-                bounds: CGRect(origin: .zero, size: size), colorSpace: frame.space.cgColorSpace)
-            if let pending { surface.markPresentationEncoded(revision: pending,
-                drawableAcquisitionMS: 0, presentationEncodingMS: 0) }
-            buffer.present(drawable)
-            drawing = true
-            let revision = surface.revision
-            let generation = surface.presentationTextureGeneration
-            buffer.addCompletedHandler { [weak self, weak surface] command in
-                let succeeded = command.status == .completed
-                let completionTime = LiveEditTelemetryClock.now
-                Task { @MainActor in
-                    guard let self else { return }
-                    self.drawing = false
-                    if succeeded {
-                        if let display { surface?.markPresentationSucceeded(displayRevision: display) }
-                        if let pending {
-                            _ = surface?.markDrawablePresented(revision: pending, time: completionTime)
-                        }
-                        if surface?.revision == revision {
-                            self.lastRevision = revision; self.lastNavigation = self.navigation
-                            self.lastSize = size
-                        }
-                    } else if let pending { surface?.rejectPresentation(displayRevision: pending) }
-                    if self.redrawPending { self.redrawPending = false; self.view?.setNeedsDisplay() }
-                }
-            }
-            if let pending {
-                surface.markPresentationSubmitted(revision: pending)
-            }
-            buffer.commit()
-            surface.encodeDeferredPresentationHistogramSample()
-            _ = generation
-        }
-    }
-}
-#endif

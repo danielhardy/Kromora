@@ -61,6 +61,7 @@
         "PortablePackageTransactionTests/testLiveRemoteAndReusedPIDIdentityClassification()",
         "PortablePackageTransactionTests/testRecoverExpiredWriterDoesNotRollbackALiveLocalWriterAfterExpiry()",
         "PreviewCoordinatorTests/testLargePreviewInteractiveLatencyBenchmark()",
+        "PreviewPresenterPortableTests",
         "PreviewTextureEdgeCoverageTests",
         "RAWCapabilitiesTests/testAValueWrittenToAnUnsupportedAdjustmentChangesNothing()",
         "RAWCapabilitiesTests/testEveryGatedSeedIsReadBehindItsOwnSupportedFlag()",
