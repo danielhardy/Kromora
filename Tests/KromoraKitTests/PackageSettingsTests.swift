@@ -253,7 +253,6 @@ final class PackageSettingsTests: XCTestCase {
             "MenuCommands.swift": "NSMenu commands; iPad commands in P4-10",
             "NeutralOriginSlider.swift": "NSSlider representable; iOS controls in P3-06",
             "OnboardingViews.swift": "Mac welcome/tour windows; mobile in P4-13",
-            "PreviewSurfaceView.swift": "Mac NSView Metal surface; mobile canvas in P3-03",
             "PreviewView.swift": "Mac preview surface; mobile canvas in P3-03",
             "RecipeExtractorSheet.swift": "Mac extraction sheet; no mobile surface yet",
             "ResetIconButton.swift": "Desktop inspector chrome; mobile panels in P3",

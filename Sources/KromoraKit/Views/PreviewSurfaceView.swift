@@ -1301,4 +1301,166 @@ final class PreviewMTKView: MTKView {
         }
     }
 }
+#elseif os(iOS)
+import CoreImage
+import MetalKit
+import SwiftUI
+import UIKit
+
+/// iOS drawable host for the same published `PreviewSurface` frames used by the Mac canvas.
+/// MTKView is paused and invalidated only when SwiftUI publishes or geometry changes.
+struct PreviewSurfaceView: UIViewRepresentable {
+    let surface: PreviewSurface
+    var navigation: CanvasNavigation = CanvasNavigation()
+    var viewportSize: CGSize?
+    var onScrollZoom: ((CGFloat, CGPoint, CGSize) -> Void)?
+    var onDoubleClick: ((CGPoint, CGSize) -> Void)?
+    var onCanvasInteractionBegan: (() -> Void)?
+    var onCanvasInteractionEnded: (() -> Void)?
+    var onPan: ((CGSize, CGSize) -> Void)?
+    var onMagnify: ((CGFloat, CGPoint, CGSize) -> Void)?
+    var isWhiteBalanceSampling = false
+    var onWhiteBalanceSamplePoint: ((CGPoint, CGSize, Bool) -> Void)?
+    var onDrawableSizeChange: ((CGSize) -> Void)?
+    var onCanvasGeometryChange: ((CGSize) -> CanvasNavigation?)?
+    var viewSpaceRotationAngle: Double = 0
+    var ignoresHits = false
+    var reduceMotion = false
+
+    func makeUIView(context: Context) -> MTKView {
+        let view = MTKView(frame: .zero, device: context.coordinator.device)
+        view.delegate = context.coordinator
+        view.enableSetNeedsDisplay = true
+        view.isPaused = true
+        view.framebufferOnly = false
+        view.colorPixelFormat = PreviewSurface.presentationPixelFormat
+        view.autoResizeDrawable = true
+        context.coordinator.update(self, view: view)
+        surface.attachPresentationLifecycle()
+        surface.attachDisplayView(view)
+        return view
+    }
+
+    func updateUIView(_ view: MTKView, context: Context) {
+        if context.coordinator.surface !== surface {
+            context.coordinator.surface?.detachDisplayView(view)
+            surface.attachDisplayView(view)
+        }
+        context.coordinator.update(self, view: view)
+        surface.setReduceMotion(reduceMotion)
+        _ = surface.revision
+        view.setNeedsDisplay(view.bounds)
+    }
+
+    static func dismantleUIView(_ view: MTKView, coordinator: Coordinator) {
+        coordinator.stop()
+        coordinator.surface?.detachDisplayView(view)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    @MainActor final class Coordinator: NSObject, MTKViewDelegate {
+        let device = RenderEngine.presentationDevice
+        let context = RenderEngine.presentationContext
+        weak var surface: PreviewSurface?
+        weak var view: MTKView?
+        var navigation = CanvasNavigation()
+        var viewportSize: CGSize?
+        var onDrawableSizeChange: ((CGSize) -> Void)?
+        var onCanvasGeometryChange: ((CGSize) -> CanvasNavigation?)?
+        var rotation = 0.0
+        private var stopped = false
+        private var drawing = false
+        private var redrawPending = false
+        private var lastRevision: UInt64?
+        private var lastNavigation: CanvasNavigation?
+        private var lastSize: CGSize?
+
+        func update(_ representable: PreviewSurfaceView, view: MTKView) {
+            self.view = view
+            surface = representable.surface
+            navigation = representable.navigation
+            viewportSize = representable.viewportSize
+            onDrawableSizeChange = representable.onDrawableSizeChange
+            onCanvasGeometryChange = representable.onCanvasGeometryChange
+            rotation = representable.viewSpaceRotationAngle
+            stopped = false
+        }
+
+        func stop() { stopped = true; redrawPending = false }
+
+        func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+            lastSize = nil
+            let backing = CGSize(width: size.width.rounded(.down), height: size.height.rounded(.down))
+            let visible = CanvasViewportGeometry(surfaceSize: view.bounds.size, viewportSize: viewportSize)
+                .backingSize(drawableSize: backing)
+            if let changed = onCanvasGeometryChange?(visible) { navigation = changed }
+            onDrawableSizeChange?(backing)
+            view.setNeedsDisplay(view.bounds)
+        }
+
+        func draw(in view: MTKView) {
+            guard !stopped else { return }
+            guard !drawing else { redrawPending = true; return }
+            guard let surface, let drawable = view.currentDrawable,
+                let buffer = RenderEngine.presentationQueue.makeCommandBuffer(),
+                let stack = surface.presentationStack(for: navigation,
+                    viewport: CanvasViewportGeometry(surfaceSize: view.bounds.size,
+                        viewportSize: viewportSize).backingSize(drawableSize: view.drawableSize)),
+                stack.detail.image.extent.width > 0, stack.detail.image.extent.height > 0
+            else { return }
+            let size = CGSize(width: drawable.texture.width, height: drawable.texture.height)
+            let visible = CanvasViewportGeometry(surfaceSize: view.bounds.size,
+                viewportSize: viewportSize).backingSize(drawableSize: size)
+            if surface.revision == lastRevision, navigation == lastNavigation, size == lastSize { return }
+            if let revision = surface.pendingPresentationRevision() {
+                surface.setEffectiveDimensions(revision: revision, width: drawable.texture.width,
+                    height: drawable.texture.height)
+            }
+            let pending = surface.pendingPresentationRevision()
+            let display = surface.pendingDisplayRevision()
+            let frame = stack.detail
+            let destination = CGRect(origin: .zero, size: visible)
+            let transformExtent = frame.presentationImageExtent ?? frame.image.extent
+            let transform = frame.navigation.transform(
+                imageExtent: transformExtent, viewportSize: destination.size)
+            guard transform.scale.isFinite, transform.scale > 0 else { return }
+            let image = frame.image.transformed(by: transform.affineTransform(for: transformExtent))
+                .cropped(to: destination)
+            context.render(image, to: drawable.texture, commandBuffer: buffer,
+                bounds: CGRect(origin: .zero, size: size), colorSpace: frame.space.cgColorSpace)
+            if let pending { surface.markPresentationEncoded(revision: pending,
+                drawableAcquisitionMS: 0, presentationEncodingMS: 0) }
+            buffer.present(drawable)
+            drawing = true
+            let revision = surface.revision
+            let generation = surface.presentationTextureGeneration
+            buffer.addCompletedHandler { [weak self, weak surface] command in
+                let succeeded = command.status == .completed
+                let completionTime = LiveEditTelemetryClock.now
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.drawing = false
+                    if succeeded {
+                        if let display { surface?.markPresentationSucceeded(displayRevision: display) }
+                        if let pending {
+                            _ = surface?.markDrawablePresented(revision: pending, time: completionTime)
+                        }
+                        if surface?.revision == revision {
+                            self.lastRevision = revision; self.lastNavigation = self.navigation
+                            self.lastSize = size
+                        }
+                    } else if let pending { surface?.rejectPresentation(displayRevision: pending) }
+                    if self.redrawPending { self.redrawPending = false; self.view?.setNeedsDisplay() }
+                }
+            }
+            if let pending {
+                surface.markPresentationSubmitted(revision: pending)
+            }
+            buffer.commit()
+            surface.encodeDeferredPresentationHistogramSample()
+            _ = generation
+        }
+    }
+}
 #endif
