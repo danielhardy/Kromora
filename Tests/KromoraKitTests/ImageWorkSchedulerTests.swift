@@ -233,7 +233,7 @@ final class ImageWorkSchedulerTests: XCTestCase {
         XCTAssertEqual(outcomes, [.completed])
     }
 
-    func testMemoryPressureCancelsSpeculativeWorkButKeepsPinnedSupport() async throws {
+    func testMemoryPressureCancelsSpeculativeWorkButKeepsDemandedWork() async throws {
         let scheduler = ImageWorkScheduler(
             configuration: .init(maxConcurrentThumbnails: 1, maxQueuedThumbnails: 8))
         let gate = Gate()
@@ -244,17 +244,60 @@ final class ImageWorkSchedulerTests: XCTestCase {
         }
         try await waitUntil("the visible thumbnail") { started == ["running"] }
 
-        scheduler.enqueue(id: .init("speculative"), lane: .thumbnail, priority: .background) {
-            started.append("speculative")
-        }
+        var speculativeOutcomes: [ImageWorkScheduler.TerminalOutcome] = []
         scheduler.enqueue(
-            id: .init("pinned"), lane: .thumbnail, priority: .background, pinned: true
-        ) { started.append("pinned") }
+            id: .init("speculative"), lane: .thumbnail, priority: .background, speculative: true,
+            onTerminal: { speculativeOutcomes.append($0) }
+        ) { started.append("speculative") }
+        // Visible cells far from the selection carry these priorities; neither is speculative.
+        scheduler.enqueue(id: .init("visible"), lane: .thumbnail, priority: .visibleGrid) {
+            started.append("visible")
+        }
+        scheduler.enqueue(id: .init("far"), lane: .thumbnail, priority: .background) {
+            started.append("far")
+        }
         scheduler.updateResourceConditions(.init(memoryPressure: true))
-        XCTAssertEqual(scheduler.pendingThumbnailCount, 1)
+        XCTAssertEqual(scheduler.pendingThumbnailCount, 2)
+
+        scheduler.enqueue(
+            id: .init("refused"), lane: .editor, priority: .background, speculative: true,
+            onTerminal: { speculativeOutcomes.append($0) }
+        ) { started.append("refused") }
+        XCTAssertEqual(speculativeOutcomes, [.cancelled, .rejected])
+        scheduler.enqueue(id: .init("editor"), lane: .editor, priority: .activeEditor) {
+            started.append("editor")
+        }
+        try await waitUntil("interaction to start under pressure") { started.contains("editor") }
+
         await gate.releaseAll()
         try await waitUntil("the scheduler to drain") { scheduler.isIdle }
-        XCTAssertEqual(started, ["running", "pinned"])
+        XCTAssertEqual(started, ["running", "editor", "visible", "far"])
+    }
+
+    func testPressureCancelsRunningSpeculativeWorkAndRecoveryAdmitsItAgain() async throws {
+        let scheduler = ImageWorkScheduler()
+        let gate = Gate()
+        var outcomes: [ImageWorkScheduler.TerminalOutcome] = []
+        var started = 0
+        scheduler.enqueue(
+            id: .init("prefetch"), lane: .editor, priority: .background, speculative: true,
+            onTerminal: { outcomes.append($0) }
+        ) {
+            started += 1
+            await gate.wait()
+        }
+        try await waitUntil("the prefetch to start") { started == 1 }
+
+        scheduler.updateResourceConditions(.init(thermalState: .serious))
+        XCTAssertEqual(outcomes, [.cancelled])
+        await gate.releaseAll()
+        try await waitUntil("the cancelled prefetch to drain") { scheduler.isIdle }
+
+        scheduler.updateResourceConditions(.normal)
+        scheduler.enqueue(
+            id: .init("prefetch"), lane: .editor, priority: .background, speculative: true
+        ) { started += 1 }
+        try await waitUntil("the prefetch after recovery") { started == 2 }
     }
 
     func testMobileBudgetsAreTieredAndPressureOnlyReducesAdmission() {

@@ -455,7 +455,7 @@ final class LibraryBrowsingCoordinator {
             let identity = asset.source.portableIdentity
             hintJobs[id] = jobID
             _ = scheduler.enqueueFrameRead(
-                id: jobID, priority: .background,
+                id: jobID, priority: .background, speculative: true,
                 onTerminal: { [weak self] outcome in
                     guard let self else { return }
                     self.hintJobs.removeValue(forKey: id)

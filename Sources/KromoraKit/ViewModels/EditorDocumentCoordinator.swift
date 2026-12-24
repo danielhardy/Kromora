@@ -41,6 +41,7 @@ final class EditorDocumentCoordinator {
 
     @ObservationIgnored private(set) var maximumResidentSessions: Int
     @ObservationIgnored private(set) var maximumResidentSessionBytes: Int
+    @ObservationIgnored private let unconstrainedBudget: (sessions: Int, bytes: Int)
     /// Assets that must stay resident besides the active one (outstanding source requests).
     @ObservationIgnored var pinnedAssetIDs: () -> Set<PhotoAssetID> = { [] }
     /// Whether an asset has unsaved, queued, in-flight, or failed-save edits.
@@ -55,6 +56,7 @@ final class EditorDocumentCoordinator {
     ) {
         self.maximumResidentSessions = maximumResidentSessions
         self.maximumResidentSessionBytes = maximumResidentSessionBytes
+        unconstrainedBudget = (maximumResidentSessions, maximumResidentSessionBytes)
     }
 
     var canUndo: Bool { activeHistory.canUndo }
@@ -226,11 +228,19 @@ final class EditorDocumentCoordinator {
         }
     }
 
-    /// Tighten the clean working set during resource pressure. Dirty, active and in-flight
-    /// sessions remain pinned even when they put the resident set above these targets.
-    func updateRetentionBudget(maximumSessions: Int, maximumBytes: Int) {
-        maximumResidentSessions = max(1, maximumSessions)
-        maximumResidentSessionBytes = max(1, maximumBytes)
+    /// Tighten the clean working set during resource pressure, and restore it afterwards. Dirty,
+    /// active and in-flight sessions remain pinned even when they put the set above the targets.
+    func applyResourceConditions(_ conditions: ImageWorkScheduler.ResourceConditions) {
+        let limit: (sessions: Int, bytes: Int) =
+            if conditions.memoryPressure {
+                (4, 24 * 1024 * 1024)
+            } else if conditions.isConstrained {
+                (8, 48 * 1024 * 1024)
+            } else {
+                unconstrainedBudget
+            }
+        maximumResidentSessions = min(limit.sessions, unconstrainedBudget.sessions)
+        maximumResidentSessionBytes = min(limit.bytes, unconstrainedBudget.bytes)
         evictIfNeeded()
     }
 

@@ -4945,20 +4945,7 @@ extension AppViewModel: IdleFrameWarmerDestination {
     func idleFrameWarmerApplyResourceConditions(
         _ conditions: ImageWorkScheduler.ResourceConditions
     ) {
-        #if os(iOS)
-        if conditions.memoryPressure {
-            editorDocument.updateRetentionBudget(
-                maximumSessions: 4, maximumBytes: 24 * 1024 * 1024)
-        } else if conditions.thermalState >= .serious || conditions.lowPowerModeEnabled {
-            editorDocument.updateRetentionBudget(
-                maximumSessions: 8, maximumBytes: 48 * 1024 * 1024)
-        } else {
-            editorDocument.updateRetentionBudget(
-                maximumSessions: EditorDocumentCoordinator.defaultMaximumResidentSessions,
-                maximumBytes: EditorDocumentCoordinator.defaultMaximumResidentSessionBytes
-            )
-        }
-        #endif
+        editorDocument.applyResourceConditions(conditions)
     }
 
     func idleFrameWarmerPlanInput() -> IdleFrameWarmPlanInput? {

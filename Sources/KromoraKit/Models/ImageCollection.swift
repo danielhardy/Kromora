@@ -1292,7 +1292,7 @@ final class ImageCollectionPresentationModel {
             let enqueuedAt = clock.now
             let isVisible = visibleSet.contains(id)
             let admitted = scheduler.enqueueFrameRead(
-                id: jobID, priority: readPriority,
+                id: jobID, priority: readPriority, speculative: !isVisible,
                 onTerminal: { [weak self] outcome in
                     self?.finishFrameRead(id, jobID: jobID, generation: generation, outcome: outcome)
                 },

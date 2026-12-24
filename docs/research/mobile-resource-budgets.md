@@ -81,6 +81,14 @@ in-memory thumbnail cache plus the live packed-frame index (entries and addresse
 packed store. The remaining classes (analysis, render intermediates) and the memory-warning /
 thermal triggers stay with their owning tickets (P3-02 owns process-wide admission).
 
+Production status (P3-02 / KRMA-1321), iOS only: the shared `ImageWorkScheduler` lowers thumbnail
+and frame-read limits under memory warning, serious thermal state or Low Power Mode, and cancels
+and refuses work its caller marked `speculative` (preview prefetch, off-screen and launch-hint
+frame reads, idle warming). Priority does not mark speculation: visible cells far from the
+selection run at `.background`. Clean editor sessions are retained under a tighter budget. A
+memory warning has no matching recovery signal, so it holds for a provisional 60 seconds. Trimming
+thumbnail, preview and render caches on a warning is not wired yet.
+
 ## Dirty-session checkpoints
 
 Reuses the P0-05 policy. The runner calls `SessionCheckpointing.checkpoint` **before** a job is

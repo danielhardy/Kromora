@@ -118,6 +118,13 @@ final class IdleWarmTestDestination: IdleFrameWarmerDestination {
     private(set) var materializedPageSizes: [Int] = []
     private(set) var planInputRequestCount = 0
     var onMaterialize: (@MainActor () -> Void)?
+    private(set) var appliedResourceConditions: [ImageWorkScheduler.ResourceConditions] = []
+
+    func idleFrameWarmerApplyResourceConditions(
+        _ conditions: ImageWorkScheduler.ResourceConditions
+    ) {
+        appliedResourceConditions.append(conditions)
+    }
 
     func idleFrameWarmerPlanInput() -> IdleFrameWarmPlanInput? {
         planInputRequestCount += 1
@@ -212,7 +219,8 @@ final class IdleFrameWarmerCoordinatorTests: TempDirectoryTestCase {
     private func makeHarness(
         names: [String], previewCapBytes: Int64 = LatestPreviewFrameStore.defaultCapBytes,
         decodeProbe: IdleWarmDecodeProbe? = nil, pageSize: Int = 24,
-        planProbe: IdleWarmPlanProbe = IdleWarmPlanProbe()
+        planProbe: IdleWarmPlanProbe = IdleWarmPlanProbe(),
+        adaptsToResourcePressure: Bool = false, memoryPressureHold: Duration = .seconds(60)
     ) async throws -> Harness {
         let urls = try names.enumerated().map { index, name in
             try Fixtures.writeGradientPNG(
@@ -273,7 +281,8 @@ final class IdleFrameWarmerCoordinatorTests: TempDirectoryTestCase {
                 await planProbe.record()
                 return await destination.rankedEntries()
             },
-            pageSize: pageSize, destination: destination
+            pageSize: pageSize, adaptsToResourcePressure: adaptsToResourcePressure,
+            memoryPressureHold: memoryPressureHold, destination: destination
         )
         return Harness(
             coordinator: coordinator, scheduler: scheduler, engine: engine,
@@ -306,6 +315,37 @@ final class IdleFrameWarmerCoordinatorTests: TempDirectoryTestCase {
         await harness.previewStore.waitForPendingWrites()
         await harness.scheduler.cancelAllAndWait()
         await harness.package.shutdown()
+    }
+
+    // MARK: Resource pressure
+
+    func testMemoryWarningOutlastsLaterSchedulingAndWarmingResumesAfterTheHold() async throws {
+        let harness = try await makeHarness(
+            names: ["a.png"], adaptsToResourcePressure: true,
+            memoryPressureHold: .milliseconds(300)
+        )
+        harness.coordinator.memoryPressureChanged()
+        // Ordinary preview completion reschedules the warmer; that must not lift the pressure.
+        harness.coordinator.schedule()
+        XCTAssertTrue(harness.scheduler.resourceConditions.memoryPressure)
+        XCTAssertEqual(harness.destination.appliedResourceConditions.last?.memoryPressure, true)
+        XCTAssertEqual(harness.destination.planInputRequestCount, 0)
+
+        try await waitUntil("warming after the hold") {
+            harness.coordinator.progress == IdleFrameWarmerProgress(done: 1, remaining: 0)
+        }
+        XCTAssertFalse(harness.scheduler.resourceConditions.memoryPressure)
+        XCTAssertEqual(harness.destination.appliedResourceConditions.last?.memoryPressure, false)
+        await finish(harness)
+    }
+
+    func testResourcePressureDoesNotChangePolicyWhereAdaptationIsOff() async throws {
+        let harness = try await makeHarness(names: ["a.png"])
+        harness.coordinator.memoryPressureChanged()
+        harness.coordinator.schedule()
+        XCTAssertEqual(harness.scheduler.resourceConditions, .normal)
+        XCTAssertTrue(harness.destination.appliedResourceConditions.isEmpty)
+        await finish(harness)
     }
 
     // MARK: Planning

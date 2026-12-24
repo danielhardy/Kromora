@@ -104,18 +104,22 @@ final class EditorSessionEvictionTests: TempDirectoryTestCase {
     func testPressureCanTightenRetentionWithoutEvictingDirtySessions() throws {
         let editor = EditorDocumentCoordinator(maximumResidentSessions: 8)
         var ids: [PhotoAssetID] = []
-        for index in 0..<5 {
+        for index in 0..<6 {
             let id = try reference(index).1
             ids.append(id)
             editor.apply(document(Double(index + 1) / 10), to: id)
         }
         editor.isDirty = { $0 == ids[0] }
 
-        editor.updateRetentionBudget(maximumSessions: 2, maximumBytes: 1 << 30)
+        editor.applyResourceConditions(.init(memoryPressure: true))
 
-        XCTAssertEqual(editor.maximumResidentSessions, 2)
+        XCTAssertEqual(editor.maximumResidentSessions, 4)
+        XCTAssertEqual(editor.retainedSessionCount, 4)
         XCTAssertEqual(editor.session(for: ids[0])?.document.light.exposure, 0.1)
-        XCTAssertLessThanOrEqual(editor.retainedSessionCount, 2)
+        XCTAssertNil(editor.session(for: ids[1]), "the oldest clean session goes first")
+
+        editor.applyResourceConditions(.normal)
+        XCTAssertEqual(editor.maximumResidentSessions, 8, "recovery restores the injected budget")
     }
 
     // MARK: Active undo and grouping

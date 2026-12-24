@@ -1197,7 +1197,8 @@ final class PreviewAdmissionCoordinator {
             else { return }
             let engine = self.prefetchEngine
             self.workScheduler.enqueue(
-                id: self.adjacentPreviewPrefetchJobID, lane: .editor, priority: .background
+                id: self.adjacentPreviewPrefetchJobID, lane: .editor, priority: .background,
+                speculative: true
             ) { [weak destination, engine] in
                 guard !Task.isCancelled, let destination,
                     destination.admissionActiveAssetID == assetID,

@@ -125,6 +125,10 @@ final class ImageWorkScheduler {
         var thermalState: ThermalState = .nominal
         var memoryPressure = false
         static let normal = ResourceConditions()
+
+        var isConstrained: Bool {
+            memoryPressure || lowPowerModeEnabled || thermalState >= .serious
+        }
     }
 
     struct Admission: Sendable, Equatable {
@@ -155,6 +159,8 @@ final class ImageWorkScheduler {
         /// A support job the user is visibly waiting on (an empty side-by-side Original pane).
         /// It is not evicted by a newer active-editor job and starts ahead of queued ones.
         var isPinned = false
+        /// Work nothing on screen or the user is waiting for; dropped under resource pressure.
+        var isSpeculative = false
         /// When the job was admitted to the queue. Its wait until start is the lane stall it saw.
         var enqueuedAt = ContinuousClock.now
     }
@@ -184,6 +190,7 @@ final class ImageWorkScheduler {
         /// Set when a newer request replaced this operation through `supersede`. Only editor-lane
         /// work reads it; see `editorLaneAdmitsStart`.
         var isSuperseded = false
+        var isSpeculative = false
     }
 
     private let baselineConfiguration: Configuration
@@ -229,10 +236,11 @@ final class ImageWorkScheduler {
 
     init(configuration: Configuration? = nil) {
         #if os(iOS)
-        let base = configuration
-            ?? Configuration.mobile(physicalMemory: ProcessInfo.processInfo.physicalMemory)
+            let base =
+                configuration
+                ?? Configuration.mobile(physicalMemory: ProcessInfo.processInfo.physicalMemory)
         #else
-        let base = configuration ?? .default
+            let base = configuration ?? .default
         #endif
         let selected = Configuration(
             maxConcurrentThumbnails: max(0, base.maxConcurrentThumbnails),
@@ -247,17 +255,16 @@ final class ImageWorkScheduler {
         self.configuration = selected
     }
 
-    /// Apply runtime pressure without changing editor, user-requested package I/O, or accepted
-    /// visible work. Speculative thumbnail and frame-read work is cancelled when memory is tight.
+    /// Apply runtime pressure. While constrained, work its caller declared speculative is
+    /// cancelled and refused. Priority does not identify it: a visible grid cell far from the
+    /// selection is `.background`, so visible and user-requested work is never cancelled here.
     func updateResourceConditions(_ conditions: ResourceConditions) {
         resourceConditions = conditions
         configuration = baselineConfiguration.constrained(for: conditions)
-        if conditions.memoryPressure || conditions.thermalState >= .serious
-            || conditions.lowPowerModeEnabled {
-            let speculative = queued.values.filter {
-                ($0.lane == .thumbnail || $0.lane == .frameRead)
-                    && $0.priority.rawValue >= Priority.adjacentFilmstrip.rawValue && !$0.isPinned
-            }.map(\.id)
+        if conditions.isConstrained {
+            let speculative =
+                queued.values.filter(\.isSpeculative).map(\.id)
+                + running.values.filter(\.isSpeculative).map(\.id)
             for id in speculative { cancel(id: id, countAsCancellation: true) }
         }
         pump()
@@ -342,15 +349,21 @@ final class ImageWorkScheduler {
         lane: Lane,
         priority: Priority,
         pinned: Bool = false,
+        speculative: Bool = false,
         onTerminal: @escaping TerminalHandler = { _ in },
         operation: @escaping Operation
     ) -> Bool {
         cancel(id: id, countAsCancellation: false)
+        if speculative && resourceConditions.isConstrained {
+            onTerminal(.rejected)
+            return false
+        }
 
         nextSequence &+= 1
         let job = Job(
             id: id, lane: lane, priority: priority, sequence: nextSequence,
-            operation: .mainActor(operation), onTerminal: onTerminal, isPinned: pinned
+            operation: .mainActor(operation), onTerminal: onTerminal, isPinned: pinned,
+            isSpeculative: speculative
         )
 
         if lane == .thumbnail {
@@ -443,15 +456,20 @@ final class ImageWorkScheduler {
     func enqueueFrameRead(
         id: JobID,
         priority: Priority = .visibleGrid,
+        speculative: Bool = false,
         onTerminal: @escaping TerminalHandler = { _ in },
         operation: @escaping PackageIOOperation
     ) -> Bool {
         cancel(id: id, countAsCancellation: false)
+        if speculative && resourceConditions.isConstrained {
+            onTerminal(.rejected)
+            return false
+        }
 
         nextSequence &+= 1
         let job = Job(
             id: id, lane: .frameRead, priority: priority, sequence: nextSequence,
-            operation: .packageIO(operation), onTerminal: onTerminal
+            operation: .packageIO(operation), onTerminal: onTerminal, isSpeculative: speculative
         )
         guard configuration.maxConcurrentFrameReads > 0 else {
             onTerminal(.rejected)
@@ -698,7 +716,7 @@ final class ImageWorkScheduler {
             }
             running[next.id] = Running(
                 id: next.id, lane: next.lane, priority: next.priority, token: token, task: task,
-                onTerminal: next.onTerminal
+                onTerminal: next.onTerminal, isSpeculative: next.isSpeculative
             )
             peakRunningFrameReadCount = max(peakRunningFrameReadCount, physicalCount(in: .frameRead))
         }

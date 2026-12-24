@@ -2,7 +2,7 @@ import CoreGraphics
 import CoreImage
 import Foundation
 #if os(iOS)
-import UIKit
+    import UIKit
 #endif
 
 struct IdleFrameWarmerConditions: Sendable, Equatable {
@@ -200,6 +200,20 @@ final class IdleFrameWarmerCoordinator {
     private var photoCompletionWaiters: [CheckedContinuation<Void, Never>] = []
     private var environmentObservers: [NSObjectProtocol] = []
     private(set) var progress = IdleFrameWarmerProgress.zero
+    private let adaptsToResourcePressure: Bool
+    private let memoryPressureHold: Duration
+    private var memoryPressureRecoveryTask: Task<Void, Never>?
+    /// Latched by a memory warning. The system reports no recovery, so it expires after a hold.
+    private var isUnderMemoryPressure = false
+
+    /// Mac scheduling and retention policy does not change with system conditions.
+    static var platformAdaptsToResourcePressure: Bool {
+        #if os(iOS)
+            true
+        #else
+            false
+        #endif
+    }
 
     init(
         scheduler: ImageWorkScheduler,
@@ -213,6 +227,9 @@ final class IdleFrameWarmerCoordinator {
         observesSystemChanges: Bool = true,
         planProvider: @escaping IdleFrameWarmPlanProvider = IdleFrameWarmPlanner.detached,
         pageSize: Int = 24,
+        adaptsToResourcePressure: Bool = IdleFrameWarmerCoordinator
+            .platformAdaptsToResourcePressure,
+        memoryPressureHold: Duration = .seconds(60),
         destination: (any IdleFrameWarmerDestination)? = nil
     ) {
         self.scheduler = scheduler
@@ -226,6 +243,8 @@ final class IdleFrameWarmerCoordinator {
         self.destination = destination
         self.planProvider = planProvider
         self.pageSize = max(1, pageSize)
+        self.adaptsToResourcePressure = adaptsToResourcePressure
+        self.memoryPressureHold = memoryPressureHold
         if observesSystemChanges { observeSystemChanges() }
     }
 
@@ -253,6 +272,8 @@ final class IdleFrameWarmerCoordinator {
     func shutdown() async {
         let task = idleTask
         cancel(resetProgress: true)
+        memoryPressureRecoveryTask?.cancel()
+        memoryPressureRecoveryTask = nil
         for observer in environmentObservers { notificationCenter.removeObserver(observer) }
         environmentObservers.removeAll()
         await task?.value
@@ -261,7 +282,8 @@ final class IdleFrameWarmerCoordinator {
     }
 
     private var canStartNow: Bool {
-        guard let destination, destination.idleFrameWarmerIsReady,
+        guard !isUnderMemoryPressure,
+              let destination, destination.idleFrameWarmerIsReady,
               !destination.idleFrameWarmerIsBlocked,
               destination.idleFrameWarmerConditions.permitsWork else { return false }
         return true
@@ -325,7 +347,7 @@ final class IdleFrameWarmerCoordinator {
                     (continuation: CheckedContinuation<PhotoOutcome, Never>) in
                     let completion = PhotoCompletion(continuation)
                     _ = scheduler.enqueue(
-                        id: jobID, lane: .editor, priority: .background,
+                        id: jobID, lane: .editor, priority: .background, speculative: true,
                         onTerminal: { _ in completion.finish() }
                     ) { [weak self] in
                         guard let self else { return }
@@ -529,7 +551,7 @@ final class IdleFrameWarmerCoordinator {
     }
 
     private func canContinue(generation expected: UInt64) -> Bool {
-        guard !Task.isCancelled, generation == expected,
+        guard !Task.isCancelled, generation == expected, !isUnderMemoryPressure,
               let destination, destination.idleFrameWarmerIsReady,
               !destination.idleFrameWarmerIsBlocked,
               destination.idleFrameWarmerConditions.permitsWork else { return false }
@@ -568,14 +590,14 @@ final class IdleFrameWarmerCoordinator {
             )
         }
         #if os(iOS)
-        environmentObservers.append(
-            notificationCenter.addObserver(
-                forName: UIApplication.didReceiveMemoryWarningNotification, object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.memoryPressureChanged() }
-            }
-        )
+            environmentObservers.append(
+                notificationCenter.addObserver(
+                    forName: UIApplication.didReceiveMemoryWarningNotification, object: nil,
+                    queue: .main
+                ) { [weak self] _ in
+                    Task { @MainActor [weak self] in self?.memoryPressureChanged() }
+                }
+            )
         #endif
     }
 
@@ -589,15 +611,23 @@ final class IdleFrameWarmerCoordinator {
         }
     }
 
-    private func memoryPressureChanged() {
-        let conditions = ImageWorkScheduler.ResourceConditions(memoryPressure: true)
-        scheduler.updateResourceConditions(conditions)
-        destination?.idleFrameWarmerApplyResourceConditions(conditions)
+    /// Tighten budgets for `memoryPressureHold`, then restore them and resume warming. A repeated
+    /// warning restarts the hold.
+    func memoryPressureChanged() {
+        guard adaptsToResourcePressure else { return }
+        isUnderMemoryPressure = true
         cancel()
+        applyResourceConditions()
+        memoryPressureRecoveryTask?.cancel()
+        memoryPressureRecoveryTask = Task { [weak self, memoryPressureHold] in
+            do { try await Task.sleep(for: memoryPressureHold) } catch { return }
+            self?.isUnderMemoryPressure = false
+            self?.schedule()
+        }
     }
 
     private func applyResourceConditions() {
-        guard let destination else { return }
+        guard adaptsToResourcePressure, let destination else { return }
         let conditions = destination.idleFrameWarmerConditions
         let thermal: ImageWorkScheduler.ThermalState
         switch ProcessInfo.processInfo.thermalState {
@@ -609,7 +639,8 @@ final class IdleFrameWarmerCoordinator {
         }
         let resources = ImageWorkScheduler.ResourceConditions(
             lowPowerModeEnabled: conditions.isLowPowerModeEnabled,
-            thermalState: thermal
+            thermalState: thermal,
+            memoryPressure: isUnderMemoryPressure
         )
         scheduler.updateResourceConditions(resources)
         destination.idleFrameWarmerApplyResourceConditions(resources)
