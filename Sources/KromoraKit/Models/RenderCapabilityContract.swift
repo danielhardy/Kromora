@@ -8,6 +8,8 @@ import ImageIO
 /// and managed original and offer a useful retry path.
 enum RenderCapabilityContract {
     static func validateOutput(_ output: RenderOutput) throws {
+        // Every render passes through here; only an encode needs the Image I/O registry.
+        guard case .encoded = output else { return }
         try validateOutput(
             output, destinations: CGImageDestinationCopyTypeIdentifiers() as? [String] ?? [])
     }

@@ -212,10 +212,10 @@ there. The partition is a recorded exclusion list and two test plans, not a copy
   - *Source-tree scans.* Methods that read `Sources/`, `scripts/` or the starter-Look sources through `#filePath`
     (for example `RAWDevelopSettingsTests/testEveryGatedAdjustmentIsAppliedOnlyBehindItsOwnSupportedFlag`) are host
     checks. They would pass on a simulator only because it shares the host file system.
-  - *Simulator render divergence* (open findings, not fixed here): `ToneCurveEngineContextTests` renders pure white
-    through the table-lookup tone-curve Core Image kernel on the iOS 26.5 simulator where the Mac renders the curve
-    value, and `VisionSemanticMaskProviderTests` fails with "Could not create inference context" in the render plan.
-    Whether either also happens on a device is unknown until B5; the owner is P1-09 and P3-01.
+  - *Simulator render divergence* (open finding): `VisionSemanticMaskProviderTests` fails with "Could not create
+    inference context" in the render plan. Whether it also happens on a device is unknown until B5.
+    (`ToneCurveEngineContextTests` was skipped here until KRMA-1315 fixed the tone-curve kernel's lookup coordinates;
+    it now runs in both plans.)
   - *Simulator time.* `SlideLookGeneratorTests/testMalformedEncodingHeaderCannotFallBackToSRGBTransfer` took 560 s on
     the simulator and 1.1 s on the Mac host. Test timeouts do not interrupt that synchronous stall.
   - *A test-side race.* `VirtualCopyMetadataCoordinatorTests/testNoSourceClearsAndShutdownRejectsLatePublication`

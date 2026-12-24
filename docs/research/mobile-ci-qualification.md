@@ -241,7 +241,8 @@ What differs from the proposal above, and what P1-12 inherits:
   expired limit as an incomplete gate. (3) Never rerun a hung test silently: one race (`VirtualCopyMetadataCoordinatorTests`)
   and one 560 s stall are recorded as skips with reasons instead.
 - **Open findings** for P1-09 and P3-01, with no device evidence yet: the tone-curve table-lookup kernel renders white
-  and Vision cannot create an inference context on the simulator.
+  and Vision cannot create an inference context on the simulator. (The tone-curve finding was later fixed by
+  KRMA-1315: the kernel passed a pixel coordinate to `sample` without `samplerTransform`.)
 
 ### P1-12 outcome (KRMA-1312, 22 December 2026)
 

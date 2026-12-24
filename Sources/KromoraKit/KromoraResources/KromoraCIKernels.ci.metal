@@ -508,7 +508,10 @@ static float toneCurveChannel(sampler curve, float linear, int channel) {
     float encoded = toneCurveEncode(linear);
     float clamped = clamp(encoded, 0.0, 1.0);
     // +0.5 lands on the texel center (texel i spans [i, i+1)).
-    float4 texel = sample(curve, float2(clamped * toneCurveLastTexel + 0.5, 0.5));
+    // The lookup coordinate is in the table's pixel space, while `sample` takes sampler space, which
+    // is not the same on every destination (the iOS simulator read past the table and returned white).
+    float2 lookup = float2(clamped * toneCurveLastTexel + 0.5, 0.5);
+    float4 texel = sample(curve, samplerTransform(curve, lookup));
     float mapped = channel == 0 ? texel.r : (channel == 1 ? texel.g : texel.b);
     return toneCurveDecode(mapped + (encoded - clamped));
 }

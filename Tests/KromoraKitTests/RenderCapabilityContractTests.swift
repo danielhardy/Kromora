@@ -15,6 +15,15 @@ final class RenderCapabilityContractTests: XCTestCase {
             ))
     }
 
+    func testEveryOfferedExportFormatIsAdmittedByTheRunningPlatform() {
+        for format in ExportFormat.allCases {
+            XCTAssertNoThrow(
+                try RenderCapabilityContract.validateOutput(
+                    .encoded(format: format, quality: 0.9)),
+                "\(format.rawValue)")
+        }
+    }
+
     func testMissingEncoderFailsExplicitlyWithoutChangingRequestValues() throws {
         let document = EditDocument(adjustments: [.exposure(ev: 1.25)])
         let output = RenderOutput.encoded(format: .heif, quality: 0.9)

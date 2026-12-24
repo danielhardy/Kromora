@@ -91,7 +91,6 @@
         "SlideLookGeneratorTests/testBundledWarmToneMatchesTheGenerator()",
         "SlideLookGeneratorTests/testMalformedEncodingHeaderCannotFallBackToSRGBTransfer()",
         "SyntheticLibraryGeneratorPerformanceTests",
-        "ToneCurveEngineContextTests",
         "VirtualCopyMetadataCoordinatorTests/testNoSourceClearsAndShutdownRejectsLatePublication()",
         "VisionSemanticMaskProviderTests/testNoFaceIsReportedAsTypedFailureForValidImage()",
         "VisionSemanticMaskProviderTests/testNoForegroundIsEmptyAndBackgroundIsItsComplementThroughCoordinator()"
