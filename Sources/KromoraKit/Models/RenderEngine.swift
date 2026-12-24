@@ -1249,6 +1249,7 @@ actor RenderEngine: RenderEngining {
         // before doing any work so cancellation drops queued superseded values instead of making
         // the coordinator wait for an obsolete graph to rasterize.
         try Task.checkCancellation()
+        try RenderCapabilityContract.validateOutput(request.output)
         beginRenderRequest(request)
         defer { endRenderRequest(request) }
         if let options = request.exportOptions {

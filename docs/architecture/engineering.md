@@ -127,6 +127,18 @@ seams may accept completed `sending CIImage` values back into the engine. Otherw
 request values and rendered values cross the boundary. New work should use the existing
 request funnel and injected protocol seams rather than adding a second renderer or context.
 
+Render admission follows the saved document and the running platform. Required custom kernels are
+derived from the active document by `RenderKernelRequirements` and checked before evaluation; a
+missing kernel fails the render or export instead of dropping that stage. Input support is declared
+by `ImageDecoder`'s standard and RAW format sets, with actual Image I/O/Core Image/RAW decoder
+construction determining whether a particular source can be opened. Export format choices come
+from `ExportFormat`, but the shared `RenderCapabilityContract` also checks Image I/O's runtime
+destination registry before building an encoded render. An unavailable encoder returns an explicit
+unsupported-format error before writing a destination. These failures do not mutate `EditDocument`
+or source bytes; callers retain the managed original and can retry with a supported capability.
+Simulator compilation and deterministic fakes establish shared graph/output contracts, while
+device-specific RAW, Vision and codec availability remains qualification evidence (B5-02).
+
 Interactive preview decode budgets 1.5 MP for a fit view and 4 MP of visible pixels for a zoomed view
 (a source ROI smaller than the source) so zoomed previews are not upscaled while a slider drags.
 ROI scaling is capped at 36 MP across the full decoded source per 16.7 ms frame budget; longer or
