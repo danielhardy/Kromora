@@ -164,19 +164,6 @@ struct LocalLibraryManagerView: View {
                 LibraryTransferService.uniqueExportName(for: activeID))
             accessURL = folder
         #endif
-        let estimate: (snapshot: Int64, peak: Int64, available: Int64?)
-        do {
-            estimate = try transferService.exportSpaceEstimate(
-                for: package.rootURL, destination: accessURL)
-        } catch {
-            errorMessage = "Could not check free space for this library export."
-            return
-        }
-        if let available = estimate.available, estimate.peak > available {
-            errorMessage =
-                "Export needs about \(byteDescription(estimate.peak)); only \(byteDescription(available)) is available on the destination volume."
-            return
-        }
         let access = SecurityScopedResourceAccess.systemGranted(for: accessURL)
         transferError = nil
         transferMessage = "Exporting and verifying library…"
@@ -369,7 +356,7 @@ struct LocalLibraryManagerView: View {
             ])
             availableBytes = values.volumeAvailableCapacityForImportantUsage.map { Int64($0) }
             if let packageURL = launch.viewModel?.portablePackageURL,
-                let estimate = try? transferService.exportSpaceEstimate(
+                let estimate = try? await transferService.exportSpaceEstimate(
                     for: packageURL, destination: packageURL)
             {
                 exportEstimateText =

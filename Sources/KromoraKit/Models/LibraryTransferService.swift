@@ -60,15 +60,20 @@ final class LibraryTransferService {
             "Kromora-Library-\(id.uuidString.prefix(8))-\(formatter.string(from: now)).kromoratransfer"
     }
 
-    func exportSpaceEstimate(for packageURL: URL, destination: URL) throws -> (
+    /// Peak bytes are the snapshot copy plus the archive written beside it. The package walk runs
+    /// off the main actor.
+    func exportSpaceEstimate(for packageURL: URL, destination: URL) async throws -> (
         snapshot: Int64, peak: Int64, available: Int64?
     ) {
-        let snapshot = Self.directorySize(packageURL)
-        let peak = snapshot.multipliedReportingOverflow(by: 2)
-        return (
-            snapshot, peak.overflow ? Int64.max : peak.partialValue,
-            try availableSpace(destination)
-        )
+        let spaceProvider = availableSpace
+        return try await Self.run {
+            let snapshot = Self.canonicalSize(of: packageURL)
+            let peak = snapshot.multipliedReportingOverflow(by: 2)
+            return (
+                snapshot, peak.overflow ? Int64.max : peak.partialValue,
+                try spaceProvider(destination)
+            )
+        }
     }
 
     func exportLibrary(
@@ -81,10 +86,11 @@ final class LibraryTransferService {
         message = "Checking available space…"
         errorMessage = nil
         do {
-            let estimate = try exportSpaceEstimate(
+            let estimate = try await exportSpaceEstimate(
                 for: package.rootURL, destination: destination)
             if let available = estimate.available, estimate.peak > available {
-                throw PortableLibraryTransferArchive.Failure.insufficientSpace
+                throw PortableLibraryTransferError.insufficientExportSpace(
+                    required: estimate.peak, available: available)
             }
             message = "Exporting and verifying library…"
             let identity = try await Self.run {
@@ -187,11 +193,6 @@ final class LibraryTransferService {
         let availableBytes = free.map { UInt64(max(0, $0)) }
         _ = try PortableLibraryTransferArchive.importArchive(
             at: archive, to: snapshot, availableBytes: availableBytes, isCancelled: isCancelled)
-        let snapshotSize = Self.directorySize(snapshot)
-        let (required, overflow) = snapshotSize.multipliedReportingOverflow(by: 2)
-        if let free, overflow || required > free {
-            throw PortableLibraryTransferArchive.Failure.insufficientSpace
-        }
         let identity = try PortableLibraryBackup.identity(at: snapshot, isCancelled: isCancelled)
         var comparisons: [PortableLibrarySnapshotInstanceComparison] = []
         var entries = try registry.loadSnapshot().entries
@@ -236,26 +237,49 @@ final class LibraryTransferService {
             comparisons: comparisons)
     }
 
-    nonisolated private static func directorySize(_ url: URL) -> Int64 {
-        guard
-            let enumerator = FileManager.default.enumerator(
-                at: url, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles])
-        else { return 0 }
-        return enumerator.reduce(Int64(0)) { total, item in
-            guard let file = item as? URL,
-                let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize
-            else { return total }
+    /// Size of the bytes a snapshot carries. Rebuildable projections such as `Derived/` are not
+    /// exported, so counting them would refuse exports that fit.
+    nonisolated private static func canonicalSize(of packageURL: URL) -> Int64 {
+        var total: Int64 = 0
+        func add(_ url: URL) {
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             let (sum, overflow) = total.addingReportingOverflow(Int64(size))
-            return overflow ? Int64.max : sum
+            total = overflow ? Int64.max : sum
         }
+        for path in PortablePackageSnapshotCopy.canonicalRoots {
+            let root = packageURL.appendingPathComponent(path)
+            // The enumerator yields nothing for a canonical root that is a single file.
+            add(root)
+            guard
+                let enumerator = FileManager.default.enumerator(
+                    at: root, includingPropertiesForKeys: [.fileSizeKey])
+            else { continue }
+            for case let file as URL in enumerator { add(file) }
+        }
+        return total
     }
 }
 
 enum PortableLibraryTransferError: Error, Equatable, LocalizedError {
     case busy
+    case insufficientExportSpace(required: Int64, available: Int64)
     var errorDescription: String? {
         switch self {
         case .busy: "A library transfer is already running."
+        case .insufficientExportSpace(let required, let available):
+            "Export needs about \(ByteCountFormatter.string(fromByteCount: required, countStyle: .file)); only \(ByteCountFormatter.string(fromByteCount: available, countStyle: .file)) is available on the destination volume."
+        }
+    }
+}
+
+extension PortableLibraryTransferArchive.Failure: LocalizedError {
+    var errorDescription: String? {
+        switch self {
+        case .invalid: "This file is not a valid Kromora library archive."
+        case .integrity: "Verification failed. The archive may be damaged or incomplete."
+        case .insufficientSpace: "There is not enough free space to complete this transfer."
+        case .destinationExists: "A file already exists at the destination. Nothing was replaced."
+        case .cancelled: "Transfer cancelled."
         }
     }
 }

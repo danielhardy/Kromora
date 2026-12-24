@@ -154,6 +154,8 @@ final class LibraryTransferServiceTests: TempDirectoryTestCase {
         } catch {
             XCTAssertEqual(error as? PortableLibraryTransferArchive.Failure, .insufficientSpace)
         }
+        XCTAssertEqual(
+            service.errorMessage, "There is not enough free space to complete this transfer.")
 
         let stagingAfter = try FileManager.default.contentsOfDirectory(
             at: FileManager.default.temporaryDirectory, includingPropertiesForKeys: nil
@@ -163,7 +165,7 @@ final class LibraryTransferServiceTests: TempDirectoryTestCase {
         XCTAssertTrue(try registry.loadSnapshot().entries.isEmpty)
     }
 
-    func testExportSpaceEstimateUsesDestinationCapacityAndSnapshotTwice() throws {
+    func testExportSpaceEstimateUsesDestinationCapacityAndSnapshotTwice() async throws {
         let package = try makeLibrary(named: "estimate")
         let destination = tempDirectory.appendingPathComponent("external")
         let service = LibraryTransferService(
@@ -174,9 +176,18 @@ final class LibraryTransferServiceTests: TempDirectoryTestCase {
                 return 1234
             })
 
-        let estimate = try service.exportSpaceEstimate(
+        let estimate = try await service.exportSpaceEstimate(
+            for: package.rootURL, destination: destination)
+        let derived = package.rootURL.appendingPathComponent("Derived/Thumbnails")
+        try FileManager.default.createDirectory(at: derived, withIntermediateDirectories: true)
+        try Data(repeating: 0, count: 1 << 20).write(
+            to: derived.appendingPathComponent("00.pack"))
+        let withCaches = try await service.exportSpaceEstimate(
             for: package.rootURL, destination: destination)
 
+        XCTAssertEqual(withCaches.snapshot, estimate.snapshot)
+        let inventory = try PortableLibraryBackup.verifiedInventory(at: package.rootURL)
+        XCTAssertGreaterThanOrEqual(estimate.snapshot, Int64(inventory.identity.totalBytes))
         XCTAssertGreaterThan(estimate.snapshot, 0)
         XCTAssertEqual(estimate.peak, estimate.snapshot * 2)
         XCTAssertEqual(estimate.available, 1234)
@@ -229,7 +240,12 @@ final class LibraryTransferServiceTests: TempDirectoryTestCase {
             _ = try await service.exportLibrary(package: package, lease: lease, to: destination)
             XCTFail("Export must refuse a destination without peak space")
         } catch {
-            XCTAssertEqual(error as? PortableLibraryTransferArchive.Failure, .insufficientSpace)
+            guard
+                case .insufficientExportSpace(let required, let available) =
+                    error as? PortableLibraryTransferError
+            else { return XCTFail("Unexpected error: \(error)") }
+            XCTAssertGreaterThan(required, available)
+            XCTAssertEqual(available, 1)
         }
         XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
         XCTAssertFalse(service.isBusy)
