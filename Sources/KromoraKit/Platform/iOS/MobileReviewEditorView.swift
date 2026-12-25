@@ -488,32 +488,27 @@
                 .padding(.vertical, 8)
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("mobile-auto-progress")
-            } else if case .failed(let message) = viewModel.autoLook.autoAdjustmentState {
-                Label(message, systemImage: "exclamationmark.triangle")
+            } else if let feedback = autoFeedback {
+                Label(feedback.message, systemImage: feedback.symbol)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal)
                     .padding(.vertical, 8)
                     .accessibilityIdentifier("mobile-auto-feedback")
-            } else if case .completed(let message) = viewModel.autoLook.autoAdjustmentState {
-                Label(message, systemImage: "wand.and.stars")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal)
-                    .padding(.vertical, 8)
-                    .accessibilityIdentifier("mobile-auto-feedback")
-            } else if case .unavailable(let message) = viewModel.autoLook.autoAdjustmentState,
-                !viewModel.canRunAutoAdjustment
-            {
-                Label(message, systemImage: "info.circle")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal)
-                    .padding(.vertical, 8)
-                    .accessibilityIdentifier("mobile-auto-feedback")
+            }
+        }
+
+        /// What the last Auto run has to say once it is no longer running.
+        private var autoFeedback: (message: String, symbol: String)? {
+            let state = viewModel.autoLook.autoAdjustmentState
+            switch state {
+            case .failed: return (state.message, "exclamationmark.triangle")
+            case .completed: return (state.message, "wand.and.stars")
+            case .cancelled: return (state.message, "xmark.circle")
+            case .unavailable where !viewModel.canRunAutoAdjustment:
+                return (state.message, "info.circle")
+            default: return nil
             }
         }
 

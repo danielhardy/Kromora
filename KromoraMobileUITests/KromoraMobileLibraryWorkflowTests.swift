@@ -187,6 +187,10 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             XCTAssertTrue(app.descendants(matching: .any)["mobile-auto-progress"].exists)
             cancel.tap()
             XCTAssertEqual(auto.label, "Auto photo adjustment")
+            XCTAssertTrue(
+                app.descendants(matching: .any)["mobile-auto-feedback"]
+                    .waitForExistence(timeout: 2),
+                "A cancelled Auto run must say that nothing changed.")
         } else {
             XCTAssertEqual(auto.label, "Auto photo adjustment")
             XCTAssertTrue(

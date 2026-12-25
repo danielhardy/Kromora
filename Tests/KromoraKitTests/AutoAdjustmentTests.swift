@@ -357,6 +357,105 @@ final class AutoAdjustmentTests: TempDirectoryTestCase {
         XCTAssertEqual(viewModel.statusMessage, "Auto cancelled; nothing was changed.")
     }
 
+    /// Applying Auto schedules a render, and publishing that render settles the Auto state. The
+    /// completion message has to outlive it, or mobile feedback vanishes as soon as it appears.
+    func testCompletionFeedbackSurvivesItsOwnRenderUntilTheDocumentChanges() async throws {
+        let fake = FakeRenderEngine()
+        let viewModel = makeHistogramAutoViewModel(fake)
+        try await openStandardImage(viewModel)
+        let reader = FakeRenderEventReader(await fake.eventStream())
+
+        viewModel.runAutoAdjustment()
+        await viewModel.waitForAutoAdjustmentCompletion()
+        let applied = viewModel.document
+        let completed = AutoAdjustmentState.completed(viewModel.statusMessage)
+        XCTAssertEqual(viewModel.autoLook.autoAdjustmentState, completed)
+
+        _ = try await TestSynchronization.nextEvent(from: reader, "the applied Auto render") {
+            if case .previewCompleted(let request) = $0 { return request.document == applied }
+            return false
+        } diagnostics: {
+            "previews=\(await fake.previewRequests.count)"
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(viewModel.autoLook.autoAdjustmentState, completed)
+        XCTAssertEqual(
+            viewModel.autoAdjustmentHelp, AutoAdjustmentState.ready.message,
+            "the Mac tooltip describes the next action, not the last outcome")
+
+        viewModel.undo()
+        XCTAssertEqual(viewModel.autoLook.autoAdjustmentState, .ready)
+
+        viewModel.redo()
+        viewModel.runAutoAdjustment()
+        await viewModel.waitForAutoAdjustmentCompletion()
+        guard case .completed = viewModel.autoLook.autoAdjustmentState else {
+            return XCTFail("an unchanged run still reports its outcome")
+        }
+        viewModel.updateDocument { $0.light.exposure += 0.25 }
+        XCTAssertEqual(viewModel.autoLook.autoAdjustmentState, .ready)
+    }
+
+    func testAppliedAutoPersistsAndReopens() async throws {
+        let url = try Fixtures.writeGradientPNG(
+            width: 32, height: 24, named: "auto-reopen.png", in: tempDirectory
+        )
+        let container = makeEditPackageFixture()
+        try container.register(url)
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine(), editStore: container.store())
+        viewModel.openImage(url: url)
+        try await waitUntil("the preview") { viewModel.previewState == .ready }
+        if let assetID = viewModel.maskingAssetID {
+            try container.register(assetID: assetID, url: url)
+        }
+        for item in viewModel.collection.items { try container.register(item) }
+        viewModel.runAutoAdjustment()
+        await viewModel.waitForAutoAdjustmentCompletion()
+        let applied = viewModel.document
+        XCTAssertFalse(applied.light.isIdentity)
+        let flushed = await viewModel.flushPendingWrites()
+        XCTAssertEqual(flushed, .success)
+
+        let item = try XCTUnwrap(viewModel.collection.items.first)
+        let stored = await container.store().load(
+            for: EditSourceReference(assetID: item.id, url: item.url))
+        XCTAssertEqual(stored.document, applied)
+    }
+
+    /// Look intensity writes the document without going through `updateDocument`, so only the
+    /// revision fence rejects the result. The action must still leave its running state.
+    func testDocumentWriteThatSkipsCancellationDoesNotStrandAutoRunning() async throws {
+        let fake = FakeRenderEngine()
+        let viewModel = makeHistogramAutoViewModel(fake)
+        try await openStandardImage(viewModel)
+        await fake.gateHistogram()
+        let reader = FakeRenderEventReader(await fake.eventStream())
+
+        viewModel.runAutoAdjustment()
+        _ = try await TestSynchronization.nextEvent(from: reader, "Auto histogram request") {
+            if case .histogramRequested = $0 { return true }
+            return false
+        } diagnostics: {
+            "histogram requests=\(await fake.histogramRequests.count)"
+        }
+        viewModel.setLookIntensity(0.5)
+        let edited = viewModel.document
+        await fake.releaseHistograms()
+        await viewModel.waitForAutoAdjustmentCompletion()
+
+        XCTAssertFalse(viewModel.isAutoAdjustmentInProgress)
+        XCTAssertNil(viewModel.autoLook.autoAdjustmentProgress)
+        XCTAssertEqual(viewModel.document, edited, "the stale Auto result must not apply")
+    }
+
+    private func waitUntil(_ what: String, _ condition: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(5)
+        while !condition() {
+            if Date() > deadline { return XCTFail("timed out waiting for \(what)") }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
     func testRepeatingAutoIsDeterministicAndDoesNotAddAnotherHistoryEntry() async throws {
         let fake = FakeRenderEngine()
         let viewModel = makeAppViewModel(engine: fake)

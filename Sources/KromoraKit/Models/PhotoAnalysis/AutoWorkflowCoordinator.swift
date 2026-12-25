@@ -27,6 +27,12 @@ enum AutoAdjustmentState: Equatable, Sendable {
         }
     }
 
+    /// The Mac toolbar tooltip describes the next action, not the previous run's outcome.
+    var toolbarHelp: String {
+        if case .completed = self { return AutoAdjustmentState.ready.message }
+        return message
+    }
+
     var accessibilityLabel: String {
         switch self {
         case .analyzing, .renderingCandidates, .validating, .applying:
@@ -105,9 +111,10 @@ final class AutoWorkflowCoordinator {
         }
         task = Task { @MainActor in
             let outcome = await runner.run(request, onProgress: progress)
-            guard !Task.isCancelled, self.invocationRevision == revision,
-                isFenceCurrent()
-            else { return }
+            guard !Task.isCancelled, self.invocationRevision == revision else { return }
+            // A write that did not cancel Auto still makes this result stale. Leave the running
+            // state instead of waiting for a completion that will never arrive.
+            guard isFenceCurrent() else { return onState(.cancelled, nil) }
             completion(revision, outcome)
         }
         return revision

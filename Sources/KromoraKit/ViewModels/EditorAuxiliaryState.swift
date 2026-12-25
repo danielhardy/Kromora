@@ -71,5 +71,17 @@ final class AutoLookStatusState {
         autoAdjustmentProgress = progress.map { min(max($0, 0), 1) }
     }
 
+    /// A published preview settles Auto. A completion message outlives it, because applying Auto
+    /// schedules that very render.
+    func settleAutoAfterPreview() {
+        if case .completed = autoAdjustmentState { return }
+        publishAuto(.ready, progress: nil)
+    }
+
+    /// A completion message describes one document, so a later edit, undo or redo drops it.
+    func discardAutoCompletion() {
+        if case .completed = autoAdjustmentState { publishAuto(.ready, progress: nil) }
+    }
+
     func setLUTResolutionStatus(_ status: String?) { lutResolutionStatus = status }
 }

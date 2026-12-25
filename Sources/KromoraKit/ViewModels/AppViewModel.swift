@@ -1642,7 +1642,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
 
     var autoAdjustmentHelp: String {
         if canRunAutoAdjustment || isAutoAdjustmentInProgress {
-            return autoLook.autoAdjustmentState.message
+            return autoLook.autoAdjustmentState.toolbarHelp
         }
         if previewState == .failed {
             return
@@ -1685,8 +1685,8 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
                 switch state {
                 case .analyzing:
                     self?.statusMessage = "Analyzing \(self?.sourceName ?? "photo") for Auto adjustments…"
-                case .renderingCandidates: self?.statusMessage = "Rendering Auto candidates…"
-                case .validating: self?.statusMessage = "Validating Auto candidates…"
+                case .renderingCandidates, .validating, .cancelled:
+                    self?.statusMessage = state.message
                 default: break
                 }
             },
@@ -1727,9 +1727,9 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         )
     }
 
-    /// Cancel the active Auto operation without allowing a late result to commit.
+    /// Cancel the active Auto run without a late commit, or drop a finished run's message.
     func cancelAutoAdjustment() {
-        guard isAutoAdjustmentInProgress else { return }
+        guard isAutoAdjustmentInProgress else { return autoLook.discardAutoCompletion() }
         autoWorkflowCoordinator.cancel { [weak self] state, progress in
             self?.publishAutoAdjustmentState(state, progress: progress)
         }
@@ -3509,7 +3509,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         preservingAutoResult: Bool = false,
         _ transform: (inout EditDocument) -> Void
     ) {
-        if !preservingAutoResult, isAutoAdjustmentInProgress {
+        if !preservingAutoResult {
             // Manual edits supersede Auto immediately. The revision check below is still needed
             // because a renderer may finish one non-cancellable operation after cancellation.
             cancelAutoAdjustment()
@@ -4600,7 +4600,7 @@ extension AppViewModel: PreviewPublicationDestination {
         presentPendingImportOutcome()
     }
     func publishAutoAdjustmentReady() {
-        publishAutoAdjustmentState(.ready)
+        autoLook.settleAutoAfterPreview()
     }
     func publishAutoAdjustmentFailure() {
         publishAutoAdjustmentState(
