@@ -300,10 +300,25 @@ exactly as before. Run it from the repository root:
 scripts/ci-mobile.sh build    # Release generic iOS + generic iOS Simulator builds, signing disabled
 scripts/ci-mobile.sh verify   # bundles, Swift 6/deployment settings, package deps, invariant suites
 scripts/ci-mobile.sh audit    # portable plan lane audit (below)
-scripts/ci-mobile.sh test     # portable default-plan tests on the phone and iPad destinations
+scripts/ci-mobile.sh test     # portable default-plan tests (phone; KROMORA_MOBILE_PORTABLE_FORMS adds the iPad)
 scripts/ci-mobile.sh smoke    # KromoraMobileUITests and the Mac transfer round trip on both destinations
 scripts/ci-mobile.sh all      # all of the above in one run directory
+scripts/ci-mobile.sh affected Suite ...   # inner loop: named portable suites, phone only, incremental build
 ```
+
+- **One build per scheme.** The audit, the portable test run, the transfer stages and the smoke share one
+  `build-for-testing` per scheme (`derived-<scheme>` in the run directory) and run with `test-without-building`. The
+  products are for the iOS Simulator platform rather than one device, so the build made on the phone also runs on the
+  iPad. Before this, every step had its own derived-data directory and recompiled the bundle: in the KRMA-1414
+  verification run the transfer round trip spent about 3 minutes per device to execute a 1.6 s test, and the full
+  gate built the portable bundle five times. A reused build is trusted only while no input under `Sources/`,
+  `Tests/`, the app and UI-test folders, the project, `Config/` or `Package.swift` is newer than it; otherwise the next
+  step rebuilds incrementally. `KROMORA_MOBILE_DERIVED_DIR` (below `artifacts/mobile-ci/`) moves the build
+  directory out of the run directory.
+- **Form factors.** The portable plan is hostless and does not depend on the device form, so `test` runs it on the
+  phone by default (`KROMORA_MOBILE_PORTABLE_FORMS`, space separated). The hosted job runs it on phone and iPad for
+  `main` pushes and manual dispatches and on the phone alone for `development` pushes and pull requests. The UI smoke checks layout and
+  rotation, so `KROMORA_MOBILE_SMOKE_FORMS` defaults to `phone pad` everywhere.
 
 - **Artifacts.** Every run writes to a fresh `artifacts/mobile-ci/<run>` directory
   (`KROMORA_MOBILE_RUN_DIR` overrides; the directory must be fresh or already owned by this
@@ -332,8 +347,26 @@ scripts/ci-mobile.sh all      # all of the above in one run directory
   automatic retry. Exit 0 is a pass, 1 a failed build/test/check, 2 usage, and 3 an incomplete
   gate (missing destination/runtime/model, timeout, zero executed tests, or a missing result
   bundle) — reported distinctly in `verification.json`, never as a pass. Simulator runs are
-  serial, one derived-data directory and result bundle per destination, and a Swift-warning
+  serial, one result bundle per step with a shared build per scheme, and a Swift-warning
   scan backstops `SWIFT_TREAT_WARNINGS_AS_ERRORS=YES`.
+- **One heavy job at a time.** `ci-mobile.sh`, the `ci-tests.sh` lanes and `app-store-build.sh` take one per-user lock
+  (`scripts/heavy-job-lock.sh`). A second job waits, printing the holder each minute, for up to
+  `KROMORA_HEAVY_JOB_WAIT` seconds (7200), then exits 75 (3 from `ci-mobile.sh`) without running. The kernel releases
+  the lock when the owner exits, even if it is killed. Focused host tests do not take it.
+- **Cleanup.** Simulator commands first delete `KromoraCI-*` simulators whose creating process is gone. A run directory
+  the script named itself drops its build products at exit and keeps logs, summaries and result bundles;
+  `KROMORA_MOBILE_KEEP_BUILDS=1` keeps them, and a `KROMORA_MOBILE_RUN_DIR` directory is never pruned.
+- **Per-ticket runs (`affected`).** `scripts/test-affected.sh --mobile` runs the host suites first, then, only if they
+  pass, sends the selected suites that are in the portable bundle to `scripts/ci-mobile.sh affected` on the phone.
+  A suite is left on the host when its file is on the `KromoraPortableTests` exclusion list in `Kromora.xcodeproj`
+  or the default plan skips it whole. The build lives in `artifacts/mobile-ci/derived-cache`, so a rerun compiles
+  only what changed; run one at a time. The plan audit is added when `Config/*.xctestplan`, the project,
+  `scripts/ci-tests.sh` or `scripts/ci-mobile.sh` changed, or a test file was added or removed. The phone UI smoke
+  and the transfer round trip are added when `Sources/KromoraKit/Platform/iOS/`, a `+UIKit` or `Mobile` source,
+  `KromoraMobile/`, `KromoraMobileUITests/`, the project or `scripts/ci-mobile.sh` changed. `--pad` adds the iPad.
+  A change that touches none of those leaves mobile to the hosted job. `build` stays the compile check for shared
+  views and services. The full `audit`, `test`, `smoke` and `all` commands are release and hosted gates, not
+  per-ticket checks (see CLAUDE.md).
 - **Hosted job.** The `mobile` job runs build, verify, audit, test and smoke on the `xcode-27`
   image and uploads the run directory's logs, JSON/text records and `.xcresult` bundles as a
   `mobile-ci-<run_id>-<attempt>` artifact retained for 30 days. The local `all` subcommand is

@@ -17,6 +17,23 @@
 #                                 workflow) plus the Mac <-> simulator transfer round trip, on
 #                                 both destinations
 #   scripts/ci-mobile.sh all      build, verify, audit, test, smoke in one run directory
+#   scripts/ci-mobile.sh affected [--audit] [--smoke] [--pad] Suite[/testMethod] ...
+#                                 inner loop (scripts/test-affected.sh --mobile calls it): the named
+#                                 portable suites on the phone only, in a persistent incremental
+#                                 build. --audit adds the plan audit, --smoke the phone UI smoke and
+#                                 transfer round trip, --pad also runs the suites and smoke on the
+#                                 iPad. It is not a gate; the hosted job and the commands above are.
+#
+# Builds: audit, test, smoke and the transfer stages share one build-for-testing per scheme
+# (derived-<scheme> under the run directory, or KROMORA_MOBILE_DERIVED_DIR when set) and run with
+# test-without-building, so one run compiles each bundle once rather than once per step. A reused
+# build is only trusted while nothing under Sources/, Tests/, the app and UI-test folders, the
+# project or Config/ is newer than it; otherwise the next step rebuilds incrementally.
+#
+# Form factors: the portable plan is device-form independent (hostless value, codec and model
+# tests), so `test` runs it on KROMORA_MOBILE_PORTABLE_FORMS (default "phone"; hosted `main` pushes
+# set "phone pad"). The smoke checks layout and rotation, so KROMORA_MOBILE_SMOKE_FORMS defaults to
+# "phone pad".
 #
 # Artifacts: KROMORA_MOBILE_RUN_DIR, by default a fresh artifacts/mobile-ci/<short-sha>-<utc>
 # directory. A provided directory must be fresh (or already owned by this script via its marker)
@@ -29,6 +46,11 @@
 # KROMORA_MOBILE_RUNTIME_ID when set, otherwise the newest runtime >= 26.0 that offers both
 # models; the chosen pair is recorded in environment.txt and verification.json. Only simulators
 # this run created are deleted, at exit.
+#
+# Local housekeeping: one heavy job runs at a time (scripts/heavy-job-lock.sh; expiry is exit 3).
+# Simulators left by a killed run are deleted once the pid in their name is gone. A run directory
+# this script named itself loses its build products at exit and keeps logs, summaries and .xcresult
+# bundles; a KROMORA_MOBILE_RUN_DIR directory is left whole. KROMORA_MOBILE_KEEP_BUILDS=1 keeps all.
 #
 # Exit codes: 0 passed; 1 a required build/test/check failed; 2 usage; 3 incomplete gate
 # (missing or ineligible destination/runtime/model, wall-clock timeout, zero executed tests, or a
@@ -46,9 +68,49 @@ cd "$project_root"
 
 command_name="${1:-}"
 case "$command_name" in
-    build|verify|audit|test|smoke|all) ;;
-    *) print -u2 "usage: $0 {build|verify|audit|test|smoke|all}"; exit 2 ;;
+    build|verify|audit|test|smoke|all|affected) ;;
+    *) print -u2 "usage: $0 {build|verify|audit|test|smoke|all|affected [--audit] [--smoke] [--pad] Suite ...}"; exit 2 ;;
 esac
+
+# `affected` arguments.
+affected_audit=0
+affected_smoke=0
+affected_pad=0
+typeset -a affected_suites
+affected_suites=()
+if [[ "$command_name" == affected ]]; then
+    shift
+    while (( $# )); do
+        case "$1" in
+            --audit) affected_audit=1 ;;
+            --smoke) affected_smoke=1 ;;
+            --pad) affected_pad=1 ;;
+            -*) print -u2 "unknown affected option: $1"; exit 2 ;;
+            *) affected_suites+=("$1") ;;
+        esac
+        shift
+    done
+    if (( ${#affected_suites} == 0 && ! affected_audit && ! affected_smoke )); then
+        print -u2 "affected needs at least one suite, --audit or --smoke"
+        exit 2
+    fi
+fi
+
+# Form factors each lane runs on (see the header). `affected` is phone-only unless --pad.
+typeset -a portable_forms smoke_forms
+portable_forms=(${=KROMORA_MOBILE_PORTABLE_FORMS:-phone})
+smoke_forms=(${=KROMORA_MOBILE_SMOKE_FORMS:-phone pad})
+if [[ "$command_name" == affected ]]; then
+    portable_forms=(phone)
+    smoke_forms=(phone)
+    if (( affected_pad )); then portable_forms=(phone pad); smoke_forms=(phone pad); fi
+fi
+for form in "${portable_forms[@]}" "${smoke_forms[@]}"; do
+    case "$form" in
+        phone|pad) ;;
+        *) print -u2 "form factors must be 'phone' or 'pad', not '$form'"; exit 2 ;;
+    esac
+done
 
 phone_model="${KROMORA_PHONE_MODEL:-iPhone 17 Pro}"
 pad_model="${KROMORA_PAD_MODEL:-iPad Pro 13-inch (M5)}"
@@ -58,12 +120,20 @@ smoke_timeout="${KROMORA_MOBILE_SMOKE_TIMEOUT:-1200}"
 audit_timeout="${KROMORA_MOBILE_AUDIT_TIMEOUT:-1800}"
 boot_timeout=300
 
+source scripts/heavy-job-lock.sh
+if ! acquire_heavy_job_lock "ci-mobile $command_name"; then
+    print -u2 "incomplete gate: could not get the heavy job lock; nothing ran"
+    exit 3
+fi
+
 # --- Run directory ---------------------------------------------------------------------------
+run_dir_is_default=0
 if [[ -n "${KROMORA_MOBILE_RUN_DIR:-}" ]]; then
     run_dir="$KROMORA_MOBILE_RUN_DIR"
     [[ "$run_dir" == /* ]] || run_dir="$project_root/$run_dir"
 else
     run_dir="$project_root/artifacts/mobile-ci/$(git rev-parse --short HEAD)-$(date -u +%Y%m%dT%H%M%SZ)"
+    run_dir_is_default=1
     attempt=1
     while [[ -e "$run_dir" ]]; do
         attempt=$((attempt + 1))
@@ -80,6 +150,22 @@ if [[ -e "$run_dir" && ! -f "$run_dir/.ci-mobile-owned" && -n "$(ls -A "$run_dir
 fi
 mkdir -p "$run_dir"
 : > "$run_dir/.ci-mobile-owned"
+
+# Where build-for-testing products live. Gate runs keep them in the run directory so the evidence is
+# a clean build of exactly that revision; `affected` keeps one incremental cache across runs.
+if [[ -n "${KROMORA_MOBILE_DERIVED_DIR:-}" ]]; then
+    derived_root="$KROMORA_MOBILE_DERIVED_DIR"
+    [[ "$derived_root" == /* ]] || derived_root="$project_root/$derived_root"
+elif [[ "$command_name" == affected ]]; then
+    derived_root="$project_root/artifacts/mobile-ci/derived-cache"
+else
+    derived_root="$run_dir"
+fi
+case "$derived_root" in
+    "$project_root"/artifacts/mobile-ci/*) ;;
+    *) print -u2 "derived-data directory must be below artifacts/mobile-ci/: $derived_root"; exit 2 ;;
+esac
+mkdir -p "$derived_root"
 print "$command_name"
 print "run_dir=${run_dir#$project_root/}"
 
@@ -95,6 +181,8 @@ relpath() {
 typeset -a created_sims
 created_sims=()
 transfer_exchange=""
+phone_sim_id=""
+pad_sim_id=""
 
 record_step() {
     local name="$1" step_status="$2" log="$3" result="$4" total="${5:-}" failed="${6:-}" skipped="${7:-}"
@@ -148,6 +236,9 @@ cleanup_and_exit() {
             print "deleted disposable simulator $sim_id (created by this run)"
         done
     fi
+    if (( run_dir_is_default )) && [[ "${KROMORA_MOBILE_KEEP_BUILDS:-}" != 1 ]]; then
+        rm -rf "$run_dir"/derived-*(N) "$run_dir/device" "$run_dir/simulator"
+    fi
     if (( exit_status == 0 )); then
         finalize_verification passed || true
     elif (( exit_status == 3 )); then
@@ -158,6 +249,20 @@ cleanup_and_exit() {
     exit "$exit_status"
 }
 trap cleanup_and_exit EXIT
+
+# Deletes simulators whose creating run is gone (killed before its EXIT trap). The name carries the
+# creator's pid; a live pid, even a recycled one, keeps the simulator.
+delete_orphaned_simulators() {
+    local line
+    xcrun simctl list devices 2>/dev/null | grep -E 'KromoraCI-(phone|pad)-[0-9]+-[0-9]+ ' | while read -r line; do
+        [[ "$line" =~ 'KromoraCI-(phone|pad)-([0-9]+)-[0-9]+ \(([0-9A-F-]{36})\)' ]] || continue
+        local owner_pid="$match[2]" orphan_id="$match[3]"
+        kill -0 "$owner_pid" 2>/dev/null && continue
+        xcrun simctl shutdown "$orphan_id" >/dev/null 2>&1 || true
+        xcrun simctl delete "$orphan_id" >/dev/null 2>&1 || true
+        print "deleted orphaned simulator $orphan_id (creator pid $owner_pid is gone)"
+    done || true
+}
 
 # --- Timed command runner --------------------------------------------------------------------
 # Streams output to stdout and a log file, kills the whole process group on wall-clock expiry,
@@ -327,11 +432,16 @@ PY
 # validates it is an eligible Xcode destination for the scheme, boots it, and appends a row to
 # selected-simulators.txt. Provided simulators are never deleted; created ones are (EXIT trap).
 ensure_destination() {
-    local form="$1" scheme="$2" model sim_id runtime origin
-    if [[ "$form" == phone ]]; then model="$phone_model"; sim_id="${KROMORA_PHONE_SIM_ID:-}"
-    else model="$pad_model"; sim_id="${KROMORA_PAD_SIM_ID:-}"; fi
+    local form="$1" scheme="$2" model sim_id runtime origin reuse
+    if [[ "$form" == phone ]]; then model="$phone_model"; sim_id="${KROMORA_PHONE_SIM_ID:-}"; reuse="$phone_sim_id"
+    else model="$pad_model"; sim_id="${KROMORA_PAD_SIM_ID:-}"; reuse="$pad_sim_id"; fi
 
-    if [[ -n "$sim_id" ]]; then
+    if [[ -n "$reuse" ]]; then
+        # Already provisioned and booted by an earlier step of this invocation: only the
+        # destination eligibility for this scheme is checked again, below.
+        sim_id="$reuse"
+        origin=reused
+    elif [[ -n "$sim_id" ]]; then
         origin=provided
         local info
         if ! info="$(sim_info "$sim_id")"; then
@@ -373,6 +483,7 @@ ensure_destination() {
         return 3
     fi
 
+    [[ "$origin" == reused ]] && return 0
     local boot_log="$run_dir/boot-$form.log" boot_status=0
     run_timed "$boot_timeout" "$boot_log" xcrun simctl bootstatus "$sim_id" -b || boot_status=$?
     if (( boot_status != 0 )); then
@@ -383,11 +494,6 @@ ensure_destination() {
     if [[ "$form" == phone ]]; then phone_sim_id="$sim_id"; else pad_sim_id="$sim_id"; fi
 }
 
-ensure_both_destinations() {
-    local scheme="$1"
-    ensure_destination phone "$scheme" || return $?
-    ensure_destination pad "$scheme" || return $?
-}
 
 # --- Generic unsigned builds -----------------------------------------------------------------
 build_kind() {
@@ -507,13 +613,10 @@ PY
 do_audit() {
     write_environment
     ensure_destination phone KromoraPortableTests || return $?
-    local derived="$run_dir/audit" log="$run_dir/audit-build.log" step_rc=0
-    run_xcodebuild audit-build "$audit_timeout" "$log" \
-        xcodebuild -project Kromora.xcodeproj -scheme KromoraPortableTests -configuration Debug \
-        -destination "platform=iOS Simulator,id=$phone_sim_id" -derivedDataPath "$derived" \
-        -resultBundlePath "$run_dir/audit.xcresult" \
-        CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES build-for-testing || step_rc=$?
+    local derived step_rc=0
+    ensure_built KromoraPortableTests "$phone_sim_id" || step_rc=$?
     (( step_rc == 0 )) || return "$step_rc"
+    derived="$(derived_path KromoraPortableTests)"
 
     local plan inventory
     for plan in full KromoraPortableTests KromoraPortableRender; do
@@ -616,7 +719,7 @@ if problems:
 print(f"portable plan lane audit: {len(full)} portable tests; default plan enables {len(enabled['KromoraPortableTests'])}, render plan enables {len(enabled['KromoraPortableRender'])}; no stale skips, no optional-lane tests enabled")
 PY
     (( audit_status == 0 )) || return "$audit_status"
-    record_step audit passed "$run_dir/enumerate-KromoraPortableRender.log" "$run_dir/audit.xcresult"
+    record_step audit passed "$run_dir/enumerate-KromoraPortableRender.log" "$run_dir/build-KromoraPortableTests.xcresult"
 }
 
 # --- Simulator test runs ---------------------------------------------------------------------
@@ -638,17 +741,56 @@ print(count("totalTestCount", "totalTests"), count("failedTests", "failedTestCou
 PY
 }
 
+derived_path() { print -r -- "$derived_root/derived-$1"; }
+
+# ensure_built <scheme> <sim-id>: one Debug build-for-testing per scheme, shared by the audit, the
+# portable test run, the transfer stages and the smoke. The products are for the iOS Simulator
+# platform, not one device, so a phone build also serves the iPad. A reused build is trusted only
+# while no tracked input is newer than its marker; otherwise this rebuilds incrementally in the same
+# derived-data directory.
+ensure_built() {
+    local scheme="$1" sim_id="$2"
+    local derived marker newer
+    derived="$(derived_path "$scheme")"
+    marker="$derived_root/derived-$scheme.built"
+    if [[ -f "$marker" ]]; then
+        newer="$(find Sources Tests Kromora KromoraMobile KromoraMobileUITests Kromora.xcodeproj Config Package.swift \
+            -type f -not -path '*/xcuserdata/*' -newer "$marker" -print -quit 2>/dev/null || true)"
+        if [[ -z "$newer" ]]; then
+            print "reusing the $scheme build in $(relpath "$derived")"
+            return 0
+        fi
+        print "rebuilding $scheme: $newer is newer than its last build"
+    fi
+    rm -f "$marker"
+    local log="$run_dir/build-$scheme.log" result="$run_dir/build-$scheme.xcresult" step_rc=0
+    rm -rf "$result"
+    run_xcodebuild "build-$scheme" "$build_timeout" "$log" \
+        xcodebuild -project Kromora.xcodeproj -scheme "$scheme" -configuration Debug \
+        -destination "platform=iOS Simulator,id=$sim_id" -derivedDataPath "$derived" \
+        -resultBundlePath "$result" \
+        CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES build-for-testing || step_rc=$?
+    (( step_rc == 0 )) || return "$step_rc"
+    : > "$marker"
+}
+
+# run_simulator_tests <prefix> <scheme> <timeout> <form> [-only-testing:... ...]
+# Builds the scheme once (ensure_built), then runs it with test-without-building. Extra arguments
+# narrow a `common` or `affected` run to named suites.
 run_simulator_tests() {
     local step_prefix="$1" scheme="$2" timeout_seconds="$3" form="$4"
+    shift 4
     local sim_id log result summary derived step_rc=0 counts total failed skipped
     if [[ "$form" == phone ]]; then sim_id="$phone_sim_id"; else sim_id="$pad_sim_id"; fi
     log="$run_dir/$step_prefix-$form.log"
     result="$run_dir/$step_prefix-$form.xcresult"
     summary="$run_dir/$step_prefix-$form-summary.json"
-    derived="$run_dir/$step_prefix-$form"
+    ensure_built "$scheme" "$sim_id" || return $?
+    derived="$(derived_path "$scheme")"
+    rm -rf "$result"
     local -a extra=()
-    if [[ "$step_prefix" == common ]]; then
-        extra=(-testPlan KromoraPortableTests)
+    if [[ "$step_prefix" == common || "$step_prefix" == affected ]]; then
+        extra=(-testPlan KromoraPortableTests "$@")
     elif [[ "$step_prefix" == transfer ]]; then
         extra=(-testPlan KromoraPortableTests
             -only-testing:KromoraPortableTests/PortableLibraryTransferArchiveTests/testCrossPlatformTransferRoundTripWhenConfigured)
@@ -662,7 +804,7 @@ run_simulator_tests() {
         xcodebuild -project Kromora.xcodeproj -scheme "$scheme" -configuration Debug \
         -destination "platform=iOS Simulator,id=$sim_id" -derivedDataPath "$derived" \
         -resultBundlePath "$result" -parallel-testing-enabled NO "${extra[@]}" \
-        CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES test || step_rc=$?
+        CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES test-without-building || step_rc=$?
     if (( step_rc == 3 )); then return 3; fi
     if [[ ! -d "$result" ]]; then
         print -u2 "incomplete gate: missing result bundle $result"
@@ -697,9 +839,9 @@ do_test() {
     if [[ "${KROMORA_MOBILE_SKIP_AUDIT:-}" != 1 ]]; then
         do_audit || return $?
     fi
-    ensure_both_destinations KromoraPortableTests || return $?
     local form
-    for form in phone pad; do
+    for form in "${portable_forms[@]}"; do
+        ensure_destination "$form" KromoraPortableTests || return $?
         run_simulator_tests common KromoraPortableTests "$test_timeout" "$form" || return $?
     done
 }
@@ -742,24 +884,48 @@ run_transfer_round_trip() {
 
 do_smoke() {
     write_environment
-    ensure_both_destinations KromoraMobile || return $?
     local form
-    for form in phone pad; do
+    for form in "${smoke_forms[@]}"; do
+        ensure_destination "$form" KromoraMobile || return $?
         run_simulator_tests smoke KromoraMobile "$smoke_timeout" "$form" || return $?
         run_transfer_round_trip "$form" || return $?
     done
+}
+
+# Inner-loop entry point (scripts/test-affected.sh --mobile). Phone-only unless --pad, a persistent
+# incremental build, and only the named suites. The suites are expected to be in the portable
+# bundle; one that is not ends as an incomplete gate (zero tests), never a silent pass.
+do_affected() {
+    write_environment
+    local suite form
+    local -a only=()
+    for suite in "${affected_suites[@]}"; do only+=("-only-testing:KromoraPortableTests/$suite"); done
+    if (( affected_audit )); then
+        do_audit || return $?
+    fi
+    if (( ${#only} )); then
+        for form in "${portable_forms[@]}"; do
+            ensure_destination "$form" KromoraPortableTests || return $?
+            run_simulator_tests affected KromoraPortableTests "$test_timeout" "$form" "${only[@]}" || return $?
+        done
+    fi
+    if (( affected_smoke )); then
+        do_smoke || return $?
+    fi
 }
 
 # --- Dispatch --------------------------------------------------------------------------------
 # The EXIT trap (simulator cleanup, verification.json) runs on an explicit exit, so the dispatch
 # captures each subcommand's status and exits with it rather than falling off the end of the file.
 final_rc=0
+[[ "$command_name" == build || "$command_name" == verify ]] || delete_orphaned_simulators
 case "$command_name" in
     build) do_build || final_rc=$? ;;
     verify) do_verify || final_rc=$? ;;
     audit) do_audit || final_rc=$? ;;
     test) do_test || final_rc=$? ;;
     smoke) do_smoke || final_rc=$? ;;
+    affected) do_affected || final_rc=$? ;;
     all)
         export KROMORA_MOBILE_SKIP_AUDIT=1
         { do_build && do_verify && do_audit && do_test && do_smoke; } || final_rc=$?

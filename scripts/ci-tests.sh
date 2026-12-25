@@ -134,6 +134,15 @@ warning_gate_selftest() {
     print "warning-gate selftest: clean passes; source/test warnings and compiler failures are rejected"
 }
 
+heavy_lane() {
+    source scripts/heavy-job-lock.sh
+    acquire_heavy_job_lock "ci-tests $1" || exit 75
+}
+
+case "${1:-}" in
+    fast|serial|identity|optional|warning-gate) heavy_lane "$1" ;;
+esac
+
 case "${1:-}" in
     verify)
         audit_lanes

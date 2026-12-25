@@ -53,9 +53,23 @@ in proportion to the change; leave full lanes to CI by default:
    suite by default. Run a full lane locally only when explicitly required or justified by a concrete
    risk, failure, or changes to the test infrastructure itself; explain why in the handoff.
 
+Mobile checks follow the same proportion. The hosted `mobile` job owns the full portable plan, the plan audit
+and the iPhone/iPad smoke; do not run `scripts/ci-mobile.sh test|smoke|audit|all` for an ordinary ticket. A Mac-only
+change needs no mobile run. A change to portable code or tests adds `scripts/test-affected.sh --mobile`, which runs
+the affected portable suites on the iPhone simulator in an incremental build, and adds the plan audit or the UI
+smoke only when the change touches the plans, the project, the test file set or the iOS platform and mobile app
+files. `scripts/ci-mobile.sh build` remains the compile check for shared views and services. Run a full mobile
+lane locally only for a ticket about the mobile gate itself or an integrated phase gate, and say why in the handoff.
+
+Simulator runs, full test lanes and the packaged build take a per-user lock (`scripts/heavy-job-lock.sh`), so a
+second one waits and names the holder. Let it wait: do not bypass the lock, start raw `xcodebuild` beside it, or
+restart the waiting job. Exit 75 (exit 3 from `ci-mobile.sh`) means it never ran, which is not a pass. Focused
+`swift test --filter` runs and the host half of `test-affected.sh` do not wait.
+
 Run the selected set once per change set, not after every small edit; rerun only failing tests while
 fixing them. If `test-affected.sh` finds no covering suite for a new source file, add an appropriate
-focused test or document why another targeted check covers it; do not fall back to the full suite.
+focused test or document why another targeted check covers it; do not fall back to the full suite. For such a file
+the script runs only a small core set and prints a note; that note is a gap to close, not coverage.
 
 Plan expensive builds and platform probes before running them: reuse a successful check when it
 already covers the requirement, and batch related changes before the final run. Rerun only checks

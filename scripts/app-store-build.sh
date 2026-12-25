@@ -151,6 +151,9 @@ fi
 # lists the app scheme as "Kromora (Kromora project)"; a fresh checkout, such as CI, lists plain
 # "Kromora". Select whichever name this checkout actually exposes.
 scheme="Kromora"
+source scripts/heavy-job-lock.sh
+acquire_heavy_job_lock "app-store-build" || exit 75
+
 if xcodebuild -project "$project" -list 2>/dev/null | grep -qx '[[:space:]]*Kromora (Kromora project)'; then
   scheme="Kromora (Kromora project)"
 fi
