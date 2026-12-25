@@ -36,6 +36,15 @@ final class ColorAdjustmentsTests: XCTestCase {
         XCTAssertEqual(upper.saturation, 100)
     }
 
+    func testMixerAndGradingEditsAreReportedSeparatelyFromGlobalColor() {
+        XCTAssertFalse(ColorAdjustments(vibrance: 10, saturation: -10).hasMixerOrGradingAdjustments)
+
+        var mixed = ColorAdjustments.neutral
+        mixed.mixer.red.hue = 15
+        XCTAssertTrue(mixed.hasMixerOrGradingAdjustments)
+        XCTAssertFalse(mixed.isIdentity)
+    }
+
     func testValuesAreFiniteAndClampedAtConstructionAndMutation() {
         var color = ColorAdjustments(vibrance: .infinity, saturation: -.infinity)
         XCTAssertEqual(color.vibrance, 0)

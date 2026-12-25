@@ -34,8 +34,12 @@ struct ColorAdjustments: Codable, Equatable, Sendable {
     }
 
     var isIdentity: Bool {
-        vibrance == 0 && saturation == 0 && mixer.isIdentity && grading.isIdentity
+        vibrance == 0 && saturation == 0 && !hasMixerOrGradingAdjustments
     }
+
+    /// Whether the mixer or grading changes the photo. The mobile Color panel has no controls for
+    /// either, so it says when one is applied.
+    var hasMixerOrGradingAdjustments: Bool { !(mixer.isIdentity && grading.isIdentity) }
 
     /// `CIVibrance.inputAmount` is normalized to -1...1.
     var normalizedVibrance: Double { vibrance / 100 }

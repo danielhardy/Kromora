@@ -796,6 +796,29 @@ final class CanvasObservationTests: TempDirectoryTestCase {
         XCTAssertGreaterThan(inspectorChanges.withLock { $0 }, 0)
     }
 
+    /// The presenter reports geometry on every draw. Notifying for an unchanged report invalidates
+    /// the canvas, which draws again, so the app never goes idle and iOS controls drop touches.
+    func testUnchangedCanvasGeometryDoesNotInvalidateObservers() {
+        let state = CanvasInteractionState()
+        let extent = CGRect(x: 0, y: 0, width: 100, height: 80)
+        let viewport = CGSize(width: 400, height: 400)
+        XCTAssertTrue(state.updateCanvasGeometry(imageExtent: extent, viewportSize: viewport))
+
+        let changes = OSAllocatedUnfairLock(initialState: 0)
+        withObservationTracking {
+            _ = state.navigation
+        } onChange: {
+            changes.withLock { $0 += 1 }
+        }
+        XCTAssertFalse(state.updateCanvasGeometry(imageExtent: extent, viewportSize: viewport))
+        XCTAssertEqual(changes.withLock { $0 }, 0)
+
+        XCTAssertTrue(
+            state.updateCanvasGeometry(
+                imageExtent: extent, viewportSize: CGSize(width: 50, height: 50)))
+        XCTAssertEqual(changes.withLock { $0 }, 1)
+    }
+
     func testSourceResetClearsNavigationAndCropTransientState() {
         let viewModel = makeAppViewModel(engine: FakeRenderEngine())
         viewModel.sourceImage = CIImage(color: .gray).cropped(

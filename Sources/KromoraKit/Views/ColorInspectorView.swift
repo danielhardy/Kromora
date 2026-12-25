@@ -26,6 +26,15 @@ struct ColorInspectorView: View {
 #if os(macOS)
                 mixerSection
                 gradingSection
+#else
+                if viewModel.document.color.hasMixerOrGradingAdjustments {
+                    Label(
+                        "Color Mixer or Grading edits are applied to this photo. Edit them on Mac.",
+                        systemImage: "info.circle"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
 #endif
             }
             .padding(InspectorStyle.contentInset)
@@ -57,6 +66,8 @@ struct ColorInspectorView: View {
                     .neutralMenu()
                     .disabled(viewModel.sourceIsRAW && viewModel.capabilities.rawCapabilities == nil)
                     .accessibilityLabel("White balance preset")
+#if os(macOS)
+                    // Sampling needs a canvas that delivers the pointer, which iOS gets in KRMA-1344.
                     Button {
                         if viewModel.whiteBalance.isSampling {
                             viewModel.cancelWhiteBalanceSampling()
@@ -80,13 +91,16 @@ struct ColorInspectorView: View {
                     .accessibilityHint(viewModel.whiteBalance.isSampling
                         ? "Cancel sampling a neutral area"
                         : "Click a neutral area in the photo; an 11 by 11 display pixel area is averaged")
+#endif
                 }
 
+#if os(macOS)
                 if viewModel.whiteBalance.isSampling {
                     Text("Click a neutral area in the photo to apply")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+#endif
 
                 if viewModel.sourceIsRAW && viewModel.capabilities.rawCapabilities == nil {
                     HStack(spacing: 8) {
@@ -145,14 +159,11 @@ struct ColorInspectorView: View {
             isExpanded: $colorExpanded
         ) {
             VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Spacer()
-                    ResetIconButton(
-                        "Reset Color",
-                        disabled: !viewModel.hasColorAdjustments,
-                        action: viewModel.resetAllColor
-                    )
-                }
+                InspectorSectionResetButton(
+                    title: "Reset Color",
+                    disabled: !viewModel.hasColorAdjustments,
+                    action: viewModel.resetAllColor
+                )
                 ForEach(ColorGlobalControl.allCases, id: \.self) { control in
                     valueRow(
                         title: control.title,

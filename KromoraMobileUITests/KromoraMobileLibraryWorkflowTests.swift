@@ -274,6 +274,55 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertFalse(app.alerts.firstMatch.exists, "Navigation must not present an error.")
     }
 
+    /// The panel picker must take taps while the canvas is live, and an exact value left
+    /// uncommitted on one photo must not reach the next.
+    func testAdjustmentPanelsSwitchAndDropUncommittedEntryOnPhotoChange() throws {
+        let library = ["-kromora-ui-test-library", UUID().uuidString]
+        for (index, color) in [UIColor.systemIndigo, UIColor.systemOrange].enumerated() {
+            let size = CGSize(width: 640, height: 480)
+            let image = UIGraphicsImageRenderer(size: size).image { context in
+                color.setFill()
+                context.fill(CGRect(origin: .zero, size: size))
+            }
+            let jpeg = try XCTUnwrap(image.jpegData(compressionQuality: 0.9))
+            app.terminate()
+            app.launchArguments =
+                library + ["-kromora-ui-test-import-jpeg", jpeg.base64EncodedString()]
+            app.launch()
+            let photos = app.descendants(matching: .any).matching(
+                NSPredicate(format: "label CONTAINS %@", "kromora-ui-test-import"))
+            wait(
+                for: NSPredicate { _, _ in photos.count > index }, on: photos.firstMatch,
+                "Import \(index + 1) should reach the grid.")
+        }
+        gridElement(containing: ["kromora-ui-test-import"]).tap()
+        XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
+        app.buttons["Edit Photo"].tap()
+
+        let selected = NSPredicate(format: "isSelected == true")
+        let color = app.buttons["Color"]
+        XCTAssertTrue(color.waitForExistence(timeout: 10))
+        color.tap()
+        wait(for: selected, on: color, "Color should be selectable.")
+        let light = app.buttons["Light"]
+        light.tap()
+        wait(for: selected, on: light, "Light should be selectable.")
+
+        let exposure = app.buttons["Exposure"].firstMatch
+        XCTAssertTrue(exposure.waitForExistence(timeout: 5))
+        exposure.tap()
+        let field = app.textFields["Exposure"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("2")
+        app.buttons["Next Photo"].tap()
+
+        XCTAssertTrue(
+            field.waitForNonExistence(timeout: 10),
+            "Changing photo closes the entry without committing it.")
+        XCTAssertTrue(exposure.waitForExistence(timeout: 5))
+        XCTAssertEqual(exposure.value as? String, "+0.00 EV")
+    }
+
     private func element(_ identifier: String) -> XCUIElement {
         app.descendants(matching: .any)[identifier].firstMatch
     }

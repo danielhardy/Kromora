@@ -53,6 +53,16 @@ struct LightInspectorView: View {
                     ParametricToneCurveControls(viewModel: viewModel)
                         .padding(.top, 10)
                 }
+#else
+                if viewModel.document.light.hasCurveAdjustments {
+                    Label(
+                        "A tone curve is applied to this photo. Edit it on Mac. "
+                            + "Reset Light also removes it.",
+                        systemImage: "info.circle"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
 #endif
             }
             .padding(InspectorStyle.contentInset)

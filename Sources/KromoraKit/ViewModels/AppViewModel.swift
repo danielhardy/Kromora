@@ -292,7 +292,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         )
     }
 
-    private var activeAssetID: PhotoAssetID?
+    private(set) var activeAssetID: PhotoAssetID?
     private(set) var activeSourceReference: EditSourceReference? {
         didSet { virtualCopyMetadata?.activeAssetChanged(to: activeSourceReference?.portableAssetID) }
     }

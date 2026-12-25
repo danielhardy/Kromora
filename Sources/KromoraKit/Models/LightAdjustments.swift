@@ -480,8 +480,14 @@ struct LightAdjustments: Codable, Equatable, Sendable {
 
     var isIdentity: Bool {
         exposure == 0 && contrast == 0 && highlights == 0 && shadows == 0 &&
-            whites == 0 && blacks == 0 && toneCurve.isIdentity && redToneCurve.isIdentity &&
-            greenToneCurve.isIdentity && blueToneCurve.isIdentity && parametricCurve.isIdentity
+            whites == 0 && blacks == 0 && !hasCurveAdjustments
+    }
+
+    /// Whether any point or parametric curve changes the photo. The mobile Light panel has no curve
+    /// controls, so it says when one is applied.
+    var hasCurveAdjustments: Bool {
+        !(toneCurve.isIdentity && redToneCurve.isIdentity && greenToneCurve.isIdentity &&
+            blueToneCurve.isIdentity && parametricCurve.isIdentity)
     }
 
     private enum CodingKeys: String, CodingKey {

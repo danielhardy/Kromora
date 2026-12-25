@@ -93,6 +93,9 @@
                                         }
                                     }
                                     .frame(maxWidth: .infinity, alignment: .topLeading)
+                                    // A new photo gets new controls. A numeric field left open
+                                    // would otherwise commit its text to the next photo.
+                                    .id(viewModel.activeAssetID)
                                 }
                             }
                         }

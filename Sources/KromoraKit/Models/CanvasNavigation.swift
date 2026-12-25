@@ -57,9 +57,17 @@ final class CanvasInteractionState {
     func reset() { navigation.reset() }
     func toggleFitAndRememberedZoom() { navigation.toggleFitAndRememberedZoom() }
 
+    /// The presenter reports geometry on every draw, so an unchanged report must not write
+    /// `navigation`: a mutating call on the observed property notifies even when nothing changed,
+    /// which invalidates the canvas, requests another draw and never goes idle.
     @discardableResult
     func updateCanvasGeometry(imageExtent: CGRect, viewportSize: CGSize) -> Bool {
-        navigation.updateGeometry(imageExtent: imageExtent, viewportSize: viewportSize)
+        var updated = navigation
+        guard updated.updateGeometry(imageExtent: imageExtent, viewportSize: viewportSize) else {
+            return false
+        }
+        navigation = updated
+        return true
     }
 
     func setZoom(_ value: CGFloat) {

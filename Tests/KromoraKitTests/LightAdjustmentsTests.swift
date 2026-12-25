@@ -54,6 +54,15 @@ final class LightAdjustmentsTests: XCTestCase {
         ))
     }
 
+    func testCurveEditsAreReportedSeparatelyFromToneScalars() {
+        XCTAssertFalse(LightAdjustments(exposure: 1).hasCurveAdjustments)
+
+        var parametric = LightAdjustments.neutral
+        parametric.parametricCurve.shadows = 20
+        XCTAssertTrue(parametric.hasCurveAdjustments)
+        XCTAssertFalse(parametric.isIdentity)
+    }
+
     func testScalarsAreFiniteAndClampedAtConstructionAndMutation() {
         var light = LightAdjustments(
             exposure: .infinity,

@@ -232,7 +232,6 @@ final class PackageSettingsTests: XCTestCase {
             "FeatureSheetHosts.swift": "Mac AppKit sheet hosts; mobile sheets follow features",
             "FilmstripView.swift": "Mac filmstrip click/drag; mobile review in P3-05",
             "ImageDropDelegate.swift": "AppKit drag destination; mobile import in P2-09",
-            "InspectorSectionResetButton.swift": "Desktop inspector chrome; mobile panels in P3",
             "KeyboardSurface.swift": "NSWindow key routing; iPad keys in P4-10",
             "KromoraAboutView.swift": "NSApplication about window; no iOS surface yet",
             "KromoraSettingsView.swift": "Mac Settings window; mobile settings in P4-13",
