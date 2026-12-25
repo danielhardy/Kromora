@@ -86,6 +86,81 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             "Returning from Edit restores the selected photo in the Library.")
     }
 
+    /// Two generated photos: swipe and buttons step between them, a zoomed photo keeps the drag,
+    /// rotation keeps the photo and zoom, and Edit and back keep the same selection.
+    func testReviewNavigationGesturesAndRotation() throws {
+        let library = ["-kromora-ui-test-library", UUID().uuidString]
+        for (index, color) in [UIColor.systemIndigo, UIColor.systemOrange].enumerated() {
+            let size = CGSize(width: 640, height: 480)
+            let image = UIGraphicsImageRenderer(size: size).image { context in
+                color.setFill()
+                context.fill(CGRect(origin: .zero, size: size))
+            }
+            let jpeg = try XCTUnwrap(image.jpegData(compressionQuality: 0.9))
+            app.terminate()
+            app.launchArguments =
+                library + ["-kromora-ui-test-import-jpeg", jpeg.base64EncodedString()]
+            app.launch()
+            let photos = app.descendants(matching: .any).matching(
+                NSPredicate(format: "label CONTAINS %@", "kromora-ui-test-import"))
+            wait(
+                for: NSPredicate { _, _ in photos.count > index }, on: photos.firstMatch,
+                "Import \(index + 1) should reach the grid.")
+        }
+        defer { XCUIDevice.shared.orientation = .portrait }
+
+        gridElement(containing: ["kromora-ui-test-import"]).tap()
+        let canvas = element("mobile-photo-review")
+        XCTAssertTrue(canvas.waitForExistence(timeout: 10))
+        let next = app.buttons["Next Photo"]
+        let previous = app.buttons["Previous Photo"]
+        let fitted = NSPredicate(format: "value ENDSWITH %@", ", Fit")
+        wait(for: fitted, on: canvas, "The opened photo should be presented at Fit.")
+        XCTAssertFalse(previous.isEnabled, "The first photo has no predecessor.")
+        XCTAssertTrue(next.isEnabled)
+
+        canvas.swipeLeft()
+        wait(for: NSPredicate(format: "isEnabled == true"), on: previous, "A swipe steps forward.")
+        XCTAssertFalse(next.isEnabled, "The second photo is the last one.")
+        previous.tap()
+        wait(for: NSPredicate(format: "isEnabled == false"), on: previous, "Previous steps back.")
+
+        wait(for: fitted, on: canvas, "The photo is presented again.")
+        canvas.doubleTap()
+        let zoomed = NSPredicate(format: "value ENDSWITH %@", "of Fit")
+        wait(for: zoomed, on: canvas, "A double tap inspects the photo.")
+        canvas.swipeLeft()
+        XCTAssertFalse(previous.isEnabled, "A drag over a zoomed photo pans instead of stepping.")
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        wait(for: zoomed, on: canvas, "Rotation keeps the photo and its zoom.")
+        XCTAssertFalse(previous.isEnabled, "Rotation keeps the selection.")
+
+        app.buttons["Edit Photo"].tap()
+        let editor = element("mobile-photo-editor")
+        wait(for: zoomed, on: editor, "The Edit transition keeps the photo and its zoom.")
+        app.buttons["Fit"].tap()
+        wait(for: fitted, on: editor, "Fit restores the whole photo.")
+        app.buttons["Inspect"].tap()
+        wait(for: zoomed, on: editor, "Inspect zooms the editor canvas.")
+
+        app.buttons["Library"].tap()
+        XCTAssertTrue(
+            gridElement(containing: ["kromora-ui-test-import"]).waitForExistence(timeout: 10))
+        XCTAssertFalse(app.alerts.firstMatch.exists, "Navigation must not present an error.")
+    }
+
+    private func element(_ identifier: String) -> XCUIElement {
+        app.descendants(matching: .any)[identifier].firstMatch
+    }
+
+    private func wait(for predicate: NSPredicate, on element: XCUIElement, _ message: String) {
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [expectation], timeout: 30), .completed,
+            "\(message) Value: \(element.exists ? String(describing: element.value) : "missing")")
+    }
+
     private func gridElement(containing fragments: [String]) -> XCUIElement {
         app.descendants(matching: .any).matching(
             NSCompoundPredicate(

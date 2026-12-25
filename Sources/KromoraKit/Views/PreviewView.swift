@@ -57,7 +57,7 @@ struct PreviewView: View {
     /// on the drawable behind the spinner. Once loading ends without a new frame (failure, empty)
     /// the held frame is dropped from view.
     private var showsCanvas: Bool {
-        previewSurface.image != nil || (previewSurface.holdsDepartingFrame && isPreviewLoading)
+        previewSurface.showsCanvas(isLoading: isPreviewLoading)
     }
 
     var body: some View {

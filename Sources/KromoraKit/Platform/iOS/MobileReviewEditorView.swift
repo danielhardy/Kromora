@@ -15,14 +15,30 @@
         @Binding var stage: MobileStage
         let onBack: () -> Void
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
-        @State private var lastMagnification: CGFloat = 1
-        @State private var isMagnifying = false
-        @State private var lastPan = CGSize.zero
+        @State private var arbiter = CanvasTouchArbiter()
+        @State private var isCanvasInteracting = false
         @State private var viewportSize = CGSize.zero
+        @GestureState private var isPinchActive = false
+        @GestureState private var isDragActive = false
 
         private var canvasState: CanvasInteractionState { viewModel.canvasState }
         private var imageExtent: CGRect {
             viewModel.previewSurface.presentationImageExtent ?? .zero
+        }
+        private var isPreviewLoading: Bool {
+            viewModel.isLoading || viewModel.previewState == .loading
+        }
+        private var showsCanvas: Bool {
+            viewModel.previewSurface.showsCanvas(isLoading: isPreviewLoading)
+        }
+        private var photoName: String {
+            viewModel.collection.selectedItem?.displayName ?? "Photo"
+        }
+        private var canvasAccessibilityValue: String {
+            if !showsCanvas {
+                return "\(photoName), \(isPreviewLoading ? "Loading" : "Unavailable")"
+            }
+            return "\(photoName), \(canvasState.navigation.zoomAccessibilityValue)"
         }
 
         var body: some View {
@@ -36,9 +52,6 @@
                     }
                 }
                 .background(KromoraTheme.canvasBackground)
-                .onChange(of: geometry.size) { _, size in
-                    viewportSize = size
-                }
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         Button(action: onBack) {
@@ -54,11 +67,11 @@
                         Button("Previous Photo", systemImage: "chevron.left") {
                             moveSelection(by: -1)
                         }
-                        .disabled(!canMove(by: -1))
+                        .disabled(!viewModel.collection.hasPreviousSelection)
                         Button("Next Photo", systemImage: "chevron.right") {
                             moveSelection(by: 1)
                         }
-                        .disabled(!canMove(by: 1))
+                        .disabled(!viewModel.collection.hasNextSelection)
                         if stage == .review {
                             Button("Edit Photo", systemImage: "slider.horizontal.3") {
                                 stage = .edit
@@ -66,8 +79,6 @@
                         }
                     }
                 }
-                .accessibilityIdentifier(
-                    stage == .review ? "mobile-photo-review" : "mobile-photo-editor")
             }
         }
 
@@ -78,14 +89,14 @@
                     surface: viewModel.previewSurface,
                     navigation: canvasState.navigation,
                     viewportSize: size,
-                    onCanvasGeometryChange: { backingSize in
-                        return viewModel.updateCanvasBackingSize(backingSize)
-                    },
+                    onDrawableSizeChange: { viewModel.updatePreviewBackingSize($0) },
+                    onCanvasGeometryChange: { viewModel.updateCanvasBackingSize($0) },
                     reduceMotion: reduceMotion
                 )
+                .overlay { loadingState }
                 .contentShape(Rectangle())
                 .simultaneousGesture(pinchGesture(in: size))
-                .simultaneousGesture(panGesture(in: size))
+                .simultaneousGesture(dragGesture(in: size))
                 .simultaneousGesture(
                     SpatialTapGesture(count: 2)
                         .onEnded { value in
@@ -93,64 +104,102 @@
                             viewModel.toggleCanvasZoom(at: value.location, viewportSize: size)
                         }
                 )
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 36)
-                        .onEnded { value in
-                            guard stage == .review,
-                                canvasState.navigation.zoom <= 1.01,
-                                abs(value.translation.width) > abs(value.translation.height) * 1.35
-                            else { return }
-                            moveSelection(by: value.translation.width < 0 ? 1 : -1)
-                        }
-                )
                 .onAppear {
                     viewportSize = size
                 }
+                .onChange(of: size) { _, newSize in
+                    viewportSize = newSize
+                }
             }
+            // Gesture state also resets when the system cancels a gesture, which reports no end.
+            .onChange(of: isPinchActive) { _, active in
+                guard !active else { return }
+                arbiter.pinchEnded()
+                if !isDragActive { finishCanvasInteraction() }
+            }
+            .onChange(of: isDragActive) { _, active in
+                if !active, !isPinchActive { finishCanvasInteraction() }
+            }
+            .onDisappear { finishCanvasInteraction() }
             .navigationBarBackButtonHidden(true)
             .accessibilityElement(children: .ignore)
+            .accessibilityIdentifier(
+                stage == .review ? "mobile-photo-review" : "mobile-photo-editor"
+            )
             .accessibilityLabel(stage == .review ? "Photo review canvas" : "Photo editing canvas")
+            .accessibilityValue(canvasAccessibilityValue)
             .accessibilityHint(
                 "Pinch to zoom, double tap to fit or inspect, and swipe between photos in Review")
         }
 
+        /// Covers the drawable whenever its pixels do not belong to a presentable photo.
+        @ViewBuilder
+        private var loadingState: some View {
+            if !showsCanvas {
+                ZStack {
+                    KromoraTheme.canvasBackground
+                    if isPreviewLoading {
+                        ProgressView()
+                    } else if viewModel.previewState == .failed {
+                        ContentUnavailableView(
+                            "Photo Unavailable", systemImage: "exclamationmark.triangle")
+                    }
+                }
+            } else if viewModel.isNavigationLoading || viewModel.previewSurface.image == nil {
+                ProgressView()
+                    .controlSize(.small)
+                    .padding(7)
+                    .background(.regularMaterial, in: Circle())
+                    .padding(14)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            }
+        }
+
+        private func beginCanvasInteraction() {
+            guard !isCanvasInteracting else { return }
+            isCanvasInteracting = true
+            viewModel.beginCanvasInteraction()
+        }
+
+        private func finishCanvasInteraction() {
+            guard isCanvasInteracting else { return }
+            isCanvasInteracting = false
+            viewModel.endCanvasInteraction()
+        }
+
         private func pinchGesture(in size: CGSize) -> some Gesture {
             MagnifyGesture()
+                .updating($isPinchActive) { _, active, _ in active = true }
                 .onChanged { value in
+                    let factor = arbiter.pinchChanged(magnification: value.magnification)
                     guard imageExtent.width > 0, imageExtent.height > 0 else { return }
-                    if !isMagnifying {
-                        isMagnifying = true
-                        viewModel.beginCanvasInteraction()
-                    }
-                    let factor = value.magnification / max(lastMagnification, 0.001)
-                    lastMagnification = value.magnification
+                    beginCanvasInteraction()
                     let anchor = CGPoint(
                         x: value.startAnchor.x * size.width,
                         y: value.startAnchor.y * size.height
                     )
                     viewModel.zoomCanvas(by: factor, at: anchor, viewportSize: size)
                 }
-                .onEnded { _ in
-                    lastMagnification = 1
-                    isMagnifying = false
-                    viewModel.endCanvasInteraction()
-                }
+                .onEnded { _ in arbiter.pinchEnded() }
         }
 
-        private func panGesture(in size: CGSize) -> some Gesture {
+        private func dragGesture(in size: CGSize) -> some Gesture {
             DragGesture(minimumDistance: 4)
+                .updating($isDragActive) { _, active, _ in active = true }
                 .onChanged { value in
-                    guard imageExtent.width > 0, imageExtent.height > 0,
-                        canvasState.navigation.zoom > 1.01
-                    else { return }
-                    let delta = CGSize(
-                        width: value.translation.width - lastPan.width,
-                        height: value.translation.height - lastPan.height
-                    )
-                    lastPan = value.translation
+                    let delta = arbiter.dragChanged(
+                        start: value.startLocation, translation: value.translation,
+                        zoom: canvasState.navigation.zoom)
+                    guard let delta, imageExtent.width > 0, imageExtent.height > 0 else { return }
+                    beginCanvasInteraction()
                     viewModel.panCanvas(by: delta, viewportSize: size)
                 }
-                .onEnded { _ in lastPan = .zero }
+                .onEnded { value in
+                    let step = arbiter.dragEnded(
+                        translation: value.translation, zoom: canvasState.navigation.zoom,
+                        swipeAllowed: stage == .review)
+                    if let step { moveSelection(by: step) }
+                }
         }
 
         @ViewBuilder
@@ -168,7 +217,7 @@
                 }
                 .accessibilityHint("Toggle between fit and inspection zoom")
                 Spacer(minLength: 0)
-                Text(viewModel.collection.selectedItem?.displayName ?? "Photo")
+                Text(photoName)
                     .lineLimit(1)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -188,22 +237,13 @@
             .background(.bar)
         }
 
-        private func canMove(by offset: Int) -> Bool {
-            guard
-                let index = viewModel.collection.items.firstIndex(where: {
-                    $0.id == viewModel.collection.selectedItem?.id
-                })
-            else { return false }
-            return viewModel.collection.items.indices.contains(index + offset)
-        }
-
+        /// Steps through the shared filtered ordering, which also faults in the next library page.
         private func moveSelection(by offset: Int) {
-            guard let selectedID = viewModel.collection.selectedItem?.id,
-                let index = viewModel.collection.items.firstIndex(where: { $0.id == selectedID }),
-                viewModel.collection.items.indices.contains(index + offset)
-            else { return }
-            viewModel.selectCollectionImage(at: index + offset)
+            if offset > 0 {
+                viewModel.selectNextImage()
+            } else {
+                viewModel.selectPreviousImage()
+            }
         }
-
     }
 #endif

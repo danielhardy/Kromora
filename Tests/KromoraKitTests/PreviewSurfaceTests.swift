@@ -993,6 +993,19 @@ final class PreviewSurfaceTests: XCTestCase {
         XCTAssertFalse(surface.holdsDepartingFrame)
     }
 
+    /// The canvas covers the departing photo as soon as loading ends without a replacement.
+    func testDepartingFrameIsPresentableOnlyWhileItsReplacementLoads() {
+        let surface = PreviewSurface()
+        XCTAssertFalse(surface.showsCanvas(isLoading: true))
+        XCTAssertTrue(surface.present(Self.solid(.red)))
+        XCTAssertTrue(surface.showsCanvas(isLoading: false))
+
+        surface.clearForSourceSwitch()
+
+        XCTAssertTrue(surface.showsCanvas(isLoading: true))
+        XCTAssertFalse(surface.showsCanvas(isLoading: false))
+    }
+
     func testSourceSwitchWithNothingOnScreenHoldsNothing() {
         let surface = PreviewSurface()
         surface.clearForSourceSwitch()

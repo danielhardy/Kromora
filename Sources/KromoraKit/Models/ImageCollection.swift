@@ -1035,6 +1035,11 @@ final class ImageCollectionPresentationModel {
         guard let index = filteredIndices.last(where: { $0 < selectedIndex }) else { return }
         select(at: index)
     }
+    /// Whether stepping forward can reach another photo, including one on a page not loaded yet.
+    var hasNextSelection: Bool {
+        portableHasMorePages || filteredIndices.last.map { $0 > selectedIndex } == true
+    }
+    var hasPreviousSelection: Bool { filteredIndices.first.map { $0 < selectedIndex } == true }
 
     func clear() {
         scanGeneration &+= 1

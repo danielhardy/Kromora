@@ -866,3 +866,77 @@ final class CanvasObservationTests: TempDirectoryTestCase {
         XCTAssertFalse(viewModel.canRedo)
     }
 }
+
+/// Which touch gesture owns a finger on the photo canvas.
+final class CanvasTouchArbiterTests: XCTestCase {
+    private let start = CGPoint(x: 100, y: 100)
+    private let leftward = CGSize(width: -80, height: 10)
+
+    func testHorizontalDragOnAFittedPhotoStepsToTheNeighbour() {
+        var arbiter = CanvasTouchArbiter()
+        XCTAssertNil(arbiter.dragChanged(start: start, translation: leftward, zoom: 1))
+        XCTAssertEqual(arbiter.dragEnded(translation: leftward, zoom: 1, swipeAllowed: true), 1)
+
+        let rightward = CGSize(width: 80, height: 10)
+        XCTAssertNil(arbiter.dragChanged(start: start, translation: rightward, zoom: 1))
+        XCTAssertEqual(arbiter.dragEnded(translation: rightward, zoom: 1, swipeAllowed: true), -1)
+    }
+
+    func testShortVerticalOrToolOwnedDragsDoNotNavigate() {
+        var arbiter = CanvasTouchArbiter()
+        for translation in [CGSize(width: -30, height: 0), CGSize(width: -80, height: 70)] {
+            XCTAssertNil(arbiter.dragChanged(start: start, translation: translation, zoom: 1))
+            XCTAssertNil(arbiter.dragEnded(translation: translation, zoom: 1, swipeAllowed: true))
+        }
+        XCTAssertNil(arbiter.dragChanged(start: start, translation: leftward, zoom: 1))
+        XCTAssertNil(arbiter.dragEnded(translation: leftward, zoom: 1, swipeAllowed: false))
+    }
+
+    func testAZoomedPhotoPansByEachSampleAndNeverNavigates() {
+        var arbiter = CanvasTouchArbiter()
+        XCTAssertEqual(
+            arbiter.dragChanged(start: start, translation: CGSize(width: -10, height: 4), zoom: 2),
+            CGSize(width: -10, height: 4))
+        XCTAssertEqual(
+            arbiter.dragChanged(start: start, translation: leftward, zoom: 2),
+            CGSize(width: -70, height: 6))
+        XCTAssertNil(arbiter.dragEnded(translation: leftward, zoom: 2, swipeAllowed: true))
+    }
+
+    func testAPinchOwnsTheDragWhicheverGestureEndsFirst() {
+        var pinchFirst = CanvasTouchArbiter()
+        XCTAssertNil(pinchFirst.dragChanged(start: start, translation: .zero, zoom: 1))
+        _ = pinchFirst.pinchChanged(magnification: 0.8)
+        XCTAssertNil(pinchFirst.dragChanged(start: start, translation: leftward, zoom: 1))
+        pinchFirst.pinchEnded()
+        XCTAssertNil(pinchFirst.dragEnded(translation: leftward, zoom: 1, swipeAllowed: true))
+
+        var dragFirst = CanvasTouchArbiter()
+        _ = dragFirst.pinchChanged(magnification: 0.8)
+        XCTAssertNil(dragFirst.dragChanged(start: start, translation: leftward, zoom: 1))
+        XCTAssertNil(dragFirst.dragEnded(translation: leftward, zoom: 1, swipeAllowed: true))
+    }
+
+    func testAPinchDoesNotBlockTheNextSwipeAndPanResumesWithoutAJump() {
+        var arbiter = CanvasTouchArbiter()
+        _ = arbiter.pinchChanged(magnification: 2)
+        XCTAssertNil(arbiter.dragChanged(start: start, translation: leftward, zoom: 2))
+        arbiter.pinchEnded()
+        XCTAssertEqual(
+            arbiter.dragChanged(start: start, translation: CGSize(width: -85, height: 10), zoom: 2),
+            CGSize(width: -5, height: 0))
+
+        // A cancelled drag reports no end; the next one starts clean.
+        let next = CGPoint(x: 200, y: 100)
+        XCTAssertNil(arbiter.dragChanged(start: next, translation: leftward, zoom: 1))
+        XCTAssertEqual(arbiter.dragEnded(translation: leftward, zoom: 1, swipeAllowed: true), 1)
+    }
+
+    func testPinchFactorsAreRelativeToThePreviousSample() {
+        var arbiter = CanvasTouchArbiter()
+        XCTAssertEqual(arbiter.pinchChanged(magnification: 2), 2, accuracy: 0.000_001)
+        XCTAssertEqual(arbiter.pinchChanged(magnification: 3), 1.5, accuracy: 0.000_001)
+        arbiter.pinchEnded()
+        XCTAssertEqual(arbiter.pinchChanged(magnification: 0.5), 0.5, accuracy: 0.000_001)
+    }
+}

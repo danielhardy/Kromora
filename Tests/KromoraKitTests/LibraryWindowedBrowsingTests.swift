@@ -97,6 +97,38 @@ final class LibraryWindowedBrowsingTests: TempDirectoryTestCase {
         XCTAssertTrue(collection.portableHasMorePages)
     }
 
+    /// Review's previous and next controls read these: a loaded page is not the end of the
+    /// library, and a photo the filter hides is not a neighbour.
+    func testStepAvailabilityFollowsPagingAndTheFilteredOrdering() throws {
+        let session = try makeSession(assetCount: 5, pageSize: 2)
+        let window = try session.browsingWindow(pageIndex: 0, query: .all)
+        let collection = makeTestCollection()
+        collection.loadPortableWindow(
+            assets: window.assets, totalCount: window.totalCount,
+            pageIndex: 0, pageSize: window.pageSize, query: .all
+        )
+        collection.select(at: 0)
+        XCTAssertFalse(collection.hasPreviousSelection)
+        XCTAssertTrue(collection.hasNextSelection)
+        collection.select(at: 1)
+        XCTAssertTrue(collection.hasPreviousSelection)
+        XCTAssertTrue(collection.hasNextSelection, "more pages follow the loaded tail")
+
+        for page in 1...2 {
+            let next = try session.browsingWindow(pageIndex: page, query: .all)
+            XCTAssertTrue(collection.appendPortableWindow(assets: next.assets, pageIndex: page))
+        }
+        collection.select(at: 4)
+        XCTAssertFalse(collection.hasNextSelection)
+
+        collection.setFilter(LibraryFilter(flag: .picks))
+        let visible = collection.filteredIndices
+        let last = try XCTUnwrap(visible.last)
+        collection.select(at: last)
+        XCTAssertFalse(collection.hasNextSelection, "filtered-out photos are not neighbours")
+        XCTAssertEqual(collection.hasPreviousSelection, visible.count > 1)
+    }
+
     func testPortableFilterSortWithoutMaterialization() throws {
         let session = try makeSession(assetCount: 5, pageSize: 10)
         var reads = 0

@@ -1066,6 +1066,12 @@ final class PreviewSurface {
         holdsDepartingFrame = false
     }
 
+    /// Whether the canvas may be shown. A departing photo stays visible only while its replacement
+    /// is loading; once loading ends without a new frame, the old pixels must not be presented.
+    func showsCanvas(isLoading: Bool) -> Bool {
+        image != nil || (holdsDepartingFrame && isLoading)
+    }
+
     func clear() {
         holdsDepartingFrame = false
         finishCrossfade()

@@ -100,6 +100,10 @@
                     }
                 }
             }
+            // Another library has its own composition and selection; it opens on its grid.
+            .onChange(of: launch.viewModel.map(ObjectIdentifier.init)) { _, _ in
+                mobileStage = .library
+            }
             .sheet(isPresented: $isManagingLibraries) {
                 LocalLibraryManagerView(launch: launch)
             }
@@ -166,6 +170,10 @@
                         viewModel: viewModel,
                         onOpen: { assetID in
                             viewModel.openLibraryImageForEditing(assetID: assetID)
+                            // A refused open reports its own error and stays in the Library.
+                            guard viewModel.navigation.isEdit,
+                                viewModel.collection.selectedItem?.id == assetID
+                            else { return }
                             mobileStage = .review
                         },
                         isSelectionMode: state.isSelectionMode
@@ -175,13 +183,6 @@
                     .searchable(text: $searchText, prompt: "Search photos")
                     .onChange(of: searchText) { _, newText in
                         viewModel.setPortableSearch(newText)
-                    }
-                    .onChange(of: state.selection) { _, newSelection in
-                        guard let newSelection else { return }
-                        applyCollection(newSelection, viewModel: viewModel)
-                    }
-                    .onChange(of: viewModel.libraryPresentation.query.filter.flag) { _, flag in
-                        state.selection = LibraryShellState.Collection(flagFilter: flag)
                     }
                     .toolbar {
                         selectionModeToolbar(viewModel: viewModel)
@@ -211,10 +212,20 @@
                     }
                 case .review, .edit:
                     MobileReviewEditorView(viewModel: viewModel, stage: $mobileStage) {
-                        _ = viewModel.navigate(to: .grid)
-                        mobileStage = .library
+                        returnToLibrary(viewModel: viewModel)
                     }
                 }
+            }
+            // The sidebar stays usable beside Review and Edit on a regular width, so these observe
+            // from the always-mounted container: choosing a collection shows its grid.
+            .onChange(of: state.selection) { _, newSelection in
+                guard let newSelection else { return }
+                applyCollection(newSelection, viewModel: viewModel)
+                if mobileStage != .library { returnToLibrary(viewModel: viewModel) }
+            }
+            .onChange(of: viewModel.libraryPresentation.query.filter.flag) { _, flag in
+                // The header's flag picker and the sidebar are two views of one filter.
+                state.selection = LibraryShellState.Collection(flagFilter: flag)
             }
             .alert(
                 "Something went wrong",
@@ -251,6 +262,11 @@
             } message: {
                 Text(viewModel.libraryPresentation.deletionConfirmation?.message ?? "")
             }
+        }
+
+        private func returnToLibrary(viewModel: AppViewModel) {
+            _ = viewModel.navigate(to: .grid)
+            mobileStage = .library
         }
 
         private var reviewIsPresented: Binding<Bool> {
