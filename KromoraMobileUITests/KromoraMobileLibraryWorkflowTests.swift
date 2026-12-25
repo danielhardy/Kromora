@@ -53,6 +53,39 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertFalse(app.alerts.firstMatch.exists, "Relaunch must not present an error alert.")
     }
 
+    func testLibraryReviewEditAndBackRestoresSelection() throws {
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 48))
+        let image = renderer.image { context in
+            UIColor.systemIndigo.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 64, height: 48))
+        }
+        let jpeg = try XCTUnwrap(image.jpegData(compressionQuality: 0.9))
+        app.launchArguments = [
+            "-kromora-ui-test-library", UUID().uuidString,
+            "-kromora-ui-test-import-jpeg", jpeg.base64EncodedString(),
+        ]
+        app.launch()
+
+        let photo = gridElement(containing: ["kromora-ui-test-import"])
+        XCTAssertTrue(photo.waitForExistence(timeout: 30))
+        photo.tap()
+        let edit = app.buttons["Edit Photo"]
+        XCTAssertTrue(
+            edit.waitForExistence(timeout: 10),
+            "Opening a photo enters Review and exposes the Edit action.")
+        edit.tap()
+        XCTAssertTrue(
+            app.buttons["Inspect"].waitForExistence(timeout: 10),
+            "Review hands off to Edit without opening another document.")
+
+        let back = app.buttons["Library"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.tap()
+        XCTAssertTrue(
+            photo.waitForExistence(timeout: 10),
+            "Returning from Edit restores the selected photo in the Library.")
+    }
+
     private func gridElement(containing fragments: [String]) -> XCUIElement {
         app.descendants(matching: .any).matching(
             NSCompoundPredicate(

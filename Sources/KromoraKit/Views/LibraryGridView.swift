@@ -520,16 +520,14 @@ private struct LibraryGridRow: View {
                         }
                     #endif
                     #if os(iOS)
-                        // Touch uses taps and the selection mode instead of the Mac click
-                        // surface: a tap selects (or toggles, in selection mode, using the
-                        // same Command semantics the Mac toggle carries), a double-tap
-                        // opens. The ordinary tap before a double-tap selects the same
-                        // photo the open targets, so nothing is lost to the gesture pair.
+                        // A normal touch opens Review after selecting the stable asset ID.
+                        // Selection mode keeps the explicit multi-select toggle behavior.
                         .onTapGesture {
-                            onSelect(item.id, isSelectionMode ? [.command] : [])
-                        }
-                        .onTapGesture(count: 2) {
-                            if !isSelectionMode { onOpen(item.id) }
+                            if isSelectionMode {
+                                onSelect(item.id, [.command])
+                            } else {
+                                onOpen(item.id)
+                            }
                         }
                     #endif
                     .contextMenu { LibraryContextMenuItems(viewModel: viewModel, photoID: item.id) }
@@ -541,7 +539,7 @@ private struct LibraryGridRow: View {
                         .accessibilityHint("Double-click to edit")
                     #else
                         .accessibilityHint(
-                            isSelectionMode ? "Tap to toggle selection" : "Double-tap to edit"
+                            isSelectionMode ? "Tap to toggle selection" : "Tap to review this photo"
                         )
                         .accessibilityLabel(
                             LibraryGridCell.accessibilityLabel(

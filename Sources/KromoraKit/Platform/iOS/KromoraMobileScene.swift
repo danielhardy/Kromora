@@ -38,6 +38,7 @@
         @State private var photosSelection: [PhotosPickerItem] = []
         @State private var isManagingLibraries = false
         @State private var isChoosingFiles = false
+        @State private var mobileStage: MobileStage = .library
         #if DEBUG
             @State private var didRunUITestImport = false
         #endif
@@ -75,9 +76,11 @@
                                 )
                             }
                             let provider = PhotosPickerImportProvider(items: selection)
-                            Task { await viewModel.photosImportReview.beginAfterAuthorization(
-                                selections: selections, provider: provider
-                            ) }
+                            Task {
+                                await viewModel.photosImportReview.beginAfterAuthorization(
+                                    selections: selections, provider: provider
+                                )
+                            }
                             photosSelection = []
                         }
                         #if DEBUG
@@ -90,7 +93,9 @@
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { isManagingLibraries = true } label: {
+                    Button {
+                        isManagingLibraries = true
+                    } label: {
                         Label("Manage Libraries", systemImage: "books.vertical")
                     }
                 }
@@ -104,12 +109,15 @@
                 allowsMultipleSelection: true
             ) { result in
                 guard case .success(let urls) = result, !urls.isEmpty,
-                      let viewModel = launch.viewModel else { return }
+                    let viewModel = launch.viewModel
+                else { return }
                 // The importer hands back security-scoped URLs without starting access; the
                 // import operation owns and releases each scope.
                 let images = urls.filter { !$0.hasDirectoryPath }
                 if !images.isEmpty {
-                    let access = images.compactMap { SecurityScopedResourceAccess.startAccessing($0) }
+                    let access = images.compactMap {
+                        SecurityScopedResourceAccess.startAccessing($0)
+                    }
                     viewModel.openImages(urls: images, access: access)
                 } else if let folder = urls.first {
                     // One review sheet at a time: a second folder would supersede the first.
@@ -150,50 +158,62 @@
         @ViewBuilder
         private func libraryDetail(viewModel: AppViewModel) -> some View {
             @Bindable var state = state
-            LibraryGridView(
-                collection: viewModel.collection,
-                viewModel: viewModel,
-                onOpen: { viewModel.openLibraryImageForEditing(assetID: $0) },
-                isSelectionMode: state.isSelectionMode
-            )
-            .navigationTitle((state.selection ?? .allPhotos).title)
-            .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $searchText, prompt: "Search photos")
-            .onChange(of: searchText) { _, newText in
-                viewModel.setPortableSearch(newText)
-            }
-            .onChange(of: state.selection) { _, newSelection in
-                guard let newSelection else { return }
-                applyCollection(newSelection, viewModel: viewModel)
-            }
-            .onChange(of: viewModel.libraryPresentation.query.filter.flag) { _, flag in
-                // The header's flag picker and the sidebar are two views of one filter.
-                state.selection = LibraryShellState.Collection(flagFilter: flag)
-            }
-            .toolbar {
-                selectionModeToolbar(viewModel: viewModel)
-                sortToolbar(viewModel: viewModel)
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        viewModel.importFromPhotos()
-                    } label: {
-                        Label("Import from Photos", systemImage: "photo.badge.plus")
+            Group {
+                switch mobileStage {
+                case .library:
+                    LibraryGridView(
+                        collection: viewModel.collection,
+                        viewModel: viewModel,
+                        onOpen: { assetID in
+                            viewModel.openLibraryImageForEditing(assetID: assetID)
+                            mobileStage = .review
+                        },
+                        isSelectionMode: state.isSelectionMode
+                    )
+                    .navigationTitle((state.selection ?? .allPhotos).title)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .searchable(text: $searchText, prompt: "Search photos")
+                    .onChange(of: searchText) { _, newText in
+                        viewModel.setPortableSearch(newText)
                     }
-                    .disabled(!viewModel.canImportIntoPortableLibrary)
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Menu {
-                        Button("Choose Folder…", systemImage: "folder") {
-                            isChoosingFiles = true
-                        }
-                        Button("Refresh Removable Media", systemImage: "externaldrive") {
-                            viewModel.refreshRemovableMedia()
-                        }
-                        .disabled(!viewModel.canImportIntoPortableLibrary)
-                    } label: {
-                        Label("Import from Files", systemImage: "folder.badge.plus")
+                    .onChange(of: state.selection) { _, newSelection in
+                        guard let newSelection else { return }
+                        applyCollection(newSelection, viewModel: viewModel)
                     }
-                    .disabled(!viewModel.canImportIntoPortableLibrary)
+                    .onChange(of: viewModel.libraryPresentation.query.filter.flag) { _, flag in
+                        state.selection = LibraryShellState.Collection(flagFilter: flag)
+                    }
+                    .toolbar {
+                        selectionModeToolbar(viewModel: viewModel)
+                        sortToolbar(viewModel: viewModel)
+                        ToolbarItem(placement: .primaryAction) {
+                            Button {
+                                viewModel.importFromPhotos()
+                            } label: {
+                                Label("Import from Photos", systemImage: "photo.badge.plus")
+                            }
+                            .disabled(!viewModel.canImportIntoPortableLibrary)
+                        }
+                        ToolbarItem(placement: .primaryAction) {
+                            Menu {
+                                Button("Choose Folder…", systemImage: "folder") {
+                                    isChoosingFiles = true
+                                }
+                                Button("Refresh Removable Media", systemImage: "externaldrive") {
+                                    viewModel.refreshRemovableMedia()
+                                }
+                                .disabled(!viewModel.canImportIntoPortableLibrary)
+                            } label: {
+                                Label("Import from Files", systemImage: "folder.badge.plus")
+                            }
+                            .disabled(!viewModel.canImportIntoPortableLibrary)
+                        }
+                    }
+                case .review, .edit:
+                    MobileReviewEditorView(viewModel: viewModel, stage: $mobileStage) {
+                        _ = viewModel.navigate(to: .grid)
+                        mobileStage = .library
+                    }
                 }
             }
             .alert(
