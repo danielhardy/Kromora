@@ -3531,8 +3531,8 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         cancelHistogram(clear: false, pump: false)
         editorDocument.recordChange(from: document, to: updated)
         document = updated
-        if let activeAssetID {
-            collection.setPresentedCrop(document.crop, rotation: document.rotation, for: activeAssetID)
+        if let documentAssetID {
+            collection.setPresentedCrop(document.crop, rotation: document.rotation, for: documentAssetID)
         }
         if rotationChanged {
             sourceSize = document.rotation.orientedExtent(imageSource?.nativeExtent ?? sourceSize)
@@ -3843,9 +3843,9 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     func saveEditSnapshot(named name: String) { editHistory.saveSnapshot(named: name) }
 
     private func adoptRestoredEditRevision(_ restored: EditDocument, priorDocuments: [EditDocument]) {
-        if let activeAssetID {
-            editorDocument.adoptHistoryPosition(restored, priorDocuments: priorDocuments, for: activeAssetID)
-            editorDocument.activate(session: editorDocument.session(for: activeAssetID), for: activeAssetID)
+        if let documentAssetID {
+            editorDocument.adoptHistoryPosition(restored, priorDocuments: priorDocuments, for: documentAssetID)
+            editorDocument.activate(session: editorDocument.session(for: documentAssetID), for: documentAssetID)
         }
         applyHistoryDocument(restored, persist: false)
     }
@@ -3956,8 +3956,8 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         previewPresentation.advanceDisplayRevision()
         cancelHistogram(clear: false, pump: false)
         document = restored
-        if let activeAssetID {
-            collection.setPresentedCrop(document.crop, rotation: document.rotation, for: activeAssetID)
+        if let documentAssetID {
+            collection.setPresentedCrop(document.crop, rotation: document.rotation, for: documentAssetID)
         }
         sourceSize = restored.rotation.orientedExtent(imageSource?.nativeExtent ?? sourceSize)
         let cropToolRemainsActive = canvasState.isCropToolActive
@@ -4211,7 +4211,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
             id: PhotoAssetID, asset: PhotoAsset, name: String
         ) -> ExportCoordinator.BatchItem {
             let itemDocument: EditDocument?
-            if id == activeAssetID {
+            if id == documentAssetID {
                 itemDocument = document
             } else {
                 itemDocument = editorDocument.session(for: id)?.document
@@ -4278,8 +4278,8 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     }
 
     private func saveActiveDocument(force: Bool = false) {
-        guard let activeAssetID, let activeSourceReference else { return }
-        editorDocument.commit(document: document, for: activeAssetID)
+        guard let activeSourceReference, let documentAssetID else { return }
+        editorDocument.commit(document: document, for: documentAssetID)
 
         queuePersistence(document, for: activeSourceReference, reportsStatus: true, force: force)
         editorDocument.evictIfNeeded()

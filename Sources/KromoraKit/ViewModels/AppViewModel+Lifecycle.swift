@@ -56,3 +56,10 @@ extension AppViewModel {
         }
     }
 }
+
+extension AppViewModel {
+    /// The photo that owns the published `document`. `load` selects the incoming photo before
+    /// `beginLoad` swaps the document, history and source reference together, so anything that
+    /// writes or attributes the document uses this rather than the selection (KRMA-1335).
+    var documentAssetID: PhotoAssetID? { activeSourceReference?.assetID }
+}

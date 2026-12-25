@@ -632,6 +632,131 @@ final class EditPersistenceIntegrationTests: TempDirectoryTestCase {
         XCTAssertEqual(restored.document.adjustments, [.exposure(ev: 0.4)])
     }
 
+    func testContinuousGestureIsOneUndoAndRedoStep() async throws {
+        let imageURL = try Fixtures.writeGradientPNG(
+            width: 32, height: 24, named: "gesture-history.png", in: tempDirectory
+        )
+        let container = makeEditPackageFixture()
+        try container.register(imageURL)
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine(), editStore: container.store())
+        addTeardownBlock { await viewModel.shutdown() }
+        viewModel.openImage(url: imageURL)
+        try await waitUntil("the gesture-history image") { viewModel.sourceImage != nil }
+        try registerLoadedPhotos(in: viewModel, url: imageURL, with: container)
+
+        let initialDepth = viewModel.undoDepth
+        viewModel.beginUndoGrouping()
+        viewModel.updateDocument { $0.adjustments = [.exposure(ev: 0.1)] }
+        viewModel.updateDocument { $0.adjustments = [.exposure(ev: 0.2)] }
+        viewModel.updateDocument { $0.adjustments = [.exposure(ev: 0.3)] }
+        viewModel.endUndoGrouping()
+
+        XCTAssertEqual(viewModel.undoDepth, initialDepth + 1)
+        XCTAssertEqual(viewModel.document.adjustments, [.exposure(ev: 0.3)])
+        viewModel.undo()
+        XCTAssertEqual(viewModel.document, EditDocument())
+        XCTAssertFalse(viewModel.canUndo)
+        XCTAssertTrue(viewModel.canRedo)
+
+        viewModel.redo()
+        XCTAssertEqual(viewModel.document.adjustments, [.exposure(ev: 0.3)])
+        XCTAssertTrue(viewModel.canUndo)
+        XCTAssertFalse(viewModel.canRedo)
+        let flushResult = await viewModel.flushPendingWrites()
+        XCTAssertEqual(flushResult, .success)
+
+        let id = try XCTUnwrap(viewModel.maskingAssetID)
+        let stored = await container.store().load(for: EditSourceReference(assetID: id, url: imageURL))
+        XCTAssertEqual(stored.document.adjustments, [.exposure(ev: 0.3)])
+    }
+
+    /// Two photos opened through the grid's open action, the path the mobile shell uses.
+    private func makeTwoPhotoLibrary(
+        prefix: String
+    ) async throws -> (AppViewModel, EditPackageFixture, ImageCollection.Item, ImageCollection.Item) {
+        for suffix in ["a", "b"] {
+            _ = try Fixtures.writeGradientPNG(
+                width: 32, height: 24, named: "\(prefix)-\(suffix).png", in: tempDirectory)
+        }
+        let container = makeEditPackageFixture()
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine(), editStore: container.store())
+        addTeardownBlock { await viewModel.shutdown() }
+        viewModel.collection.loadFromFolder(tempDirectory)
+        await viewModel.collection.scanCompletion()
+        let items = viewModel.collection.items.sorted { $0.displayName < $1.displayName }
+        XCTAssertEqual(items.count, 2)
+        for item in items { try container.register(item) }
+        viewModel.openLibraryImageForEditing(assetID: items[0].id)
+        try await waitUntil("photo A") { viewModel.sourceImage != nil }
+        return (viewModel, container, items[0], items[1])
+    }
+
+    private func storedDocument(
+        for item: ImageCollection.Item, in container: EditPackageFixture
+    ) async throws -> EditDocument {
+        let url = try XCTUnwrap(item.url)
+        return await container.store().load(
+            for: EditSourceReference(
+                assetID: item.id, portableIdentity: item.asset.source.portableIdentity, url: url)
+        ).document
+    }
+
+    /// KRMA-1335: a touch device can open another photo while a slider drag is still active.
+    func testSwitchingDuringAnOpenGestureKeepsTheEditAndItsUndoOnTheOldPhoto() async throws {
+        let (viewModel, container, itemA, itemB) = try await makeTwoPhotoLibrary(prefix: "gesture")
+
+        viewModel.beginUndoGrouping()
+        viewModel.updateDocument { $0.adjustments = [.exposure(ev: 0.5)] }
+        viewModel.openLibraryImageForEditing(assetID: itemB.id)
+        try await waitUntil("photo B") {
+            viewModel.activeSourceReference?.assetID == itemB.id && viewModel.sourceImage != nil
+        }
+
+        XCTAssertEqual(viewModel.document, EditDocument(), "A's gesture must not leak into B")
+        XCTAssertFalse(viewModel.canUndo, "B has no history")
+        // The control releases after the switch.
+        viewModel.endUndoGrouping()
+        XCTAssertEqual(viewModel.document, EditDocument())
+        XCTAssertEqual(
+            viewModel.editorDocument.session(for: itemA.id)?.history.undoCount, 1,
+            "A keeps the gesture as one undo step")
+        let flushResult = await viewModel.flushPendingWrites()
+        XCTAssertEqual(flushResult, .success)
+        let storedA = try await storedDocument(for: itemA, in: container)
+        let storedB = try await storedDocument(for: itemB, in: container)
+        XCTAssertEqual(storedA.adjustments, [.exposure(ev: 0.5)])
+        XCTAssertEqual(storedB, EditDocument())
+    }
+
+    /// KRMA-1335: the outgoing document stays published until the incoming source resolves, so an
+    /// edit arriving in that window belongs to the outgoing photo.
+    func testLateEditBeforeTheIncomingSourceResolvesStaysOnTheOldPhoto() async throws {
+        let (viewModel, container, itemA, itemB) = try await makeTwoPhotoLibrary(prefix: "late")
+
+        viewModel.openLibraryImageForEditing(assetID: itemB.id)
+        XCTAssertEqual(
+            viewModel.activeSourceReference?.assetID, itemA.id,
+            "the edit below must arrive before B's document replaces A's")
+        viewModel.updateDocument { $0.adjustments = [.exposure(ev: 0.7)] }
+        try await waitUntil("photo B") {
+            viewModel.activeSourceReference?.assetID == itemB.id && viewModel.sourceImage != nil
+        }
+
+        XCTAssertEqual(viewModel.document, EditDocument(), "a late edit must not reach B")
+        XCTAssertNotEqual(
+            viewModel.editorDocument.session(for: itemB.id)?.document.adjustments,
+            [.exposure(ev: 0.7)])
+        XCTAssertEqual(
+            viewModel.editorDocument.session(for: itemA.id)?.document.adjustments,
+            [.exposure(ev: 0.7)])
+        let flushResult = await viewModel.flushPendingWrites()
+        XCTAssertEqual(flushResult, .success)
+        let storedA = try await storedDocument(for: itemA, in: container)
+        let storedB = try await storedDocument(for: itemB, in: container)
+        XCTAssertEqual(storedA.adjustments, [.exposure(ev: 0.7)])
+        XCTAssertEqual(storedB, EditDocument())
+    }
+
     func testMissingSourceStillReportsAnActionableLoadError() async throws {
         let viewModel = makeAppViewModel(
             engine: FakeRenderEngine(),
