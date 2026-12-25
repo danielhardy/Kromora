@@ -229,8 +229,6 @@ final class PackageSettingsTests: XCTestCase {
             "AppearanceModePicker.swift": "Bound to NSApplication appearance",
             "ColorInspectorView.swift": "Mac Color panel; mobile panels in P3",
             "ContentView.swift": "Mac window shell; iOS shell is the mobile scene",
-            "CropInspectorView.swift": "Mac Crop panel; mobile crop in P3-07",
-            "CropOverlayView.swift": "Mac canvas overlay; mobile crop in P3-07",
             "EffectsInspectorView.swift": "Mac Effects panel; mobile panels in P3",
             "FeatureSheetHosts.swift": "Mac AppKit sheet hosts; mobile sheets follow features",
             "FilmstripView.swift": "Mac filmstrip click/drag; mobile review in P3-05",

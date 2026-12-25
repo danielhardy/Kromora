@@ -86,6 +86,36 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             "Returning from Edit restores the selected photo in the Library.")
     }
 
+    func testCropDoneAndCancelUseExplicitWorkspaceActions() throws {
+        let size = CGSize(width: 640, height: 480)
+        let image = UIGraphicsImageRenderer(size: size).image { context in
+            UIColor.systemCyan.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+        let jpeg = try XCTUnwrap(image.jpegData(compressionQuality: 0.9))
+        app.launchArguments = [
+            "-kromora-ui-test-library", UUID().uuidString,
+            "-kromora-ui-test-import-jpeg", jpeg.base64EncodedString(),
+        ]
+        app.launch()
+        gridElement(containing: ["kromora-ui-test-import"]).tap()
+        XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
+        app.buttons["Edit Photo"].tap()
+        let crop = app.buttons["Crop"]
+        XCTAssertTrue(crop.waitForExistence(timeout: 10))
+        crop.tap()
+        XCTAssertTrue(element("mobile-crop-workspace").waitForExistence(timeout: 10))
+        XCTAssertTrue(element("mobile-crop-overlay").exists)
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(app.buttons["Crop"].waitForExistence(timeout: 10))
+
+        app.buttons["Crop"].tap()
+        XCTAssertTrue(element("mobile-crop-workspace").waitForExistence(timeout: 10))
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["Crop"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+    }
+
     /// Two generated photos: swipe and buttons step between them, a zoomed photo keeps the drag,
     /// rotation keeps the photo and zoom, and Edit and back keep the same selection.
     func testReviewNavigationGesturesAndRotation() throws {

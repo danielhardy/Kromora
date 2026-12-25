@@ -1,5 +1,3 @@
-#if os(macOS)
-import AppKit
 import SwiftUI
 
 /// The framing controls for the dedicated Crop workspace. Crop owns the inspector while it is
@@ -31,6 +29,14 @@ struct CropInspectorView: View {
     /// so the inspector carries only adjustments.
     let onCancel: () -> Void
 
+    private var controlButtonSize: CGFloat {
+        #if os(iOS)
+            44
+        #else
+            32
+        #endif
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
@@ -61,7 +67,9 @@ struct CropInspectorView: View {
         // would extend the crop pane into the toolbar's top edge.
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Crop inspector")
-        .onExitCommand(perform: onCancel)
+        #if os(macOS)
+            .onExitCommand(perform: onCancel)
+        #endif
     }
 
     static func resetButton(action: @escaping () -> Void) -> ResetIconButton {
@@ -234,7 +242,7 @@ struct CropInspectorView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .buttonStyle(.bordered)
-        .frame(width: 32, height: 32)
+        .frame(width: controlButtonSize, height: controlButtonSize)
         .contentShape(Rectangle())
         .help(title)
         .accessibilityLabel(title)
@@ -254,7 +262,9 @@ struct CropInspectorView: View {
                         get: { straightenAngle },
                         set: { value in onStraightenChange(value) }
                     ),
-                    entry: SliderValueEntry(range: -45...45, step: 0.1, fractionDigits: 1, unit: "°"),
+                    entry: SliderValueEntry(
+                        range: -45...45, step: 0.1, fractionDigits: 1, unit: "°"
+                    ),
                     readout: String(format: "%.1f°", straightenAngle),
                     font: .body.monospacedDigit(),
                     onEditingChanged: { editing in
@@ -317,7 +327,9 @@ struct CropInspectorView: View {
         onBeginInteraction: @escaping () -> Void,
         onEndInteraction: @escaping () -> Void
     ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let maxPerspective = CropAdjustments.maximumPerspective
+        let perspectiveRange = -maxPerspective...maxPerspective
+        return VStack(alignment: .leading, spacing: 4) {
             HStack {
                 ResettableAdjustmentLabel(title: title, reset: reset)
                 Spacer()
@@ -325,7 +337,7 @@ struct CropInspectorView: View {
                     title: "\(title) perspective",
                     value: value,
                     entry: SliderValueEntry(
-                        range: -CropAdjustments.maximumPerspective...CropAdjustments.maximumPerspective,
+                        range: perspectiveRange,
                         step: 0.01, displayScale: 100, unit: "%"
                     ),
                     readout: String(format: "%.0f%%", value.wrappedValue * 100),
@@ -373,7 +385,7 @@ struct CropInspectorView: View {
         }
         .buttonStyle(.bordered)
         .labelStyle(.iconOnly)
-        .frame(width: 32, height: 32)
+        .frame(width: controlButtonSize, height: controlButtonSize)
         .contentShape(Rectangle())
         .help(help)
         .accessibilityLabel(title)
@@ -394,11 +406,10 @@ struct CropInspectorView: View {
         // One-shot actions carry no state, so they stay neutral like an idle flip toggle; accent
         // colour is reserved for a flip that is on.
         .neutralActionButton()
-        .frame(width: 32, height: 32)
+        .frame(width: controlButtonSize, height: controlButtonSize)
         .contentShape(Rectangle())
         .help(help)
         .accessibilityLabel(title)
     }
 
 }
-#endif

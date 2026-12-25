@@ -50,12 +50,16 @@
                     if stage == .edit {
                         ScrollView {
                             VStack(spacing: 0) {
-                                editTools(roomy: roomy)
-                                DevelopInspectorView(viewModel: viewModel)
-                                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                                if canvasState.isCropToolActive {
+                                    cropWorkspace
+                                } else {
+                                    editTools(roomy: roomy)
+                                    DevelopInspectorView(viewModel: viewModel)
+                                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                                }
                             }
                         }
-                        .frame(maxHeight: roomy ? 440 : 500)
+                        .frame(maxHeight: roomy ? 520 : 560)
                         .background(.regularMaterial)
                     }
                 }
@@ -99,18 +103,36 @@
                     viewportSize: size,
                     onDrawableSizeChange: { viewModel.updatePreviewBackingSize($0) },
                     onCanvasGeometryChange: { viewModel.updateCanvasBackingSize($0) },
+                    viewSpaceRotationAngle: canvasState.isCropToolActive
+                        ? Double(canvasState.cropRotation.degrees)
+                            - canvasState.cropStraightenAngle
+                        : 0,
+                    ignoresHits: canvasState.isCropToolActive,
                     reduceMotion: reduceMotion
                 )
-                .overlay { loadingState }
+                .overlay {
+                    if canvasState.isCropToolActive, showsCanvas {
+                        cropOverlay(in: size)
+                    } else {
+                        loadingState
+                    }
+                }
                 .contentShape(Rectangle())
-                .simultaneousGesture(pinchGesture(in: size))
-                .simultaneousGesture(dragGesture(in: size))
+                .simultaneousGesture(
+                    pinchGesture(in: size), isEnabled: !canvasState.isCropToolActive
+                )
+                .simultaneousGesture(
+                    dragGesture(in: size), isEnabled: !canvasState.isCropToolActive
+                )
                 .simultaneousGesture(
                     SpatialTapGesture(count: 2)
                         .onEnded { value in
-                            guard imageExtent.width > 0, imageExtent.height > 0 else { return }
+                            guard !canvasState.isCropToolActive,
+                                imageExtent.width > 0, imageExtent.height > 0
+                            else { return }
                             viewModel.toggleCanvasZoom(at: value.location, viewportSize: size)
-                        }
+                        },
+                    isEnabled: !canvasState.isCropToolActive
                 )
                 .onAppear {
                     viewportSize = size
@@ -161,6 +183,70 @@
                     .padding(14)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             }
+        }
+
+        private var cropWorkspace: some View {
+            VStack(spacing: 12) {
+                HStack {
+                    Button("Cancel", systemImage: "xmark") { viewModel.cancelCrop() }
+                        .accessibilityHint("Discard crop changes and return to Edit")
+                    Spacer()
+                    Button("Done", systemImage: "checkmark") { viewModel.commitCrop() }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityHint("Apply crop changes as one undoable edit")
+                }
+                .padding(.horizontal)
+                CropInspectorView(
+                    aspectRatio: canvasState.cropAspectRatio,
+                    orientation: canvasState.cropOrientation,
+                    imageSize: viewModel.cropSourceSize,
+                    straightenAngle: canvasState.cropStraightenAngle,
+                    flipHorizontal: canvasState.cropFlipHorizontal,
+                    flipVertical: canvasState.cropFlipVertical,
+                    verticalPerspective: canvasState.cropVerticalPerspective,
+                    horizontalPerspective: canvasState.cropHorizontalPerspective,
+                    onRotateCounterClockwise: viewModel.rotateCounterClockwise,
+                    onRotateClockwise: viewModel.rotateClockwise,
+                    onBeginInteraction: viewModel.beginPreviewInteraction,
+                    onEndInteraction: viewModel.endPreviewInteraction,
+                    onStraightenChange: viewModel.setCropStraightenAngle,
+                    onFlipHorizontal: { viewModel.toggleCropFlip(horizontal: true) },
+                    onFlipVertical: { viewModel.toggleCropFlip(horizontal: false) },
+                    onVerticalPerspectiveChange: viewModel.setCropVerticalPerspective,
+                    onHorizontalPerspectiveChange: viewModel.setCropHorizontalPerspective,
+                    onResetStraighten: { viewModel.setCropStraightenAngle(0) },
+                    onResetVerticalPerspective: { viewModel.setCropVerticalPerspective(0) },
+                    onResetHorizontalPerspective: { viewModel.setCropHorizontalPerspective(0) },
+                    onAspectRatioChange: viewModel.selectCropAspectRatio,
+                    onReset: viewModel.resetCrop,
+                    onCancel: viewModel.cancelCrop
+                )
+            }
+            .padding(.vertical, 12)
+            .accessibilityIdentifier("mobile-crop-workspace")
+        }
+
+        @ViewBuilder
+        private func cropOverlay(in size: CGSize) -> some View {
+            CropOverlayView(
+                normalizedRect: canvasState.cropDraft ?? CropAdjustments.unitRect,
+                imageSize: viewModel.cropSourceSize,
+                sourceImageSize: viewModel.cropSourceSize,
+                aspectRatio: canvasState.cropAspectRatio,
+                orientation: canvasState.cropOrientation,
+                straightenAngle: canvasState.cropStraightenAngle,
+                pixelAspectRatio: canvasState.cropPixelAspectRatio,
+                onChange: viewModel.updateCropDraft
+            )
+            .padding(12)
+            .frame(width: size.width, height: size.height)
+            .contentShape(Rectangle())
+            .accessibilityIdentifier("mobile-crop-overlay")
+            .accessibilityLabel("Crop frame")
+            .accessibilityHint(
+                "Drag inside to move or drag a corner to resize. "
+                    + "Use crop controls below for precise adjustments."
+            )
         }
 
         private func beginCanvasInteraction() {
@@ -224,6 +310,8 @@
                         viewportSize: viewportSize)
                 }
                 .accessibilityHint("Toggle between fit and inspection zoom")
+                Button("Crop", systemImage: "crop.rotate") { viewModel.beginCrop() }
+                    .accessibilityHint("Open crop, rotate, and straighten controls")
                 Spacer(minLength: 0)
                 Text(photoName)
                     .lineLimit(1)
