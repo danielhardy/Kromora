@@ -230,10 +230,36 @@
                 }
                 .padding(margin)
                 .overlay {
-                    if canvasState.isCropToolActive, showsCanvas {
-                        cropOverlay
-                    } else {
-                        loadingState
+                    ZStack(alignment: .topTrailing) {
+                        if canvasState.isCropToolActive, showsCanvas {
+                            cropOverlay
+                        } else {
+                            loadingState
+                        }
+                        WhiteBalanceLoupeOverlay(
+                            state: viewModel.whiteBalance, viewportSize: size)
+                        if viewModel.whiteBalance.isSampling {
+                            HStack(spacing: 8) {
+                                Button("Cancel", systemImage: "xmark") {
+                                    viewModel.cancelWhiteBalanceSampling()
+                                }
+                                .accessibilityIdentifier("white-balance-sample-cancel")
+                                .accessibilityHint("Keep the current white balance")
+                                Button("Done", systemImage: "checkmark") {
+                                    guard let point = viewModel.whiteBalance.samplerPoint else {
+                                        return
+                                    }
+                                    viewModel.updateWhiteBalanceSample(
+                                        at: point, viewportSize: layout.paneSize, commit: true)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(viewModel.whiteBalance.samplerPoint == nil)
+                                .accessibilityHint("Apply the sampled white balance as one edit")
+                            }
+                            .padding(12)
+                            .accessibilityElement(children: .contain)
+                            .accessibilityLabel("White balance sample controls")
+                        }
                     }
                 }
                 .contentShape(Rectangle())
@@ -415,9 +441,16 @@
         }
 
         private func dragGesture(in layout: ReviewPaneLayout) -> some Gesture {
-            DragGesture(minimumDistance: 4)
+            DragGesture(minimumDistance: 0)
                 .updating($isDragActive) { _, active, _ in active = true }
                 .onChanged { value in
+                    if viewModel.whiteBalance.isSampling {
+                        viewModel.updateWhiteBalanceSample(
+                            at: layout.panePoint(for: value.location),
+                            viewportSize: layout.paneSize,
+                            commit: false)
+                        return
+                    }
                     let delta = arbiter.dragChanged(
                         start: value.startLocation, translation: value.translation,
                         zoom: canvasState.navigation.zoom)
@@ -426,6 +459,7 @@
                     viewModel.panCanvas(by: delta, viewportSize: layout.paneSize)
                 }
                 .onEnded { value in
+                    guard !viewModel.whiteBalance.isSampling else { return }
                     let step = arbiter.dragEnded(
                         translation: value.translation, zoom: canvasState.navigation.zoom,
                         swipeAllowed: stage == .review)

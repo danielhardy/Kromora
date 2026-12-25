@@ -217,26 +217,25 @@ extension AppViewModel {
               viewportSize.width > 0, viewportSize.height > 0
         else { return }
         let layoutExtent = previewSurface.layoutImageExtent ?? virtualExtent
-        let transform = canvasNavigation.transform(
-            imageExtent: virtualExtent, viewportSize: viewportSize)
-        guard transform.scale > 0 else { return }
-        let imagePointX = (point.x - transform.origin.x) / transform.scale
-            - (layoutExtent.minX - virtualExtent.minX)
-        let imagePointY = (point.y - transform.origin.y) / transform.scale
-            - (virtualExtent.maxY - layoutExtent.maxY)
-        let localX = imagePointX / layoutExtent.width
-        let localY = imagePointY / layoutExtent.height
-        guard localX >= 0, localX <= 1, localY >= 0, localY <= 1 else {
+        guard let samplePoint = WhiteBalanceSampleMapping.normalizedPoint(
+            at: point,
+            virtualExtent: virtualExtent,
+            layoutExtent: layoutExtent,
+            viewportSize: viewportSize,
+            navigation: canvasNavigation
+        ) else {
             whiteBalance.clearSample()
             return
         }
         let center = CGPoint(
-            x: image.extent.minX + localX * image.extent.width,
-            y: image.extent.maxY - localY * image.extent.height
+            x: image.extent.minX + samplePoint.x * image.extent.width,
+            y: image.extent.maxY - samplePoint.y * image.extent.height
         )
+        let displayTransform = canvasNavigation.transform(
+            imageExtent: virtualExtent, viewportSize: viewportSize)
         let displayPixels = 11.0
         let sampleSide = max(1, displayPixels * image.extent.width
-            / (layoutExtent.width * transform.scale))
+            / (layoutExtent.width * displayTransform.scale))
         let sampleRect = CGRect(
             x: center.x - sampleSide / 2, y: center.y - sampleSide / 2,
             width: sampleSide, height: sampleSide

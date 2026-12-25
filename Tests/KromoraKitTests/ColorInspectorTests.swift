@@ -114,6 +114,84 @@ final class ColorInspectorTests: TempDirectoryTestCase {
         XCTAssertEqual(viewModel.adjustmentValue(for: .tint), 0, accuracy: 0.001)
     }
 
+    func testWhiteBalanceSamplingStaysTransientUntilDoneAndUndoesAsOneEdit() async throws {
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine())
+        try await openStandardImage(viewModel)
+        try await waitUntil("the preview frame to be ready") {
+            viewModel.previewSurface.image != nil
+                && viewModel.previewSurface.presentationImageExtent != nil
+        }
+        viewModel.adjustmentBinding(for: .temperature).wrappedValue = 9100
+        viewModel.endUndoGrouping()
+        let startingUndoDepth = viewModel.undoDepth
+
+        viewModel.beginWhiteBalanceSampling()
+        viewModel.updateWhiteBalanceSample(
+            at: CGPoint(x: 16, y: 12), viewportSize: CGSize(width: 32, height: 24), commit: false)
+
+        XCTAssertTrue(viewModel.whiteBalance.isSampling)
+        XCTAssertEqual(viewModel.whiteBalance.samplerPoint, CGPoint(x: 16, y: 12))
+        XCTAssertEqual(viewModel.adjustmentValue(for: .temperature), 9100, accuracy: 0.001)
+
+        viewModel.updateWhiteBalanceSample(
+            at: CGPoint(x: 16, y: 12), viewportSize: CGSize(width: 32, height: 24), commit: true)
+
+        XCTAssertFalse(viewModel.whiteBalance.isSampling)
+        XCTAssertNotEqual(viewModel.adjustmentValue(for: .temperature), 9100)
+        XCTAssertEqual(viewModel.undoDepth, startingUndoDepth + 1)
+        viewModel.undo()
+        XCTAssertEqual(viewModel.adjustmentValue(for: .temperature), 9100, accuracy: 0.001)
+        XCTAssertEqual(viewModel.undoDepth, startingUndoDepth)
+    }
+
+    func testWhiteBalanceSamplingCancelAndUnavailablePointPreserveTheDocument() async throws {
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine())
+        try await openStandardImage(viewModel)
+        viewModel.adjustmentBinding(for: .temperature).wrappedValue = 9100
+        viewModel.endUndoGrouping()
+        let startingUndoDepth = viewModel.undoDepth
+
+        viewModel.beginWhiteBalanceSampling()
+        viewModel.updateWhiteBalanceSample(
+            at: CGPoint(x: 16, y: 12), viewportSize: CGSize(width: 32, height: 24), commit: false)
+        viewModel.cancelWhiteBalanceSampling()
+
+        XCTAssertEqual(viewModel.adjustmentValue(for: .temperature), 9100, accuracy: 0.001)
+        XCTAssertNil(viewModel.whiteBalance.samplerPoint)
+        XCTAssertEqual(viewModel.undoDepth, startingUndoDepth)
+
+        viewModel.beginWhiteBalanceSampling()
+        viewModel.updateWhiteBalanceSample(
+            at: CGPoint(x: -1, y: 12), viewportSize: CGSize(width: 32, height: 24), commit: true)
+
+        XCTAssertEqual(viewModel.adjustmentValue(for: .temperature), 9100, accuracy: 0.001)
+        XCTAssertEqual(viewModel.undoDepth, startingUndoDepth)
+        XCTAssertTrue(viewModel.whiteBalance.isSampling)
+    }
+
+    func testWhiteBalanceSamplingIsCancelledWhenTheSourceChanges() async throws {
+        let first = try Fixtures.writeGradientPNG(
+            width: 32, height: 24, named: "white-balance-first.png", in: tempDirectory)
+        let second = try Fixtures.writeGradientPNG(
+            width: 32, height: 24, named: "white-balance-second.png", in: tempDirectory)
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine())
+        viewModel.openImage(url: first)
+        try await waitUntil("the first image to load") {
+            viewModel.sourceName == "white-balance-first.png"
+        }
+        viewModel.adjustmentBinding(for: .temperature).wrappedValue = 9100
+        viewModel.endUndoGrouping()
+        viewModel.beginWhiteBalanceSampling()
+
+        viewModel.openImage(url: second)
+        try await waitUntil("the second image to load") {
+            viewModel.sourceName == "white-balance-second.png"
+        }
+
+        XCTAssertFalse(viewModel.whiteBalance.isSampling)
+        XCTAssertEqual(viewModel.adjustmentValue(for: .temperature), 6500, accuracy: 0.001)
+    }
+
     func testMixerAndGradingBindingsEditOnlyTheirNestedValues() async throws {
         let viewModel = makeAppViewModel(engine: FakeRenderEngine())
         try await openStandardImage(viewModel)

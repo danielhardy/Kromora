@@ -29,4 +29,52 @@ final class CanvasViewportGeometryTests: XCTestCase {
             CanvasViewportGeometry(surfaceSize: .zero, viewportSize: size).backingSize(drawableSize: size),
             .zero)
     }
+
+    func testWhiteBalancePointMappingTracksOrientationCropZoomAndResize() {
+        let cases: [(virtual: CGRect, layout: CGRect, viewport: CGSize)] = [
+            (
+                CGRect(x: 0, y: 0, width: 120, height: 80),
+                CGRect(x: 18, y: 12, width: 84, height: 56),
+                CGSize(width: 360, height: 240)
+            ),
+            (
+                CGRect(x: 0, y: 0, width: 80, height: 120),
+                CGRect(x: 12, y: 18, width: 56, height: 84),
+                CGSize(width: 240, height: 360)
+            ),
+            (
+                CGRect(x: 0, y: 0, width: 120, height: 80),
+                CGRect(x: 18, y: 12, width: 84, height: 56),
+                CGSize(width: 500, height: 300)
+            ),
+        ]
+
+        for (index, value) in cases.enumerated() {
+            var navigation = CanvasNavigation()
+            navigation.updateGeometry(imageExtent: value.virtual, viewportSize: value.viewport)
+            if index == 2 { navigation.setZoom(2.25) }
+            let transform = navigation.transform(
+                imageExtent: value.virtual, viewportSize: value.viewport)
+            let expected = CGPoint(x: 0.3, y: 0.7)
+            let viewportPoint = CGPoint(
+                x: transform.origin.x
+                    + (value.layout.minX - value.virtual.minX + expected.x * value.layout.width)
+                        * transform.scale,
+                y: transform.origin.y
+                    + (value.virtual.maxY - value.layout.maxY + expected.y * value.layout.height)
+                        * transform.scale
+            )
+
+            let mapped = WhiteBalanceSampleMapping.normalizedPoint(
+                    at: viewportPoint, virtualExtent: value.virtual,
+                    layoutExtent: value.layout, viewportSize: value.viewport,
+                    navigation: navigation
+                )
+            XCTAssertEqual(mapped?.x ?? .nan, expected.x, accuracy: 1e-12)
+            XCTAssertEqual(
+                mapped?.y ?? .nan, expected.y, accuracy: 1e-12,
+                "Sample point should resolve to the same crop-relative source point in case \(index)."
+            )
+        }
+    }
 }

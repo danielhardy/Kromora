@@ -369,6 +369,44 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertEqual(exposure.value as? String, "+0.00 EV")
     }
 
+    func testWhiteBalanceSamplingOffersAccessibleCommitAndCancel() throws {
+        let size = CGSize(width: 640, height: 480)
+        let image = UIGraphicsImageRenderer(size: size).image { context in
+            UIColor(white: 0.5, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+        let jpeg = try XCTUnwrap(image.jpegData(compressionQuality: 0.9))
+        app.launchArguments = [
+            "-kromora-ui-test-library", UUID().uuidString,
+            "-kromora-ui-test-import-jpeg", jpeg.base64EncodedString(),
+        ]
+        app.launch()
+        gridElement(containing: ["kromora-ui-test-import"]).tap()
+        XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
+        app.buttons["Edit Photo"].tap()
+        let color = app.buttons["Color"]
+        XCTAssertTrue(color.waitForExistence(timeout: 10))
+        color.tap()
+
+        let start = app.buttons["white-balance-sample"]
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        start.tap()
+        let done = app.buttons["Done"]
+        let cancel = app.buttons["white-balance-sample-cancel"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        XCTAssertTrue(cancel.exists, "Sampling exposes an accessible Cancel action.")
+        XCTAssertFalse(done.isEnabled, "Done stays disabled until the canvas has a sample.")
+
+        let canvas = element("mobile-photo-editor")
+        let sample = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        sample.press(forDuration: 0, thenDragTo: sample.withOffset(CGVector(dx: 12, dy: 0)))
+        wait(
+            for: NSPredicate(format: "isEnabled == true"), on: done,
+            "The canvas touch should enable Done while keeping sampling transient.")
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5), "Done commits and closes sampling.")
+    }
+
     private func element(_ identifier: String) -> XCUIElement {
         app.descendants(matching: .any)[identifier].firstMatch
     }

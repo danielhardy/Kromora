@@ -66,8 +66,6 @@ struct ColorInspectorView: View {
                     .neutralMenu()
                     .disabled(viewModel.sourceIsRAW && viewModel.capabilities.rawCapabilities == nil)
                     .accessibilityLabel("White balance preset")
-#if os(macOS)
-                    // Sampling needs a canvas that delivers the pointer, which iOS gets in KRMA-1344.
                     Button {
                         if viewModel.whiteBalance.isSampling {
                             viewModel.cancelWhiteBalanceSampling()
@@ -88,19 +86,17 @@ struct ColorInspectorView: View {
                             (viewModel.sourceIsRAW && viewModel.capabilities.rawCapabilities == nil))
                     .help(viewModel.whiteBalance.isSampling ? "Cancel Sample" : "Sample Neutral")
                     .accessibilityLabel(viewModel.whiteBalance.isSampling ? "Cancel white balance sample" : "Sample Neutral")
+                    .accessibilityIdentifier("white-balance-sample")
                     .accessibilityHint(viewModel.whiteBalance.isSampling
                         ? "Cancel sampling a neutral area"
-                        : "Click a neutral area in the photo; an 11 by 11 display pixel area is averaged")
-#endif
+                        : "Choose a neutral area in the photo; an 11 by 11 display pixel area is averaged")
                 }
 
-#if os(macOS)
                 if viewModel.whiteBalance.isSampling {
-                    Text("Click a neutral area in the photo to apply")
+                    Text("Choose a neutral area, then select Done to apply")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-#endif
 
                 if viewModel.sourceIsRAW && viewModel.capabilities.rawCapabilities == nil {
                     HStack(spacing: 8) {
@@ -150,7 +146,6 @@ struct ColorInspectorView: View {
             }
             .padding(.top, 10)
         }
-        .accessibilityLabel("White Balance")
     }
 
     private var colorSection: some View {
