@@ -254,8 +254,10 @@ write_environment() {
     xcrun simctl list runtimes > "$run_dir/runtimes.txt" 2>&1 || true
     xcrun simctl list -j devices available > "$run_dir/devices.json" 2>&1 || true
     xcrun simctl list -j devicetypes > "$run_dir/devicetypes.json" 2>&1 || true
-    xcodebuild -project Kromora.xcodeproj -list > "$run_dir/xcodebuild-list.txt" 2>&1 || true
-    xcodebuild -project Kromora.xcodeproj -scheme KromoraMobile -showdestinations > "$run_dir/showdestinations-mobile.txt" 2>&1 || true
+    run_timed "$audit_timeout" "$run_dir/xcodebuild-list.txt" \
+        xcodebuild -project Kromora.xcodeproj -list || true
+    run_timed "$audit_timeout" "$run_dir/showdestinations-mobile.txt" \
+        xcodebuild -project Kromora.xcodeproj -scheme KromoraMobile -showdestinations || true
     swift package dump-package > "$run_dir/package.json" 2>&1 || true
     cat "$run_dir/environment.txt"
 }
@@ -362,8 +364,11 @@ ensure_destination() {
     # Queried fresh every time, never cached across simulators: a simulator created moments ago
     # (by the audit, then again by the test run) is eligible but absent from any earlier listing.
     local destinations_file="$run_dir/showdestinations-$scheme.txt"
-    xcodebuild -project Kromora.xcodeproj -scheme "$scheme" -showdestinations > "$destinations_file" 2>&1 || true
-    if ! grep -q "$sim_id" "$destinations_file"; then
+    local destinations_status=0
+    run_timed "$audit_timeout" "$destinations_file" \
+        xcodebuild -project Kromora.xcodeproj -scheme "$scheme" -showdestinations \
+        || destinations_status=$?
+    if (( destinations_status != 0 )) || ! grep -q "$sim_id" "$destinations_file"; then
         print -u2 "incomplete gate: $sim_id is not an eligible destination for $scheme; see $(relpath "$destinations_file")"
         return 3
     fi
