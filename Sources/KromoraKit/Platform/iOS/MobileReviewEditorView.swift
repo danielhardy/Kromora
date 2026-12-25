@@ -18,6 +18,8 @@
         @State private var arbiter = CanvasTouchArbiter()
         @State private var isCanvasInteracting = false
         @State private var viewportSize = CGSize.zero
+        @State private var isInfoPresented = false
+        @State private var isReviewShowingOriginal = false
         @GestureState private var isPinchActive = false
         @GestureState private var isDragActive = false
 
@@ -39,10 +41,13 @@
             viewModel.collection.selectedItem?.displayName ?? "Photo"
         }
         private var canvasAccessibilityValue: String {
+            let comparison =
+                isReviewShowingOriginal || viewModel.isShowingOriginal
+                ? "Original, " : "Edited, "
             if !showsCanvas {
                 return "\(photoName), \(isPreviewLoading ? "Loading" : "Unavailable")"
             }
-            return "\(photoName), \(canvasState.navigation.zoomAccessibilityValue)"
+            return "\(photoName), \(comparison)\(canvasState.navigation.zoomAccessibilityValue)"
         }
 
         var body: some View {
@@ -68,6 +73,15 @@
                     }
                 }
                 .background(KromoraTheme.canvasBackground)
+                .overlay(alignment: .bottomTrailing) {
+                    if stage == .review {
+                        Button("Photo information", systemImage: "info.circle") {
+                            isInfoPresented = true
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .padding(12)
+                    }
+                }
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         Button(action: onBack) {
@@ -89,11 +103,33 @@
                         }
                         .disabled(!viewModel.collection.hasNextSelection)
                         if stage == .review {
+                            Button {
+                                toggleReviewComparison()
+                            } label: {
+                                Label(
+                                    isReviewShowingOriginal || viewModel.isShowingOriginal
+                                        ? "Show Edited" : "Show Original",
+                                    systemImage: "circle.lefthalf.filled"
+                                )
+                            }
+                            .accessibilityIdentifier("mobile-review-before-after")
+                            .accessibilityHint(
+                                "Shows the original photo without changing edits")
+                            Button {
+                                _ = viewModel.toggleSideBySide()
+                            } label: {
+                                Label("Side by Side", systemImage: "rectangle.split.2x1")
+                            }
+                            .accessibilityIdentifier("mobile-review-side-by-side")
                             Button("Edit Photo", systemImage: "slider.horizontal.3") {
                                 stage = .edit
                             }
                         }
                     }
+                }
+                .sheet(isPresented: $isInfoPresented) {
+                    ReviewInformationView(viewModel: viewModel)
+                        .presentationDetents([.medium, .large])
                 }
             }
         }
@@ -102,18 +138,32 @@
             GeometryReader { geometry in
                 let size = geometry.size
                 let margin = canvasState.isCropToolActive ? Self.cropHandleMargin : 0
-                PreviewSurfaceView(
-                    surface: viewModel.previewSurface,
-                    navigation: canvasState.navigation,
-                    viewportSize: CGSize(
-                        width: max(0, size.width - 2 * margin),
-                        height: max(0, size.height - 2 * margin)),
-                    onDrawableSizeChange: { viewModel.updatePreviewBackingSize($0) },
-                    onCanvasGeometryChange: { viewModel.updateCanvasBackingSize($0) },
-                    viewSpaceRotationAngle: canvasState.cropViewSpaceRotationAngle,
-                    ignoresHits: canvasState.isCropToolActive,
-                    reduceMotion: reduceMotion
-                )
+                Group {
+                    if viewModel.isSideBySideVisible && stage == .review && size.width >= 720 {
+                        HStack(spacing: 2) {
+                            comparisonSurface(
+                                viewModel.originalPreviewSurface, label: "Original",
+                                size: size, margin: margin)
+                            Rectangle().fill(.primary.opacity(0.15)).frame(width: 1)
+                            comparisonSurface(
+                                viewModel.previewSurface, label: "Edited",
+                                size: size, margin: margin)
+                        }
+                    } else {
+                        PreviewSurfaceView(
+                            surface: viewModel.previewSurface,
+                            navigation: canvasState.navigation,
+                            viewportSize: CGSize(
+                                width: max(0, size.width - 2 * margin),
+                                height: max(0, size.height - 2 * margin)),
+                            onDrawableSizeChange: { viewModel.updatePreviewBackingSize($0) },
+                            onCanvasGeometryChange: { viewModel.updateCanvasBackingSize($0) },
+                            viewSpaceRotationAngle: canvasState.cropViewSpaceRotationAngle,
+                            ignoresHits: canvasState.isCropToolActive,
+                            reduceMotion: reduceMotion
+                        )
+                    }
+                }
                 .padding(margin)
                 .overlay {
                     if canvasState.isCropToolActive, showsCanvas {
@@ -165,6 +215,42 @@
             .accessibilityValue(canvasAccessibilityValue)
             .accessibilityHint(
                 "Pinch to zoom, double tap to fit or inspect, and swipe between photos in Review")
+        }
+
+        private func toggleReviewComparison() {
+            if viewModel.isSideBySide {
+                _ = viewModel.toggleSideBySide()
+                if viewModel.isComparisonAvailable {
+                    _ = viewModel.showOriginal(true)
+                } else {
+                    isReviewShowingOriginal = true
+                }
+            } else if viewModel.isComparisonAvailable {
+                _ = viewModel.showOriginal(!viewModel.isShowingOriginal)
+                isReviewShowingOriginal = false
+            } else {
+                // Identity documents resolve both labels to the same source frame.
+                isReviewShowingOriginal.toggle()
+            }
+        }
+
+        private func comparisonSurface(
+            _ surface: PreviewSurface, label: String, size: CGSize, margin: CGFloat
+        ) -> some View {
+            ComparisonPanel(label: label) {
+                PreviewSurfaceView(
+                    surface: surface,
+                    navigation: canvasState.navigation,
+                    viewportSize: CGSize(
+                        width: max(0, size.width / 2 - 2 * margin),
+                        height: max(0, size.height - 2 * margin)),
+                    onDrawableSizeChange: { viewModel.updatePreviewBackingSize($0) },
+                    onCanvasGeometryChange: { viewModel.updateCanvasBackingSize($0) },
+                    viewSpaceRotationAngle: canvasState.cropViewSpaceRotationAngle,
+                    ignoresHits: canvasState.isCropToolActive,
+                    reduceMotion: reduceMotion
+                )
+            }
         }
 
         /// Covers the drawable whenever its pixels do not belong to a presentable photo.

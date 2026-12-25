@@ -1,3 +1,37 @@
+import SwiftUI
+
+struct ComparisonBadge: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.caption)
+            .fontWeight(.medium)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
+            .foregroundColor(.primary)
+    }
+}
+
+/// Shared presentation chrome for synchronized comparison frames.
+struct ComparisonPanel<Content: View>: View {
+    let label: String
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        content()
+            .overlay(alignment: .top) {
+                ComparisonBadge(text: label)
+                    .padding(12)
+            }
+            .clipped()
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("\(label) photo preview")
+            .accessibilityHint("Presentation only; does not change edits or export")
+    }
+}
+
 #if os(macOS)
 import SwiftUI
 
@@ -553,20 +587,6 @@ private struct CaptureMetadataOverlay: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Capture information")
         .accessibilityValue(rows.map { "\($0.label) \($0.value)" }.joined(separator: ", "))
-    }
-}
-
-struct ComparisonBadge: View {
-    let text: String
-
-    var body: some View {
-        Text(text)
-            .font(.caption)
-            .fontWeight(.medium)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
-            .foregroundColor(.primary)
     }
 }
 

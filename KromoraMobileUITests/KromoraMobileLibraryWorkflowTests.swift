@@ -73,6 +73,33 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(
             edit.waitForExistence(timeout: 10),
             "Opening a photo enters Review and exposes the Edit action.")
+        let information = app.buttons["Photo information"]
+        XCTAssertTrue(information.exists, "Review exposes current-photo information.")
+        information.tap()
+        XCTAssertTrue(
+            app.descendants(matching: .any)["review-photo-information"]
+                .waitForExistence(timeout: 5),
+            "The Info sheet presents metadata and the current histogram state.")
+        app.swipeDown()
+        let sideBySide = app.buttons["mobile-review-side-by-side"]
+        XCTAssertTrue(sideBySide.exists)
+        sideBySide.tap()
+        if app.windows.firstMatch.frame.width >= 720 {
+            let originalPanel = app.descendants(matching: .any).matching(
+                NSPredicate(format: "label == %@", "Original photo preview")
+            ).firstMatch
+            XCTAssertTrue(
+                originalPanel.waitForExistence(timeout: 5),
+                "Sufficient canvas width presents the synchronized Original comparison panel.")
+        }
+        let comparison = app.buttons["mobile-review-before-after"]
+        XCTAssertTrue(comparison.exists, "Review always exposes the single-photo comparison.")
+        comparison.tap()
+        let review = app.descendants(matching: .any)["mobile-photo-review"]
+        XCTAssertTrue(
+            (review.value as? String)?.contains("Original") == true,
+            "Before/after switches the presented frame without leaving Review.")
+        app.buttons["Show Edited"].tap()
         edit.tap()
         XCTAssertTrue(
             app.buttons["Inspect"].waitForExistence(timeout: 10),
