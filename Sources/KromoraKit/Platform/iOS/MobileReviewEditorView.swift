@@ -7,6 +7,14 @@
         case edit
     }
 
+    private enum MobileEditPanel: String, CaseIterable, Identifiable {
+        case light = "Light"
+        case develop = "Develop"
+        case color = "Color"
+
+        var id: Self { self }
+    }
+
     /// Review and Edit share the one active document and preview owned by AppViewModel. The stage only
     /// changes navigation chrome; it never creates a second session or edit model.
     @MainActor
@@ -19,6 +27,7 @@
         @State private var isCanvasInteracting = false
         @State private var viewportSize = CGSize.zero
         @State private var isInfoPresented = false
+        @State private var editPanel: MobileEditPanel = .develop
         @State private var exportPresentation: ExportPresentation?
         @State private var comparison = ReviewComparison()
         @GestureState private var isPinchActive = false
@@ -72,8 +81,18 @@
                                     cropWorkspace
                                 } else {
                                     editTools(roomy: roomy)
-                                    DevelopInspectorView(viewModel: viewModel)
-                                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                                    editPanelPicker
+                                    Group {
+                                        switch editPanel {
+                                        case .light:
+                                            LightInspectorView(viewModel: viewModel)
+                                        case .develop:
+                                            DevelopInspectorView(viewModel: viewModel)
+                                        case .color:
+                                            ColorInspectorView(viewModel: viewModel)
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .topLeading)
                                 }
                             }
                         }
@@ -437,6 +456,18 @@
             .padding(.horizontal)
             .padding(.vertical, 10)
             .background(.bar)
+        }
+
+        private var editPanelPicker: some View {
+            Picker("Edit controls", selection: $editPanel) {
+                ForEach(MobileEditPanel.allCases) { panel in
+                    Text(panel.rawValue).tag(panel)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal)
+            .padding(.top, 8)
+            .accessibilityIdentifier("mobile-edit-panel-picker")
         }
 
         /// Steps through the shared filtered ordering, which also faults in the next library page.

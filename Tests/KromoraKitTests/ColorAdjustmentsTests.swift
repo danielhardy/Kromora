@@ -18,6 +18,24 @@ final class ColorAdjustmentsTests: XCTestCase {
         XCTAssertEqual(ColorAdjustments(saturation: 100).normalizedSaturation, 2)
     }
 
+    func testGlobalColorControlsAcceptTheirDeclaredRangeEndpoints() {
+        XCTAssertEqual(ColorAdjustments.vibranceRange, -100...100)
+        XCTAssertEqual(ColorAdjustments.saturationRange, -100...100)
+
+        let lower = ColorAdjustments(
+            vibrance: ColorAdjustments.vibranceRange.lowerBound,
+            saturation: ColorAdjustments.saturationRange.lowerBound
+        )
+        XCTAssertEqual(lower.vibrance, -100)
+        XCTAssertEqual(lower.saturation, -100)
+
+        var upper = ColorAdjustments.neutral
+        upper.vibrance = ColorAdjustments.vibranceRange.upperBound
+        upper.saturation = ColorAdjustments.saturationRange.upperBound
+        XCTAssertEqual(upper.vibrance, 100)
+        XCTAssertEqual(upper.saturation, 100)
+    }
+
     func testValuesAreFiniteAndClampedAtConstructionAndMutation() {
         var color = ColorAdjustments(vibrance: .infinity, saturation: -.infinity)
         XCTAssertEqual(color.vibrance, 0)

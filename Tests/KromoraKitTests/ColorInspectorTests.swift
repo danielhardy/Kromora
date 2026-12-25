@@ -39,6 +39,63 @@ final class ColorInspectorTests: TempDirectoryTestCase {
         XCTAssertEqual(viewModel.document.color.saturation, -42.25, accuracy: 1e-12)
     }
 
+    func testCoreColorGestureCreatesOneUndoStep() async throws {
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine())
+        try await openStandardImage(viewModel)
+
+        viewModel.beginPreviewInteraction()
+        for value in stride(from: 0.0, through: 50.0, by: 5.0) {
+            viewModel.colorBinding(for: .vibrance).wrappedValue = value
+        }
+        viewModel.endPreviewInteraction()
+
+        XCTAssertEqual(viewModel.colorValue(for: .vibrance), 50)
+        viewModel.undo()
+        XCTAssertEqual(viewModel.colorValue(for: .vibrance), 0)
+        XCTAssertFalse(viewModel.canUndo)
+    }
+
+    func testColorAdjustmentDocumentRoundTripPreservesCoreValues() throws {
+        let document = EditDocument(
+            color: ColorAdjustments(vibrance: 37, saturation: -42),
+            adjustments: [
+                .temperatureTint(temp: 9100, tint: -24),
+            ]
+        )
+
+        let reopened = try JSONDecoder().decode(
+            EditDocument.self,
+            from: JSONEncoder().encode(document)
+        )
+
+        XCTAssertEqual(reopened, document)
+        XCTAssertEqual(reopened.adjustments, document.adjustments)
+        XCTAssertEqual(reopened.color, document.color)
+    }
+
+    func testCoreColorValuesFollowTheirPhotoAcrossSourceSwitches() async throws {
+        let first = try Fixtures.writeGradientPNG(
+            width: 32, height: 24, named: "color-first.png", in: tempDirectory)
+        let second = try Fixtures.writeGradientPNG(
+            width: 32, height: 24, named: "color-second.png", in: tempDirectory)
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine())
+
+        viewModel.openImage(url: first)
+        try await waitUntil("the first image to load") { viewModel.sourceName == "color-first.png" }
+        viewModel.colorBinding(for: .vibrance).wrappedValue = 37
+        viewModel.adjustmentBinding(for: .temperature).wrappedValue = 9100
+
+        viewModel.openImage(url: second)
+        try await waitUntil("the second image to load") { viewModel.sourceName == "color-second.png" }
+        XCTAssertEqual(viewModel.colorValue(for: .vibrance), 0)
+        XCTAssertEqual(viewModel.adjustmentValue(for: .temperature), 6500)
+
+        viewModel.openImage(url: first)
+        try await waitUntil("the first image to reopen") { viewModel.sourceName == "color-first.png" }
+        XCTAssertEqual(viewModel.colorValue(for: .vibrance), 37)
+        XCTAssertEqual(viewModel.adjustmentValue(for: .temperature), 9100)
+    }
+
     func testWhiteBalancePresetsUseTheEditableDocumentAndUndoHistory() async throws {
         let viewModel = makeAppViewModel(engine: FakeRenderEngine())
         try await openStandardImage(viewModel)

@@ -26,6 +26,34 @@ final class LightAdjustmentsTests: XCTestCase {
         XCTAssertEqual(LightAdjustments.blacksRange, -100...100)
     }
 
+    func testEveryCoreControlAcceptsItsDeclaredRangeEndpoints() {
+        let lower = LightAdjustments(
+            exposure: LightAdjustments.exposureRange.lowerBound,
+            contrast: LightAdjustments.contrastRange.lowerBound,
+            highlights: LightAdjustments.highlightsRange.lowerBound,
+            shadows: LightAdjustments.shadowsRange.lowerBound,
+            whites: LightAdjustments.whitesRange.lowerBound,
+            blacks: LightAdjustments.blacksRange.lowerBound
+        )
+        XCTAssertEqual(lower.exposure, -5)
+        XCTAssertEqual(lower.contrast, -100)
+        XCTAssertEqual(lower.highlights, -100)
+        XCTAssertEqual(lower.shadows, -100)
+        XCTAssertEqual(lower.whites, -100)
+        XCTAssertEqual(lower.blacks, -100)
+
+        var upper = LightAdjustments.neutral
+        upper.exposure = LightAdjustments.exposureRange.upperBound
+        upper.contrast = LightAdjustments.contrastRange.upperBound
+        upper.highlights = LightAdjustments.highlightsRange.upperBound
+        upper.shadows = LightAdjustments.shadowsRange.upperBound
+        upper.whites = LightAdjustments.whitesRange.upperBound
+        upper.blacks = LightAdjustments.blacksRange.upperBound
+        XCTAssertEqual(upper, LightAdjustments(
+            exposure: 5, contrast: 100, highlights: 100, shadows: 100, whites: 100, blacks: 100
+        ))
+    }
+
     func testScalarsAreFiniteAndClampedAtConstructionAndMutation() {
         var light = LightAdjustments(
             exposure: .infinity,

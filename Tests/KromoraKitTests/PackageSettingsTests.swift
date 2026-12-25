@@ -227,7 +227,6 @@ final class PackageSettingsTests: XCTestCase {
         let macOnlyViews: [String: String] = [
             "AnalysisDebugPanel.swift": "Mac analysis panel over the AppKit preview",
             "AppearanceModePicker.swift": "Bound to NSApplication appearance",
-            "ColorInspectorView.swift": "Mac Color panel; mobile panels in P3",
             "ContentView.swift": "Mac window shell; iOS shell is the mobile scene",
             "EffectsInspectorView.swift": "Mac Effects panel; mobile panels in P3",
             "FeatureSheetHosts.swift": "Mac AppKit sheet hosts; mobile sheets follow features",
@@ -238,7 +237,6 @@ final class PackageSettingsTests: XCTestCase {
             "KromoraAboutView.swift": "NSApplication about window; no iOS surface yet",
             "KromoraSettingsView.swift": "Mac Settings window; mobile settings in P4-13",
             "LibraryCellClickSurface.swift": "NSView click/drag; iOS uses taps/selection mode",
-            "LightInspectorView.swift": "Mac Light panel and curve editor; mobile in P3",
             "LookInspectorView.swift": "Mac Looks panel; mobile Looks in P3-14",
             "LookSaveSheet.swift": "Mac save-Look sheet; custom Looks in P4-08",
             "MaskDiscoveryOverlay.swift": "Mac MTKView overlay; mobile masks in P4",

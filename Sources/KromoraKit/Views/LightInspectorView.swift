@@ -1,6 +1,4 @@
-#if os(macOS)
 import SwiftUI
-import AppKit
 
 /// The photographer-facing global Light inspector.
 ///
@@ -10,9 +8,11 @@ import AppKit
 struct LightInspectorView: View {
     let viewModel: AppViewModel
     @State private var toneSectionExpanded = true
+#if os(macOS)
     @State private var curveSectionExpanded = true
     @State private var advancedCurveSectionExpanded = false
     @State private var selectedToneCurveChannel: ToneCurveChannel = .master
+#endif
 
     var body: some View {
         InspectorScrollingContent {
@@ -34,6 +34,7 @@ struct LightInspectorView: View {
                     .padding(.top, 10)
                 }
 
+#if os(macOS)
                 InspectorDisclosure(
                     "Tone Curve",
                     isExpanded: $curveSectionExpanded,
@@ -52,6 +53,7 @@ struct LightInspectorView: View {
                     ParametricToneCurveControls(viewModel: viewModel)
                         .padding(.top, 10)
                 }
+#endif
             }
             .padding(InspectorStyle.contentInset)
         }
@@ -184,9 +186,11 @@ private struct ToneCurveEditor: View {
                 .aspectRatio(1, contentMode: .fit)
                 .frame(maxWidth: .infinity)
                 .fixedSize(horizontal: false, vertical: true)
+#if os(macOS)
                 .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
                     finishCurveDrag()
                 }
+#endif
                 .onDisappear {
                     finishCurveDrag()
                 }
@@ -514,4 +518,3 @@ struct ParametricToneCurveControls: View {
         }
     }
 }
-#endif

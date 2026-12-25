@@ -1,4 +1,3 @@
-#if os(macOS)
 import SwiftUI
 
 /// The photographer-facing colour surface.
@@ -12,9 +11,11 @@ struct ColorInspectorView: View {
 
     @State private var whiteBalanceExpanded = true
     @State private var colorExpanded = true
+#if os(macOS)
     @State private var mixerExpanded = false
     @State private var gradingExpanded = false
     @State private var selectedMixerChannel: ColorMixerChannelName = .red
+#endif
 
     var body: some View {
         InspectorScrollingContent {
@@ -22,8 +23,10 @@ struct ColorInspectorView: View {
                 header
                 whiteBalanceSection
                 colorSection
+#if os(macOS)
                 mixerSection
                 gradingSection
+#endif
             }
             .padding(InspectorStyle.contentInset)
         }
@@ -142,11 +145,14 @@ struct ColorInspectorView: View {
             isExpanded: $colorExpanded
         ) {
             VStack(alignment: .leading, spacing: 12) {
-                InspectorSectionResetButton(
-                    title: "Reset Color",
-                    disabled: !viewModel.hasColorAdjustments,
-                    action: viewModel.resetAllColor
-                )
+                HStack {
+                    Spacer()
+                    ResetIconButton(
+                        "Reset Color",
+                        disabled: !viewModel.hasColorAdjustments,
+                        action: viewModel.resetAllColor
+                    )
+                }
                 ForEach(ColorGlobalControl.allCases, id: \.self) { control in
                     valueRow(
                         title: control.title,
@@ -164,6 +170,7 @@ struct ColorInspectorView: View {
         }
     }
 
+#if os(macOS)
     private var mixerSection: some View {
         InspectorDisclosure(
             "Color Mixer / HSL",
@@ -241,6 +248,8 @@ struct ColorInspectorView: View {
         }
     }
 
+#endif
+
     private func valueRow(
         title: String,
         value: Binding<Double>,
@@ -287,6 +296,7 @@ struct ColorInspectorView: View {
         { value in String(format: "%.0f", value) }
     }
 
+#if os(macOS)
     private func gradingGlobalFieldFormat(
         for control: ColorGradingGlobalControl
     ) -> FloatingPointFormatStyle<Double> {
@@ -294,9 +304,10 @@ struct ColorInspectorView: View {
             ? ColorSettingFormatting.signedWholeNumberFormat
             : ColorSettingFormatting.wholeNumberFormat
     }
-
+#endif
 }
 
+#if os(macOS)
 /// Eight hue-neighborhood chips. Selection is view-local; an edit dot marks non-identity channels.
 private struct ColorMixerChannelStrip: View {
     @Binding var selected: ColorMixerChannelName
@@ -440,8 +451,9 @@ private struct ColorMixerChannelPanel: View {
     }
 }
 
-/// Shared slider + numeric-entry row. The full contextual title is applied to both controls so
-/// VoiceOver can distinguish repeated Hue/Saturation/Luminance labels across channels and wheels.
+#endif
+
+/// Shared slider + numeric-entry row for the supported baseline Color controls.
 private struct ColorValueRow: View {
     let title: String
     @Binding var value: Double
@@ -523,6 +535,7 @@ private struct ColorValueRow: View {
     }
 }
 
+#if os(macOS)
 /// The rasterized hue field, with each pixel mapped through the persisted wheel convention.
 struct ColorGradingWheelDisc: View {
     private static let rasterSide = 512
@@ -975,4 +988,5 @@ private struct ColorGradingWheelControl: View {
         )
     }
 }
+
 #endif

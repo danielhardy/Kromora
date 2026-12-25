@@ -5,6 +5,28 @@ import XCTest
 /// runs on CI, which has none of those.
 final class AdjustmentControlTests: XCTestCase {
 
+    func testSharedInspectorControlsUseTheDocumentedRangesAndNeutralValues() {
+        XCTAssertEqual(LightControl.allCases.map(\.neutral), [0, 0, 0, 0, 0, 0])
+        XCTAssertEqual(LightControl.allCases.map(\.range), [
+            LightAdjustments.exposureRange,
+            LightAdjustments.contrastRange,
+            LightAdjustments.highlightsRange,
+            LightAdjustments.shadowsRange,
+            LightAdjustments.whitesRange,
+            LightAdjustments.blacksRange,
+        ])
+        XCTAssertEqual(ColorGlobalControl.allCases, [.vibrance, .saturation])
+        XCTAssertEqual(ColorGlobalControl.allCases.map(\.neutral), [0, 0])
+        XCTAssertEqual(ColorGlobalControl.allCases.map(\.range), [
+            ColorAdjustments.vibranceRange,
+            ColorAdjustments.saturationRange,
+        ])
+        XCTAssertEqual(AdjustmentControl.temperature.range, 2000...11000)
+        XCTAssertEqual(AdjustmentControl.temperature.neutral, 6500)
+        XCTAssertEqual(AdjustmentControl.tint.range, -150...150)
+        XCTAssertEqual(AdjustmentControl.tint.neutral, 0)
+    }
+
     func testTemperatureAndTintAreTheWhiteBalancePair() {
         XCTAssertTrue(AdjustmentControl.temperature.isWhiteBalance)
         XCTAssertTrue(AdjustmentControl.tint.isWhiteBalance)
