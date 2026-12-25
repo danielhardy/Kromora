@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # Agents commit to `development`, so the full lanes they leave to CI have to run there too.
+    branches: [main, development]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -131,6 +132,10 @@ jobs:
       KROMORA_MOBILE_RUN_DIR: artifacts/mobile-ci/${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
       KROMORA_PHONE_MODEL: iPhone 17 Pro
       KROMORA_PAD_MODEL: iPad Pro 13-inch (M5)
+      # The portable plan is hostless and independent of the device form, so pull requests run it
+      # and `development` pushes on the phone; `main` pushes and manual dispatches add the iPad. The UI
+      # smoke, which checks layout and rotation, runs on both either way.
+      KROMORA_MOBILE_PORTABLE_FORMS: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && 'phone pad' || 'phone' }}
     steps:
       - uses: actions/checkout@v7
 

@@ -357,6 +357,9 @@ final class NeutralOriginSliderTests: XCTestCase {
                 let slider = makeSlider(range: 0...100, neutral: 0, value: 0)
                 slider.setFrameSize(NSSize(width: width, height: size.height))
                 slider.isEnabled = enabled
+                // The track is a translucent label color: white in Dark Mode, black in light. Only the
+                // dark one shows on the black backdrop, so do not inherit the machine's appearance.
+                slider.appearance = NSAppearance(named: .darkAqua)
                 guard let cell = slider.cell as? NeutralOriginSliderCell,
                     let rep = slider.bitmapImageRepForCachingDisplay(in: slider.bounds),
                     let context = NSGraphicsContext(bitmapImageRep: rep)
@@ -368,7 +371,9 @@ final class NeutralOriginSliderTests: XCTestCase {
                 NSGraphicsContext.current = context
                 NSColor.black.setFill()
                 slider.bounds.fill()
-                cell.drawBar(inside: slider.bounds, flipped: false)
+                slider.effectiveAppearance.performAsCurrentDrawingAppearance {
+                    cell.drawBar(inside: slider.bounds, flipped: false)
+                }
                 NSGraphicsContext.restoreGraphicsState()
 
                 let nativeKnob = cell.knobRect(flipped: false)
