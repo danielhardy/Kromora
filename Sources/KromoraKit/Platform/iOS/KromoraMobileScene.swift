@@ -38,6 +38,9 @@
         @State private var photosSelection: [PhotosPickerItem] = []
         @State private var isManagingLibraries = false
         @State private var isChoosingFiles = false
+        #if DEBUG
+            @State private var didRunUITestImport = false
+        #endif
 
         var body: some View {
             @Bindable var state = state
@@ -77,6 +80,9 @@
                             ) }
                             photosSelection = []
                         }
+                        #if DEBUG
+                            .task { await importUITestFixture(into: viewModel) }
+                        #endif
                 } else {
                     ProgressView("Opening library…")
                         .task { launch.open() }
@@ -126,6 +132,20 @@
                 }
             }
         }
+
+        #if DEBUG
+            /// Hands the UI test's image to the same import entry point the Files picker uses.
+            private func importUITestFixture(into viewModel: AppViewModel) async {
+                guard !didRunUITestImport, let data = MobileUITestLaunch.current?.importJPEG
+                else { return }
+                didRunUITestImport = true
+                await launch.waitForLibraryOpen()
+                let url = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("kromora-ui-test-import.jpg")
+                guard (try? data.write(to: url, options: .atomic)) != nil else { return }
+                viewModel.openImages(urls: [url])
+            }
+        #endif
 
         @ViewBuilder
         private func libraryDetail(viewModel: AppViewModel) -> some View {

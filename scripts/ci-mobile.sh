@@ -13,7 +13,9 @@
 #                                 serial/optional-lane tests enabled in the wrong plan
 #   scripts/ci-mobile.sh test     portable default-plan tests on phone and iPad destinations
 #                                 (audits first unless KROMORA_MOBILE_SKIP_AUDIT=1)
-#   scripts/ci-mobile.sh smoke    KromoraMobileUITests shell smoke on both destinations
+#   scripts/ci-mobile.sh smoke    KromoraMobileUITests (shell smoke and the import/cull/relaunch
+#                                 workflow) plus the Mac <-> simulator transfer round trip, on
+#                                 both destinations
 #   scripts/ci-mobile.sh all      build, verify, audit, test, smoke in one run directory
 #
 # Artifacts: KROMORA_MOBILE_RUN_DIR, by default a fresh artifacts/mobile-ci/<short-sha>-<utc>
@@ -92,6 +94,7 @@ relpath() {
 # --- Recording -------------------------------------------------------------------------------
 typeset -a created_sims
 created_sims=()
+transfer_exchange=""
 
 record_step() {
     local name="$1" step_status="$2" log="$3" result="$4" total="${5:-}" failed="${6:-}" skipped="${7:-}"
@@ -134,6 +137,9 @@ PY
 cleanup_and_exit() {
     local exit_status=$?
     trap - EXIT
+    if [[ -n "$transfer_exchange" && -d "$transfer_exchange" ]]; then
+        rm -rf "$transfer_exchange"
+    fi
     if (( ${#created_sims} )); then
         local sim_id
         for sim_id in "${created_sims[@]}"; do
@@ -638,6 +644,12 @@ run_simulator_tests() {
     local -a extra=()
     if [[ "$step_prefix" == common ]]; then
         extra=(-testPlan KromoraPortableTests)
+    elif [[ "$step_prefix" == transfer ]]; then
+        extra=(-testPlan KromoraPortableTests
+            -only-testing:KromoraPortableTests/PortableLibraryTransferArchiveTests/testCrossPlatformTransferRoundTripWhenConfigured)
+        # xcodebuild strips the TEST_RUNNER_ prefix and hands the rest to the test process.
+        local -x TEST_RUNNER_KROMORA_TRANSFER_EXCHANGE="$transfer_exchange"
+        local -x TEST_RUNNER_KROMORA_TRANSFER_STAGE=simulator
     else
         extra=(-only-testing:KromoraMobileUITests)
     fi
@@ -662,6 +674,11 @@ run_simulator_tests() {
         record_step "$step_prefix-$form" incomplete "$log" "$result" "$total" "$failed" "$skipped"
         return 3
     fi
+    # The transfer stage is environment gated: a skip means it never received the exchange.
+    if [[ "$step_prefix" == transfer ]] && (( skipped != 0 )); then
+        record_step "$step_prefix-$form" incomplete "$log" "$result" "$total" "$failed" "$skipped"
+        return 3
+    fi
     if (( step_rc != 0 || failed != 0 )); then
         record_step "$step_prefix-$form" failed "$log" "$result" "$total" "$failed" "$skipped"
         return 1
@@ -682,12 +699,49 @@ do_test() {
     done
 }
 
+# One Mac leg of the transfer round trip. The test is environment gated, so a skipped or
+# unmatched run is an incomplete gate, never coverage.
+run_host_transfer_stage() {
+    local stage="$1" form="$2" rc=0
+    local log="$run_dir/transfer-$stage-$form.log"
+    KROMORA_TRANSFER_EXCHANGE="$transfer_exchange" KROMORA_TRANSFER_STAGE="$stage" \
+        run_timed "$test_timeout" "$log" swift test \
+        --filter PortableLibraryTransferArchiveTests/testCrossPlatformTransferRoundTripWhenConfigured || rc=$?
+    if (( rc == 124 )); then
+        record_step "transfer-$stage-$form" incomplete "$log" ""
+        return 3
+    fi
+    if (( rc != 0 )); then
+        record_step "transfer-$stage-$form" failed "$log" ""
+        return 1
+    fi
+    if ! grep -q "Executed 1 test," "$log" || grep -qE "with [0-9]+ tests? skipped" "$log"; then
+        print -u2 "transfer-$stage-$form did not run one unskipped test; see $(relpath "$log")"
+        record_step "transfer-$stage-$form" incomplete "$log" ""
+        return 3
+    fi
+    record_step "transfer-$stage-$form" passed "$log" "" 1 0 0
+}
+
+# Mac export, simulator import/cull/reopen/export, Mac verification, in an exchange directory
+# owned by this form. A failure leaves it for cleanup_and_exit to remove.
+run_transfer_round_trip() {
+    local form="$1"
+    transfer_exchange="$(mktemp -d "${TMPDIR:-/tmp}/kromora-transfer-$form.XXXXXX")" || return 3
+    run_host_transfer_stage prepare "$form" || return $?
+    run_simulator_tests transfer KromoraPortableTests "$test_timeout" "$form" || return $?
+    run_host_transfer_stage verify "$form" || return $?
+    rm -rf "$transfer_exchange"
+    transfer_exchange=""
+}
+
 do_smoke() {
     write_environment
     ensure_both_destinations KromoraMobile || return $?
     local form
     for form in phone pad; do
         run_simulator_tests smoke KromoraMobile "$smoke_timeout" "$form" || return $?
+        run_transfer_round_trip "$form" || return $?
     done
 }
 

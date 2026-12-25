@@ -5,6 +5,13 @@ import os
 
 @testable import KromoraKit
 
+private struct CrossPlatformTransferExpectation: Codable {
+    let libraryID: UUID
+    let originals: [PortableLibrarySnapshotFile]
+    let assetIDs: Set<PortablePhotoAssetID>
+    let culledAssetID: PortablePhotoAssetID
+}
+
 final class PortableLibraryTransferArchiveTests: TempDirectoryTestCase {
     private func package() throws -> PortableLibraryPackage {
         let root = tempDirectory.appendingPathComponent("library.kromoralibrary")
@@ -15,6 +22,95 @@ final class PortableLibraryTransferArchiveTests: TempDirectoryTestCase {
         try Data(repeating: 0x5a, count: 200_000).write(to: original)
         _ = try package.importSources([PortablePackageImportSource(url: original)], lease: lease)
         return package
+    }
+
+    /// Cross-platform round trip driven by scripts/ci-mobile.sh: `prepare` and `verify` run on
+    /// the Mac, `simulator` on an iOS destination, all sharing one fresh host directory.
+    @MainActor
+    func testCrossPlatformTransferRoundTripWhenConfigured() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let exchangePath = environment["KROMORA_TRANSFER_EXCHANGE"],
+            let stage = environment["KROMORA_TRANSFER_STAGE"]
+        else { throw XCTSkip("Driven by scripts/ci-mobile.sh smoke") }
+        let exchange = URL(fileURLWithPath: exchangePath, isDirectory: true)
+        let sourceArchive = exchange.appendingPathComponent("source.kromoratransfer")
+        let returnedArchive = exchange.appendingPathComponent("returned.kromoratransfer")
+        let expectationURL = exchange.appendingPathComponent("expected.json")
+        func expectation() throws -> CrossPlatformTransferExpectation {
+            try JSONDecoder().decode(
+                CrossPlatformTransferExpectation.self, from: Data(contentsOf: expectationURL))
+        }
+        func originals(at root: URL) throws -> [PortableLibrarySnapshotFile] {
+            try PortableLibraryBackup.verifiedInventory(at: root).files
+                .filter {
+                    $0.relativePath.hasPrefix("Assets/") && $0.relativePath.hasSuffix(".jpg")
+                }
+        }
+        func assertCulled(
+            _ session: PortableLibrarySession, _ expected: CrossPlatformTransferExpectation
+        ) {
+            let entries = session.queryController.index.entries
+            XCTAssertEqual(Set(entries.map(\.assetID)), expected.assetIDs)
+            for entry in entries {
+                let isCulled = entry.assetID == expected.culledAssetID
+                XCTAssertEqual(entry.summary.rating ?? 0, isCulled ? 4 : 0)
+                XCTAssertEqual(entry.summary.flag == "pick", isCulled)
+            }
+        }
+
+        switch stage {
+        case "prepare":
+            XCTAssertFalse(FileManager.default.fileExists(atPath: sourceArchive.path))
+            let root = tempDirectory.appendingPathComponent("source.kromoralibrary")
+            let source = try PortableLibraryPackage.create(at: root)
+            let images = try [19, 23].map { width in
+                try Fixtures.writeJPEG(
+                    width: width, height: 13, orientation: 1,
+                    named: "transfer-\(width).jpg", in: tempDirectory)
+            }
+            let lease = try PortablePackageLease.acquire(at: root)
+            defer { try? lease.release() }
+            _ = try source.importSources(
+                images.map { PortablePackageImportSource(url: $0) }, lease: lease)
+            try lease.release()
+            let session = try PortableLibrarySession(at: root)
+            let assetIDs = session.queryController.index.entries.map(\.assetID)
+            await session.shutdown()
+            XCTAssertEqual(assetIDs.count, 2)
+            let files = try originals(at: root)
+            XCTAssertEqual(files.count, 2)
+            let expected = CrossPlatformTransferExpectation(
+                libraryID: try PortableLibraryBackup.verifiedInventory(at: root).identity.libraryID,
+                originals: files, assetIDs: Set(assetIDs),
+                culledAssetID: try XCTUnwrap(assetIDs.last))
+            _ = try PortableLibraryTransferArchive.export(snapshotAt: root, to: sourceArchive)
+            try JSONEncoder().encode(expected).write(to: expectationURL, options: .atomic)
+        case "simulator":
+            let expected = try expectation()
+            let root = tempDirectory.appendingPathComponent("imported.kromoralibrary")
+            _ = try PortableLibraryTransferArchive.importArchive(at: sourceArchive, to: root)
+            let session = try PortableLibrarySession(at: root)
+            try session.updateLibraryState(for: expected.culledAssetID, rating: 4, flag: .pick)
+            assertCulled(session, expected)
+            await session.shutdown()
+            let reopened = try PortableLibrarySession(at: root)
+            assertCulled(reopened, expected)
+            await reopened.shutdown()
+            _ = try PortableLibraryTransferArchive.export(snapshotAt: root, to: returnedArchive)
+        case "verify":
+            let expected = try expectation()
+            let root = tempDirectory.appendingPathComponent("returned.kromoralibrary")
+            _ = try PortableLibraryTransferArchive.importArchive(at: returnedArchive, to: root)
+            XCTAssertEqual(
+                try PortableLibraryBackup.verifiedInventory(at: root).identity.libraryID,
+                expected.libraryID)
+            XCTAssertEqual(try originals(at: root), expected.originals)
+            let session = try PortableLibrarySession(at: root)
+            assertCulled(session, expected)
+            await session.shutdown()
+        default:
+            XCTFail("Unknown transfer stage: \(stage)")
+        }
     }
 
     func testArchiveRoundTripPreservesVerifiedCheckpointAndOmitsDerivedData() throws {

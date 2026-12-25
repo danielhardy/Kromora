@@ -14,8 +14,61 @@
         let launch: AppLaunch
 
         public override init() {
-            self.launch = AppLaunch()
+            #if DEBUG
+                if let uiTest = MobileUITestLaunch.current {
+                    self.launch = AppLaunch(instanceRegistry: uiTest.preparedRegistry())
+                } else {
+                    self.launch = AppLaunch()
+                }
+            #else
+                self.launch = AppLaunch()
+            #endif
             super.init()
         }
     }
+
+    #if DEBUG
+        /// The launch configuration of the UI workflow test: a throwaway library, so the test
+        /// never writes to the app's own, and optionally one image standing in for the system
+        /// Files picker's selection. Release builds do not contain it.
+        struct MobileUITestLaunch {
+            let libraryID: UUID
+            let importJPEG: Data?
+
+            static let current = MobileUITestLaunch(arguments: ProcessInfo.processInfo.arguments)
+
+            init?(arguments: [String]) {
+                func value(after flag: String) -> String? {
+                    guard let index = arguments.firstIndex(of: flag),
+                        arguments.indices.contains(index + 1)
+                    else { return nil }
+                    return arguments[index + 1]
+                }
+                // A UUID, not a path: the argument cannot name an existing library.
+                let requested = value(after: "-kromora-ui-test-library")
+                guard let id = requested.flatMap(UUID.init(uuidString:)) else { return nil }
+                libraryID = id
+                importJPEG = value(after: "-kromora-ui-test-import-jpeg")
+                    .flatMap { Data(base64Encoded: $0) }
+            }
+
+            /// A private registry whose active library is an ordinary app-local instance, so
+            /// launch and relaunch take the same route and writer lease as a user's library.
+            func preparedRegistry() -> LocalLibraryRegistry {
+                let registry = LocalLibraryRegistry(
+                    rootURL: FileManager.default.temporaryDirectory
+                        .appendingPathComponent("ui-test-\(libraryID.uuidString)"))
+                if (try? registry.activeEntry()) == nil {
+                    do {
+                        _ = try registry.createInstance(instanceID: libraryID)
+                        _ = try registry.setActiveInstance(libraryID)
+                    } catch {
+                        // Falling through would let the test write into the app's own library.
+                        fatalError("UI test library setup failed: \(error)")
+                    }
+                }
+                return registry
+            }
+        }
+    #endif
 #endif

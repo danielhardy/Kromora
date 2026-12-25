@@ -256,11 +256,23 @@ two reasons to. Add `-enumerate-tests -test-enumeration-style flat -test-enumera
 `xcrun xcresulttool get test-results summary --path <result.xcresult>` reports counts, failures and skips; do not
 infer coverage from a successful build.
 
-`KromoraMobileUITests` launches the real unsigned app, asserts the placeholder Library, its disabled Import control,
-the collection list (a navigation stack on a phone, a sidebar on an iPad) and that rotation changes layout without
-relaunching or opening a second window, and attaches a screenshot per state. It needs no fixture, permission or launch
-argument, and it holds no production code. Physical devices, VoiceOver, accessories and narrow Stage Manager windows
-remain B5-05.
+`KromoraMobileUITests` launches the real unsigned app. The shell smoke asserts the empty Library, its import
+controls, the collection list (a navigation stack on a phone, a sidebar on an iPad) and that rotation changes layout
+without relaunching or opening a second window, and attaches a screenshot per state. It needs no fixture, permission
+or launch argument. `KromoraMobileLibraryWorkflowTests` imports a generated JPEG, applies Pick and 4 Stars from the
+grid's context menu, terminates the app, relaunches it and asserts that the photo and both values survived with no
+alert. It uses the one test hook in the app, `MobileUITestLaunch`, which exists only in Debug builds:
+`-kromora-ui-test-library <UUID>` opens a private registry and app-local library in the app's temporary directory, and
+`-kromora-ui-test-import-jpeg <base64>` hands an image to the import entry point the Files picker uses. The second
+argument does nothing without the first, so the test never writes to the app's own library. Physical devices,
+VoiceOver, accessories and narrow Stage Manager windows remain B5-05.
+
+The Mac <-> simulator transfer round trip is
+`PortableLibraryTransferArchiveTests/testCrossPlatformTransferRoundTripWhenConfigured`, driven by
+`scripts/ci-mobile.sh smoke` for each destination: the Mac exports a two-photo library, the simulator imports it,
+rates and flags one photo, reopens and exports it, and the Mac imports the result and checks library identity,
+membership, original checksums and culling state. It skips unless the script supplies the exchange directory, and the
+script counts a skipped or unmatched stage as an incomplete gate.
 
 Observed at the KRMA-1311 revision on iOS 26.5 simulators (iPhone 17 Pro and iPad Pro 13-inch M5, Xcode 27.2, a
 heavily loaded host): the default plan ran 1,504 tests on each, 1,502 passed, 0 failed and 2 skipped (the retired
@@ -289,7 +301,7 @@ scripts/ci-mobile.sh build    # Release generic iOS + generic iOS Simulator buil
 scripts/ci-mobile.sh verify   # bundles, Swift 6/deployment settings, package deps, invariant suites
 scripts/ci-mobile.sh audit    # portable plan lane audit (below)
 scripts/ci-mobile.sh test     # portable default-plan tests on the phone and iPad destinations
-scripts/ci-mobile.sh smoke    # KromoraMobileUITests on both destinations
+scripts/ci-mobile.sh smoke    # KromoraMobileUITests and the Mac transfer round trip on both destinations
 scripts/ci-mobile.sh all      # all of the above in one run directory
 ```
 
