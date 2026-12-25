@@ -174,10 +174,16 @@ final class ImageRotationTests: TempDirectoryTestCase {
             viewModel.cropDraft,
             CropAdjustments(normalizedRect: draft).rotated(byClockwiseQuarterTurns: 1).normalizedRect
         )
+        XCTAssertEqual(
+            viewModel.canvasState.cropViewSpaceRotationAngle, 0,
+            "the rendered draft already carries the quarter turn")
+        viewModel.setCropStraightenAngle(7)
+        XCTAssertEqual(viewModel.canvasState.cropViewSpaceRotationAngle, 7)
 
         viewModel.cancelCrop()
         XCTAssertEqual(viewModel.document, before, "Cancel must discard draft rotation and crop")
         XCTAssertEqual(viewModel.cropRotation, .zero)
+        XCTAssertEqual(viewModel.canvasState.cropViewSpaceRotationAngle, 0)
 
         viewModel.beginCrop()
         viewModel.updateCropDraft(draft)
@@ -190,6 +196,31 @@ final class ImageRotationTests: TempDirectoryTestCase {
             CropAdjustments(normalizedRect: draft).rotated(byClockwiseQuarterTurns: 1).normalizedRect
         )
         XCTAssertFalse(viewModel.isCropToolActive)
+    }
+
+    func testSwitchingPhotosWhileCroppingDropsTheDraftWithoutEditingEitherPhoto() async throws {
+        let first = try Fixtures.writeGradientPNG(
+            width: 96, height: 64, named: "crop-switch-first.png", in: tempDirectory
+        )
+        let second = try Fixtures.writeGradientPNG(
+            width: 64, height: 96, named: "crop-switch-second.png", in: tempDirectory
+        )
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine())
+        viewModel.openImage(url: first)
+        try await waitUntil("the first image") { viewModel.sourceImage != nil }
+
+        viewModel.beginCrop()
+        viewModel.updateCropDraft(CGRect(x: 0.1, y: 0.2, width: 0.7, height: 0.5))
+        viewModel.rotateClockwise()
+        viewModel.openImage(url: second)
+        try await waitUntil("the second image") {
+            viewModel.sourceName == second.lastPathComponent && viewModel.sourceImage != nil
+        }
+
+        XCTAssertFalse(viewModel.isCropToolActive)
+        viewModel.commitCrop()
+        XCTAssertTrue(viewModel.document.isIdentity, "a stale draft must not reach the new photo")
+        XCTAssertEqual(viewModel.undoDepth, 0)
     }
 
     func testRenderEnginePreviewAndExportAgreeForRotatedCrop() async throws {

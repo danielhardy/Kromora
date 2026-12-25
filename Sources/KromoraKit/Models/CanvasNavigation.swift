@@ -31,6 +31,12 @@ final class CanvasInteractionState {
     private(set) var cropVerticalPerspective: Double = 0
     private(set) var cropHorizontalPerspective: Double = 0
 
+    /// The rotation the canvas applies on top of the rendered draft, in degrees. Quarter turns are
+    /// already part of the rendered frame, so only Straighten is applied in view space.
+    var cropViewSpaceRotationAngle: Double {
+        isCropToolActive ? cropStraightenAngle : 0
+    }
+
     func resetForSource() {
         navigation.resetForSource()
         isCropToolActive = false

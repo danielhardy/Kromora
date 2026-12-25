@@ -414,8 +414,7 @@ struct PreviewView: View {
                 onCanvasGeometryChange: showsMaskOverlay
                     ? { size in viewModel.updateCanvasBackingSize(size) }
                     : nil,
-                viewSpaceRotationAngle: canvasState.isCropToolActive
-                    ? canvasState.cropStraightenAngle : 0,
+                viewSpaceRotationAngle: canvasState.cropViewSpaceRotationAngle,
                 ignoresHits: canvasState.isCropToolActive,
                 reduceMotion: accessibilityReduceMotion
             )

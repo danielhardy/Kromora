@@ -91,6 +91,9 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         let image = UIGraphicsImageRenderer(size: size).image { context in
             UIColor.systemCyan.setFill()
             context.fill(CGRect(origin: .zero, size: size))
+            // Marks the top left, so the attached screenshots show orientation and registration.
+            UIColor.systemRed.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 160, height: 120))
         }
         let jpeg = try XCTUnwrap(image.jpegData(compressionQuality: 0.9))
         app.launchArguments = [
@@ -106,6 +109,9 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         crop.tap()
         XCTAssertTrue(element("mobile-crop-workspace").waitForExistence(timeout: 10))
         XCTAssertTrue(element("mobile-crop-overlay").exists)
+        attachScreenshot(named: "crop-entry")
+        app.buttons["Rotate 90 degrees clockwise"].tap()
+        attachScreenshot(named: "crop-rotated")
         app.buttons["Cancel"].tap()
         XCTAssertTrue(app.buttons["Crop"].waitForExistence(timeout: 10))
 
@@ -114,6 +120,15 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         app.buttons["Done"].tap()
         XCTAssertTrue(app.buttons["Crop"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.alerts.firstMatch.exists)
+    }
+
+    private func attachScreenshot(named name: String) {
+        // The draft preview renders after the control reports idle.
+        Thread.sleep(forTimeInterval: 1.5)
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     /// Two generated photos: swipe and buttons step between them, a zoomed photo keeps the drag,

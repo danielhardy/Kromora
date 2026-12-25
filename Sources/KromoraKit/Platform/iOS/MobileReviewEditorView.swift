@@ -21,6 +21,10 @@
         @GestureState private var isPinchActive = false
         @GestureState private var isDragActive = false
 
+        /// Room for the corner handles. The photo and the crop overlay take the same inset, which
+        /// keeps the frame registered with the pixels it crops.
+        private static let cropHandleMargin: CGFloat = 12
+
         private var canvasState: CanvasInteractionState { viewModel.canvasState }
         private var imageExtent: CGRect {
             viewModel.previewSurface.presentationImageExtent ?? .zero
@@ -97,22 +101,23 @@
         private var canvas: some View {
             GeometryReader { geometry in
                 let size = geometry.size
+                let margin = canvasState.isCropToolActive ? Self.cropHandleMargin : 0
                 PreviewSurfaceView(
                     surface: viewModel.previewSurface,
                     navigation: canvasState.navigation,
-                    viewportSize: size,
+                    viewportSize: CGSize(
+                        width: max(0, size.width - 2 * margin),
+                        height: max(0, size.height - 2 * margin)),
                     onDrawableSizeChange: { viewModel.updatePreviewBackingSize($0) },
                     onCanvasGeometryChange: { viewModel.updateCanvasBackingSize($0) },
-                    viewSpaceRotationAngle: canvasState.isCropToolActive
-                        ? Double(canvasState.cropRotation.degrees)
-                            - canvasState.cropStraightenAngle
-                        : 0,
+                    viewSpaceRotationAngle: canvasState.cropViewSpaceRotationAngle,
                     ignoresHits: canvasState.isCropToolActive,
                     reduceMotion: reduceMotion
                 )
+                .padding(margin)
                 .overlay {
                     if canvasState.isCropToolActive, showsCanvas {
-                        cropOverlay(in: size)
+                        cropOverlay
                     } else {
                         loadingState
                     }
@@ -226,20 +231,18 @@
             .accessibilityIdentifier("mobile-crop-workspace")
         }
 
-        @ViewBuilder
-        private func cropOverlay(in size: CGSize) -> some View {
+        private var cropOverlay: some View {
             CropOverlayView(
                 normalizedRect: canvasState.cropDraft ?? CropAdjustments.unitRect,
                 imageSize: viewModel.cropSourceSize,
-                sourceImageSize: viewModel.cropSourceSize,
+                sourceImageSize: viewModel.sourceSize,
                 aspectRatio: canvasState.cropAspectRatio,
                 orientation: canvasState.cropOrientation,
                 straightenAngle: canvasState.cropStraightenAngle,
                 pixelAspectRatio: canvasState.cropPixelAspectRatio,
                 onChange: viewModel.updateCropDraft
             )
-            .padding(12)
-            .frame(width: size.width, height: size.height)
+            .padding(Self.cropHandleMargin)
             .contentShape(Rectangle())
             .accessibilityIdentifier("mobile-crop-overlay")
             .accessibilityLabel("Crop frame")

@@ -89,6 +89,7 @@ struct CropOverlayView: View {
     private struct DragSession {
         var hit: CropOverlayHit
         var startRect: CGRect
+        var startLocation: CGPoint
     }
 
     private func pointerGesture(
@@ -97,12 +98,15 @@ struct CropOverlayView: View {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
                 let session: DragSession
-                if let dragSession {
+                // A system-cancelled gesture reports no end, so only reuse the session that this
+                // touch started.
+                if let dragSession, dragSession.startLocation == value.startLocation {
                     session = dragSession
                 } else if let hit = CropOverlayInteraction.hit(
                     at: value.startLocation, cropRect: cropRect, bounds: bounds
                 ) {
-                    session = DragSession(hit: hit, startRect: normalizedRect)
+                    session = DragSession(
+                        hit: hit, startRect: normalizedRect, startLocation: value.startLocation)
                     dragSession = session
                 } else {
                     return
