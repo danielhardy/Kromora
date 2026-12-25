@@ -1635,7 +1635,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         switch autoLook.autoAdjustmentState {
         case .analyzing, .renderingCandidates, .validating, .applying:
             return true
-        case .unavailable, .ready, .cancelled, .failed:
+        case .unavailable, .ready, .cancelled, .completed, .failed:
             return false
         }
     }
@@ -1707,10 +1707,10 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
                     self.publishAutoAdjustmentState(.applying, progress: 0.9)
                     self.statusMessage = "Applying Auto adjustments…"
                     self.updateDocument(preservingAutoResult: true) { $0 = applied }
-                    self.publishAutoAdjustmentState(.ready)
+                    self.publishAutoAdjustmentState(.completed(outcome.message))
                     self.statusMessage = outcome.message
                 case .unchanged:
-                    self.publishAutoAdjustmentState(.ready)
+                    self.publishAutoAdjustmentState(.completed(outcome.message))
                     self.statusMessage = outcome.message
                 case .noCandidate, .renderUnavailable:
                     let message = outcome.message

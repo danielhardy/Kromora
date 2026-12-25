@@ -9,11 +9,13 @@ enum AutoAdjustmentState: Equatable, Sendable {
     case validating
     case applying
     case cancelled
+    case completed(String)
     case failed(String)
 
     var message: String {
         switch self {
-        case .unavailable(let message), .failed(let message): return message
+        case .unavailable(let message), .completed(let message), .failed(let message):
+            return message
         case .ready:
             return
                 "Analyze the source and replace global Light and Color with a conservative baseline."
@@ -23,6 +25,22 @@ enum AutoAdjustmentState: Equatable, Sendable {
         case .applying: return "Applying Auto adjustments…"
         case .cancelled: return "Auto cancelled; nothing was changed."
         }
+    }
+
+    var accessibilityLabel: String {
+        switch self {
+        case .analyzing, .renderingCandidates, .validating, .applying:
+            "Cancel Auto adjustment"
+        case .unavailable, .ready, .cancelled, .completed, .failed:
+            "Auto photo adjustment"
+        }
+    }
+
+    func accessibilityHint(isAvailable: Bool) -> String {
+        if isAvailable, case .unavailable = self {
+            return AutoAdjustmentState.ready.message
+        }
+        return message
     }
 }
 

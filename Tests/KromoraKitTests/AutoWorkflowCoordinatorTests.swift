@@ -103,6 +103,18 @@ final class AutoWorkflowCoordinatorTests: XCTestCase {
         XCTAssertEqual(state, .unavailable("Auto is available when the photo preview is ready."))
     }
 
+    func testAccessibilityAnnouncesAutoAvailabilityAndCancelableProgress() {
+        let unavailable = AutoAdjustmentState.unavailable("Open a supported photo to enable Auto.")
+        XCTAssertEqual(unavailable.accessibilityLabel, "Auto photo adjustment")
+        XCTAssertTrue(unavailable.accessibilityHint(isAvailable: false).contains("supported photo"))
+        XCTAssertTrue(
+            unavailable.accessibilityHint(isAvailable: true).contains("Analyze the source"))
+
+        let running = AutoAdjustmentState.renderingCandidates
+        XCTAssertEqual(running.accessibilityLabel, "Cancel Auto adjustment")
+        XCTAssertTrue(running.accessibilityHint(isAvailable: true).contains("Rendering"))
+    }
+
     func testDegradedPathCarriesExplicitReason() async {
         let coordinator = AutoWorkflowCoordinator()
         let reason = "Renderer sampling unavailable; histogram fallback used."

@@ -132,6 +132,11 @@ final class AutoAdjustmentTests: TempDirectoryTestCase {
         XCTAssertFalse(viewModel.canRunAutoAdjustment)
         XCTAssertFalse(viewModel.isAutoAdjustmentInProgress)
         XCTAssertTrue(viewModel.autoAdjustmentHelp.contains("supported photo"))
+        XCTAssertEqual(
+            viewModel.autoLook.autoAdjustmentState.accessibilityLabel, "Auto photo adjustment")
+        XCTAssertEqual(
+            viewModel.autoLook.autoAdjustmentState.accessibilityHint(isAvailable: false),
+            viewModel.autoAdjustmentHelp)
     }
 
     func testActionRemainsAvailableWhileOptionalHistogramWorkIsLoading() async throws {
@@ -283,6 +288,10 @@ final class AutoAdjustmentTests: TempDirectoryTestCase {
         XCTAssertEqual(viewModel.autoLook.autoAdjustmentProgress, 0)
         XCTAssertFalse(viewModel.info.isHistogramLoading)
         XCTAssertTrue(viewModel.autoAdjustmentHelp.contains("Analyzing"))
+        XCTAssertEqual(
+            viewModel.autoLook.autoAdjustmentState.accessibilityLabel, "Cancel Auto adjustment")
+        let activeHint = viewModel.autoLook.autoAdjustmentState.accessibilityHint(isAvailable: true)
+        XCTAssertTrue(activeHint.contains("Analyzing") || activeHint.contains("Rendering"))
 
         _ = try await TestSynchronization.nextEvent(from: reader, "Auto histogram request") {
             if case .histogramRequested = $0 { return true }
@@ -328,6 +337,11 @@ final class AutoAdjustmentTests: TempDirectoryTestCase {
         XCTAssertFalse(viewModel.isAutoAdjustmentInProgress)
         XCTAssertEqual(viewModel.autoLook.autoAdjustmentState, .cancelled)
         XCTAssertNil(viewModel.autoLook.autoAdjustmentProgress)
+        XCTAssertEqual(
+            viewModel.autoLook.autoAdjustmentState.accessibilityLabel, "Auto photo adjustment")
+        XCTAssertTrue(
+            viewModel.autoLook.autoAdjustmentState.accessibilityHint(isAvailable: true)
+                .contains("cancelled"))
         await fake.releaseHistograms()
         _ = try await TestSynchronization.nextEvent(
             from: reader, "cancelled Auto histogram completion"

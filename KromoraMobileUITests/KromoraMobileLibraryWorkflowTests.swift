@@ -155,6 +155,48 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertFalse(app.alerts.firstMatch.exists)
     }
 
+    func testAutoActionExposesAccessibleRunningAndCancelStates() throws {
+        let size = CGSize(width: 64, height: 48)
+        let image = UIGraphicsImageRenderer(size: size).image { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+        let jpeg = try XCTUnwrap(image.jpegData(compressionQuality: 0.9))
+        app.launchArguments = [
+            "-kromora-ui-test-library", UUID().uuidString,
+            "-kromora-ui-test-import-jpeg", jpeg.base64EncodedString(),
+        ]
+        app.launch()
+        gridElement(containing: ["kromora-ui-test-import"]).tap()
+        let edit = app.buttons["Edit Photo"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 10))
+        edit.tap()
+
+        let auto = app.buttons["mobile-auto-adjustment"]
+        XCTAssertTrue(auto.waitForExistence(timeout: 10))
+        XCTAssertEqual(auto.label, "Auto photo adjustment")
+        XCTAssertTrue(auto.isEnabled)
+        auto.tap()
+
+        let cancel = app.buttons["mobile-auto-adjustment"]
+        let cancellationAvailable = NSPredicate(
+            format: "label == %@", "Cancel Auto adjustment")
+        let cancelState = XCTNSPredicateExpectation(
+            predicate: cancellationAvailable, object: cancel)
+        if XCTWaiter.wait(for: [cancelState], timeout: 5) == .completed {
+            XCTAssertTrue(app.descendants(matching: .any)["mobile-auto-progress"].exists)
+            cancel.tap()
+            XCTAssertEqual(auto.label, "Auto photo adjustment")
+        } else {
+            XCTAssertEqual(auto.label, "Auto photo adjustment")
+            XCTAssertTrue(
+                app.descendants(matching: .any)["mobile-auto-feedback"]
+                    .waitForExistence(timeout: 1),
+                "A completed Auto run must expose its outcome and restore the action label.")
+        }
+        XCTAssertTrue(auto.isEnabled)
+    }
+
     /// The sheet must show its form on the first presentation and stage a real render.
     func testSingleImageExportShowsOptionsAndStagesTheRender() throws {
         let size = CGSize(width: 640, height: 480)

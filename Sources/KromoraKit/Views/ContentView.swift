@@ -667,24 +667,6 @@ enum EditorToolbarMode: Equatable {
     case crop
 }
 
-/// The Auto action changes its symbol while its work is running. Both symbols share one toolbar
-/// icon box, so the button footprint stays put. The hidden presentation is removed from
-/// accessibility because the button supplies the stable action label and hint above.
-struct AutoToolbarButton: View {
-    let isInProgress: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            // One symbol. Stacking both let the toolbar control group keep the hourglass,
-            // which is only shown while Auto is running.
-            Image(systemName: isInProgress ? "hourglass" : "wand.and.stars")
-                .frame(width: 18, height: 16)
-                .accessibilityHidden(true)
-        }
-    }
-}
-
 /// Toolbar controls backed by the narrow canvas publisher. A zoom or crop-handle update can
 /// refresh this small control group without causing `ContentView`'s broad model observation to
 /// participate in the interaction.

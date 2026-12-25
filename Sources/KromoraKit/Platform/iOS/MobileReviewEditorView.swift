@@ -449,6 +449,22 @@
                 .accessibilityHint("Toggle between fit and inspection zoom")
                 Button("Crop", systemImage: "crop.rotate") { viewModel.beginCrop() }
                     .accessibilityHint("Open crop, rotate, and straighten controls")
+                AutoToolbarButton(isInProgress: viewModel.isAutoAdjustmentInProgress) {
+                    if viewModel.isAutoAdjustmentInProgress {
+                        viewModel.cancelAutoAdjustment()
+                    } else {
+                        viewModel.runAutoAdjustment()
+                    }
+                }
+                .buttonStyle(.bordered)
+                .disabled(!viewModel.canRunAutoAdjustment && !viewModel.isAutoAdjustmentInProgress)
+                .accessibilityLabel(viewModel.autoLook.autoAdjustmentState.accessibilityLabel)
+                .accessibilityHint(
+                    viewModel.autoLook.autoAdjustmentState.accessibilityHint(
+                        isAvailable: viewModel.canRunAutoAdjustment
+                    )
+                )
+                .accessibilityIdentifier("mobile-auto-adjustment")
                 Spacer(minLength: 0)
                 Text(photoName)
                     .lineLimit(1)
@@ -459,6 +475,46 @@
             .padding(.horizontal)
             .padding(.vertical, 10)
             .background(.bar)
+            if viewModel.isAutoAdjustmentInProgress {
+                HStack(spacing: 10) {
+                    ProgressView(value: viewModel.autoLook.autoAdjustmentProgress)
+                        .accessibilityLabel("Auto adjustment progress")
+                    Text(viewModel.autoAdjustmentHelp)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                .padding(.horizontal)
+                .padding(.vertical, 8)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("mobile-auto-progress")
+            } else if case .failed(let message) = viewModel.autoLook.autoAdjustmentState {
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal)
+                    .padding(.vertical, 8)
+                    .accessibilityIdentifier("mobile-auto-feedback")
+            } else if case .completed(let message) = viewModel.autoLook.autoAdjustmentState {
+                Label(message, systemImage: "wand.and.stars")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal)
+                    .padding(.vertical, 8)
+                    .accessibilityIdentifier("mobile-auto-feedback")
+            } else if case .unavailable(let message) = viewModel.autoLook.autoAdjustmentState,
+                !viewModel.canRunAutoAdjustment
+            {
+                Label(message, systemImage: "info.circle")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal)
+                    .padding(.vertical, 8)
+                    .accessibilityIdentifier("mobile-auto-feedback")
+            }
         }
 
         private var editPanelPicker: some View {
