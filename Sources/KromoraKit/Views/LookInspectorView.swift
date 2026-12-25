@@ -1,4 +1,3 @@
-#if os(macOS)
 import SwiftUI
 
 /// The empty browser has a small, explicit presentation matrix so its copy and icon stay aligned
@@ -48,7 +47,11 @@ enum LookInspectorEmptyState: Equatable, Sendable {
         case .emptyFolder:
             return "Add .cube or .look files to the selected folder, or import one from anywhere."
         case .firstLook:
+#if os(iOS)
+            return "Choose a bundled starter Look to preview and apply it to this photo."
+#else
             return "Try a bundled starter library Look, import an external .cube or .look file, or choose a folder to browse your own Looks."
+#endif
         case .populated:
             return "Browse and apply a Look."
         }
@@ -167,6 +170,7 @@ struct LookInspectorView: View {
 
             Spacer()
 
+#if os(macOS)
             Button {
                 viewModel.chooseLookFile()
             } label: {
@@ -210,6 +214,7 @@ struct LookInspectorView: View {
             }
             .buttonStyle(.borderless)
             .help("Choose Look folder")
+#endif
 
             ResetIconButton(
                 "Reset the Look stage",
@@ -242,7 +247,9 @@ struct LookInspectorView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .background(KromoraTheme.controlBackground, in: RoundedRectangle(cornerRadius: 6))
+#if os(macOS)
         .onExitCommand { searchText = "" }
+#endif
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
     }
@@ -318,7 +325,7 @@ struct LookInspectorView: View {
                     Spacer()
                     Text("\(library.allLUTs.count)")
                         .font(.caption2)
-                        .foregroundStyle(Color(nsColor: .tertiaryLabelColor))
+                        .foregroundStyle(LookInspectorPlatformColor.tertiaryLabel)
                 }
             }
 
@@ -406,7 +413,7 @@ struct LookInspectorView: View {
             Spacer()
             Text("\(count)")
                 .font(.caption2)
-                .foregroundStyle(Color(nsColor: .tertiaryLabelColor))
+                .foregroundStyle(LookInspectorPlatformColor.tertiaryLabel)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(collection.isReadOnly ? "Starter Looks, read-only" : "My Looks")
@@ -437,7 +444,7 @@ struct LookInspectorView: View {
             Spacer()
             Text("\(category.luts.count)")
                 .font(.caption2)
-                .foregroundStyle(Color(nsColor: .tertiaryLabelColor))
+                .foregroundStyle(LookInspectorPlatformColor.tertiaryLabel)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(
@@ -463,20 +470,19 @@ struct LookInspectorView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             } else if collection == .my {
-                Label(
-                    library.isImporting ? "Importing a Look…" : "No Looks imported yet",
-                    systemImage: library.isImporting ? "hourglass" : "plus"
-                )
+                Label(myLooksEmptyTitle, systemImage: myLooksEmptySymbol)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
+#if os(macOS)
                 Text("Import a .cube or .look file to keep it in My Looks.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
                 importLookButton
+#endif
             } else {
                 Label(
                     "No Starter Looks available",
@@ -489,6 +495,22 @@ struct LookInspectorView: View {
         }
         .padding(.vertical, 6)
         .accessibilityElement(children: .combine)
+    }
+
+    private var myLooksEmptyTitle: String {
+#if os(iOS)
+        "No saved Looks"
+#else
+        library.isImporting ? "Importing a Look…" : "No Looks imported yet"
+#endif
+    }
+
+    private var myLooksEmptySymbol: String {
+#if os(iOS)
+        "bookmark"
+#else
+        library.isImporting ? "hourglass" : "plus"
+#endif
     }
 
     private var selectedLookBinding: Binding<LUTID?> {
@@ -722,4 +744,13 @@ private struct LookPreviewFallback: View {
         .overlay(Color.black.opacity(0.16))
     }
 }
+
+private enum LookInspectorPlatformColor {
+    static var tertiaryLabel: Color {
+#if os(macOS)
+        Color(nsColor: .tertiaryLabelColor)
+#else
+        Color.secondary.opacity(0.72)
 #endif
+    }
+}
