@@ -1,7 +1,7 @@
-#if os(macOS)
-    import SwiftUI
+import SwiftUI
 
     /// Compact reset affordance shared by inspectors and settings.
+#if os(macOS)
     struct ResetIconButton: View {
         enum Appearance: Equatable {
             case icon
@@ -133,4 +133,39 @@
             }
         }
     }
+#else
+struct ResetIconButton: View {
+    enum Appearance: Equatable { case icon, semanticLink }
+    let title: String
+    var accessibilityLabel: String?
+    var accessibilityHint: String?
+    var disabled = false
+    var appearance: Appearance = .icon
+    let action: () -> Void
+
+    init(
+        _ title: String, accessibilityLabel: String? = nil, accessibilityHint: String? = nil,
+        disabled: Bool = false, appearance: Appearance = .icon, action: @escaping () -> Void
+    ) {
+        self.title = title
+        self.accessibilityLabel = accessibilityLabel
+        self.accessibilityHint = accessibilityHint
+        self.disabled = disabled
+        self.appearance = appearance
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            if appearance == .icon {
+                Image(systemName: "arrow.counterclockwise")
+            } else {
+                Text(title)
+            }
+        }
+        .disabled(disabled)
+        .accessibilityLabel(accessibilityLabel ?? title)
+        .accessibilityHint(accessibilityHint ?? "")
+    }
+}
 #endif

@@ -1,4 +1,3 @@
-#if os(macOS)
     import SwiftUI
 
     /// Shared type and spacing scale for the inspector's tab content. Custom layouts can still differ,
@@ -131,13 +130,20 @@
                     // Section content that reports more than the rail offered (a segmented picker's
                     // intrinsic width, say) is placed at that wider size and overflows the right
                     // edge while previews publish. Clamp every section to the width it is given.
-                    FitsProposedWidth(reportsProposedHeight: false) {
-                        content()
-                    }
-                    .transition(.opacity)
+                    expandedContent.transition(.opacity)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+
+
+        @ViewBuilder
+        private var expandedContent: some View {
+#if os(macOS)
+            FitsProposedWidth(reportsProposedHeight: false) { content() }
+#else
+            content()
+#endif
         }
 
         private func toggle() {
@@ -167,15 +173,20 @@
         }
 
         var body: some View {
+#if os(macOS)
             ScrollView(.vertical) {
                 FitsProposedWidth {
                     content()
                 }
             }
             .contentMargins(.horizontal, 0, for: .scrollContent)
+#else
+            ScrollView(.vertical) { content() }
+#endif
         }
     }
 
+#if os(macOS)
     /// Reports the width the parent offered, even when a child would rather be wider.
     struct FitsProposedWidth: Layout {
         /// The scroll root claims a finite proposed height; nested section clamps must report

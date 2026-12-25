@@ -1,5 +1,6 @@
+import SwiftUI
+
 #if os(macOS)
-    import SwiftUI
 
     /// An AppKit-backed slider that presents a logarithmic Kelvin track while binding in Kelvin.
     ///
@@ -61,6 +62,52 @@
 
             NeutralOriginSlider(
                 value: sliderValue,
+                in: TemperatureSliderMapping.sliderRange,
+                neutral: mapping.sliderPosition(for: neutral),
+                trackStyle: trackStyle,
+                accessibilityTitle: accessibilityTitle,
+                accessibilityReadout: accessibilityReadout,
+                onEditingChanged: onEditingChanged,
+                onReset: onReset
+            )
+        }
+    }
+#else
+    struct TemperatureSlider: View {
+        @Binding private var value: Double
+        private let range: ClosedRange<Double>
+        private let neutral: Double
+        private let trackStyle: SliderTrackStyle
+        private let accessibilityTitle: String?
+        private let accessibilityReadout: String?
+        private let onEditingChanged: (Bool) -> Void
+        private let onReset: (() -> Void)?
+
+        init(
+            value: Binding<Double>, in range: ClosedRange<Double>, neutral: Double,
+            trackStyle: SliderTrackStyle = .temperature, accessibilityTitle: String? = nil,
+            accessibilityReadout: String? = nil,
+            onEditingChanged: @escaping (Bool) -> Void = { _ in }, step: Double? = nil,
+            onReset: (() -> Void)? = nil
+        ) {
+            self._value = value
+            self.range = range
+            self.neutral = neutral
+            self.trackStyle = trackStyle
+            self.accessibilityTitle = accessibilityTitle
+            self.accessibilityReadout = accessibilityReadout
+            self.onEditingChanged = onEditingChanged
+            self.onReset = onReset
+            _ = step
+        }
+
+        var body: some View {
+            let mapping = TemperatureSliderMapping(kelvinRange: range)
+            NeutralOriginSlider(
+                value: Binding(
+                    get: { mapping.sliderPosition(for: value) },
+                    set: { value = mapping.kelvinValue(for: $0) }
+                ),
                 in: TemperatureSliderMapping.sliderRange,
                 neutral: mapping.sliderPosition(for: neutral),
                 trackStyle: trackStyle,

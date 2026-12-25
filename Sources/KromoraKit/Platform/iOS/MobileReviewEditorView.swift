@@ -48,7 +48,15 @@
                     canvas
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     if stage == .edit {
-                        editTools(roomy: roomy)
+                        ScrollView {
+                            VStack(spacing: 0) {
+                                editTools(roomy: roomy)
+                                DevelopInspectorView(viewModel: viewModel)
+                                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                            }
+                        }
+                        .frame(maxHeight: roomy ? 440 : 500)
+                        .background(.regularMaterial)
                     }
                 }
                 .background(KromoraTheme.canvasBackground)
@@ -221,15 +229,8 @@
                     .lineLimit(1)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                if roomy {
-                    Text("Adjustments")
-                        .font(.footnote.weight(.medium))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(.thinMaterial, in: Capsule())
-                        .accessibilityLabel(
-                            "Adjustment controls arrive in the next mobile editor phase")
-                }
+                Text("Develop")
+                    .font(.footnote.weight(.medium))
             }
             .buttonStyle(.bordered)
             .padding(.horizontal)

@@ -1,4 +1,3 @@
-#if os(macOS)
     import SwiftUI
 
     /// The visible label for an adjustment row.
@@ -17,11 +16,12 @@
                 .font(.caption)
                 .foregroundStyle(isEnabled ? KromoraTheme.adjustmentLabel : Color.secondary)
                 .contentShape(Rectangle())
+#if os(macOS)
                 .onTapGesture(count: 2, perform: reset)
+#endif
                 .accessibilityElement()
                 .accessibilityLabel(title)
                 .accessibilityHint("Double-click to \(resetActionTitle.lowercased()).")
                 .accessibilityAction(named: Text(resetActionTitle), reset)
         }
     }
-#endif

@@ -1,6 +1,4 @@
-#if os(macOS)
-    import AppKit
-    import SwiftUI
+import SwiftUI
 
     /// A slider's value readout that turns into a numeric field on click.
     ///
@@ -8,6 +6,8 @@
     /// which shares the slider's range and step, so an out-of-range number is rejected with a visible
     /// message and never applied. A commit goes through the same binding and begin/end interaction
     /// hooks as a slider drag, and typing the current value does nothing.
+#if os(macOS)
+    import AppKit
     struct SliderValueField: View {
         let title: String
         @Binding var value: Double
@@ -79,7 +79,9 @@
                 .zIndex(1)
                 .accessibilityLabel(title)
                 .onSubmit(commit)
+#if os(macOS)
                 .onExitCommand(perform: cancel)
+#endif
                 .onChange(of: text) { errorMessage = nil }
                 .onChange(of: isFocused) { _, focused in
                     if !focused { cancel() }
@@ -94,7 +96,9 @@
             Task { @MainActor in
                 isFocused = true
                 await Task.yield()
+#if os(macOS)
                 NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil)
+#endif
             }
         }
 
@@ -124,4 +128,72 @@
             }
         }
     }
+#else
+struct SliderValueField: View {
+    let title: String
+    @Binding var value: Double
+    let entry: SliderValueEntry
+    let readout: String
+    var width: CGFloat = 68
+    var font: Font = .system(.caption, design: .monospaced)
+    var onEditingChanged: (Bool) -> Void = { _ in }
+    @State private var isEditing = false
+    @State private var text = ""
+    @State private var errorMessage: String?
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        Group {
+            if isEditing {
+                VStack(alignment: .trailing, spacing: 2) {
+                    TextField(title, text: $text)
+                        .font(font)
+                        .multilineTextAlignment(.trailing)
+                        .frame(width: width)
+                        .keyboardType(.decimalPad)
+                        .focused($isFocused)
+                        .accessibilityLabel(title)
+                        .onSubmit(commit)
+                        .toolbar {
+                            ToolbarItemGroup(placement: .keyboard) {
+                                Button("Cancel") { isEditing = false; errorMessage = nil }
+                                Spacer()
+                                Button("Done", action: commit)
+                            }
+                        }
+                    if let errorMessage {
+                        Text(errorMessage).font(.caption2).foregroundStyle(.red)
+                    }
+                }
+            } else {
+                Button(readout) {
+                    text = entry.editingText(for: value)
+                    errorMessage = nil
+                    isEditing = true
+                    isFocused = true
+                }
+                .font(font)
+                .frame(width: width, alignment: .trailing)
+                .accessibilityLabel(title)
+                .accessibilityValue(readout)
+                .accessibilityHint("Type an exact value")
+            }
+        }
+    }
+
+    private func commit() {
+        switch entry.parse(text) {
+        case .failure(let failure):
+            errorMessage = failure.message
+        case .success(let next):
+            if abs(next - value) > 1e-9 {
+                onEditingChanged(true)
+                value = next
+                onEditingChanged(false)
+            }
+            isFocused = false
+            isEditing = false
+        }
+    }
+}
 #endif

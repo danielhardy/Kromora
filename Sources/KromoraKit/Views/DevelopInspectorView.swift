@@ -1,4 +1,3 @@
-#if os(macOS)
 import SwiftUI
 
 /// RAW develop controls, gated per image on what the file's decoder actually supports.
@@ -264,4 +263,3 @@ struct DevelopInspectorView: View {
         ColorSettingFormatting.tint(value)
     }
 }
-#endif

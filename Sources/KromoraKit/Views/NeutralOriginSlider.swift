@@ -642,4 +642,66 @@ final class NeutralOriginSliderCell: NSSliderCell {
         )
     }
 }
+#elseif os(iOS)
+import SwiftUI
+
+/// iOS neutral-origin slider with the same value and editing contract as the AppKit control.
+struct NeutralOriginSlider: View {
+    @Binding private var value: Double
+    private let range: ClosedRange<Double>
+    private let neutral: Double
+    private let trackStyle: SliderTrackStyle
+    private let accessibilityTitle: String?
+    private let accessibilityReadout: String?
+    private let onEditingChanged: (Bool) -> Void
+    private let onReset: (() -> Void)?
+    @State private var isEditing = false
+
+    init(
+        value: Binding<Double>, in range: ClosedRange<Double>, neutral: Double,
+        step: Double? = nil, trackStyle: SliderTrackStyle = .neutral,
+        accessibilityTitle: String? = nil, accessibilityReadout: String? = nil,
+        onEditingChanged: @escaping (Bool) -> Void = { _ in },
+        onReset: (() -> Void)? = nil
+    ) {
+        self._value = value
+        self.range = range
+        self.neutral = neutral
+        self.trackStyle = trackStyle
+        self.accessibilityTitle = accessibilityTitle
+        self.accessibilityReadout = accessibilityReadout
+        self.onEditingChanged = onEditingChanged
+        self.onReset = onReset
+        _ = step
+    }
+
+    var body: some View {
+        Slider(
+            value: $value,
+            in: range,
+            neutralValue: neutral,
+            label: { Text(accessibilityTitle ?? "Adjustment") },
+            onEditingChanged: editingChanged
+        )
+        .tint(trackStyle == .neutral ? Color.accentColor : trackColor)
+        .accessibilityLabel(accessibilityTitle ?? "Adjustment")
+        .accessibilityValue(accessibilityReadout ?? value.formatted())
+        .onTapGesture(count: 2) { onReset?() }
+    }
+
+    private var trackColor: Color {
+        switch trackStyle {
+        case .temperature: .orange
+        case .tint: .purple
+        case .saturation, .vibrance: .pink
+        default: .accentColor
+        }
+    }
+
+    private func editingChanged(_ editing: Bool) {
+        guard editing != isEditing else { return }
+        isEditing = editing
+        onEditingChanged(editing)
+    }
+}
 #endif
