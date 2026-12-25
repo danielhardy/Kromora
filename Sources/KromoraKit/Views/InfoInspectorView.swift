@@ -5,7 +5,9 @@ struct ReviewInformationView: View {
     let viewModel: AppViewModel
 
     var body: some View {
-        let metadata = viewModel.collection.selectedItem?.metadata
+        // The open document's metadata, as the Mac Info panel reads it. The collection's copy is
+        // filled lazily for thumbnails and may not have arrived for the photo on screen.
+        let metadata = viewModel.info.metadata
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text(viewModel.collection.selectedItem?.displayName ?? "Photo")
@@ -15,7 +17,11 @@ struct ReviewInformationView: View {
                     if let histogram = viewModel.info.histogram {
                         HistogramChart(data: histogram, channel: .rgb)
                             .frame(height: 112)
+                            .accessibilityElement()
                             .accessibilityLabel("Current photo color histogram")
+                    } else if viewModel.info.isHistogramLoading {
+                        ProgressView()
+                            .frame(maxWidth: .infinity, minHeight: 112)
                     } else {
                         ContentUnavailableView(
                             "Histogram Unavailable", systemImage: "chart.bar.xaxis"
@@ -23,7 +29,7 @@ struct ReviewInformationView: View {
                         .frame(height: 112)
                     }
                 }
-                if let metadata, !metadata.sections.isEmpty {
+                if !metadata.sections.isEmpty {
                     ForEach(metadata.sections) { section in
                         VStack(alignment: .leading, spacing: 6) {
                             Text(section.title).font(.subheadline.weight(.semibold))
@@ -42,9 +48,11 @@ struct ReviewInformationView: View {
             .padding()
         }
         .accessibilityIdentifier("review-photo-information")
+        // The histogram is only computed while an inspector is showing it.
+        .onAppear { viewModel.isInspectorPresented = true }
+        .onDisappear { viewModel.isInspectorPresented = false }
     }
 }
-
 
 #if os(macOS)
 import MapKit
@@ -602,11 +610,6 @@ struct InfoInspectorView: View {
     }
 }
 
-// MARK: - Histogram chart
-
-/// Canvas-drawn histogram. RGB mode overlays the three channels with additive
-/// blending (overlaps brighten toward white, the classic look); single-channel
-/// and luma modes draw one filled curve.
 /// Owns the `document.crop` and `info.histogram` reads for the Info tab's analysis section, so the
 /// inspector shell does not track `document` and a slider tick does not re-evaluate it.
 private struct InfoAnalysisSection: View {

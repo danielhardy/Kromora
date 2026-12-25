@@ -19,7 +19,7 @@
         @State private var isCanvasInteracting = false
         @State private var viewportSize = CGSize.zero
         @State private var isInfoPresented = false
-        @State private var isReviewShowingOriginal = false
+        @State private var comparison = ReviewComparison()
         @GestureState private var isPinchActive = false
         @GestureState private var isDragActive = false
 
@@ -40,19 +40,27 @@
         private var photoName: String {
             viewModel.collection.selectedItem?.displayName ?? "Photo"
         }
+        private var showsOriginal: Bool { comparison.showsOriginal(in: viewModel) }
+        private func paneLayout(_ size: CGSize) -> ReviewPaneLayout {
+            ReviewPaneLayout(
+                canvasSize: size,
+                isSplit: viewModel.isSideBySideVisible && stage == .review
+                    && size.width >= ReviewPaneLayout.minimumSideBySideWidth)
+        }
         private var canvasAccessibilityValue: String {
-            let comparison =
-                isReviewShowingOriginal || viewModel.isShowingOriginal
-                ? "Original, " : "Edited, "
             if !showsCanvas {
                 return "\(photoName), \(isPreviewLoading ? "Loading" : "Unavailable")"
             }
-            return "\(photoName), \(comparison)\(canvasState.navigation.zoomAccessibilityValue)"
+            // The canvas is one accessibility element, so it names the presented frames itself.
+            let frames =
+                paneLayout(viewportSize).isSplit
+                ? "Original and Edited side by side" : showsOriginal ? "Original" : "Edited"
+            return "\(photoName), \(frames), \(canvasState.navigation.zoomAccessibilityValue)"
         }
 
         var body: some View {
             GeometryReader { geometry in
-                let roomy = geometry.size.width >= 720
+                let roomy = geometry.size.width >= ReviewPaneLayout.minimumSideBySideWidth
                 VStack(spacing: 0) {
                     canvas
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -104,11 +112,10 @@
                         .disabled(!viewModel.collection.hasNextSelection)
                         if stage == .review {
                             Button {
-                                toggleReviewComparison()
+                                comparison.toggle(in: viewModel)
                             } label: {
                                 Label(
-                                    isReviewShowingOriginal || viewModel.isShowingOriginal
-                                        ? "Show Edited" : "Show Original",
+                                    showsOriginal ? "Show Edited" : "Show Original",
                                     systemImage: "circle.lefthalf.filled"
                                 )
                             }
@@ -116,10 +123,11 @@
                             .accessibilityHint(
                                 "Shows the original photo without changing edits")
                             Button {
-                                _ = viewModel.toggleSideBySide()
+                                comparison.toggleSideBySide(in: viewModel)
                             } label: {
                                 Label("Side by Side", systemImage: "rectangle.split.2x1")
                             }
+                            .disabled(!roomy)
                             .accessibilityIdentifier("mobile-review-side-by-side")
                             Button("Edit Photo", systemImage: "slider.horizontal.3") {
                                 stage = .edit
@@ -131,6 +139,8 @@
                     ReviewInformationView(viewModel: viewModel)
                         .presentationDetents([.medium, .large])
                 }
+                .onChange(of: stage) { comparison.dismiss(in: viewModel) }
+                .onDisappear { comparison.dismiss(in: viewModel) }
             }
         }
 
@@ -138,16 +148,18 @@
             GeometryReader { geometry in
                 let size = geometry.size
                 let margin = canvasState.isCropToolActive ? Self.cropHandleMargin : 0
+                let layout = paneLayout(size)
                 Group {
-                    if viewModel.isSideBySideVisible && stage == .review && size.width >= 720 {
-                        HStack(spacing: 2) {
+                    if layout.isSplit {
+                        HStack(spacing: ReviewPaneLayout.paneSpacing) {
                             comparisonSurface(
                                 viewModel.originalPreviewSurface, label: "Original",
-                                size: size, margin: margin)
-                            Rectangle().fill(.primary.opacity(0.15)).frame(width: 1)
+                                paneSize: layout.paneSize)
+                            Rectangle().fill(.primary.opacity(0.15))
+                                .frame(width: ReviewPaneLayout.dividerWidth)
                             comparisonSurface(
                                 viewModel.previewSurface, label: "Edited",
-                                size: size, margin: margin)
+                                paneSize: layout.paneSize)
                         }
                     } else {
                         PreviewSurfaceView(
@@ -174,10 +186,10 @@
                 }
                 .contentShape(Rectangle())
                 .simultaneousGesture(
-                    pinchGesture(in: size), isEnabled: !canvasState.isCropToolActive
+                    pinchGesture(in: layout), isEnabled: !canvasState.isCropToolActive
                 )
                 .simultaneousGesture(
-                    dragGesture(in: size), isEnabled: !canvasState.isCropToolActive
+                    dragGesture(in: layout), isEnabled: !canvasState.isCropToolActive
                 )
                 .simultaneousGesture(
                     SpatialTapGesture(count: 2)
@@ -185,7 +197,9 @@
                             guard !canvasState.isCropToolActive,
                                 imageExtent.width > 0, imageExtent.height > 0
                             else { return }
-                            viewModel.toggleCanvasZoom(at: value.location, viewportSize: size)
+                            viewModel.toggleCanvasZoom(
+                                at: layout.panePoint(for: value.location),
+                                viewportSize: layout.paneSize)
                         },
                     isEnabled: !canvasState.isCropToolActive
                 )
@@ -217,37 +231,17 @@
                 "Pinch to zoom, double tap to fit or inspect, and swipe between photos in Review")
         }
 
-        private func toggleReviewComparison() {
-            if viewModel.isSideBySide {
-                _ = viewModel.toggleSideBySide()
-                if viewModel.isComparisonAvailable {
-                    _ = viewModel.showOriginal(true)
-                } else {
-                    isReviewShowingOriginal = true
-                }
-            } else if viewModel.isComparisonAvailable {
-                _ = viewModel.showOriginal(!viewModel.isShowingOriginal)
-                isReviewShowingOriginal = false
-            } else {
-                // Identity documents resolve both labels to the same source frame.
-                isReviewShowingOriginal.toggle()
-            }
-        }
-
         private func comparisonSurface(
-            _ surface: PreviewSurface, label: String, size: CGSize, margin: CGFloat
+            _ surface: PreviewSurface, label: String, paneSize: CGSize
         ) -> some View {
+            // Side by side is a Review presentation, so there is never a crop margin or overlay.
             ComparisonPanel(label: label) {
                 PreviewSurfaceView(
                     surface: surface,
                     navigation: canvasState.navigation,
-                    viewportSize: CGSize(
-                        width: max(0, size.width / 2 - 2 * margin),
-                        height: max(0, size.height - 2 * margin)),
+                    viewportSize: paneSize,
                     onDrawableSizeChange: { viewModel.updatePreviewBackingSize($0) },
                     onCanvasGeometryChange: { viewModel.updateCanvasBackingSize($0) },
-                    viewSpaceRotationAngle: canvasState.cropViewSpaceRotationAngle,
-                    ignoresHits: canvasState.isCropToolActive,
                     reduceMotion: reduceMotion
                 )
             }
@@ -350,7 +344,7 @@
             viewModel.endCanvasInteraction()
         }
 
-        private func pinchGesture(in size: CGSize) -> some Gesture {
+        private func pinchGesture(in layout: ReviewPaneLayout) -> some Gesture {
             MagnifyGesture()
                 .updating($isPinchActive) { _, active, _ in active = true }
                 .onChanged { value in
@@ -358,15 +352,17 @@
                     guard imageExtent.width > 0, imageExtent.height > 0 else { return }
                     beginCanvasInteraction()
                     let anchor = CGPoint(
-                        x: value.startAnchor.x * size.width,
-                        y: value.startAnchor.y * size.height
+                        x: value.startAnchor.x * layout.canvasSize.width,
+                        y: value.startAnchor.y * layout.canvasSize.height
                     )
-                    viewModel.zoomCanvas(by: factor, at: anchor, viewportSize: size)
+                    viewModel.zoomCanvas(
+                        by: factor, at: layout.panePoint(for: anchor),
+                        viewportSize: layout.paneSize)
                 }
                 .onEnded { _ in arbiter.pinchEnded() }
         }
 
-        private func dragGesture(in size: CGSize) -> some Gesture {
+        private func dragGesture(in layout: ReviewPaneLayout) -> some Gesture {
             DragGesture(minimumDistance: 4)
                 .updating($isDragActive) { _, active, _ in active = true }
                 .onChanged { value in
@@ -375,7 +371,7 @@
                         zoom: canvasState.navigation.zoom)
                     guard let delta, imageExtent.width > 0, imageExtent.height > 0 else { return }
                     beginCanvasInteraction()
-                    viewModel.panCanvas(by: delta, viewportSize: size)
+                    viewModel.panCanvas(by: delta, viewportSize: layout.paneSize)
                 }
                 .onEnded { value in
                     let step = arbiter.dragEnded(

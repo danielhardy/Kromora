@@ -80,30 +80,36 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             app.descendants(matching: .any)["review-photo-information"]
                 .waitForExistence(timeout: 5),
             "The Info sheet presents metadata and the current histogram state.")
-        app.swipeDown()
+        XCTAssertTrue(
+            element("Current photo color histogram").waitForExistence(timeout: 10),
+            "Opening Information computes the histogram of the current photo.")
+        app.swipeDown(velocity: .fast)
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .landscapeLeft
         let sideBySide = app.buttons["mobile-review-side-by-side"]
-        XCTAssertTrue(sideBySide.exists)
-        sideBySide.tap()
-        if app.windows.firstMatch.frame.width >= 720 {
-            let originalPanel = app.descendants(matching: .any).matching(
-                NSPredicate(format: "label == %@", "Original photo preview")
-            ).firstMatch
-            XCTAssertTrue(
-                originalPanel.waitForExistence(timeout: 5),
-                "Sufficient canvas width presents the synchronized Original comparison panel.")
+        XCTAssertTrue(sideBySide.waitForExistence(timeout: 5))
+        let canvas = element("mobile-photo-review")
+        if sideBySide.isEnabled {
+            sideBySide.tap()
+            wait(
+                for: NSPredicate(format: "value CONTAINS %@", "side by side"), on: canvas,
+                "Sufficient canvas width presents Original and Edited together.")
         }
         let comparison = app.buttons["mobile-review-before-after"]
         XCTAssertTrue(comparison.exists, "Review always exposes the single-photo comparison.")
         comparison.tap()
-        let review = app.descendants(matching: .any)["mobile-photo-review"]
-        XCTAssertTrue(
-            (review.value as? String)?.contains("Original") == true,
+        wait(
+            for: NSPredicate(format: "value CONTAINS %@", ", Original, "), on: canvas,
             "Before/after switches the presented frame without leaving Review.")
-        app.buttons["Show Edited"].tap()
+        XCTAssertTrue(app.buttons["Show Edited"].exists)
         edit.tap()
         XCTAssertTrue(
             app.buttons["Inspect"].waitForExistence(timeout: 10),
             "Review hands off to Edit without opening another document.")
+        wait(
+            for: NSPredicate(format: "value CONTAINS %@", ", Edited, "),
+            on: element("mobile-photo-editor"),
+            "Leaving Review dismisses the comparison, so Edit shows the edited photo.")
 
         let back = app.buttons["Library"]
         XCTAssertTrue(back.waitForExistence(timeout: 5))

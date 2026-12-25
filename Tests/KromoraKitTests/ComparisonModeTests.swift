@@ -47,6 +47,58 @@ final class ComparisonModeTests: TempDirectoryTestCase {
         }
     }
 
+    func testReviewComparisonSwitchesAndDismissesWithoutEditingThePhoto() async throws {
+        let viewModel = makeViewModel(defaults: makeDefaults())
+        try await openPhoto(viewModel, named: "review-comparison.png")
+        var comparison = ReviewComparison()
+
+        // An identity document only moves the label, and dismissal forgets it.
+        comparison.toggle(in: viewModel)
+        XCTAssertTrue(comparison.showsOriginal(in: viewModel))
+        XCTAssertFalse(viewModel.isShowingOriginal)
+        comparison.dismiss(in: viewModel)
+        XCTAssertFalse(comparison.showsOriginal(in: viewModel))
+
+        viewModel.updateDocument { $0.light.exposure = 0.5 }
+        let document = viewModel.document
+        let undoDepth = viewModel.undoDepth
+
+        comparison.toggleSideBySide(in: viewModel)
+        XCTAssertTrue(viewModel.isSideBySide)
+        comparison.toggle(in: viewModel)
+        XCTAssertFalse(viewModel.isSideBySide, "before/after leaves split view")
+        XCTAssertTrue(viewModel.isShowingOriginal)
+        comparison.dismiss(in: viewModel)
+        XCTAssertFalse(viewModel.isShowingOriginal)
+        XCTAssertFalse(comparison.showsOriginal(in: viewModel))
+        XCTAssertEqual(viewModel.document, document)
+        XCTAssertEqual(viewModel.undoDepth, undoDepth)
+    }
+
+    func testReviewIdentityOriginalRequestDoesNotFollowAPhotoSwitch() async throws {
+        let viewModel = makeViewModel(defaults: makeDefaults())
+        try await openPhoto(viewModel, named: "identity-first.png")
+        var comparison = ReviewComparison()
+        comparison.toggle(in: viewModel)
+        XCTAssertTrue(comparison.showsOriginal(in: viewModel))
+
+        try await openPhoto(viewModel, named: "identity-second.png")
+
+        XCTAssertFalse(comparison.showsOriginal(in: viewModel))
+    }
+
+    func testReviewPaneLayoutMapsGesturesIntoEitherPane() {
+        let canvas = CGSize(width: 805, height: 600)
+        let single = ReviewPaneLayout(canvasSize: canvas, isSplit: false)
+        XCTAssertEqual(single.paneSize, canvas)
+        XCTAssertEqual(single.panePoint(for: CGPoint(x: 700, y: 20)), CGPoint(x: 700, y: 20))
+
+        let split = ReviewPaneLayout(canvasSize: canvas, isSplit: true)
+        XCTAssertEqual(split.paneSize, CGSize(width: 400, height: 600))
+        XCTAssertEqual(split.panePoint(for: CGPoint(x: 100, y: 20)), CGPoint(x: 100, y: 20))
+        XCTAssertEqual(split.panePoint(for: CGPoint(x: 505, y: 20)), CGPoint(x: 100, y: 20))
+    }
+
     func testFirstLaunchDefaultsToSinglePhoto() {
         let viewModel = makeViewModel(defaults: makeDefaults())
 
