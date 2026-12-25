@@ -30,6 +30,23 @@ final class CanvasViewportGeometryTests: XCTestCase {
             .zero)
     }
 
+    func testWhiteBalancePointMappingCoversPhotoEdgesAndRejectsTouchesBeyondThem() {
+        let extent = CGRect(x: 0, y: 0, width: 120, height: 80)
+        // Fit is scale 2 with the photo letterboxed from y = 40 to y = 200.
+        let viewport = CGSize(width: 240, height: 240)
+        func map(_ x: CGFloat, _ y: CGFloat) -> CGPoint? {
+            WhiteBalanceSampleMapping.normalizedPoint(
+                at: CGPoint(x: x, y: y), virtualExtent: extent, layoutExtent: extent,
+                viewportSize: viewport, navigation: CanvasNavigation())
+        }
+
+        XCTAssertEqual(map(0, 40), CGPoint(x: 0, y: 0))
+        XCTAssertEqual(map(120, 120), CGPoint(x: 0.5, y: 0.5))
+        XCTAssertEqual(map(240, 200), CGPoint(x: 1, y: 1))
+        XCTAssertNil(map(120, 39), "The letterbox above the photo is not a sample.")
+        XCTAssertNil(map(120, 201), "The letterbox below the photo is not a sample.")
+    }
+
     func testWhiteBalancePointMappingTracksOrientationCropZoomAndResize() {
         let cases: [(virtual: CGRect, layout: CGRect, viewport: CGSize)] = [
             (

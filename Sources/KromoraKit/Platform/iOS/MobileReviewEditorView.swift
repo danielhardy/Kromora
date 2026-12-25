@@ -74,6 +74,11 @@
                 VStack(spacing: 0) {
                     canvas
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // Below the canvas, so the controls never cover pixels and a touch on them
+                    // never reaches the sampling drag.
+                    if viewModel.whiteBalance.isSampling {
+                        WhiteBalanceSampleBar(viewModel: viewModel)
+                    }
                     if stage == .edit {
                         ScrollView {
                             VStack(spacing: 0) {
@@ -191,8 +196,14 @@
                     )
                     .presentationDetents([.medium, .large])
                 }
-                .onChange(of: stage) { comparison.dismiss(in: viewModel) }
-                .onDisappear { comparison.dismiss(in: viewModel) }
+                .onChange(of: stage) {
+                    comparison.dismiss(in: viewModel)
+                    viewModel.cancelWhiteBalanceSampling()
+                }
+                .onDisappear {
+                    comparison.dismiss(in: viewModel)
+                    viewModel.cancelWhiteBalanceSampling()
+                }
             }
         }
 
@@ -230,7 +241,7 @@
                 }
                 .padding(margin)
                 .overlay {
-                    ZStack(alignment: .topTrailing) {
+                    ZStack {
                         if canvasState.isCropToolActive, showsCanvas {
                             cropOverlay
                         } else {
@@ -238,28 +249,6 @@
                         }
                         WhiteBalanceLoupeOverlay(
                             state: viewModel.whiteBalance, viewportSize: size)
-                        if viewModel.whiteBalance.isSampling {
-                            HStack(spacing: 8) {
-                                Button("Cancel", systemImage: "xmark") {
-                                    viewModel.cancelWhiteBalanceSampling()
-                                }
-                                .accessibilityIdentifier("white-balance-sample-cancel")
-                                .accessibilityHint("Keep the current white balance")
-                                Button("Done", systemImage: "checkmark") {
-                                    guard let point = viewModel.whiteBalance.samplerPoint else {
-                                        return
-                                    }
-                                    viewModel.updateWhiteBalanceSample(
-                                        at: point, viewportSize: layout.paneSize, commit: true)
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .disabled(viewModel.whiteBalance.samplerPoint == nil)
-                                .accessibilityHint("Apply the sampled white balance as one edit")
-                            }
-                            .padding(12)
-                            .accessibilityElement(children: .contain)
-                            .accessibilityLabel("White balance sample controls")
-                        }
                     }
                 }
                 .contentShape(Rectangle())
@@ -273,6 +262,7 @@
                     SpatialTapGesture(count: 2)
                         .onEnded { value in
                             guard !canvasState.isCropToolActive,
+                                !viewModel.whiteBalance.isSampling,
                                 imageExtent.width > 0, imageExtent.height > 0
                             else { return }
                             viewModel.toggleCanvasZoom(
@@ -441,10 +431,13 @@
         }
 
         private func dragGesture(in layout: ReviewPaneLayout) -> some Gesture {
-            DragGesture(minimumDistance: 0)
+            // Sampling places a point on touch down. Panning and swiping keep a slop, so a tap
+            // does not start a canvas interaction.
+            DragGesture(minimumDistance: viewModel.whiteBalance.isSampling ? 0 : 4)
                 .updating($isDragActive) { _, active, _ in active = true }
                 .onChanged { value in
                     if viewModel.whiteBalance.isSampling {
+                        guard !isPinchActive else { return }
                         viewModel.updateWhiteBalanceSample(
                             at: layout.panePoint(for: value.location),
                             viewportSize: layout.paneSize,
@@ -481,8 +474,11 @@
                         viewportSize: viewportSize)
                 }
                 .accessibilityHint("Toggle between fit and inspection zoom")
-                Button("Crop", systemImage: "crop.rotate") { viewModel.beginCrop() }
-                    .accessibilityHint("Open crop, rotate, and straighten controls")
+                Button("Crop", systemImage: "crop.rotate") {
+                    viewModel.cancelWhiteBalanceSampling()
+                    viewModel.beginCrop()
+                }
+                .accessibilityHint("Open crop, rotate, and straighten controls")
                 AutoToolbarButton(isInProgress: viewModel.isAutoAdjustmentInProgress) {
                     if viewModel.isAutoAdjustmentInProgress {
                         viewModel.cancelAutoAdjustment()
@@ -565,6 +561,31 @@
             } else {
                 viewModel.selectPreviousImage()
             }
+        }
+    }
+
+    /// Explicit exit from white-balance sampling. It is its own view so that the pointer-rate sample
+    /// point invalidates these two buttons and not the whole editor.
+    private struct WhiteBalanceSampleBar: View {
+        let viewModel: AppViewModel
+
+        var body: some View {
+            HStack {
+                Button("Cancel", systemImage: "xmark") { viewModel.cancelWhiteBalanceSampling() }
+                    .accessibilityIdentifier("white-balance-sample-cancel")
+                    .accessibilityHint("Keep the current white balance")
+                Spacer()
+                Button("Done", systemImage: "checkmark") { viewModel.commitWhiteBalanceSampling() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(viewModel.whiteBalance.samplerPoint == nil)
+                    .accessibilityIdentifier("white-balance-sample-done")
+                    .accessibilityHint("Apply the sampled white balance as one edit")
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+            .background(.bar)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("White balance sample controls")
         }
     }
 

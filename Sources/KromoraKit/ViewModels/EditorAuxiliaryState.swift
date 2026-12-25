@@ -1,14 +1,24 @@
 import CoreGraphics
 import Foundation
 
+/// The averaged encoded-sRGB colour under the sampler, which the correction is estimated from.
+struct WhiteBalanceSample: Equatable, Sendable {
+    var red: Double
+    var green: Double
+    var blue: Double
+}
+
 /// White-balance sampler UI state. The point and loupe image change at pointer rate, so they live
-/// apart from `AppViewModel`: only the canvas loupe subtree reads them.
+/// apart from `AppViewModel`: only the canvas loupe and the iOS sample bar read them.
 @MainActor
 @Observable
 final class WhiteBalanceSamplerState {
     var isSampling = false
     var samplerPoint: CGPoint?
     var loupeImage: CGImage?
+    /// What the loupe is showing. An explicit commit applies this rather than reading the canvas
+    /// again, because a zoom or resize puts different pixels under `samplerPoint`.
+    @ObservationIgnored var sample: WhiteBalanceSample?
 
     func begin() {
         isSampling = true
@@ -23,6 +33,7 @@ final class WhiteBalanceSamplerState {
     func clearSample() {
         samplerPoint = nil
         loupeImage = nil
+        sample = nil
     }
 }
 

@@ -133,8 +133,7 @@ final class ColorInspectorTests: TempDirectoryTestCase {
         XCTAssertEqual(viewModel.whiteBalance.samplerPoint, CGPoint(x: 16, y: 12))
         XCTAssertEqual(viewModel.adjustmentValue(for: .temperature), 9100, accuracy: 0.001)
 
-        viewModel.updateWhiteBalanceSample(
-            at: CGPoint(x: 16, y: 12), viewportSize: CGSize(width: 32, height: 24), commit: true)
+        viewModel.commitWhiteBalanceSampling()
 
         XCTAssertFalse(viewModel.whiteBalance.isSampling)
         XCTAssertNotEqual(viewModel.adjustmentValue(for: .temperature), 9100)
@@ -142,6 +141,26 @@ final class ColorInspectorTests: TempDirectoryTestCase {
         viewModel.undo()
         XCTAssertEqual(viewModel.adjustmentValue(for: .temperature), 9100, accuracy: 0.001)
         XCTAssertEqual(viewModel.undoDepth, startingUndoDepth)
+    }
+
+    func testWhiteBalanceDoneAppliesTheSampleTheLoupeShowsNotTheStoredScreenPoint() async throws {
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine())
+        try await openStandardImage(viewModel)
+        viewModel.beginWhiteBalanceSampling()
+        // A point that no longer lies on the photo stands for one a later zoom or resize moved off
+        // the sampled pixels.
+        let sample = WhiteBalanceSample(red: 0.7, green: 0.5, blue: 0.3)
+        viewModel.whiteBalance.sample = sample
+        viewModel.whiteBalance.samplerPoint = CGPoint(x: -500, y: -500)
+
+        viewModel.commitWhiteBalanceSampling()
+
+        let estimate = WhiteBalanceEstimator.correction(
+            red: sample.red, green: sample.green, blue: sample.blue)
+        // The slider shows photographic Kelvin, the estimator's own axis.
+        XCTAssertEqual(
+            viewModel.adjustmentValue(for: .temperature), estimate.temperature, accuracy: 0.001)
+        XCTAssertFalse(viewModel.whiteBalance.isSampling)
     }
 
     func testWhiteBalanceSamplingCancelAndUnavailablePointPreserveTheDocument() async throws {
@@ -163,6 +182,8 @@ final class ColorInspectorTests: TempDirectoryTestCase {
         viewModel.beginWhiteBalanceSampling()
         viewModel.updateWhiteBalanceSample(
             at: CGPoint(x: -1, y: 12), viewportSize: CGSize(width: 32, height: 24), commit: true)
+
+        viewModel.commitWhiteBalanceSampling()
 
         XCTAssertEqual(viewModel.adjustmentValue(for: .temperature), 9100, accuracy: 0.001)
         XCTAssertEqual(viewModel.undoDepth, startingUndoDepth)

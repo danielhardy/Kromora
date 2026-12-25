@@ -189,7 +189,7 @@ extension AppViewModel {
             guard let values = whiteBalanceSampleValues(
                 from: extent, image: image, loupeSide: 0
             ) else { return }
-            commitWhiteBalanceSample(values)
+            commitWhiteBalanceSample(values.sample)
         case .daylight, .cloudy, .shade, .tungsten, .fluorescent, .flash:
             guard let target = preset.temperature else { return }
             // The standard-image node stores filter-native Kelvin, whose axis is reflected
@@ -243,12 +243,17 @@ extension AppViewModel {
         guard let values = whiteBalanceSampleValues(
             from: sampleRect, image: image, loupeSide: sampleSide * 3
         ) else { return }
+        whiteBalance.sample = values.sample
         whiteBalance.samplerPoint = point
         whiteBalance.loupeImage = values.loupe
-        if commit {
-            commitWhiteBalanceSample(values)
-            cancelWhiteBalanceSampling()
-        }
+        if commit { commitWhiteBalanceSampling() }
+    }
+
+    /// Applies the sample the loupe is showing as one edit. Without a sample nothing changes.
+    func commitWhiteBalanceSampling() {
+        guard whiteBalance.isSampling, let sample = whiteBalance.sample else { return }
+        commitWhiteBalanceSample(sample)
+        cancelWhiteBalanceSampling()
     }
 
     private func setWhiteBalance(temperature: Double, tint: Double) {
@@ -274,9 +279,7 @@ extension AppViewModel {
         }
     }
 
-    private func commitWhiteBalanceSample(
-        _ sample: (red: Double, green: Double, blue: Double, loupe: CGImage?)
-    ) {
+    private func commitWhiteBalanceSample(_ sample: WhiteBalanceSample) {
         let estimate = WhiteBalanceEstimator.correction(
             red: sample.red, green: sample.green, blue: sample.blue)
         let temperature = sourceIsRAW ? estimate.temperature : 13000 - estimate.temperature
@@ -285,7 +288,7 @@ extension AppViewModel {
 
     private func whiteBalanceSampleValues(
         from rect: CGRect, image: CIImage, loupeSide: CGFloat
-    ) -> (red: Double, green: Double, blue: Double, loupe: CGImage?)? {
+    ) -> (sample: WhiteBalanceSample, loupe: CGImage?)? {
         let crop = rect.intersection(image.extent)
         guard !crop.isNull, crop.width >= 1, crop.height >= 1 else { return nil }
         let context = RenderEngine.presentationContext
@@ -329,7 +332,8 @@ extension AppViewModel {
         } else {
             loupe = nil
         }
-        return (red / count, green / count, blue / count, loupe)
+        return (
+            WhiteBalanceSample(red: red / count, green: green / count, blue: blue / count), loupe)
     }
 
     /// Whether the Color inspector's white-balance rows have a non-neutral value.

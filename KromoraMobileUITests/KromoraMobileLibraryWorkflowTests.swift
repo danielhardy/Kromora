@@ -372,8 +372,12 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
     func testWhiteBalanceSamplingOffersAccessibleCommitAndCancel() throws {
         let size = CGSize(width: 640, height: 480)
         let image = UIGraphicsImageRenderer(size: size).image { context in
-            UIColor(white: 0.5, alpha: 1).setFill()
-            context.fill(CGRect(origin: .zero, size: size))
+            // Warm on the left and cool on the right, so the result names which half was sampled.
+            UIColor(red: 0.62, green: 0.5, blue: 0.38, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: 0, width: size.width / 2, height: size.height))
+            UIColor(red: 0.38, green: 0.5, blue: 0.62, alpha: 1).setFill()
+            context.fill(
+                CGRect(x: size.width / 2, y: 0, width: size.width / 2, height: size.height))
         }
         let jpeg = try XCTUnwrap(image.jpegData(compressionQuality: 0.9))
         app.launchArguments = [
@@ -388,23 +392,46 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(color.waitForExistence(timeout: 10))
         color.tap()
 
+        let temperature = app.buttons["Temperature"].firstMatch
+        XCTAssertTrue(temperature.waitForExistence(timeout: 5))
+        let original = try XCTUnwrap(temperature.value as? String)
+
         let start = app.buttons["white-balance-sample"]
         XCTAssertTrue(start.waitForExistence(timeout: 5))
         start.tap()
-        let done = app.buttons["Done"]
+        let done = app.buttons["white-balance-sample-done"]
         let cancel = app.buttons["white-balance-sample-cancel"]
         XCTAssertTrue(done.waitForExistence(timeout: 5))
         XCTAssertTrue(cancel.exists, "Sampling exposes an accessible Cancel action.")
         XCTAssertFalse(done.isEnabled, "Done stays disabled until the canvas has a sample.")
-
         let canvas = element("mobile-photo-editor")
-        let sample = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        XCTAssertGreaterThanOrEqual(
+            done.frame.minY, canvas.frame.maxY, "The controls must not cover the photo.")
+
+        cancel.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(temperature.value as? String, original)
+
+        // Opening Crop leaves sampling, so only one Done and Cancel pair is ever on screen.
+        start.tap()
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        app.buttons["Crop"].tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5), "Crop ends sampling.")
+        app.buttons["Cancel"].firstMatch.tap()
+
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        start.tap()
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        let sample = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5))
         sample.press(forDuration: 0, thenDragTo: sample.withOffset(CGVector(dx: 12, dy: 0)))
         wait(
             for: NSPredicate(format: "isEnabled == true"), on: done,
             "The canvas touch should enable Done while keeping sampling transient.")
+        XCTAssertEqual(temperature.value as? String, original, "A sample is not yet an edit.")
+        attachScreenshot(named: "white-balance-sampling")
         done.tap()
         XCTAssertTrue(done.waitForNonExistence(timeout: 5), "Done commits and closes sampling.")
+        XCTAssertNotEqual(temperature.value as? String, original, "Done applies the sample.")
     }
 
     private func element(_ identifier: String) -> XCUIElement {
