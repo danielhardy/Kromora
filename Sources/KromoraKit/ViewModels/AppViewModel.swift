@@ -4196,7 +4196,9 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
             source: imageSource,
             document: document,
             lut: selectedLook,
-            baseName: ExportCoordinator.exportBaseName(source: base, lut: selectedLook)
+            baseName: ExportCoordinator.exportBaseName(source: base, lut: selectedLook),
+            revision: activeAssetID.map { editorDocument.revision(for: $0) } ?? documentRevision,
+            sourceStem: base
         )
     }
 

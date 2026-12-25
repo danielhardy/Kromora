@@ -12,6 +12,20 @@ struct ExportSingleRequest {
     let document: EditDocument
     let lut: CubeLUT?
     let baseName: String
+    /// The active edit-session revision captured beside the document and Look.
+    var revision: UInt64 = 0
+    /// The source stem before applying the selected naming policy.
+    var sourceStem: String? = nil
+}
+
+/// A completed single-image render held until a delivery adapter consumes or cancels it.
+struct StagedSingleExport: Sendable, Equatable {
+    let assetID: PhotoAssetID?
+    let revision: UInt64
+    let lookName: String?
+    let options: ExportOptions
+    let fileName: String
+    let fileURL: URL
 }
 
 /// The values a batch export snapshots from the collection. Items carry only `Sendable` data.
@@ -67,6 +81,7 @@ final class ExportWorkflowCoordinator {
     /// Whether a Share picker or the service it launched is still live.
     var hasActiveShareSession: Bool { !sharePresentations.isEmpty }
     private let shareRoot: URL
+    private(set) var stagedSingleExport: StagedSingleExport?
 
     init(
         export: ExportCoordinator,
@@ -77,7 +92,9 @@ final class ExportWorkflowCoordinator {
         self.export = export
         self.delivery = delivery
         self.destination = destination
-        self.shareRoot = shareRoot ?? FileManager.default.temporaryDirectory
+        self.shareRoot =
+            shareRoot
+            ?? FileManager.default.temporaryDirectory
             .appendingPathComponent("Kromora Share Exports", isDirectory: true)
     }
 
@@ -116,6 +133,7 @@ final class ExportWorkflowCoordinator {
     /// point receives its refusal as its one terminal result.
     func shutdown() {
         externalEditorHandoffURL = nil
+        discardStagedSingleExport()
         for directory in activeShareDirectories {
             try? FileManager.default.removeItem(at: directory)
         }
@@ -125,6 +143,67 @@ final class ExportWorkflowCoordinator {
         if remaining.isEmpty {
             try? FileManager.default.removeItem(at: shareRoot)
         }
+    }
+
+    /// Captures and renders one photo to an owned temporary file. The snapshot is supplied before
+    /// any UI suspension and remains available for the next delivery stage until it is consumed,
+    /// cancelled, replaced, or the application shuts down.
+    func stageSingleExport(
+        request: ExportSingleRequest,
+        options: ExportOptions,
+        fileName: String
+    ) async -> StagedSingleExport? {
+        guard !refusesNewExport() else { return nil }
+        do {
+            try options.validate()
+            discardStagedSingleExport()
+            let staged = try await export.runJob(.single) { [export] in
+                let directory = FileManager.default.temporaryDirectory
+                    .appendingPathComponent(
+                        "Kromora Export-\(UUID().uuidString)", isDirectory: true)
+                try FileManager.default.createDirectory(
+                    at: directory, withIntermediateDirectories: false)
+                let url = directory.appendingPathComponent(fileName, isDirectory: false)
+                do {
+                    try await export.encodeRendering(
+                        source: request.source,
+                        assetID: request.assetID,
+                        document: request.document,
+                        lut: request.lut,
+                        options: options,
+                        to: url
+                    )
+                    try Task.checkCancellation()
+                    return StagedSingleExport(
+                        assetID: request.assetID,
+                        revision: request.revision,
+                        lookName: request.lut?.name,
+                        options: options,
+                        fileName: fileName,
+                        fileURL: url
+                    )
+                } catch {
+                    try? FileManager.default.removeItem(at: directory)
+                    throw error
+                }
+            }
+            stagedSingleExport = staged
+            destination?.setExportStatus("Export ready: \(staged.fileName)")
+            return staged
+        } catch is CancellationError {
+            return nil
+        } catch {
+            destination?.presentExportError("Export failed: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    /// Releases the staged file after delivery or cancellation.
+    func discardStagedSingleExport() {
+        guard let stagedSingleExport else { return }
+        try? FileManager.default.removeItem(
+            at: stagedSingleExport.fileURL.deletingLastPathComponent())
+        self.stagedSingleExport = nil
     }
 
     /// Share the active photo, or every selected photo when the selection has more than one item.

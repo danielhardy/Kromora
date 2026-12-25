@@ -32,7 +32,8 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
             export: ExportCoordinator(engine: FakeRenderEngine(), photosDelivery: nil),
             delivery: AppKitExportDelivery(sheets: sheets),
             destination: destination,
-            shareRoot: shareRoot ?? FileManager.default.temporaryDirectory
+            shareRoot: shareRoot
+                ?? FileManager.default.temporaryDirectory
                 .appendingPathComponent("KromoraShareTests-\(UUID().uuidString)", isDirectory: true)
         )
         return (workflow, destination)
@@ -54,10 +55,127 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         XCTAssertNil(workflow.externalEditorHandoffURL)
     }
 
+    func testStagedSingleExportKeepsSnapshotAndLivesUntilDiscard() async throws {
+        let engine = FakeRenderEngine()
+        let export = ExportCoordinator(engine: engine, photosDelivery: nil)
+        let destination = Destination()
+        let workflow = ExportWorkflowCoordinator(
+            export: export,
+            delivery: AppKitExportDelivery(),
+            destination: destination
+        )
+        let assetID = PhotoAssetID(rawValue: "captured-asset")
+        var capturedDocument = EditDocument()
+        capturedDocument.light.exposure = 1.25
+        let captured = ExportSingleRequest(
+            assetID: assetID,
+            source: ImageSource(
+                backing: .data(Data([7])), kind: .standard,
+                nativeExtent: CGSize(width: 3, height: 2)
+            ),
+            document: capturedDocument,
+            lut: nil,
+            baseName: "Photo",
+            revision: 42,
+            sourceStem: "Photo"
+        )
+        destination.exportSingleRequest = photoRequest(
+            assetID: PhotoAssetID(rawValue: "later-selection"), data: 9,
+            baseName: "Later"
+        )
+        let options = ExportOptions(
+            format: .png, colorSpace: .sRGB, location: .exclude
+        )
+
+        let stageResult = await workflow.stageSingleExport(
+            request: captured, options: options, fileName: "Photo.png"
+        )
+        let staged = try XCTUnwrap(stageResult)
+
+        XCTAssertEqual(staged.assetID, assetID)
+        XCTAssertEqual(staged.revision, 42)
+        XCTAssertEqual(staged.options, options)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: staged.fileURL.path))
+        let requests = await engine.encodeRequests
+        XCTAssertEqual(requests.last?.assetID, assetID)
+        XCTAssertEqual(requests.last?.document, capturedDocument)
+        XCTAssertEqual(requests.last?.format, .png)
+        XCTAssertEqual(workflow.stagedSingleExport, staged)
+
+        workflow.discardStagedSingleExport()
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staged.fileURL.path))
+        XCTAssertNil(workflow.stagedSingleExport)
+    }
+
+    func testFailedStagedSingleExportRemovesPartialFileAndReportsFailure() async {
+        let engine = FakeRenderEngine()
+        await engine.setFailAfterWritingPartialStagingFile(true)
+        let destination = Destination()
+        let workflow = ExportWorkflowCoordinator(
+            export: ExportCoordinator(engine: engine, photosDelivery: nil),
+            delivery: AppKitExportDelivery(),
+            destination: destination
+        )
+        let request = photoRequest(
+            assetID: PhotoAssetID(rawValue: "failed-asset"), data: 3, baseName: "Failed"
+        )
+
+        let staged = await workflow.stageSingleExport(
+            request: request, options: ExportOptions(format: .jpeg), fileName: "Failed.jpg"
+        )
+
+        XCTAssertNil(staged)
+        XCTAssertNil(workflow.stagedSingleExport)
+        XCTAssertEqual(destination.errors.count, 1)
+        XCTAssertTrue(destination.errors[0].hasPrefix("Export failed:"))
+        let didWritePartial = await engine.didWritePartialStagingFile
+        XCTAssertTrue(didWritePartial)
+    }
+
+    func testCancelledStagedSingleExportRemovesItsTemporaryDirectory() async throws {
+        let engine = FakeRenderEngine()
+        await engine.gateNextEncode()
+        let workflow = ExportWorkflowCoordinator(
+            export: ExportCoordinator(engine: engine, photosDelivery: nil),
+            delivery: AppKitExportDelivery()
+        )
+        let request = photoRequest(
+            assetID: PhotoAssetID(rawValue: "cancelled-asset"), data: 4, baseName: "Cancelled"
+        )
+        let temporaryRoot = FileManager.default.temporaryDirectory
+        let before = Set(
+            (try FileManager.default.contentsOfDirectory(atPath: temporaryRoot.path))
+                .filter { $0.hasPrefix("Kromora Export-") })
+
+        let task = Task {
+            await workflow.stageSingleExport(
+                request: request, options: ExportOptions(format: .png), fileName: "Cancelled.png"
+            )
+        }
+        let deadline = Date().addingTimeInterval(5)
+        while await engine.encodeRequests.count == 0 {
+            if Date() > deadline { XCTFail("encode did not reach its cancellation gate"); break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        task.cancel()
+        await engine.releaseEncode()
+
+        let result = await task.value
+        XCTAssertNil(result)
+        let after = Set(
+            (try FileManager.default.contentsOfDirectory(atPath: temporaryRoot.path))
+                .filter { $0.hasPrefix("Kromora Export-") })
+        XCTAssertEqual(after, before)
+        XCTAssertNil(workflow.stagedSingleExport)
+    }
+
     private func openPhoto(on destination: Destination, assetID: PhotoAssetID? = nil) {
         destination.exportSingleRequest = ExportSingleRequest(
             assetID: assetID,
-            source: ImageSource(backing: .data(Data([1])), kind: .standard, nativeExtent: CGSize(width: 1, height: 1)),
+            source: ImageSource(
+                backing: .data(Data([1])), kind: .standard,
+                nativeExtent: CGSize(width: 1, height: 1)),
             document: EditDocument(), lut: nil, baseName: "Photo"
         )
     }

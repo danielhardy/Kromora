@@ -19,6 +19,8 @@
         @State private var isCanvasInteracting = false
         @State private var viewportSize = CGSize.zero
         @State private var isInfoPresented = false
+        @State private var isExportPresented = false
+        @State private var exportRequest: ExportSingleRequest?
         @State private var comparison = ReviewComparison()
         @GestureState private var isPinchActive = false
         @GestureState private var isDragActive = false
@@ -132,12 +134,45 @@
                             Button("Edit Photo", systemImage: "slider.horizontal.3") {
                                 stage = .edit
                             }
+                        } else {
+                            Button("Export Photo", systemImage: "square.and.arrow.up") {
+                                // Capture before the sheet suspends this view. Later selection,
+                                // edits or Looks cannot alter the admitted render.
+                                exportRequest = viewModel.exportSingleRequest
+                                isExportPresented = exportRequest != nil
+                            }
+                            .disabled(viewModel.exportSingleRequest == nil || viewModel.isExporting)
+                            .accessibilityIdentifier("mobile-single-image-export")
                         }
                     }
                 }
                 .sheet(isPresented: $isInfoPresented) {
                     ReviewInformationView(viewModel: viewModel)
                         .presentationDetents([.medium, .large])
+                }
+                .sheet(
+                    isPresented: $isExportPresented,
+                    onDismiss: {
+                        exportRequest = nil
+                    }
+                ) {
+                    if let exportRequest {
+                        MobileSingleExportSheet(
+                            request: exportRequest,
+                            initialFormat: viewModel.export.lastUsedFormat,
+                            initialQuality: viewModel.export.lastUsedQuality,
+                            initialFilenamePolicy: viewModel.export.lastUsedFilenamePolicy,
+                            prepare: { options, fileName in
+                                await viewModel.exportWorkflow.stageSingleExport(
+                                    request: exportRequest, options: options, fileName: fileName
+                                )
+                            },
+                            cancelStagedExport: {
+                                viewModel.exportWorkflow.discardStagedSingleExport()
+                            }
+                        )
+                        .presentationDetents([.medium, .large])
+                    }
                 }
                 .onChange(of: stage) { comparison.dismiss(in: viewModel) }
                 .onDisappear { comparison.dismiss(in: viewModel) }
@@ -415,6 +450,194 @@
                 viewModel.selectNextImage()
             } else {
                 viewModel.selectPreviousImage()
+            }
+        }
+    }
+
+    /// Shared, adaptive options and staged-result surface for one photo. Naming and format rules
+    /// come from the same value policies used by the Mac export path.
+    @MainActor
+    private struct MobileSingleExportSheet: View {
+        let request: ExportSingleRequest
+        let prepare: (ExportOptions, String) async -> StagedSingleExport?
+        let cancelStagedExport: () -> Void
+        @Environment(\.dismiss) private var dismiss
+        @State private var format: ExportFormat
+        @State private var quality: Double
+        @State private var colorSpace: WorkingSpace = .current
+        @State private var preserveMetadata = true
+        @State private var includeLocation = false
+        @State private var limitSize = false
+        @State private var longEdge = 2048
+        @State private var appendsLook: Bool
+        @State private var filenamePrefix: String
+        @State private var filenameSuffix: String
+        @State private var isPreparing = false
+        @State private var staged: StagedSingleExport?
+        @State private var preparationTask: Task<Void, Never>?
+
+        init(
+            request: ExportSingleRequest,
+            initialFormat: ExportFormat,
+            initialQuality: Double,
+            initialFilenamePolicy: ExportFilenamePolicy,
+            prepare: @escaping (ExportOptions, String) async -> StagedSingleExport?,
+            cancelStagedExport: @escaping () -> Void
+        ) {
+            self.request = request
+            self.prepare = prepare
+            self.cancelStagedExport = cancelStagedExport
+            _format = State(initialValue: initialFormat)
+            _quality = State(initialValue: initialQuality)
+            _appendsLook = State(initialValue: initialFilenamePolicy.appendsLook)
+            _filenamePrefix = State(initialValue: initialFilenamePolicy.prefix)
+            _filenameSuffix = State(initialValue: initialFilenamePolicy.suffix)
+        }
+
+        private var sourceStem: String { request.sourceStem ?? request.baseName }
+        private var generatedName: String {
+            filenamePolicy.baseName(source: sourceStem, look: request.lut?.name)
+                + "." + format.fileExtension
+        }
+        private var filenamePolicy: ExportFilenamePolicy {
+            ExportFilenamePolicy(
+                appendsLook: appendsLook, prefix: filenamePrefix, suffix: filenameSuffix
+            )
+        }
+        private var options: ExportOptions {
+            ExportOptions(
+                format: format,
+                quality: quality,
+                sizing: limitSize ? .longEdge(longEdge) : .fullSize,
+                colorSpace: colorSpace,
+                filenamePolicy: filenamePolicy,
+                metadata: preserveMetadata ? .preserve : .strip,
+                location: includeLocation ? .include : .exclude
+            )
+        }
+
+        var body: some View {
+            NavigationStack {
+                Group {
+                    if let staged {
+                        stagedResult(staged)
+                    } else {
+                        optionsForm
+                    }
+                }
+                .navigationTitle(staged == nil ? "Export Photo" : "Export Ready")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(staged == nil ? "Cancel" : "Discard") {
+                            preparationTask?.cancel()
+                            cancelStagedExport()
+                            dismiss()
+                        }
+                    }
+                    if staged == nil {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button(isPreparing ? "Preparing…" : "Prepare") {
+                                beginPreparation()
+                            }
+                            .disabled(isPreparing || (limitSize && longEdge <= 0))
+                        }
+                    } else {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { dismiss() }
+                        }
+                    }
+                }
+            }
+            .onDisappear {
+                preparationTask?.cancel()
+                if staged != nil { cancelStagedExport() }
+            }
+        }
+
+        private var optionsForm: some View {
+            Form {
+                Section("File") {
+                    Picker("Format", selection: $format) {
+                        ForEach(ExportFormat.allCases) { value in
+                            Text(value.rawValue).tag(value)
+                        }
+                    }
+                    if format.supportsQuality {
+                        VStack(alignment: .leading) {
+                            LabeledContent("Quality", value: "\(Int(quality * 100))%")
+                            Slider(value: $quality, in: 0.5...1, step: 0.01)
+                                .accessibilityLabel("Export quality")
+                        }
+                    }
+                    Picker("Color Space", selection: $colorSpace) {
+                        ForEach(WorkingSpace.allCases, id: \.self) { value in
+                            Text(value.rawValue).tag(value)
+                        }
+                    }
+                }
+
+                Section("Size") {
+                    Toggle("Resize Long Edge", isOn: $limitSize)
+                    if limitSize {
+                        Picker("Long Edge", selection: $longEdge) {
+                            ForEach([1024, 2048, 4096, 8192], id: \.self) { edge in
+                                Text("\(edge) px").tag(edge)
+                            }
+                        }
+                    }
+                }
+
+                Section("Naming") {
+                    Toggle("Append Look Name", isOn: $appendsLook)
+                    TextField("Prefix", text: $filenamePrefix)
+                        .textInputAutocapitalization(.never)
+                    TextField("Suffix", text: $filenameSuffix)
+                        .textInputAutocapitalization(.never)
+                    LabeledContent("File Name", value: generatedName)
+                        .lineLimit(1)
+                }
+
+                Section("Metadata") {
+                    Toggle("Preserve Camera Metadata", isOn: $preserveMetadata)
+                    Toggle("Include Location (GPS)", isOn: $includeLocation)
+                }
+
+                if isPreparing {
+                    Section { ProgressView("Rendering full resolution…") }
+                }
+            }
+        }
+
+        private func stagedResult(_ result: StagedSingleExport) -> some View {
+            Form {
+                Section("Ready for delivery") {
+                    Label(result.fileName, systemImage: "photo")
+                    LabeledContent("Format", value: result.options.format.rawValue)
+                    LabeledContent("Revision", value: String(result.revision))
+                    if let lookName = result.lookName {
+                        LabeledContent("Look", value: lookName)
+                    }
+                    if let attributes = try? FileManager.default.attributesOfItem(atPath: result.fileURL.path),
+                       let size = attributes[.size] as? Int64 {
+                        LabeledContent("File Size", value: ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
+                    }
+                    Text("The rendered file is staged and ready for the delivery step.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+
+        private func beginPreparation() {
+            guard !isPreparing else { return }
+            isPreparing = true
+            let currentOptions = options
+            let currentName = generatedName
+            preparationTask = Task { @MainActor in
+                staged = await prepare(currentOptions, currentName)
+                isPreparing = false
+                preparationTask = nil
             }
         }
     }
