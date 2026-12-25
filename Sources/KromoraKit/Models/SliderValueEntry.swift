@@ -108,6 +108,19 @@ struct SliderValueEntry: Equatable, Sendable {
         return .success(snapped(number / displayScale + displayOrigin))
     }
 
+    /// What committing `text` writes: the new value, or `nil` when nothing should change.
+    ///
+    /// `startingText` is what the field was pre-filled with. It is rounded to `fractionDigits`, so
+    /// re-committing it must not overwrite a finer value (an as-shot white balance of 5842.2 K is
+    /// pre-filled as "5842").
+    func change(
+        from text: String, startingText: String, current: Double
+    ) -> Result<Double?, Failure> {
+        parse(text).map { parsed in
+            text != startingText && abs(parsed - current) > 1e-9 ? parsed : nil
+        }
+    }
+
     /// Snaps to the control's step, anchored at the range's lower bound like the slider itself.
     func snapped(_ value: Double) -> Double {
         var result = min(max(value, range.lowerBound), range.upperBound)

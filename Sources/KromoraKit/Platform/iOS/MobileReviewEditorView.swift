@@ -229,8 +229,6 @@
                     .lineLimit(1)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                Text("Develop")
-                    .font(.footnote.weight(.medium))
             }
             .buttonStyle(.bordered)
             .padding(.horizontal)

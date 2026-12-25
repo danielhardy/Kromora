@@ -81,4 +81,21 @@ final class SliderValueEntryTests: XCTestCase {
         let entry = SliderValueEntry(range: -5...5, fractionDigits: 2, unit: "EV", locale: us)
         XCTAssertEqual(entry.announcement(for: 1.5), "1.5 EV")
     }
+
+    /// The field is pre-filled rounded, so re-committing it must not overwrite the finer value.
+    func testCommittingThePrefilledTextChangesNothing() {
+        let entry = SliderValueEntry(range: 2000...50000, unit: "K", locale: us)
+        let asShot = 5842.2
+        let prefilled = entry.editingText(for: asShot)
+
+        XCTAssertEqual(
+            entry.change(from: prefilled, startingText: prefilled, current: asShot),
+            .success(nil))
+        XCTAssertEqual(
+            entry.change(from: "5000", startingText: prefilled, current: asShot),
+            .success(5000))
+        XCTAssertEqual(
+            entry.change(from: "99999", startingText: prefilled, current: asShot),
+            .failure(.outOfRange(lower: "2000", upper: "50000")))
+    }
 }

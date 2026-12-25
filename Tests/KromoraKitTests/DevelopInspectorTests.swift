@@ -1105,4 +1105,39 @@ final class DevelopInspectorTests: TempDirectoryTestCase {
                           + "the wrong field, or not every field it writes")
         }
     }
+
+    /// A slider gesture is one history entry however many values it passes through, and the value
+    /// it ended on belongs to that photo after switching away and back.
+    func testOneDevelopGestureIsOneUndoStepAndSurvivesASourceSwitch() async throws {
+        let first = try Fixtures.writeGradientPNG(
+            width: 32, height: 24, named: "first.png", in: tempDirectory)
+        let second = try Fixtures.writeGradientPNG(
+            width: 32, height: 24, named: "second.png", in: tempDirectory)
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine())
+        viewModel.openImage(url: first)
+        try await waitUntil("first image") { viewModel.sourceName == "first.png" }
+
+        viewModel.beginPreviewInteraction()
+        viewModel.endPreviewInteraction()
+        XCTAssertFalse(viewModel.canUndo, "a touch that changes nothing records nothing")
+
+        viewModel.beginPreviewInteraction()
+        for value in [0.5, 1.0, 1.5] {
+            viewModel.developBinding(for: .exposure).wrappedValue = value
+        }
+        viewModel.endPreviewInteraction()
+
+        viewModel.undo()
+        XCTAssertNil(viewModel.document.rawDevelop.exposure)
+        XCTAssertFalse(viewModel.canUndo, "the whole gesture was one step")
+        viewModel.redo()
+        XCTAssertEqual(viewModel.document.rawDevelop.exposure, 1.5)
+
+        viewModel.openImage(url: second)
+        try await waitUntil("second image") { viewModel.sourceName == "second.png" }
+        XCTAssertNil(viewModel.document.rawDevelop.exposure)
+        viewModel.openImage(url: first)
+        try await waitUntil("first image again") { viewModel.sourceName == "first.png" }
+        XCTAssertEqual(viewModel.document.rawDevelop.exposure, 1.5)
+    }
 }

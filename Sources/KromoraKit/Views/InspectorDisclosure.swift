@@ -136,14 +136,13 @@
             .frame(maxWidth: .infinity, alignment: .leading)
         }
 
-
         @ViewBuilder
         private var expandedContent: some View {
-#if os(macOS)
-            FitsProposedWidth(reportsProposedHeight: false) { content() }
-#else
-            content()
-#endif
+            #if os(macOS)
+                FitsProposedWidth(reportsProposedHeight: false) { content() }
+            #else
+                content()
+            #endif
         }
 
         private func toggle() {

@@ -650,12 +650,14 @@ struct NeutralOriginSlider: View {
     @Binding private var value: Double
     private let range: ClosedRange<Double>
     private let neutral: Double
+    private let step: Double?
     private let trackStyle: SliderTrackStyle
     private let accessibilityTitle: String?
     private let accessibilityReadout: String?
     private let onEditingChanged: (Bool) -> Void
     private let onReset: (() -> Void)?
     @State private var isEditing = false
+    @State private var writes = SliderWriteFilter()
 
     init(
         value: Binding<Double>, in range: ClosedRange<Double>, neutral: Double,
@@ -672,21 +674,35 @@ struct NeutralOriginSlider: View {
         self.accessibilityReadout = accessibilityReadout
         self.onEditingChanged = onEditingChanged
         self.onReset = onReset
-        _ = step
+        self.step = step
     }
 
     var body: some View {
+        let snapping = SliderValueEntry(range: range, step: step)
         Slider(
-            value: $value,
+            value: Binding(
+                get: { value },
+                set: { proposed in
+                    guard writes.accepts(proposed, current: value, in: range) else { return }
+                    value = snapping.snapped(proposed)
+                }
+            ),
             in: range,
             neutralValue: neutral,
-            label: { Text(accessibilityTitle ?? "Adjustment") },
+            // The name comes from `accessibilityLabel` alone; a text label here is read twice.
+            label: { EmptyView() },
             onEditingChanged: editingChanged
         )
         .tint(trackStyle == .neutral ? Color.accentColor : trackColor)
         .accessibilityLabel(accessibilityTitle ?? "Adjustment")
         .accessibilityValue(accessibilityReadout ?? value.formatted())
-        .onTapGesture(count: 2) { onReset?() }
+        .onTapGesture(count: 2) {
+            guard let onReset else { return }
+            writes.didReset(from: value)
+            onReset()
+        }
+        // A photo or stage change can remove the slider mid-drag, which reports no end.
+        .onDisappear { editingChanged(false) }
     }
 
     private var trackColor: Color {
@@ -701,6 +717,7 @@ struct NeutralOriginSlider: View {
     private func editingChanged(_ editing: Bool) {
         guard editing != isEditing else { return }
         isEditing = editing
+        if !editing { writes.editingEnded() }
         onEditingChanged(editing)
     }
 }
