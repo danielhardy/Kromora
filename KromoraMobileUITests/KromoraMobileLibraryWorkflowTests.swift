@@ -155,6 +155,52 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertFalse(app.alerts.firstMatch.exists)
     }
 
+    /// The sheet must show its form on the first presentation and stage a real render.
+    func testSingleImageExportShowsOptionsAndStagesTheRender() throws {
+        let size = CGSize(width: 640, height: 480)
+        let image = UIGraphicsImageRenderer(size: size).image { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+        let jpeg = try XCTUnwrap(image.jpegData(compressionQuality: 0.9))
+        app.launchArguments = [
+            "-kromora-ui-test-library", UUID().uuidString,
+            "-kromora-ui-test-import-jpeg", jpeg.base64EncodedString(),
+        ]
+        app.launch()
+        let photo = gridElement(containing: ["kromora-ui-test-import"])
+        XCTAssertTrue(photo.waitForExistence(timeout: 30))
+        photo.tap()
+        XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
+        app.buttons["Edit Photo"].tap()
+        let export = app.buttons["mobile-single-image-export"]
+        XCTAssertTrue(export.waitForExistence(timeout: 10))
+        export.tap()
+
+        let prepare = app.buttons["Prepare"]
+        XCTAssertTrue(
+            prepare.waitForExistence(timeout: 10),
+            "The first presentation of the sheet shows the options form.")
+        attachScreenshot(named: "export-options")
+        let metadata = app.switches["Preserve Camera Metadata"]
+        let location = app.switches["Include Location (GPS)"]
+        for _ in 0..<4 where !(location.exists && location.isHittable) {
+            app.swipeUp()
+        }
+        XCTAssertEqual(location.value as? String, "0", "Location is excluded by default.")
+        metadata.switches.firstMatch.tap()
+        XCTAssertFalse(location.isEnabled, "Stripped metadata cannot carry a location.")
+
+        prepare.tap()
+        XCTAssertTrue(
+            app.navigationBars["Export Ready"].waitForExistence(timeout: 30),
+            "Preparing stages the rendered file.")
+        attachScreenshot(named: "export-ready")
+        app.buttons["Done"].tap()
+        XCTAssertTrue(export.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+    }
+
     private func attachScreenshot(named name: String) {
         // The draft preview renders after the control reports idle.
         Thread.sleep(forTimeInterval: 1.5)

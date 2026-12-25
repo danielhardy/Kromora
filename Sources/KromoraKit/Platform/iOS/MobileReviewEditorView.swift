@@ -19,8 +19,7 @@
         @State private var isCanvasInteracting = false
         @State private var viewportSize = CGSize.zero
         @State private var isInfoPresented = false
-        @State private var isExportPresented = false
-        @State private var exportRequest: ExportSingleRequest?
+        @State private var exportPresentation: ExportPresentation?
         @State private var comparison = ReviewComparison()
         @GestureState private var isPinchActive = false
         @GestureState private var isDragActive = false
@@ -138,8 +137,8 @@
                             Button("Export Photo", systemImage: "square.and.arrow.up") {
                                 // Capture before the sheet suspends this view. Later selection,
                                 // edits or Looks cannot alter the admitted render.
-                                exportRequest = viewModel.exportSingleRequest
-                                isExportPresented = exportRequest != nil
+                                exportPresentation = viewModel.exportSingleRequest.map(
+                                    ExportPresentation.init)
                             }
                             .disabled(viewModel.exportSingleRequest == nil || viewModel.isExporting)
                             .accessibilityIdentifier("mobile-single-image-export")
@@ -150,29 +149,25 @@
                     ReviewInformationView(viewModel: viewModel)
                         .presentationDetents([.medium, .large])
                 }
-                .sheet(
-                    isPresented: $isExportPresented,
-                    onDismiss: {
-                        exportRequest = nil
-                    }
-                ) {
-                    if let exportRequest {
-                        MobileSingleExportSheet(
-                            request: exportRequest,
-                            initialFormat: viewModel.export.lastUsedFormat,
-                            initialQuality: viewModel.export.lastUsedQuality,
-                            initialFilenamePolicy: viewModel.export.lastUsedFilenamePolicy,
-                            prepare: { options, fileName in
-                                await viewModel.exportWorkflow.stageSingleExport(
-                                    request: exportRequest, options: options, fileName: fileName
-                                )
-                            },
-                            cancelStagedExport: {
-                                viewModel.exportWorkflow.discardStagedSingleExport()
-                            }
-                        )
-                        .presentationDetents([.medium, .large])
-                    }
+                // The item form hands the captured request to the sheet itself. A separate optional
+                // that only the content closure reads presents blank the first time.
+                .sheet(item: $exportPresentation) { presentation in
+                    let request = presentation.request
+                    MobileSingleExportSheet(
+                        request: request,
+                        initialFormat: viewModel.export.lastUsedFormat,
+                        initialQuality: viewModel.export.lastUsedQuality,
+                        initialFilenamePolicy: viewModel.export.lastUsedFilenamePolicy,
+                        prepare: { options, fileName in
+                            await viewModel.exportWorkflow.stageSingleExport(
+                                request: request, options: options, fileName: fileName
+                            )
+                        },
+                        cancelStagedExport: {
+                            viewModel.exportWorkflow.discardStagedSingleExport()
+                        }
+                    )
+                    .presentationDetents([.medium, .large])
                 }
                 .onChange(of: stage) { comparison.dismiss(in: viewModel) }
                 .onDisappear { comparison.dismiss(in: viewModel) }
@@ -454,6 +449,12 @@
         }
     }
 
+    /// One presentation of the export sheet and the request captured when it was opened.
+    private struct ExportPresentation: Identifiable {
+        let id = UUID()
+        let request: ExportSingleRequest
+    }
+
     /// Shared, adaptive options and staged-result surface for one photo. Naming and format rules
     /// come from the same value policies used by the Mac export path.
     @MainActor
@@ -512,7 +513,8 @@
                 colorSpace: colorSpace,
                 filenamePolicy: filenamePolicy,
                 metadata: preserveMetadata ? .preserve : .strip,
-                location: includeLocation ? .include : .exclude
+                // Location travels inside the metadata, so stripping it excludes location too.
+                location: preserveMetadata && includeLocation ? .include : .exclude
             )
         }
 
@@ -572,7 +574,7 @@
                     }
                     Picker("Color Space", selection: $colorSpace) {
                         ForEach(WorkingSpace.allCases, id: \.self) { value in
-                            Text(value.rawValue).tag(value)
+                            Text(value == .displayP3 ? "Display P3" : "sRGB").tag(value)
                         }
                     }
                 }
@@ -601,6 +603,7 @@
                 Section("Metadata") {
                     Toggle("Preserve Camera Metadata", isOn: $preserveMetadata)
                     Toggle("Include Location (GPS)", isOn: $includeLocation)
+                        .disabled(!preserveMetadata)
                 }
 
                 if isPreparing {
@@ -618,9 +621,14 @@
                     if let lookName = result.lookName {
                         LabeledContent("Look", value: lookName)
                     }
-                    if let attributes = try? FileManager.default.attributesOfItem(atPath: result.fileURL.path),
-                       let size = attributes[.size] as? Int64 {
-                        LabeledContent("File Size", value: ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
+                    if let attributes = try? FileManager.default.attributesOfItem(
+                        atPath: result.fileURL.path),
+                        let size = attributes[.size] as? Int64
+                    {
+                        LabeledContent(
+                            "File Size",
+                            value: ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+                        )
                     }
                     Text("The rendered file is staged and ready for the delivery step.")
                         .font(.footnote)

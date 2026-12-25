@@ -136,18 +136,15 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
     func testCancelledStagedSingleExportRemovesItsTemporaryDirectory() async throws {
         let engine = FakeRenderEngine()
         await engine.gateNextEncode()
+        let stagingRoot = try makeStagingRoot()
         let workflow = ExportWorkflowCoordinator(
             export: ExportCoordinator(engine: engine, photosDelivery: nil),
-            delivery: AppKitExportDelivery()
+            delivery: AppKitExportDelivery(),
+            stagingRoot: stagingRoot
         )
         let request = photoRequest(
             assetID: PhotoAssetID(rawValue: "cancelled-asset"), data: 4, baseName: "Cancelled"
         )
-        let temporaryRoot = FileManager.default.temporaryDirectory
-        let before = Set(
-            (try FileManager.default.contentsOfDirectory(atPath: temporaryRoot.path))
-                .filter { $0.hasPrefix("Kromora Export-") })
-
         let task = Task {
             await workflow.stageSingleExport(
                 request: request, options: ExportOptions(format: .png), fileName: "Cancelled.png"
@@ -155,7 +152,10 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         }
         let deadline = Date().addingTimeInterval(5)
         while await engine.encodeRequests.count == 0 {
-            if Date() > deadline { XCTFail("encode did not reach its cancellation gate"); break }
+            if Date() > deadline {
+                XCTFail("encode did not reach its cancellation gate")
+                break
+            }
             try await Task.sleep(for: .milliseconds(10))
         }
         task.cancel()
@@ -163,11 +163,67 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
 
         let result = await task.value
         XCTAssertNil(result)
-        let after = Set(
-            (try FileManager.default.contentsOfDirectory(atPath: temporaryRoot.path))
-                .filter { $0.hasPrefix("Kromora Export-") })
-        XCTAssertEqual(after, before)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: stagingRoot.path), [])
         XCTAssertNil(workflow.stagedSingleExport)
+    }
+
+    func testStagingCancelledAfterTheRenderFinishedLeavesNoStagedFile() async throws {
+        let export = ExportCoordinator(engine: FakeRenderEngine(), photosDelivery: nil)
+        let stagingRoot = try makeStagingRoot()
+        let workflow = ExportWorkflowCoordinator(
+            export: export, delivery: AppKitExportDelivery(), stagingRoot: stagingRoot)
+        let request = photoRequest(
+            assetID: PhotoAssetID(rawValue: "late-cancel"), data: 5, baseName: "Late")
+        var task: Task<StagedSingleExport?, Never>?
+        // The job leaves the registry after its last cancellation check and before the caller
+        // resumes, which is where a dismissed sheet can cancel it.
+        export.onActivityChanged = { isActive in
+            if !isActive { task?.cancel() }
+        }
+        task = Task {
+            await workflow.stageSingleExport(
+                request: request, options: ExportOptions(format: .png), fileName: "Late.png")
+        }
+        let result = await task?.value
+
+        XCTAssertNil(result ?? nil)
+        XCTAssertNil(workflow.stagedSingleExport)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: stagingRoot.path), [])
+    }
+
+    func testStagedSingleExportRefusesAnUnresolvedLook() async {
+        let engine = FakeRenderEngine()
+        let destination = Destination()
+        let workflow = ExportWorkflowCoordinator(
+            export: ExportCoordinator(engine: engine, photosDelivery: nil),
+            delivery: AppKitExportDelivery(),
+            destination: destination
+        )
+        var document = EditDocument()
+        document.lut.lutID = LUTID(raw: "/missing/Look.cube")
+        let request = ExportSingleRequest(
+            assetID: PhotoAssetID(rawValue: "missing-look"),
+            source: ImageSource(
+                backing: .data(Data([6])), kind: .standard,
+                nativeExtent: CGSize(width: 1, height: 1)),
+            document: document, lut: nil, baseName: "Photo")
+
+        let staged = await workflow.stageSingleExport(
+            request: request, options: ExportOptions(format: .jpeg), fileName: "Photo.jpg")
+
+        XCTAssertNil(staged)
+        let encodes = await engine.encodeRequests
+        XCTAssertTrue(encodes.isEmpty)
+        XCTAssertEqual(
+            destination.errors, ["Export failed: the photo's Look could not be loaded"])
+    }
+
+    private func makeStagingRoot() throws -> URL {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KromoraStagingTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        return root
     }
 
     private func openPhoto(on destination: Destination, assetID: PhotoAssetID? = nil) {

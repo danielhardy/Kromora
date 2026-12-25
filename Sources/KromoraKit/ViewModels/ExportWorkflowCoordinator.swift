@@ -28,6 +28,11 @@ struct StagedSingleExport: Sendable, Equatable {
     let fileURL: URL
 }
 
+/// The photo's edit names a Look that is not available to render.
+struct UnresolvedExportLookError: LocalizedError {
+    var errorDescription: String? { "the photo's Look could not be loaded" }
+}
+
 /// The values a batch export snapshots from the collection. Items carry only `Sendable` data.
 struct ExportBatchRequest {
     let items: [ExportCoordinator.BatchItem]
@@ -81,17 +86,21 @@ final class ExportWorkflowCoordinator {
     /// Whether a Share picker or the service it launched is still live.
     var hasActiveShareSession: Bool { !sharePresentations.isEmpty }
     private let shareRoot: URL
+    /// Holds one private directory per staged single-photo export.
+    private let stagingRoot: URL
     private(set) var stagedSingleExport: StagedSingleExport?
 
     init(
         export: ExportCoordinator,
         delivery: any ExportDelivering,
         destination: (any ExportWorkflowDestination)? = nil,
-        shareRoot: URL? = nil
+        shareRoot: URL? = nil,
+        stagingRoot: URL = FileManager.default.temporaryDirectory
     ) {
         self.export = export
         self.delivery = delivery
         self.destination = destination
+        self.stagingRoot = stagingRoot
         self.shareRoot =
             shareRoot
             ?? FileManager.default.temporaryDirectory
@@ -156,9 +165,15 @@ final class ExportWorkflowCoordinator {
         guard !refusesNewExport() else { return nil }
         do {
             try options.validate()
+            // As in batch export: a Look the document names but the snapshot could not resolve
+            // fails the export instead of rendering the photo without it.
+            guard request.document.lut.lutID == nil || request.lut != nil else {
+                throw UnresolvedExportLookError()
+            }
             discardStagedSingleExport()
-            let staged = try await export.runJob(.single) { [export] in
-                let directory = FileManager.default.temporaryDirectory
+            let staged = try await export.runJob(.single) { [export, stagingRoot] in
+                let directory =
+                    stagingRoot
                     .appendingPathComponent(
                         "Kromora Export-\(UUID().uuidString)", isDirectory: true)
                 try FileManager.default.createDirectory(
@@ -186,6 +201,12 @@ final class ExportWorkflowCoordinator {
                     try? FileManager.default.removeItem(at: directory)
                     throw error
                 }
+            }
+            // The caller can be cancelled after the job finished but before this resumes. Nothing
+            // would consume or discard the file then.
+            guard !Task.isCancelled else {
+                try? FileManager.default.removeItem(at: staged.fileURL.deletingLastPathComponent())
+                return nil
             }
             stagedSingleExport = staged
             destination?.setExportStatus("Export ready: \(staged.fileName)")
