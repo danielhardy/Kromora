@@ -62,6 +62,23 @@ final class EditHistoryCoordinator {
     /// True while a virtual copy is being written; a second request is rejected until it clears.
     private(set) var isCreatingVirtualCopy = false
 
+    private struct Failure {
+        let reference: EditSourceReference
+        let message: String
+    }
+    private var failure: Failure?
+
+    /// The last restore or snapshot failure, for surfaces that have no status bar. It belongs to the
+    /// photo it happened on and never follows the selection to another one.
+    var failureMessage: String? {
+        guard let failure, failure.reference == environment.activeSourceReference() else { return nil }
+        return failure.message
+    }
+
+    func dismissFailure() {
+        failure = nil
+    }
+
     @ObservationIgnored private let store: any EditHistoryStore
     @ObservationIgnored private let environment: Environment
 
@@ -128,6 +145,19 @@ final class EditHistoryCoordinator {
         return task
     }
 
+    /// Flush pending edits ahead of a restore or snapshot. The persistence coordinator reports its own
+    /// failure; this also records that the history command did not run.
+    private func flush(for reference: EditSourceReference, abandoning message: String) async -> Bool {
+        if await environment.flushPersistence() { return true }
+        if isCurrent(reference) { failure = Failure(reference: reference, message: message) }
+        return false
+    }
+
+    private func report(_ message: String, for reference: EditSourceReference) {
+        failure = Failure(reference: reference, message: message)
+        environment.reportStatus(message)
+    }
+
     /// Stop publishing and reject new work, synchronously. Obsolete reads are cancelled; accepted
     /// restore/snapshot/copy writes keep running so they settle before the package lease goes.
     func beginShutdown() {
@@ -175,7 +205,8 @@ final class EditHistoryCoordinator {
         environment.endUndoGrouping()
         guard let reference = environment.activeSourceReference() else { return nil }
         return spawnWrite { [self, store, environment] in
-            guard await environment.flushPersistence() else { return }
+            let abandoned = "Could not navigate edit history: pending edits could not be saved"
+            guard await flush(for: reference, abandoning: abandoned) else { return }
             refreshGeneration &+= 1
             do {
                 try await store.selectRevision(revision, for: reference)
@@ -188,7 +219,7 @@ final class EditHistoryCoordinator {
                 refresh()
             } catch {
                 guard isCurrent(reference) else { return }
-                environment.reportStatus("Could not navigate edit history: \(error.localizedDescription)")
+                report("Could not navigate edit history: \(error.localizedDescription)", for: reference)
             }
         }
     }
@@ -199,7 +230,8 @@ final class EditHistoryCoordinator {
         environment.endUndoGrouping()
         let document = environment.currentDocument()
         return spawnWrite { [self, store, environment] in
-            guard await environment.flushPersistence() else { return }
+            let abandoned = "Could not save snapshot: pending edits could not be saved"
+            guard await flush(for: reference, abandoning: abandoned) else { return }
             refreshGeneration &+= 1
             do {
                 try await store.saveSnapshot(document, named: name, for: reference)
@@ -208,7 +240,7 @@ final class EditHistoryCoordinator {
                 refresh()
             } catch {
                 guard isCurrent(reference) else { return }
-                environment.reportStatus("Could not save snapshot: \(error.localizedDescription)")
+                report("Could not save snapshot: \(error.localizedDescription)", for: reference)
             }
         }
     }

@@ -581,6 +581,28 @@ final class EditHistoryCoordinatorTests: XCTestCase {
         XCTAssertTrue(host.statuses[0].hasPrefix("Could not save snapshot:"))
         let snapshots = await store.snapshots
         XCTAssertTrue(snapshots.isEmpty)
+        XCTAssertEqual(coordinator.failureMessage, host.statuses[0])
+        host.reference = nil
+        XCTAssertNil(coordinator.failureMessage, "a failure stays with its own photo")
+        host.reference = referenceA
+        coordinator.dismissFailure()
+        XCTAssertNil(coordinator.failureMessage)
+    }
+
+    func testFailedFlushRecordsThatTheSnapshotWasNotSaved() async throws {
+        let store = FakeStore()
+        let host = Host()
+        host.reference = referenceA
+        host.flushResult = false
+        let coordinator = makeCoordinator(store: store, host: host)
+
+        await coordinator.saveSnapshot(named: "Keep")?.value
+
+        XCTAssertEqual(
+            coordinator.failureMessage, "Could not save snapshot: pending edits could not be saved")
+        XCTAssertTrue(host.statuses.isEmpty, "persistence reports its own status")
+        let snapshots = await store.snapshots
+        XCTAssertTrue(snapshots.isEmpty)
     }
 
     func testVirtualCopySavesDocumentThenHandsOffAndReportsFailures() async throws {

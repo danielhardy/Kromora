@@ -3,6 +3,8 @@ import SwiftUI
 /// Shared photo facts and render histogram used while reviewing the active asset.
 struct ReviewInformationView: View {
     let viewModel: AppViewModel
+    @State private var editHistoryExpanded = false
+    @State private var snapshotName = ""
 
     var body: some View {
         // The open document's metadata, as the Mac Info panel reads it. The collection's copy is
@@ -44,11 +46,26 @@ struct ReviewInformationView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                EditHistorySection(viewModel: viewModel)
+                EditHistorySection(
+                    viewModel: viewModel, isExpanded: $editHistoryExpanded,
+                    snapshotName: $snapshotName)
             }
             .padding()
         }
         .accessibilityIdentifier("review-photo-information")
+        // There is no status bar here, and the root alert cannot present over this sheet.
+        .alert(
+            "Something went wrong",
+            isPresented: Binding(
+                get: { viewModel.editHistory.failureMessage != nil },
+                set: { if !$0 { viewModel.editHistory.dismissFailure() } }
+            ),
+            presenting: viewModel.editHistory.failureMessage
+        ) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { message in
+            Text(message)
+        }
         // The histogram is only computed while an inspector is showing it.
         .onAppear { viewModel.isInspectorPresented = true }
         .onDisappear { viewModel.isInspectorPresented = false }
@@ -280,7 +297,9 @@ struct InfoInspectorView: View {
                     )
                     .id(assetID)
                 }
-                EditHistorySection(viewModel: viewModel, includesVirtualCopies: true)
+                EditHistorySection(
+                    viewModel: viewModel, isExpanded: $editHistoryExpanded,
+                    snapshotName: $snapshotName, includesVirtualCopies: true)
                 metadataSection
             }
             .padding(InspectorStyle.contentInset)
@@ -290,6 +309,8 @@ struct InfoInspectorView: View {
     /// Do not persist this state: a newly opened photo must never trigger analysis unexpectedly.
     @State private var analysisExpanded = false
     @State private var gamutExpanded = false
+    @State private var editHistoryExpanded = false
+    @State private var snapshotName = ""
     @State private var expandedMetadataSections: Set<String> = ["Camera & Lens", "Exposure"]
     /// True while the sidebar toggle should stay pinned to the window's trailing edge.
     /// Closing keeps this set until the column animation finishes.

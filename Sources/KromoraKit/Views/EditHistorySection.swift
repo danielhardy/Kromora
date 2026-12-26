@@ -4,10 +4,10 @@ import SwiftUI
 /// The same controls are used in the Mac inspector and the iOS photo information sheet.
 struct EditHistorySection: View {
     let viewModel: AppViewModel
+    /// Owned by the host, so switching inspector tabs keeps the section open and the typed name.
+    @Binding var isExpanded: Bool
+    @Binding var snapshotName: String
     var includesVirtualCopies = false
-
-    @State private var isExpanded = false
-    @State private var snapshotName = ""
 
     var body: some View {
         InspectorDisclosure("Edit History", isExpanded: $isExpanded) {
