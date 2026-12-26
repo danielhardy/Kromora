@@ -876,6 +876,83 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertNotEqual(temperature.value as? String, original, "Done applies the sample.")
     }
 
+    /// Touch behaviour the host suites cannot see: chip targets, an open entry across a channel
+    /// change, and one wheel drag being one undo step.
+    func testColorMixerChannelSwitchAndGradingWheelDrag() throws {
+        let size = CGSize(width: 640, height: 480)
+        let image = UIGraphicsImageRenderer(size: size).image { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+        let jpeg = try XCTUnwrap(image.jpegData(compressionQuality: 0.9))
+        app.launchArguments = [
+            "-kromora-ui-test-library", UUID().uuidString,
+            "-kromora-ui-test-import-jpeg", jpeg.base64EncodedString(),
+        ]
+        app.launch()
+        let photo = gridElement(containing: ["kromora-ui-test-import"])
+        XCTAssertTrue(photo.waitForExistence(timeout: 30))
+        photo.tap()
+        XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
+        app.buttons["Edit Photo"].tap()
+        XCTAssertTrue(app.buttons["Color"].waitForExistence(timeout: 10))
+        app.buttons["Color"].tap()
+        XCTAssertTrue(app.buttons["mobile-edit-undo"].waitForExistence(timeout: 5))
+
+        // Scrolls from the right margin, clear of the sliders, wheels and arcs.
+        func scroll(until element: XCUIElement, by distance: CGFloat) {
+            for _ in 0..<12 where !element.isHittable {
+                let start = app.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: app.frame.maxX - 6, dy: app.frame.maxY - 120))
+                start.press(
+                    forDuration: 0.05,
+                    thenDragTo: start.withOffset(CGVector(dx: 0, dy: -distance)),
+                    withVelocity: .slow, thenHoldForDuration: 0.3)
+            }
+            XCTAssertTrue(element.isHittable, "\(element) should scroll into reach.")
+        }
+
+        let mixer = app.descendants(matching: .any)["Color Mixer / HSL"].firstMatch
+        scroll(until: mixer, by: 220)
+        mixer.tap()
+        let red = app.buttons["Red mixer channel"]
+        let orange = app.buttons["Orange mixer channel"]
+        scroll(until: red, by: 150)
+        XCTAssertGreaterThanOrEqual(red.frame.height, 44, "A chip is a full-height touch target.")
+
+        // A lower row, so the chips stay above the keyboard while its field is open.
+        let redLuminance = app.buttons["Red Luminance"].firstMatch
+        scroll(until: redLuminance, by: 120)
+        redLuminance.tap()
+        let redField = app.textFields["Red Luminance"].firstMatch
+        XCTAssertTrue(redField.waitForExistence(timeout: 5))
+        redField.typeText("25")
+        wait(for: NSPredicate(format: "isHittable == true"), on: orange, "Orange stays in reach.")
+        orange.tap()
+        let orangeLuminance = app.buttons["Orange Luminance"].firstMatch
+        XCTAssertTrue(
+            orangeLuminance.waitForExistence(timeout: 5),
+            "Changing channel closes the entry without retargeting it.")
+        XCTAssertFalse(app.textFields["Orange Luminance"].exists)
+        XCTAssertEqual(orangeLuminance.value as? String, "+0")
+
+        let grading = app.descendants(matching: .any)["Color Grading"].firstMatch
+        scroll(until: grading, by: 220)
+        grading.tap()
+        let wheel = app.descendants(matching: .any)["Highlights color grading wheel"].firstMatch
+        XCTAssertTrue(wheel.waitForExistence(timeout: 5))
+        scroll(until: wheel, by: 150)
+        XCTAssertEqual(wheel.frame.midX, app.frame.midX, accuracy: 1, "The wheel is centered.")
+        let neutral = try XCTUnwrap(wheel.value as? String)
+        let start = wheel.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.7))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -60)))
+        XCTAssertNotEqual(wheel.value as? String, neutral, "A drag sets hue and saturation.")
+        app.buttons["mobile-edit-undo"].tap()
+        wait(
+            for: NSPredicate(format: "value == %@", neutral), on: wheel,
+            "One undo should remove the whole drag.")
+    }
+
     private func element(_ identifier: String) -> XCUIElement {
         app.descendants(matching: .any)[identifier].firstMatch
     }

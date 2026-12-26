@@ -147,6 +147,23 @@ final class ColorInspectorTests: TempDirectoryTestCase {
         XCTAssertEqual(viewModel.gradingWheelValue(.highlights), .neutral)
     }
 
+    func testCancelledGradingDragRestoresTheDocumentAndRecordsNoUndoStep() async throws {
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine())
+        try await openStandardImage(viewModel)
+        viewModel.gradingBinding(for: .midtones, control: .saturation).wrappedValue = 20
+        let original = viewModel.document
+        let startingUndoDepth = viewModel.undoDepth
+
+        viewModel.beginPreviewInteraction()
+        viewModel.gradingWheelBinding(for: .midtones).wrappedValue =
+            ColorGradingWheel(hue: 210, saturation: 70)
+        viewModel.restoreGradingAfterCancelledDrag(from: original)
+        viewModel.endPreviewInteraction()
+
+        XCTAssertEqual(viewModel.document.color.grading, original.color.grading)
+        XCTAssertEqual(viewModel.undoDepth, startingUndoDepth)
+    }
+
     func testWhiteBalancePresetsUseTheEditableDocumentAndUndoHistory() async throws {
         let viewModel = makeAppViewModel(engine: FakeRenderEngine())
         try await openStandardImage(viewModel)

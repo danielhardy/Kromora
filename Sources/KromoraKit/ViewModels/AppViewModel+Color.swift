@@ -591,6 +591,18 @@ extension AppViewModel {
 
     var hasGradingAdjustments: Bool { !document.color.grading.isIdentity }
 
+    /// Put back the grading from before a drag the system cancelled. Call it inside the drag's
+    /// undo group, so ending the group records nothing.
+    func restoreGradingAfterCancelledDrag(from original: EditDocument) {
+        // Preserving Auto state keeps the restore from counting as a manual edit of its own.
+        updateDocument(
+            debounced: true, invalidatesComparisonBaseline: false, preservingAutoResult: true
+        ) {
+            $0.color.grading = original.color.grading
+            $0.lastAutoRunFingerprint = original.lastAutoRunFingerprint
+        }
+    }
+
     // MARK: - Nested value helpers
 
     private static func setMixerChannel(

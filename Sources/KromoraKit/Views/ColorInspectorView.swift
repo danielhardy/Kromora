@@ -203,6 +203,11 @@ struct ColorInspectorView: View {
                     beginInteraction: viewModel.beginPreviewInteraction,
                     endInteraction: viewModel.endPreviewInteraction
                 )
+#if os(iOS)
+                // Another channel gets new rows. An open numeric field would otherwise commit its
+                // text to the newly selected channel.
+                .id(selectedMixerChannel)
+#endif
             }
             .padding(.top, 10)
         }
@@ -225,7 +230,8 @@ struct ColorInspectorView: View {
                         wheel: viewModel.gradingWheelBinding(for: zone),
                         reset: { viewModel.resetGrading(zone) },
                         beginInteraction: viewModel.beginPreviewInteraction,
-                        endInteraction: viewModel.endPreviewInteraction
+                        endInteraction: viewModel.endPreviewInteraction,
+                        cancellationRestore: gradingCancellationRestore
                     )
                     if zone != .shadows {
                         Divider()
@@ -251,6 +257,17 @@ struct ColorInspectorView: View {
                 }
             }
             .padding(.top, 8)
+        }
+    }
+
+    /// Captures the open photo's grading, and returns the action that puts it back.
+    private func gradingCancellationRestore() -> () -> Void {
+        let viewModel = viewModel
+        let original = viewModel.document
+        let assetID = viewModel.activeAssetID
+        return {
+            guard viewModel.activeAssetID == assetID else { return }
+            viewModel.restoreGradingAfterCancelledDrag(from: original)
         }
     }
 
@@ -353,12 +370,14 @@ private struct ColorMixerChannelStrip: View {
                         }
                     }
                     .frame(maxWidth: .infinity)
+#if os(iOS)
+                    // Inside the label, so the whole height takes the touch. Width is shared
+                    // equally; a 44 pt minimum for eight chips overflows a narrow phone.
+                    .frame(minHeight: 44)
+#endif
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-#if os(iOS)
-                .frame(minWidth: 44, minHeight: 44)
-#endif
                 .help(channel.title)
                 .accessibilityLabel("\(channel.title) mixer channel")
                 .accessibilityValue(selected == channel ? "Selected" : "Not selected")
@@ -624,6 +643,7 @@ private struct ColorGradingZoneUnit: View {
     let reset: () -> Void
     let beginInteraction: () -> Void
     let endInteraction: () -> Void
+    let cancellationRestore: () -> () -> Void
 
     private var wheelDiameter: CGFloat {
 #if os(iOS)
@@ -653,7 +673,7 @@ private struct ColorGradingZoneUnit: View {
             // control sits outside the arcs (Photos Color Balance placement).
             HStack(alignment: .top, spacing: 4) {
                 Color.clear
-                    .frame(width: 24, height: 24)
+                    .frame(width: ResetIconButton.iconSide, height: ResetIconButton.iconSide)
 
                 HStack(spacing: 7) {
                     ColorGradingArcSlider(
@@ -662,7 +682,8 @@ private struct ColorGradingZoneUnit: View {
                         side: .left,
                         wheel: $wheel,
                         beginInteraction: beginInteraction,
-                        endInteraction: endInteraction
+                        endInteraction: endInteraction,
+                        cancellationRestore: cancellationRestore
                     )
                     .frame(width: arcWidth, height: arcHeight)
 
@@ -671,7 +692,8 @@ private struct ColorGradingZoneUnit: View {
                         wheel: $wheel,
                         reset: reset,
                         beginInteraction: beginInteraction,
-                        endInteraction: endInteraction
+                        endInteraction: endInteraction,
+                        cancellationRestore: cancellationRestore
                     )
                     .frame(width: wheelDiameter, height: wheelDiameter)
 
@@ -681,7 +703,8 @@ private struct ColorGradingZoneUnit: View {
                         side: .right,
                         wheel: $wheel,
                         beginInteraction: beginInteraction,
-                        endInteraction: endInteraction
+                        endInteraction: endInteraction,
+                        cancellationRestore: cancellationRestore
                     )
                     .frame(width: arcWidth, height: arcHeight)
                 }
@@ -797,6 +820,63 @@ private enum ColorGradingArcControl {
     }
 }
 
+/// One wheel or arc drag: a single interaction, ended however the drag ends.
+private struct ColorGradingDrag: ViewModifier {
+    let beginInteraction: () -> Void
+    let endInteraction: () -> Void
+    let cancellationRestore: () -> () -> Void
+    let update: (CGPoint) -> Void
+
+    /// Non-nil while a drag is in progress.
+    @State private var restore: (() -> Void)?
+#if os(iOS)
+    // Gesture state also resets when the system cancels a drag, which reports no end.
+    @GestureState private var isDragActive = false
+#endif
+
+    func body(content: Content) -> some View {
+        content
+            .gesture(drag)
+#if os(iOS)
+            // A finished drag has already cleared its state in `onEnded`.
+            .onChange(of: isDragActive) { _, active in
+                if !active { cancel() }
+            }
+            // A photo change or a collapsed section removes the control mid-drag. Only end the
+            // interaction: restoring here could write to the next photo.
+            .onDisappear(perform: finish)
+#endif
+    }
+
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .local)
+#if os(iOS)
+            .updating($isDragActive) { _, active, _ in active = true }
+#endif
+            .onChanged { gesture in
+                if restore == nil {
+                    restore = cancellationRestore()
+                    beginInteraction()
+                }
+                update(gesture.location)
+            }
+            .onEnded { _ in finish() }
+    }
+
+#if os(iOS)
+    private func cancel() {
+        restore?()
+        finish()
+    }
+#endif
+
+    private func finish() {
+        guard restore != nil else { return }
+        restore = nil
+        endInteraction()
+    }
+}
+
 /// Shared bronze thumb — same accent family as `NeutralOriginSlider`'s knob.
 private struct ColorGradingControlThumb: View {
     var diameter: CGFloat = 10
@@ -825,11 +905,10 @@ private struct ColorGradingArcSlider: View {
     @Binding var wheel: ColorGradingWheel
     let beginInteraction: () -> Void
     let endInteraction: () -> Void
+    let cancellationRestore: () -> () -> Void
 
     /// Matches `NeutralOriginSliderCell.barThickness`.
     private static let trackThickness: CGFloat = 4
-
-    @State private var isDragging = false
 
     private var value: Double { control.value(in: wheel) }
     private var normalizedValue: CGFloat {
@@ -883,19 +962,13 @@ private struct ColorGradingArcSlider: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0, coordinateSpace: .local)
-                    .onChanged { gesture in
-                        if !isDragging {
-                            isDragging = true
-                            beginInteraction()
-                        }
-                        setValue(at: gesture.location.y, height: proxy.size.height, inset: inset)
-                    }
-                    .onEnded { _ in
-                        isDragging = false
-                        endInteraction()
-                    }
+            .modifier(
+                ColorGradingDrag(
+                    beginInteraction: beginInteraction,
+                    endInteraction: endInteraction,
+                    cancellationRestore: cancellationRestore,
+                    update: { setValue(at: $0.y, height: proxy.size.height, inset: inset) }
+                )
             )
             .accessibilityElement()
             .accessibilityLabel("\(title) \(control.title)")
@@ -967,8 +1040,7 @@ private struct ColorGradingWheelControl: View {
     let reset: () -> Void
     let beginInteraction: () -> Void
     let endInteraction: () -> Void
-
-    @State private var isDragging = false
+    let cancellationRestore: () -> () -> Void
 
     var body: some View {
         GeometryReader { proxy in
@@ -996,21 +1068,17 @@ private struct ColorGradingWheelControl: View {
             .frame(width: diameter, height: diameter)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Circle())
-            .gesture(
-                DragGesture(minimumDistance: 0, coordinateSpace: .local)
-                    .onChanged { value in
-                        if !isDragging {
-                            isDragging = true
-                            beginInteraction()
-                        }
+            .modifier(
+                ColorGradingDrag(
+                    beginInteraction: beginInteraction,
+                    endInteraction: endInteraction,
+                    cancellationRestore: cancellationRestore,
+                    update: { location in
                         wheel = ColorGradingWheelMapping.wheel(
-                            at: point(for: value.location, in: proxy.size)
+                            at: point(for: location, in: proxy.size)
                         )
                     }
-                    .onEnded { _ in
-                        isDragging = false
-                        endInteraction()
-                    }
+                )
             )
             .accessibilityElement()
             .accessibilityLabel("\(title) color grading wheel")
