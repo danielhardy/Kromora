@@ -60,6 +60,8 @@ the affected portable suites on the iPhone simulator in an incremental build, an
 smoke only when the change touches the plans, the project, the test file set or the iOS platform and mobile app
 files. `scripts/ci-mobile.sh build` remains the compile check for shared views and services. Run a full mobile
 lane locally only for a ticket about the mobile gate itself or an integrated phase gate, and say why in the handoff.
+While fixing a failing mobile UI test, rerun only that test with
+`scripts/ci-mobile.sh affected --ui Class/testMethod`; run the UI smoke once after it passes and before handoff.
 
 Simulator runs, full test lanes and the packaged build take a per-user lock (`scripts/heavy-job-lock.sh`), so a
 second one waits and names the holder. Let it wait: do not bypass the lock, start raw `xcodebuild` beside it, or

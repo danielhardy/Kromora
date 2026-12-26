@@ -17,12 +17,12 @@
 #                                 workflow) plus the Mac <-> simulator transfer round trip, on
 #                                 both destinations
 #   scripts/ci-mobile.sh all      build, verify, audit, test, smoke in one run directory
-#   scripts/ci-mobile.sh affected [--audit] [--smoke] [--pad] Suite[/testMethod] ...
+#   scripts/ci-mobile.sh affected [--audit] [--smoke | --ui Class[/testMethod] ...] [--pad] Suite ...
 #                                 inner loop (scripts/test-affected.sh --mobile calls it): the named
 #                                 portable suites on the phone only, in a persistent incremental
-#                                 build. --audit adds the plan audit, --smoke the phone UI smoke and
-#                                 transfer round trip, --pad also runs the suites and smoke on the
-#                                 iPad. It is not a gate; the hosted job and the commands above are.
+#                                 build. --audit adds the plan audit, --smoke the UI smoke and transfer
+#                                 round trip, --ui reruns named KromoraMobileUITests without transfer,
+#                                 and --pad also runs requested tests on iPad. --ui and --smoke conflict.
 #
 # Builds: audit, test, smoke and the transfer stages share one build-for-testing per scheme
 # (derived-<scheme> under the run directory, or KROMORA_MOBILE_DERIVED_DIR when set) and run with
@@ -76,6 +76,8 @@ esac
 affected_audit=0
 affected_smoke=0
 affected_pad=0
+typeset -a affected_ui
+affected_ui=()
 typeset -a affected_suites
 affected_suites=()
 if [[ "$command_name" == affected ]]; then
@@ -85,12 +87,24 @@ if [[ "$command_name" == affected ]]; then
             --audit) affected_audit=1 ;;
             --smoke) affected_smoke=1 ;;
             --pad) affected_pad=1 ;;
+            --ui)
+                shift
+                if (( $# == 0 )) || [[ "$1" == -* ]]; then
+                    print -u2 -- "--ui needs a Class[/testMethod]"
+                    exit 2
+                fi
+                affected_ui+=("$1")
+                ;;
             -*) print -u2 "unknown affected option: $1"; exit 2 ;;
             *) affected_suites+=("$1") ;;
         esac
         shift
     done
-    if (( ${#affected_suites} == 0 && ! affected_audit && ! affected_smoke )); then
+    if (( affected_smoke && ${#affected_ui} )); then
+        print -u2 -- "--ui cannot be combined with --smoke"
+        exit 2
+    fi
+    if (( ${#affected_suites} == 0 && ! affected_audit && ! affected_smoke && ! ${#affected_ui} )); then
         print -u2 "affected needs at least one suite, --audit or --smoke"
         exit 2
     fi
@@ -789,6 +803,7 @@ run_simulator_tests() {
     derived="$(derived_path "$scheme")"
     rm -rf "$result"
     local -a extra=()
+    local target
     if [[ "$step_prefix" == common || "$step_prefix" == affected ]]; then
         extra=(-testPlan KromoraPortableTests "$@")
     elif [[ "$step_prefix" == transfer ]]; then
@@ -797,6 +812,8 @@ run_simulator_tests() {
         # xcodebuild strips the TEST_RUNNER_ prefix and hands the rest to the test process.
         local -x TEST_RUNNER_KROMORA_TRANSFER_EXCHANGE="$transfer_exchange"
         local -x TEST_RUNNER_KROMORA_TRANSFER_STAGE=simulator
+    elif [[ "$step_prefix" == ui ]]; then
+        for target in "$@"; do extra+=("-only-testing:KromoraMobileUITests/$target"); done
     else
         extra=(-only-testing:KromoraMobileUITests)
     fi
@@ -892,6 +909,56 @@ do_smoke() {
     done
 }
 
+# Rerun selected UI tests using the persistent KromoraMobile build. Enumerate first so a valid
+# selector cannot hide a misspelled selector in the same request.
+do_affected_ui() {
+    write_environment
+    local form sim_id derived inventory enum_log enum_rc missing_file selector
+    for form in "${smoke_forms[@]}"; do
+        ensure_destination "$form" KromoraMobile || return $?
+        if [[ "$form" == phone ]]; then sim_id="$phone_sim_id"; else sim_id="$pad_sim_id"; fi
+        ensure_built KromoraMobile "$sim_id" || return $?
+        derived="$(derived_path KromoraMobile)"
+        inventory="$run_dir/ui-inventory-$form.json"
+        enum_log="$run_dir/ui-enumerate-$form.log"
+        rm -f "$inventory"
+        enum_rc=0
+        run_timed "$audit_timeout" "$enum_log" \
+            xcodebuild -project Kromora.xcodeproj -scheme KromoraMobile -configuration Debug \
+            -destination "platform=iOS Simulator,id=$sim_id" -derivedDataPath "$derived" \
+            test-without-building -enumerate-tests -test-enumeration-style flat \
+            -test-enumeration-format json -test-enumeration-output-path "$inventory" || enum_rc=$?
+        if (( enum_rc != 0 )) || [[ ! -s "$inventory" ]]; then
+            print -u2 "incomplete gate: UI test enumeration failed; see $(relpath "$enum_log")"
+            return 3
+        fi
+        missing_file="$run_dir/ui-missing-$form.txt"
+        python3 - "$inventory" "$missing_file" "${affected_ui[@]}" <<'PY'
+import json, pathlib, sys
+inventory = json.loads(pathlib.Path(sys.argv[1]).read_text())
+tests = set()
+for value in inventory.get("values", []):
+    for test in value.get("enabledTests", []) + value.get("disabledTests", []):
+        ident = test.get("identifier", "")
+        if ident.startswith("KromoraMobileUITests/"):
+            ident = ident.removeprefix("KromoraMobileUITests/")
+        tests.add(ident.removesuffix("()"))
+missing = []
+for selector in sys.argv[3:]:
+    if not any(test == selector or test.startswith(selector + "/") for test in tests):
+        missing.append(selector)
+pathlib.Path(sys.argv[2]).write_text("".join(item + "\n" for item in missing))
+PY
+        local -a only_ui=()
+        for selector in "${affected_ui[@]}"; do only_ui+=("$selector"); done
+        run_simulator_tests ui KromoraMobile "$smoke_timeout" "$form" "${only_ui[@]}" || return $?
+        if [[ -s "$missing_file" ]]; then
+            print -u2 "incomplete gate: requested UI selector(s) matched no tests: $(<"$missing_file")"
+            return 3
+        fi
+    done
+}
+
 # Inner-loop entry point (scripts/test-affected.sh --mobile). Phone-only unless --pad, a persistent
 # incremental build, and only the named suites. The suites are expected to be in the portable
 # bundle; one that is not ends as an incomplete gate (zero tests), never a silent pass.
@@ -911,6 +978,9 @@ do_affected() {
     fi
     if (( affected_smoke )); then
         do_smoke || return $?
+    fi
+    if (( ${#affected_ui} )); then
+        do_affected_ui || return $?
     fi
 }
 
