@@ -18,6 +18,7 @@ final class EditHistoryCoordinatorTests: XCTestCase {
         var current: UInt64 = 0
         var failReads = false
         var failSelect = false
+        var failSnapshot = false
         private(set) var calls: [String] = []
         private(set) var snapshots: [String] = []
         private(set) var savedDocuments: [EditDocument] = []
@@ -68,6 +69,7 @@ final class EditHistoryCoordinatorTests: XCTestCase {
         }
         func setFailReads(_ value: Bool) { failReads = value }
         func setFailSelect(_ value: Bool) { failSelect = value }
+        func setFailSnapshot(_ value: Bool) { failSnapshot = value }
 
         func historySnapshot(for source: EditSourceReference) async throws -> PortablePackageEditHistorySnapshot {
             calls.append("history")
@@ -96,6 +98,7 @@ final class EditHistoryCoordinatorTests: XCTestCase {
         func saveSnapshot(_ document: EditDocument, named name: String, for source: EditSourceReference) async throws {
             calls.append("snapshot")
             await passGate()
+            if failSnapshot { throw CocoaError(.fileWriteUnknown) }
             snapshots.append(name)
             revisions.append(PortablePackageEditRevision(
                 assetID: source.portableAssetID, revision: (revisions.last?.revision ?? 0) + 1,
@@ -561,6 +564,23 @@ final class EditHistoryCoordinatorTests: XCTestCase {
         let snapshots = await store.snapshots
         XCTAssertTrue(snapshots.isEmpty)
         XCTAssertTrue(host.statuses.isEmpty)
+    }
+
+    func testFailedSnapshotSaveReportsErrorAndKeepsCurrentEdit() async throws {
+        let store = FakeStore()
+        await store.setFailSnapshot(true)
+        let host = Host()
+        host.reference = referenceA
+        host.document = EditDocument(light: .init(exposure: 0.42))
+        let coordinator = makeCoordinator(store: store, host: host)
+
+        await coordinator.saveSnapshot(named: "Keep")?.value
+
+        XCTAssertEqual(host.document.light.exposure, 0.42)
+        XCTAssertEqual(host.statuses.count, 1)
+        XCTAssertTrue(host.statuses[0].hasPrefix("Could not save snapshot:"))
+        let snapshots = await store.snapshots
+        XCTAssertTrue(snapshots.isEmpty)
     }
 
     func testVirtualCopySavesDocumentThenHandsOffAndReportsFailures() async throws {

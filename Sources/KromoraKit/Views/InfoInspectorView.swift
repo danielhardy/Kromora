@@ -44,6 +44,7 @@ struct ReviewInformationView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                EditHistorySection(viewModel: viewModel)
             }
             .padding()
         }
@@ -279,7 +280,7 @@ struct InfoInspectorView: View {
                     )
                     .id(assetID)
                 }
-                editHistorySection
+                EditHistorySection(viewModel: viewModel, includesVirtualCopies: true)
                 metadataSection
             }
             .padding(InspectorStyle.contentInset)
@@ -289,8 +290,6 @@ struct InfoInspectorView: View {
     /// Do not persist this state: a newly opened photo must never trigger analysis unexpectedly.
     @State private var analysisExpanded = false
     @State private var gamutExpanded = false
-    @State private var editHistoryExpanded = false
-    @State private var snapshotName = ""
     @State private var expandedMetadataSections: Set<String> = ["Camera & Lens", "Exposure"]
     /// True while the sidebar toggle should stay pinned to the window's trailing edge.
     /// Closing keeps this set until the column animation finishes.
@@ -311,82 +310,6 @@ struct InfoInspectorView: View {
             try? await Task.sleep(for: Self.sidebarAnchorReleaseDelay)
             guard generation == sidebarAnchorGeneration else { return }
             sidebarAnchoredToTrailingEdge = false
-        }
-    }
-
-    private var editHistorySection: some View {
-        InspectorDisclosure("Edit History", isExpanded: $editHistoryExpanded) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Spacer()
-                    Button { viewModel.refreshDurableEditHistory() } label: {
-                        Image(systemName: "arrow.clockwise")
-                    }
-                    .buttonStyle(.plain)
-                    .help("Refresh edit history")
-                }
-                if let source = viewModel.virtualCopySourceDescription {
-                    Label(source, systemImage: "square.on.square")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                if viewModel.canCreateVirtualCopy {
-                    Button {
-                        viewModel.createVirtualCopy()
-                    } label: {
-                        Label(
-                            viewModel.isCreatingVirtualCopy ? "Creating Virtual Copy…" : "Create Virtual Copy",
-                            systemImage: "plus.square.on.square"
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(viewModel.isCreatingVirtualCopy)
-                    .help("Create an independent library copy with its own edits and history. A virtual copy stores its own full copy of the original, so the original's size is added to the library for each copy.")
-                }
-                HStack(spacing: 6) {
-                    TextField("Snapshot name", text: $snapshotName)
-                        .textFieldStyle(.roundedBorder)
-                    Button("Save") {
-                        let name = snapshotName.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !name.isEmpty else { return }
-                        viewModel.saveEditSnapshot(named: name)
-                        snapshotName = ""
-                    }
-                    .disabled(snapshotName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-                if viewModel.durableEditHistory.isEmpty {
-                    Text("No saved edits yet").font(.caption).foregroundStyle(.secondary)
-                } else {
-                    ForEach(viewModel.durableEditHistory.reversed(), id: \.revision) { entry in
-                        let isCurrent = entry.revision == viewModel.durableCurrentEditRevision
-                        Button {
-                            viewModel.restoreEditRevision(entry.revision)
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(entry.snapshotName ?? "Edit \(entry.revision)")
-                                        .lineLimit(1)
-                                    Text(entry.createdAt.formatted(date: .abbreviated, time: .shortened))
-                                        .font(.caption2).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if isCurrent {
-                                    Text("Current")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(.tint)
-                                }
-                            }
-                            .contentShape(Rectangle())
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 4)
-                            .background(isCurrent ? KromoraTheme.primaryAccent.opacity(0.12) : .clear)
-                            .clipShape(RoundedRectangle(cornerRadius: 5))
-                        }
-                        .buttonStyle(.plain)
-                        .help(isCurrent ? "Current edit history position" : "Navigate to this edit state")
-                    }
-                }
-            }
-            .padding(.top, 8)
         }
     }
 
