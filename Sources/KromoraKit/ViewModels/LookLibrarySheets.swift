@@ -18,8 +18,8 @@ final class LookLibrarySheets {
         Task { [weak self] in
             guard let self else { return }
             let url = await self.fileDialog.chooseFolder(
-                title: "Select Look Folder", prompt: "Choose a folder of Looks",
-                startingAt: self.library.folderURL, canCreateDirectories: false
+                title: "Select Look Folder", prompt: "Open",
+                startingAt: nil, canCreateDirectories: false
             )
             guard let url else { return }
             self.library.setFolder(url, access: .systemGranted(for: url))
@@ -38,7 +38,7 @@ final class LookLibrarySheets {
                     UTType(filenameExtension: "look"),
                 ].compactMap { $0 },
                 allowsMultipleSelection: true,
-                startingAt: self.library.folderURL
+                startingAt: nil
             )
             for url in urls ?? [] {
                 self.library.importLUT(from: url, access: .systemGranted(for: url))

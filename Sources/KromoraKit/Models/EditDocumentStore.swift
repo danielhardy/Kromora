@@ -318,9 +318,10 @@ actor EditDocumentStore {
         return task
     }
 
-    /// Suspends until the newest Look snapshot has been installed (or cancelled).
+    /// Suspends until the newest Look snapshot has been installed (or cancelled), including one
+    /// that supersedes the load that was pending on entry.
     func awaitEmbeddedLooks() async {
-        await embeddedLookTask?.value
+        while let pending = embeddedLookTask { await pending.value }
     }
 
     private func installEmbeddedLooks(_ values: [String: Data], generation: UInt64) {

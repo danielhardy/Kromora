@@ -664,4 +664,87 @@ final class EmbeddedLookResolutionTests: TempDirectoryTestCase {
         let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
         return try Pixels.bytes(of: XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil)))
     }
+
+    // MARK: Browser-to-package wiring
+
+    #if os(macOS)
+    private func waitUntil(_ what: String, _ condition: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(10)
+        while !condition() {
+            if Date() > deadline { throw TestSynchronizationError.timedOut(what, "not reached") }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    private func openPhoto(_ viewModel: AppViewModel, _ fixture: EditPackageFixture) async throws {
+        let url = try Fixtures.writeGradientPNG(
+            width: 8, height: 8, named: "wiring-\(UUID().uuidString).png", in: tempDirectory)
+        try fixture.register(url)
+        viewModel.openImage(url: url)
+        try await waitUntil("the photo") { viewModel.sourceImage != nil }
+        try fixture.register(assetID: try XCTUnwrap(viewModel.maskingAssetID), url: url)
+        for item in viewModel.collection.items { try fixture.register(item) }
+    }
+
+    /// Applies the only user Look, removes it from the browser and reads the saved edit back with
+    /// a store that never saw the browser's bytes.
+    private func assertSurvivesRemoval(
+        _ viewModel: AppViewModel, _ fixture: EditPackageFixture,
+        file: StaticString = #filePath, line: UInt = #line
+    ) async throws {
+        let look = try XCTUnwrap(viewModel.library.allLUTs.first, file: file, line: line)
+        viewModel.selectLook(id: look.lutID)
+        viewModel.setLookIntensity(0.5)
+        let flush = await viewModel.flushPendingWrites()
+        XCTAssertEqual(flush, .success, file: file, line: line)
+        viewModel.library.removeLookFromLibrary(look.lutID)
+        XCTAssertTrue(viewModel.library.allLUTs.isEmpty, file: file, line: line)
+        XCTAssertEqual(viewModel.selectedLook?.contentHash, look.contentHash, file: file, line: line)
+
+        let item = try XCTUnwrap(viewModel.collection.items.first, file: file, line: line)
+        let reference = EditSourceReference(assetID: item.id, url: item.url)
+        let restored = fixture.store()
+        let result = await restored.load(for: reference)
+        XCTAssertEqual(
+            result.document.lut, LUTSettings(lutID: look.lutID, intensity: 0.5),
+            file: file, line: line)
+        guard case .embedded(let embedded)? =
+            restored.storedLooks.storedLook(for: reference.portableAssetID)
+        else { return XCTFail("expected an embedded Look", file: file, line: line) }
+        XCTAssertEqual(embedded.contentHash, look.contentHash, file: file, line: line)
+    }
+
+    func testALookSavedToMyLooksIsEmbeddedAndSurvivesRemoval() async throws {
+        let fixture = makeEditPackageFixture()
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine(), editStore: fixture.store())
+        try await openPhoto(viewModel, fixture)
+        viewModel.presentSaveLook()
+        try await waitUntil("the conversion") { viewModel.lookSave.conversion != nil }
+        viewModel.lookSave.allowsApproximateSave = true
+        await viewModel.lookSave.saveToLibrary().value
+        try await waitUntil("the saved Look") { !viewModel.library.allLUTs.isEmpty }
+
+        try await assertSurvivesRemoval(viewModel, fixture)
+    }
+
+    func testAnImportedLookRestoredAtLaunchIsEmbeddedAndSurvivesRemoval() async throws {
+        let looks = tempDirectory.appendingPathComponent("imports", isDirectory: true)
+        try FileManager.default.createDirectory(at: looks, withIntermediateDirectories: true)
+        let cube = try Fixtures.writeCube(
+            cubeText(red: 1.3, blue: 0.7), named: "Restored.cube", in: looks)
+        let preferences = makeTestUserDefaults()
+        let previousLaunch = LUTLibrary(preferences: preferences, userLookFolderURL: looks)
+        previousLaunch.importLUT(from: cube, audition: false)
+        try await waitUntil("the import") { !previousLaunch.isImporting }
+        await previousLaunch.shutdown()
+
+        let fixture = makeEditPackageFixture()
+        let viewModel = makeAppViewModel(
+            engine: FakeRenderEngine(), editStore: fixture.store(), preferences: preferences)
+        try await waitUntil("the restored Look") { !viewModel.library.allLUTs.isEmpty }
+        try await openPhoto(viewModel, fixture)
+
+        try await assertSurvivesRemoval(viewModel, fixture)
+    }
+    #endif
 }

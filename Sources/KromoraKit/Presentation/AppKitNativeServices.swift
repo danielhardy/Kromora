@@ -40,8 +40,7 @@
 
     extension LookSaveCoordinator {
         convenience init(authoringSpace: WorkingSpace = .current) {
-            let sheets = AppKitSheetPresenter()
-            self.init(authoringSpace: authoringSpace, sheets: sheets, fileDialog: AppKitFileDialog(sheets: sheets))
+            self.init(authoringSpace: authoringSpace, sheets: AppKitSheetPresenter())
         }
     }
 #endif

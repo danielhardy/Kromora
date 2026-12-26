@@ -1129,7 +1129,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         )
         self.lookSheets = LookLibrarySheets(fileDialog: native.fileDialog, library: self.library)
         self.derive = DeriveCoordinator(sheets: native.sheets)
-        self.lookSave = LookSaveCoordinator(sheets: native.sheets, fileDialog: native.fileDialog)
+        self.lookSave = LookSaveCoordinator(sheets: native.sheets)
         self.export = ExportCoordinator(
             engine: engine,
             maskResolver: CoordinatorLocalMaskResolver(coordinator: analysisCoordinator),
@@ -1486,10 +1486,10 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
             guard let self, !self.isShuttingDown else { return }
             self.refreshLUTResolutionStatus()
             self.applyLookLibraryDelta(delta)
+            if !delta.appeared.union(delta.changed).isEmpty { self.configureEmbeddedLooks() }
         }
 
         library.onImported = { [weak self] lut in
-            self?.configureEmbeddedLooks()
             // Importing is also an audition action when an image is open. With no active image the
             // file still appears in the browser, but must not become a document default that could
             // accidentally leak into a later per-photo session.

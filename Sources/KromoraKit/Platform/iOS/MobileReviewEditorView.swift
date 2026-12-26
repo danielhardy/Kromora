@@ -126,8 +126,9 @@
                     get: { viewModel.lookSave.isSheetPresented },
                     set: { if !$0 { viewModel.dismissSaveLook() } }
                 )) {
+                    // Full height: a medium detent truncates the omitted-edits warning.
                     LookSaveSheet(coordinator: viewModel.lookSave)
-                        .presentationDetents([.medium, .large])
+                        .presentationDetents([.large])
                 }
                 .overlay(alignment: .bottomTrailing) {
                     if stage == .review {

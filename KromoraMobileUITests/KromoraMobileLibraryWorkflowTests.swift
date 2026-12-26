@@ -450,6 +450,73 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             "Reset removes the Look.")
     }
 
+    func testSavedLookAppearsInMyLooksAndCanBeRemoved() throws {
+        let size = CGSize(width: 640, height: 480)
+        let image = UIGraphicsImageRenderer(size: size).image { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+        let jpeg = try XCTUnwrap(image.jpegData(compressionQuality: 0.9))
+        // The app container outlives one run, so the name keeps this run's Look distinct.
+        let name = "UI \(UUID().uuidString.prefix(8))"
+        app.launchArguments = [
+            "-kromora-ui-test-library", UUID().uuidString,
+            "-kromora-ui-test-import-jpeg", jpeg.base64EncodedString(),
+        ]
+        app.launch()
+        gridElement(containing: ["kromora-ui-test-import"]).tap()
+        XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
+        app.buttons["Edit Photo"].tap()
+        let looks = app.buttons["Looks"]
+        XCTAssertTrue(looks.waitForExistence(timeout: 10))
+        looks.tap()
+
+        let save = app.buttons["Save current edit as Look"]
+        XCTAssertTrue(save.waitForExistence(timeout: 10))
+        save.tap()
+        let field = app.textFields["Look name"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        let existing = field.value as? String ?? ""
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: existing.count))
+        field.typeText(name + "\n")
+        let confirm = app.buttons["Save to My Looks"]
+        wait(for: NSPredicate(format: "isEnabled == true"), on: confirm, "Conversion finishes.")
+        attachScreenshot(named: "mobile-look-save-sheet")
+        XCTAssertTrue(confirm.isHittable, "Save is on screen without resizing the sheet.")
+        confirm.tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 10), "Saving closes the sheet.")
+
+        // Typing lands inside the suggested name, so match the typed part only.
+        let saved = app.buttons
+            .matching(
+                NSPredicate(
+                    format: "label BEGINSWITH %@ AND label ENDSWITH %@", name, ", User Look")
+            )
+            .firstMatch
+        // The list is lazy and short on a phone, so the row exists only once scrolled to.
+        let list = app.collectionViews.firstMatch
+        for _ in 0..<4 where !saved.isHittable {
+            list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).press(
+                forDuration: 0.05,
+                thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)),
+                withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        XCTAssertTrue(saved.isHittable, "The saved Look is listed.")
+        saved.tap()
+        wait(for: NSPredicate(format: "value == %@", "Selected"), on: saved, "It applies.")
+
+        saved.press(forDuration: 1)
+        let remove = app.buttons["Remove from My Looks"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 5))
+        remove.tap()
+        XCTAssertTrue(saved.waitForNonExistence(timeout: 10), "Removal unlists the Look.")
+        XCTAssertTrue(
+            app.buttons["Look intensity"].firstMatch.isEnabled,
+            "The photo keeps the removed Look from its embedded content.")
+        attachScreenshot(named: "mobile-look-removed")
+    }
+
     func testWhiteBalanceSamplingOffersAccessibleCommitAndCancel() throws {
         let size = CGSize(width: 640, height: 480)
         let image = UIGraphicsImageRenderer(size: size).image { context in

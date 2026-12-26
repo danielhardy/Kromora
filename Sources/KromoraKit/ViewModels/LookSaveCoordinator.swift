@@ -27,7 +27,6 @@ final class LookSaveCoordinator {
     @ObservationIgnored private var lut: CubeLUT?
     @ObservationIgnored private var conversionTask: Task<Void, Never>?
     @ObservationIgnored private let sheets: any SheetPresenting
-    @ObservationIgnored private let fileDialog: (any FileDialogProviding)?
 
     /// The space Save as Look samples in and stamps: `WorkingSpace.current` (Display P3);
     /// tests may choose another space.
@@ -35,12 +34,10 @@ final class LookSaveCoordinator {
 
     init(
         authoringSpace: WorkingSpace = .current,
-        sheets: any SheetPresenting,
-        fileDialog: (any FileDialogProviding)? = nil
+        sheets: any SheetPresenting
     ) {
         self.authoringSpace = authoringSpace
         self.sheets = sheets
-        self.fileDialog = fileDialog
     }
 
     /// Present the sheet named after the source photo (`"<photo> Look"`), or `"Look"` without one.
@@ -121,21 +118,11 @@ final class LookSaveCoordinator {
         }
 
         let folder = libraryFolder?() ?? canonicalLibraryFolder?()
-        let destination: URL?
-        if let fileDialog {
-            destination = await fileDialog.chooseSaveFile(
-                title: "Save Look", suggestedName: validName + ".cube",
-                allowedContentTypes: [UTType(filenameExtension: "cube")].compactMap { $0 },
-                startingAt: folder
-            )
-        } else {
-            destination = await sheets.chooseSaveURL(
-                SaveURLRequest(
-                    title: "Save Look", suggestedName: validName + ".cube", directoryURL: folder,
-                    allowedContentTypes: [UTType(filenameExtension: "cube")].compactMap { $0 })
-            )
-        }
-        guard let destination else { return }
+        guard let destination = await sheets.chooseSaveURL(
+            SaveURLRequest(
+                title: "Save Look", suggestedName: validName + ".cube", directoryURL: folder,
+                allowedContentTypes: [UTType(filenameExtension: "cube")].compactMap { $0 })
+        ) else { return }
         let access = SecurityScopedResourceAccess.systemGranted(for: destination)
         defer { access.release() }
 

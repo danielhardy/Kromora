@@ -352,7 +352,6 @@ final class LUTLibrary {
         let importedID = Self.canonicalPath(url)
         if hiddenLookIDs.remove(importedID) != nil {
             preferences.set(hiddenLookIDs.sorted(), forKey: Self.hiddenLookIDsKey)
-            publishCategories()
         }
         retainSecurityScope(for: url, access: access)
 
