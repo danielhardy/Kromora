@@ -29,7 +29,6 @@
         var onPointer: ((MaskNativePointerEvent, EventModifiers) -> Void)?
         var isInteractive = false
         private var activeTouch: UITouch?
-        private var activeModifiers: EventModifiers = []
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -45,47 +44,37 @@
             isInteractive && super.point(inside: point, with: event)
         }
 
-        override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-            activeModifiers = EventModifiers(event?.modifierFlags ?? [])
-            super.pressesBegan(presses, with: event)
-        }
-
-        override func pressesChanged(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-            activeModifiers = EventModifiers(event?.modifierFlags ?? [])
-            super.pressesChanged(presses, with: event)
-        }
-
-        override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-            activeModifiers = EventModifiers(event?.modifierFlags ?? [])
-            super.pressesEnded(presses, with: event)
-        }
-
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
             guard activeTouch == nil, let touch = drawingTouch(in: touches) else { return }
             activeTouch = touch
-            onPointer?(
-                .began(samples(for: touch, in: event, includePredicted: true)), activeModifiers)
+            send(.began(samples(for: touch, in: event, includePredicted: true)), event)
         }
 
         override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
             guard let activeTouch, touches.contains(activeTouch) else { return }
-            let actual = samples(event?.coalescedTouches(for: activeTouch) ?? [activeTouch])
-            let predicted = samples(
-                event?.predictedTouches(for: activeTouch) ?? [], predicted: true)
-            onPointer?(.dragged(actual + predicted), activeModifiers)
+            send(.dragged(samples(for: activeTouch, in: event, includePredicted: true)), event)
         }
 
         override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
             guard let activeTouch, touches.contains(activeTouch) else { return }
-            let actual = samples(event?.coalescedTouches(for: activeTouch) ?? [activeTouch])
-            onPointer?(.ended(actual.last), activeModifiers)
             self.activeTouch = nil
+            // `.ended` carries one sample, so anything coalesced before it goes out as a drag first.
+            let actual = samples(for: activeTouch, in: event, includePredicted: false)
+            if actual.count > 1 { send(.dragged(Array(actual.dropLast())), event) }
+            send(.ended(actual.last), event)
         }
 
         override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
             guard let activeTouch, touches.contains(activeTouch) else { return }
-            onPointer?(.cancelled, activeModifiers)
             self.activeTouch = nil
+            send(.cancelled, event)
+        }
+
+        /// Modifiers come from the touch event itself; this view is never first responder, so it
+        /// receives no key presses. Like the Mac surface, a non-interactive surface stays quiet.
+        private func send(_ pointer: MaskNativePointerEvent, _ event: UIEvent?) {
+            guard isInteractive else { return }
+            onPointer?(pointer, EventModifiers(event?.modifierFlags ?? []))
         }
 
         private func drawingTouch(in touches: Set<UITouch>) -> UITouch? {

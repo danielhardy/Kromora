@@ -10,6 +10,8 @@
             if flags.contains(.control) { result.insert(.control) }
             if flags.contains(.alternate) { result.insert(.option) }
             if flags.contains(.command) { result.insert(.command) }
+            if flags.contains(.alphaShift) { result.insert(.capsLock) }
+            if flags.contains(.numericPad) { result.insert(.numericPad) }
             self = result
         }
     }
