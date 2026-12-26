@@ -228,7 +228,6 @@ final class PackageSettingsTests: XCTestCase {
             "AnalysisDebugPanel.swift": "Mac analysis panel over the AppKit preview",
             "AppearanceModePicker.swift": "Bound to NSApplication appearance",
             "ContentView.swift": "Mac window shell; iOS shell is the mobile scene",
-            "EffectsInspectorView.swift": "Mac Effects panel; shared Effects controls in P4-01",
             "FeatureSheetHosts.swift": "Mac AppKit sheet hosts; mobile sheets follow features",
             "FilmstripView.swift": "Mac filmstrip click/drag; shared iPad filmstrip in P4-09",
             "ImageDropDelegate.swift": "AppKit drag destination; iPad drag and drop in P4-10",

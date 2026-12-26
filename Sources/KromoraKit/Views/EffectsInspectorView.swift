@@ -1,4 +1,3 @@
-#if os(macOS)
 import SwiftUI
 
 /// The photographer-facing global Effects inspector.
@@ -458,4 +457,3 @@ private struct EffectsValueRow<Accessory: View>: View {
         }
     }
 }
-#endif

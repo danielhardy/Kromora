@@ -11,6 +11,7 @@
     private enum MobileEditPanel: String, CaseIterable, Identifiable {
         case light = "Light"
         case develop = "Develop"
+        case effects = "Effects"
         case color = "Color"
         case look = "Looks"
 
@@ -117,6 +118,8 @@
                                             LightInspectorView(viewModel: viewModel)
                                         case .develop:
                                             DevelopInspectorView(viewModel: viewModel)
+                                        case .effects:
+                                            EffectsInspectorView(viewModel: viewModel)
                                         case .color:
                                             ColorInspectorView(viewModel: viewModel)
                                         case .look:
