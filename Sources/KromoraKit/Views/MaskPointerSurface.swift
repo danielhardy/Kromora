@@ -5,42 +5,6 @@
     /// Native AppKit input surface for mask painting. SwiftUI remains responsible for the guides, but
     /// pointer delivery is owned by an NSView so mouse/tablet pressure and coalesced direct-touch
     /// samples arrive without a gesture-recognizer hop or broad view invalidation.
-    enum MaskNativePointerEvent: Sendable {
-        case moved([MaskNativePointerSample])
-        case began([MaskNativePointerSample])
-        case dragged([MaskNativePointerSample])
-        case ended(MaskNativePointerSample?)
-        /// The pointer left the canvas; hover-only presentation such as the brush ring should go.
-        case exited
-        /// Scroll over an interactive surface. The surface sits above the preview, so it must
-        /// answer scrolling itself: Option-scroll resizes the brush, plain scroll zooms the canvas.
-        case scrolled(MaskNativeScroll)
-        /// Trackpad pinch over an interactive surface, forwarded as canvas zoom.
-        case magnified(MaskNativeMagnification)
-    }
-
-    struct MaskNativeScroll: Sendable {
-        let point: CGPoint
-        let deltaY: Double
-        /// Trackpads report pixel deltas; mouse wheels report coarse line steps.
-        let isPrecise: Bool
-        let isOptionDown: Bool
-    }
-
-    struct MaskNativeMagnification: Sendable {
-        let point: CGPoint
-        let factor: Double
-        let phase: Phase
-
-        enum Phase: Sendable { case began, changed, ended }
-    }
-
-    struct MaskNativePointerSample: Sendable {
-        let point: CGPoint
-        let pressure: Double?
-        let time: TimeInterval
-    }
-
     struct MaskPointerSurface: NSViewRepresentable {
         let isInteractive: Bool
         /// The system cursor while the pointer is over an interactive surface. Drawing tools use a

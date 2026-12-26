@@ -1672,6 +1672,11 @@ struct MaskCanvasOverlay: View {
         case .exited:
             maskingState.updateHoverPoint(nil)
             maskingState.updateLinearHover(nil)
+        case .cancelled:
+            if isDrawing { viewModel.cancelMaskGesture() }
+            isDrawing = false
+            gestureStartViewportPoint = nil
+            lastPanPoint = nil
         case .scrolled(let scroll):
             guard abs(scroll.deltaY) > 0.001 else { return }
             // Mouse wheels report a line per notch; scale it to feel like a trackpad swipe.
@@ -1698,7 +1703,8 @@ struct MaskCanvasOverlay: View {
         case .moved(let samples):
             if let sample = samples.last { updateHover(sample) }
         case .began(let samples):
-            guard let first = samples.first else { return }
+            let actualSamples = samples.filter { !$0.isPredicted }
+            guard let first = actualSamples.first else { return }
             updateHover(first)
             if maskingState.isSpacePanning {
                 lastPanPoint = first.point
@@ -1713,14 +1719,14 @@ struct MaskCanvasOverlay: View {
                 at: point, linearHandle: handle, radialHandle: radial,
                 sourceSize: transform.sourceSize, pressure: first.pressure,
                 modifiers: .current)
-            for sample in samples.dropFirst() {
+            for sample in actualSamples.dropFirst() {
                 guard let point = transform.sourceNormalizedPoint(forViewport: sample.point) else { continue }
                 viewModel.updateMaskGesture(
                     to: point, pressure: sample.pressure, modifiers: .current,
                     sourceDelta: sourceDelta(for: sample))
             }
         case .dragged(let samples):
-            for sample in samples {
+            for sample in samples where !sample.isPredicted {
                 updateHover(sample)
                 if maskingState.isSpacePanning {
                     pan(sample)

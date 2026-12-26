@@ -138,13 +138,17 @@ struct RetouchCanvasOverlay: View {
         switch event {
         case .moved(let samples): if let p = samples.last?.point { if let source = sourcePoint(p) { viewModel.retouchWorkflow.hover(at: source) } }
         case .exited: state.hover(nil, at: nil)
+        case .cancelled:
+            viewModel.retouchWorkflow.cancelGesture()
+            lastPointerPoint = nil
         case .began(let samples):
-            lastPointerPoint = samples.last?.point
+            let actualSamples = samples.filter { !$0.isPredicted }
+            lastPointerPoint = actualSamples.last?.point
             guard !state.isSpacePanning else { return }
-            guard let sample = samples.last, let p = sourcePoint(sample.point) else { return }
+            guard let sample = actualSamples.last, let p = sourcePoint(sample.point) else { return }
             viewModel.retouchWorkflow.beginGesture(at: p, pressure: sample.pressure, modifiers: .current)
         case .dragged(let samples):
-            for sample in samples {
+            for sample in samples where !sample.isPredicted {
                 if state.isSpacePanning {
                     if let previous = lastPointerPoint {
                         viewModel.panCanvas(by: CGSize(width: sample.point.x-previous.x, height: sample.point.y-previous.y), viewportSize: viewport)
