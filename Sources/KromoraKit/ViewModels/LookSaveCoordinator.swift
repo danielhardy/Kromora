@@ -27,6 +27,7 @@ final class LookSaveCoordinator {
     @ObservationIgnored private var lut: CubeLUT?
     @ObservationIgnored private var conversionTask: Task<Void, Never>?
     @ObservationIgnored private let sheets: any SheetPresenting
+    @ObservationIgnored private let fileDialog: (any FileDialogProviding)?
 
     /// The space Save as Look samples in and stamps: `WorkingSpace.current` (Display P3);
     /// tests may choose another space.
@@ -34,10 +35,12 @@ final class LookSaveCoordinator {
 
     init(
         authoringSpace: WorkingSpace = .current,
-        sheets: any SheetPresenting
+        sheets: any SheetPresenting,
+        fileDialog: (any FileDialogProviding)? = nil
     ) {
         self.authoringSpace = authoringSpace
         self.sheets = sheets
+        self.fileDialog = fileDialog
     }
 
     /// Present the sheet named after the source photo (`"<photo> Look"`), or `"Look"` without one.
@@ -118,11 +121,21 @@ final class LookSaveCoordinator {
         }
 
         let folder = libraryFolder?() ?? canonicalLibraryFolder?()
-        guard let destination = await sheets.chooseSaveURL(
-            SaveURLRequest(
-                title: "Save Look", suggestedName: validName + ".cube", directoryURL: folder,
-                allowedContentTypes: [UTType(filenameExtension: "cube")].compactMap { $0 })
-        ) else { return }
+        let destination: URL?
+        if let fileDialog {
+            destination = await fileDialog.chooseSaveFile(
+                title: "Save Look", suggestedName: validName + ".cube",
+                allowedContentTypes: [UTType(filenameExtension: "cube")].compactMap { $0 },
+                startingAt: folder
+            )
+        } else {
+            destination = await sheets.chooseSaveURL(
+                SaveURLRequest(
+                    title: "Save Look", suggestedName: validName + ".cube", directoryURL: folder,
+                    allowedContentTypes: [UTType(filenameExtension: "cube")].compactMap { $0 })
+            )
+        }
+        guard let destination else { return }
         let access = SecurityScopedResourceAccess.systemGranted(for: destination)
         defer { access.release() }
 
@@ -134,6 +147,47 @@ final class LookSaveCoordinator {
         } catch {
             saveError = error.localizedDescription
             onError?("Save Look failed: \(error.localizedDescription)")
+        }
+    }
+
+    /// Save into the app-owned My Looks folder for platforms whose document picker exports
+    /// existing documents rather than choosing a new destination. The same validated writer and
+    /// publication callback serve the Mac and mobile workflows.
+    @discardableResult
+    func saveToLibrary() -> Task<Void, Never> {
+        Task { [weak self] in
+            guard let self, let conversion = self.conversion else { return }
+            guard conversion.verification.passed || self.allowsApproximateSave else {
+                self.saveError = "Confirm the measured approximation before saving this Look."
+                return
+            }
+            guard let validName = LookNameValidator.validate(self.name),
+                  let folder = self.canonicalLibraryFolder?() else {
+                self.saveError = "Choose a valid Look name and a writable My Looks folder."
+                return
+            }
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let destination = Self.availableDestination(named: validName, in: folder)
+                try self.performSave(name: validName, to: destination)
+                self.onStatus?("Saved Look: \(destination.lastPathComponent)")
+                self.onSaved?(destination)
+                self.dismiss()
+            } catch {
+                self.saveError = error.localizedDescription
+                self.onError?("Save Look failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private static func availableDestination(named name: String, in folder: URL) -> URL {
+        let initial = folder.appendingPathComponent(name).appendingPathExtension("cube")
+        guard FileManager.default.fileExists(atPath: initial.path) else { return initial }
+        var suffix = 2
+        while true {
+            let candidate = folder.appendingPathComponent("\(name) \(suffix)").appendingPathExtension("cube")
+            if !FileManager.default.fileExists(atPath: candidate.path) { return candidate }
+            suffix += 1
         }
     }
 

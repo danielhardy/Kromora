@@ -1,4 +1,3 @@
-#if os(macOS)
 import SwiftUI
 
 /// Reviews the versioned LUT support matrix before the user chooses a destination.
@@ -49,7 +48,19 @@ struct LookSaveSheet: View {
 
                 Spacer()
 
-                Button("Save .cube…") { coordinator.saveDialog() }
+                Button {
+#if os(iOS)
+                    coordinator.saveToLibrary()
+#else
+                    coordinator.saveDialog()
+#endif
+                } label: {
+#if os(iOS)
+                    Text("Save to My Looks")
+#else
+                    Text("Save .cube…")
+#endif
+                }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     .disabled(coordinator.isConverting || coordinator.conversion == nil
@@ -58,7 +69,11 @@ struct LookSaveSheet: View {
             }
         }
         .padding(20)
+#if os(macOS)
         .frame(width: 520)
+#else
+        .frame(maxWidth: 520)
+#endif
         .frame(minHeight: 360)
         .background(KromoraTheme.windowBackground)
     }
@@ -131,4 +146,3 @@ struct LookSaveSheet: View {
         }
     }
 }
-#endif

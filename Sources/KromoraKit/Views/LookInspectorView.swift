@@ -214,6 +214,24 @@ struct LookInspectorView: View {
             }
             .buttonStyle(.borderless)
             .help("Choose Look folder")
+#else
+            Button {
+                viewModel.chooseLookFile()
+            } label: {
+                Image(systemName: "plus")
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Import Look")
+            .disabled(library.isImporting)
+
+            Button {
+                viewModel.presentSaveLook()
+            } label: {
+                Image(systemName: "square.and.arrow.down")
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Save current edit as Look")
+            .disabled(viewModel.sourceImage == nil)
 #endif
 
             ResetIconButton(
@@ -392,6 +410,15 @@ struct LookInspectorView: View {
             .listRowInsets(LookRowStyle.insets)
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
+#if os(iOS)
+            .contextMenu {
+                if lut.source != .bundled {
+                    Button("Remove from My Looks", role: .destructive) {
+                        library.removeLookFromLibrary(lut.lutID)
+                    }
+                }
+            }
+#endif
         }
     }
 
@@ -499,8 +526,8 @@ struct LookInspectorView: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// An empty group stays out of the way while searching. iOS cannot import or save Looks yet,
-    /// so an empty group there would only push the Looks that can be applied off the screen.
+    /// An empty group stays out of the way while searching on iOS, keeping the bundled Looks
+    /// visible in the compact inspector.
     private var showsMyLooks: Bool {
 #if os(iOS)
         !filteredMyLooks.isEmpty

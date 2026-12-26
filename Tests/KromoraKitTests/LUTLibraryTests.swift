@@ -1,9 +1,29 @@
 import XCTest
+import UniformTypeIdentifiers
 
 @testable import KromoraKit
 
 @MainActor
 final class LUTLibraryTests: TempDirectoryTestCase {
+    private final class LookPicker: FileDialogProviding {
+        var selectedURLs: [URL]?
+        var chooseFilesCallCount = 0
+
+        func chooseFiles(
+            title: String, allowedContentTypes: [UTType], allowsMultipleSelection: Bool,
+            startingAt directoryURL: URL?
+        ) -> [URL]? {
+            chooseFilesCallCount += 1
+            XCTAssertEqual(title, "Import Look")
+            XCTAssertTrue(allowsMultipleSelection)
+            return selectedURLs
+        }
+
+        func chooseFolder(
+            title: String, prompt: String, startingAt directoryURL: URL?, canCreateDirectories: Bool
+        ) -> URL? { nil }
+    }
+
     private func makeLibrary() -> LUTLibrary { makeLUTLibrary() }
 
     private func scan(_ library: LUTLibrary, _ folder: URL) async throws -> LookLibraryDelta {
@@ -111,6 +131,54 @@ final class LUTLibraryTests: TempDirectoryTestCase {
         XCTAssertEqual(delta.appeared, [try CubeLUT(url: newURL).lutID])
         XCTAssertFalse(delta.affected.contains(try CubeLUT(url: keptURL).lutID),
                        "an untouched Look must stay out of the delta")
+    }
+
+    func testRemovingAnImportedLookHidesItAcrossRefreshAndReopenWithoutDeletingSource() async throws {
+        let folder = try lookFolder()
+        let url = try Fixtures.writeCube(
+            Fixtures.identityCubeText(size: 2), named: "Keep source.cube", in: folder)
+        let suiteName = "LUTLibraryTests.hidden.\(UUID().uuidString)"
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { preferences.removePersistentDomain(forName: suiteName) }
+        let library = LUTLibrary(preferences: preferences, userLookFolderURL: folder)
+        _ = try await scan(library, folder)
+        let look = try CubeLUT(url: url)
+
+        library.removeLookFromLibrary(look.lutID)
+        XCTAssertFalse(library.allLUTs.contains { $0.lutID == look.lutID })
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+
+        _ = try await scan(library, folder)
+        XCTAssertFalse(library.allLUTs.contains { $0.lutID == look.lutID })
+
+        let reopened = LUTLibrary(preferences: preferences, userLookFolderURL: folder)
+        _ = try await scan(reopened, folder)
+        XCTAssertFalse(reopened.allLUTs.contains { $0.lutID == look.lutID })
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        await library.shutdown()
+        await reopened.shutdown()
+    }
+
+    func testImportPickerUsesInjectedFileDialogAndMalformedFileLeavesLibraryEmpty() async throws {
+        let folder = try lookFolder()
+        let malformed = folder.appendingPathComponent("Broken.cube")
+        try "not a LUT".write(to: malformed, atomically: true, encoding: .utf8)
+        let picker = LookPicker()
+        picker.selectedURLs = [malformed]
+        let library = makeLibrary()
+        let sheets = LookLibrarySheets(fileDialog: picker, library: library)
+
+        await sheets.chooseFiles().value
+        let deadline = Date().addingTimeInterval(5)
+        while library.isImporting {
+            if Date() > deadline { throw TestSynchronizationError.timedOut("Look import", "still importing") }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        XCTAssertEqual(picker.chooseFilesCallCount, 1)
+        XCTAssertTrue(library.allLUTs.isEmpty)
+        XCTAssertNotNil(library.importError)
+        await library.shutdown()
     }
 
     func testAFailedScanReportsEveryPreviouslyKnownLookAsDisappeared() async throws {

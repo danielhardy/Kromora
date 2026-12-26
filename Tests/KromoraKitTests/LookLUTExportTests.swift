@@ -199,6 +199,26 @@ final class LookLUTExportTests: TempDirectoryTestCase {
     }
 
     @MainActor
+    func testSaveToMyLooksWritesAUniqueFileAndPublishesIt() async throws {
+        let folder = tempDirectory.appendingPathComponent("My Looks", isDirectory: true)
+        let coordinator = LookSaveCoordinator(sheets: FakeSheets())
+        coordinator.canonicalLibraryFolder = { folder }
+        coordinator.setConversion(
+            try LookLUTConverter.convert(document: EditDocument(), lut: nil, size: 2), name: "Field Look"
+        )
+        var saved: URL?
+        coordinator.onSaved = { saved = $0 }
+
+        await coordinator.saveToLibrary().value
+
+        let destination = try XCTUnwrap(saved)
+        XCTAssertEqual(destination.lastPathComponent, "Field Look.cube")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: destination.path))
+        XCTAssertFalse(coordinator.isSheetPresented)
+        XCTAssertNil(coordinator.saveError)
+    }
+
+    @MainActor
     func testApproximateConversionRequiresExplicitConfirmationBeforeWriting() throws {
         let conversion = try LookLUTConverter.convert(
             document: EditDocument(

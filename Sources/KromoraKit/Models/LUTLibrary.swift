@@ -180,6 +180,7 @@ final class LUTLibrary {
     /// whenever it is available, while the path keeps an imported Look durable before relaunch.
     private static let importedPathsKey = "kromora.importedLUTPaths"
     private static let legacyImportedBookmarksKey = "lumo.importedLUTBookmarks"
+    private static let hiddenLookIDsKey = "kromora.hiddenLookIDs"
 
     /// Folder whose security scope we hold open, so it can be released when we
     /// move to a different folder or the library goes away.
@@ -191,6 +192,7 @@ final class LUTLibrary {
     @ObservationIgnored private var importedSourceURLs: [URL] = []
     @ObservationIgnored private var importedLUTs: [CubeLUT] = []
     @ObservationIgnored private var importedAccesses: [ImportedAccess] = []
+    @ObservationIgnored private var hiddenLookIDs: Set<String> = []
 
     /// The app-owned home for user-created/imported Looks. A user-selected folder may still be
     /// browsed through `setFolder`, but saved Looks have one stable destination supplied here.
@@ -210,6 +212,7 @@ final class LUTLibrary {
         self.bundledCategories = bundled?.categories ?? []
         self.bundledLoadWarnings = bundled?.warnings ?? []
         self.bundledAcknowledgement = bundled?.manifest.acknowledgement ?? ""
+        self.hiddenLookIDs = Set(preferences.stringArray(forKey: Self.hiddenLookIDsKey) ?? [])
         migrateLegacyPreferences()
         restoreImportedLUTs()
         publishCategories()
@@ -346,6 +349,11 @@ final class LUTLibrary {
             importedSourceURLs.append(url)
             persistImportedBookmarks()
         }
+        let importedID = Self.canonicalPath(url)
+        if hiddenLookIDs.remove(importedID) != nil {
+            preferences.set(hiddenLookIDs.sorted(), forKey: Self.hiddenLookIDsKey)
+            publishCategories()
+        }
         retainSecurityScope(for: url, access: access)
 
         importTask?.cancel()
@@ -376,6 +384,25 @@ final class LUTLibrary {
             }
             self.onScanned?(delta)
         }
+    }
+
+    /// Remove a user Look from the browser without deleting its source file. Documents that
+    /// already use it keep their embedded content and continue rendering from that snapshot.
+    func removeLookFromLibrary(_ id: LUTID) {
+        guard allLUTs.contains(where: { $0.lutID == id && $0.source != .bundled }) else { return }
+        hiddenLookIDs.insert(id.raw)
+        preferences.set(hiddenLookIDs.sorted(), forKey: Self.hiddenLookIDsKey)
+        let removedURLs = importedSourceURLs.filter { Self.canonicalPath($0) == id.raw }
+        if !removedURLs.isEmpty {
+            importedSourceURLs.removeAll { Self.canonicalPath($0) == id.raw }
+            importedLUTs.removeAll { $0.lutID == id }
+            let accesses = importedAccesses.filter { Self.canonicalPath($0.url) == id.raw }
+            importedAccesses.removeAll { Self.canonicalPath($0.url) == id.raw }
+            accesses.forEach { $0.access.release() }
+            persistImportedBookmarks()
+        }
+        let delta = publishCategories()
+        onScanned?(delta)
     }
 
     /// Re-read explicitly imported resources and the configured folder. This is the safe refresh
@@ -439,6 +466,11 @@ final class LUTLibrary {
                 luts: luts,
                 source: group.source
             )
+        }
+        categories = categories.compactMap { category in
+            let visible = category.luts.filter { !hiddenLookIDs.contains($0.lutID.raw) }
+            guard !visible.isEmpty else { return nil }
+            return Category(id: category.id, name: category.name, luts: visible, source: category.source)
         }
         allLUTs = categories.flatMap(\.luts)
         libraryRevision &+= 1

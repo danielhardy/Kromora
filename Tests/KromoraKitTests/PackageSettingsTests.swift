@@ -236,7 +236,6 @@ final class PackageSettingsTests: XCTestCase {
             "KromoraAboutView.swift": "NSApplication about window; no iOS surface yet",
             "KromoraSettingsView.swift": "Mac Settings window; mobile settings in P4-13",
             "LibraryCellClickSurface.swift": "NSView click/drag; iOS uses taps/selection mode",
-            "LookSaveSheet.swift": "Mac save-Look sheet; custom Looks in P4-08",
             "MaskDiscoveryOverlay.swift": "Mac MTKView overlay; mobile masks in P4",
             "MaskPointerSurface.swift": "NSEvent pointer surface; touch sampling in P4-05",
             "MaskingPanel.swift": "Mac masking panel; mobile masks in P4",

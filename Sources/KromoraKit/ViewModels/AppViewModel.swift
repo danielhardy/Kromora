@@ -1127,9 +1127,9 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
             userLookFolderURL: settings.ensureUserLookFolder(),
             includeBundled: includeBundledLooks
         )
-        self.lookSheets = LookLibrarySheets(sheets: native.sheets, library: self.library)
+        self.lookSheets = LookLibrarySheets(fileDialog: native.fileDialog, library: self.library)
         self.derive = DeriveCoordinator(sheets: native.sheets)
-        self.lookSave = LookSaveCoordinator(sheets: native.sheets)
+        self.lookSave = LookSaveCoordinator(sheets: native.sheets, fileDialog: native.fileDialog)
         self.export = ExportCoordinator(
             engine: engine,
             maskResolver: CoordinatorLocalMaskResolver(coordinator: analysisCoordinator),

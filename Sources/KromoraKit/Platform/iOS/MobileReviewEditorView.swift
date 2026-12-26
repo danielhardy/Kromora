@@ -122,6 +122,13 @@
                     }
                 }
                 .background(KromoraTheme.canvasBackground)
+                .sheet(isPresented: Binding(
+                    get: { viewModel.lookSave.isSheetPresented },
+                    set: { if !$0 { viewModel.dismissSaveLook() } }
+                )) {
+                    LookSaveSheet(coordinator: viewModel.lookSave)
+                        .presentationDetents([.medium, .large])
+                }
                 .overlay(alignment: .bottomTrailing) {
                     if stage == .review {
                         Button("Photo information", systemImage: "info.circle") {

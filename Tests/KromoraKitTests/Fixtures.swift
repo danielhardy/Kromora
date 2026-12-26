@@ -823,7 +823,7 @@ class TempDirectoryTestCase: XCTestCase {
         embeddedFirstFrameProvider: @escaping @Sendable (URL) async -> CGImage? = { url in
             Thumbnails.generateCGImage(from: url, maxPixelSize: Thumbnails.firstFrameMaxPixelSize)
         },
-        fileDialog: any FileDialogProviding = AppKitFileDialog(),
+        fileDialog: (any FileDialogProviding)? = nil,
         sheets: any AppKitPanelPresenting = FakeSheets(),
         fileDropActionPolicy: FileDropActionPolicy = FileDropActionPolicy(),
         leaseRecoveryConfirmer: (any PortablePackageLeaseRecoveryConfirming)? = nil,
@@ -871,7 +871,7 @@ class TempDirectoryTestCase: XCTestCase {
             shareRoot: shareRoot,
             reviewPromptNow: { Date(timeIntervalSince1970: 1_800_000_000) },
             native: .macOS(
-                sheets: sheets, fileDialog: fileDialog,
+                sheets: sheets, fileDialog: fileDialog ?? AppKitFileDialog(sheets: sheets),
                 lifecycle: lifecycle ?? AppKitApplicationLifecycle(
                     mediaNotificationCenter: mediaVolumeNotificationCenter,
                     applicationNotificationCenter: applicationNotificationCenter),

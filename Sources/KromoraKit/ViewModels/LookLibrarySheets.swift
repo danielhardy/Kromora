@@ -5,11 +5,11 @@ import UniformTypeIdentifiers
 /// which owns parsing, security-scoped access, and persistence.
 @MainActor
 final class LookLibrarySheets {
-    private let sheets: any SheetPresenting
+    private let fileDialog: any FileDialogProviding
     private let library: LUTLibrary
 
-    init(sheets: any SheetPresenting, library: LUTLibrary) {
-        self.sheets = sheets
+    init(fileDialog: any FileDialogProviding, library: LUTLibrary) {
+        self.fileDialog = fileDialog
         self.library = library
     }
 
@@ -17,12 +17,11 @@ final class LookLibrarySheets {
     func chooseFolder() -> Task<Void, Never> {
         Task { [weak self] in
             guard let self else { return }
-            let urls = await self.sheets.chooseOpenURLs(
-                OpenURLRequest(
-                    title: "Select Look Folder", canChooseFiles: false, canChooseDirectories: true,
-                    allowsMultipleSelection: false)
+            let url = await self.fileDialog.chooseFolder(
+                title: "Select Look Folder", prompt: "Choose a folder of Looks",
+                startingAt: self.library.folderURL, canCreateDirectories: false
             )
-            guard let url = urls?.first else { return }
+            guard let url else { return }
             self.library.setFolder(url, access: .systemGranted(for: url))
         }
     }
@@ -32,14 +31,14 @@ final class LookLibrarySheets {
     func chooseFiles() -> Task<Void, Never> {
         Task { [weak self] in
             guard let self else { return }
-            let urls = await self.sheets.chooseOpenURLs(
-                OpenURLRequest(
-                    title: "Import Look", canChooseFiles: true, canChooseDirectories: false,
-                    allowsMultipleSelection: true,
-                    allowedContentTypes: [
-                        UTType(filenameExtension: "cube"),
-                        UTType(filenameExtension: "look"),
-                    ].compactMap { $0 })
+            let urls = await self.fileDialog.chooseFiles(
+                title: "Import Look",
+                allowedContentTypes: [
+                    UTType(filenameExtension: "cube"),
+                    UTType(filenameExtension: "look"),
+                ].compactMap { $0 },
+                allowsMultipleSelection: true,
+                startingAt: self.library.folderURL
             )
             for url in urls ?? [] {
                 self.library.importLUT(from: url, access: .systemGranted(for: url))
