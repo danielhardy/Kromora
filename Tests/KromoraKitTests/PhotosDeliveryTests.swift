@@ -84,7 +84,12 @@ final class PhotosDeliveryTests: TempDirectoryTestCase {
 
         let encoded = try JSONEncoder().encode(options)
         XCTAssertEqual(try JSONDecoder().decode(PhotosExportOptions.self, from: encoded), options)
-        XCTAssertEqual(PhotosAuthorizationState.denied.recoveryMessage?.contains("System Settings"), true)
+        #if os(macOS)
+            let privacyPath = "System Settings > Privacy & Security > Photos"
+        #else
+            let privacyPath = "Settings > Privacy & Security > Photos"
+        #endif
+        XCTAssertEqual(PhotosAuthorizationState.denied.recoveryMessage?.contains(privacyPath), true)
         XCTAssertEqual(PhotosAuthorizationState.limited.recoveryMessage?.contains("limited"), true)
     }
 
