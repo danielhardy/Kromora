@@ -369,6 +369,69 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertEqual(exposure.value as? String, "+0.00 EV")
     }
 
+    func testBundledLookAppliesAtAnIntensityAndResets() throws {
+        let size = CGSize(width: 640, height: 480)
+        let image = UIGraphicsImageRenderer(size: size).image { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+        let jpeg = try XCTUnwrap(image.jpegData(compressionQuality: 0.9))
+        app.launchArguments = [
+            "-kromora-ui-test-library", UUID().uuidString,
+            "-kromora-ui-test-import-jpeg", jpeg.base64EncodedString(),
+        ]
+        app.launch()
+        gridElement(containing: ["kromora-ui-test-import"]).tap()
+        XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
+        app.buttons["Edit Photo"].tap()
+        let looks = app.buttons["Looks"]
+        XCTAssertTrue(looks.waitForExistence(timeout: 10))
+        looks.tap()
+
+        let none = app.buttons["None"].firstMatch
+        XCTAssertTrue(none.waitForExistence(timeout: 10))
+        XCTAssertEqual(none.value as? String, "Selected")
+        let starter = app.buttons
+            .matching(NSPredicate(format: "label ENDSWITH %@", ", Starter Look, read-only"))
+            .firstMatch
+        // The list is lazy, so a phone creates the first starter row only once it scrolls.
+        // A short drag, so the first starter row is not flung past.
+        let list = app.collectionViews.firstMatch
+        for _ in 0..<3 where !starter.isHittable {
+            list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).press(
+                forDuration: 0.05,
+                thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)),
+                withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        XCTAssertTrue(starter.isHittable, "Bundled Looks are listed.")
+        starter.tap()
+        let selected = NSPredicate(format: "value == %@", "Selected")
+        wait(for: selected, on: starter, "The tapped Look is applied.")
+        let intensity = app.buttons["Look intensity"].firstMatch
+        XCTAssertTrue(intensity.waitForExistence(timeout: 5))
+        XCTAssertTrue(intensity.isHittable, "Intensity stays on screen beside the list.")
+        XCTAssertEqual(intensity.value as? String, "100%")
+
+        // Filtering the applied row out of the list must not clear the applied Look.
+        let search = app.textFields["Search looks"]
+        search.tap()
+        search.typeText("zzzz")
+        XCTAssertTrue(starter.waitForNonExistence(timeout: 5))
+        app.buttons["Clear search"].tap()
+        app.typeText("\n")
+        XCTAssertTrue(intensity.isEnabled, "Searching keeps the applied Look.")
+        app.sliders["Look intensity"].firstMatch.adjust(toNormalizedSliderPosition: 0.3)
+        wait(
+            for: NSPredicate(format: "value != %@", "100%"), on: intensity,
+            "Dragging the slider changes the intensity.")
+        attachScreenshot(named: "mobile-look-panel")
+
+        app.buttons["Reset the Look stage"].tap()
+        wait(
+            for: NSPredicate(format: "isEnabled == false"), on: intensity,
+            "Reset removes the Look.")
+    }
+
     func testWhiteBalanceSamplingOffersAccessibleCommitAndCancel() throws {
         let size = CGSize(width: 640, height: 480)
         let image = UIGraphicsImageRenderer(size: size).image { context in

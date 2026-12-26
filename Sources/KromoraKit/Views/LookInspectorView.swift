@@ -242,6 +242,7 @@ struct LookInspectorView: View {
                 }
                 .buttonStyle(.borderless)
                 .help("Clear search")
+                .accessibilityLabel("Clear search")
             }
         }
         .padding(.horizontal, 8)
@@ -331,7 +332,7 @@ struct LookInspectorView: View {
 
             // The user's own Looks lead: they are the ones reached for most, and they must not sit
             // below the long starter catalogue. While searching, an empty group stays out of the way.
-            if searchText.isEmpty || !filteredMyLooks.isEmpty {
+            if showsMyLooks {
             Section {
                 if filteredMyLooks.isEmpty {
                     collectionEmptyRow(
@@ -470,19 +471,20 @@ struct LookInspectorView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             } else if collection == .my {
-                Label(myLooksEmptyTitle, systemImage: myLooksEmptySymbol)
+                Label(
+                    library.isImporting ? "Importing a Look…" : "No Looks imported yet",
+                    systemImage: library.isImporting ? "hourglass" : "plus"
+                )
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-#if os(macOS)
                 Text("Import a .cube or .look file to keep it in My Looks.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
                 importLookButton
-#endif
             } else {
                 Label(
                     "No Starter Looks available",
@@ -497,19 +499,13 @@ struct LookInspectorView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var myLooksEmptyTitle: String {
+    /// An empty group stays out of the way while searching. iOS cannot import or save Looks yet,
+    /// so an empty group there would only push the Looks that can be applied off the screen.
+    private var showsMyLooks: Bool {
 #if os(iOS)
-        "No saved Looks"
+        !filteredMyLooks.isEmpty
 #else
-        library.isImporting ? "Importing a Look…" : "No Looks imported yet"
-#endif
-    }
-
-    private var myLooksEmptySymbol: String {
-#if os(iOS)
-        "bookmark"
-#else
-        library.isImporting ? "hourglass" : "plus"
+        searchText.isEmpty || !filteredMyLooks.isEmpty
 #endif
     }
 
@@ -658,6 +654,7 @@ private struct LookNoneRow: View {
                 .frame(width: LookPreviewLayout.displaySize.width, height: LookRowStyle.height)
                 .background(Color.primary.opacity(0.05))
         }
+        .lookRowAccessibilityElement()
         .accessibilityLabel("None")
         .accessibilityValue(isSelected ? "Selected" : "Not selected")
     }
@@ -692,6 +689,7 @@ struct LookRow: View {
                 taskID: previewTaskID
             )
         }
+        .lookRowAccessibilityElement()
         .accessibilityLabel("\(look.name), \(look.source.accessibilityDescription)")
         .accessibilityValue(isSelected ? "Selected" : "Not selected")
     }
@@ -742,6 +740,19 @@ private struct LookPreviewFallback: View {
                 .shadow(radius: 2)
         }
         .overlay(Color.black.opacity(0.16))
+    }
+}
+
+private extension View {
+    /// iOS repeats a row's label once for each image and text inside it unless the row is one
+    /// element. AppKit already reads the button as one.
+    @ViewBuilder
+    func lookRowAccessibilityElement() -> some View {
+#if os(iOS)
+        accessibilityElement(children: .ignore)
+#else
+        self
+#endif
     }
 }
 

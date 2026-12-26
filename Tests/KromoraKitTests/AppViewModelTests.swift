@@ -666,6 +666,46 @@ final class AppViewModelTests: TempDirectoryTestCase {
         XCTAssertEqual(viewModel.document.adjustments, [.exposure(ev: 0.75)])
     }
 
+    func testBundledLookIntensityDragIsOneUndoStepAndSurvivesReopen() async throws {
+        let url = try Fixtures.writeGradientPNG(
+            width: 8, height: 8, named: "bundled-look.png", in: tempDirectory
+        )
+        let editFixture = makeEditPackageFixture()
+        try editFixture.register(url)
+        let viewModel = makeAppViewModel(
+            engine: FakeRenderEngine(), editStore: editFixture.store(), includeBundledLooks: true
+        )
+        let starter = try XCTUnwrap(viewModel.library.starterLooks.first)
+
+        viewModel.openImage(url: url)
+        try await waitUntil("the photo") { viewModel.sourceImage != nil }
+        try editFixture.register(assetID: try XCTUnwrap(viewModel.maskingAssetID), url: url)
+        for item in viewModel.collection.items { try editFixture.register(item) }
+        viewModel.selectLook(id: starter.lutID)
+
+        // One slider gesture reports many values and must undo as one step.
+        viewModel.beginPreviewInteraction()
+        for intensity in [0.8, 0.6, 0.4] { viewModel.setLookIntensity(intensity) }
+        viewModel.endPreviewInteraction()
+        viewModel.undo()
+        XCTAssertEqual(viewModel.selectedLookID, starter.lutID)
+        XCTAssertEqual(viewModel.lookIntensity, 1)
+        viewModel.redo()
+        XCTAssertEqual(viewModel.lookIntensity, 0.4)
+
+        let flushResult = await viewModel.flushPendingWrites()
+        XCTAssertEqual(flushResult, .success)
+        // A fresh store never saw the browser's bytes, so this Look comes from the package.
+        let restored = editFixture.store()
+        let item = try XCTUnwrap(viewModel.collection.items.first)
+        let reference = EditSourceReference(assetID: item.id, url: item.url)
+        let result = await restored.load(for: reference)
+        XCTAssertEqual(result.document.lut, LUTSettings(lutID: starter.lutID, intensity: 0.4))
+        let stored = try XCTUnwrap(restored.storedLooks.storedLook(for: reference.portableAssetID))
+        guard case .embedded(let embedded) = stored else { return XCTFail("expected embedded Look") }
+        XCTAssertEqual(embedded.contentHash, starter.contentHash)
+    }
+
     func testLookSelectionAndIntensityStayWithTheirPhoto() async throws {
         let first = try Fixtures.writeGradientPNG(
             width: 8, height: 8, named: "first.png", in: tempDirectory

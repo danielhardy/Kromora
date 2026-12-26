@@ -11,6 +11,7 @@
         case light = "Light"
         case develop = "Develop"
         case color = "Color"
+        case look = "Looks"
 
         var id: Self { self }
     }
@@ -71,6 +72,11 @@
         var body: some View {
             GeometryReader { geometry in
                 let roomy = geometry.size.width >= ReviewPaneLayout.minimumSideBySideWidth
+                let panelLimit: CGFloat = roomy ? 520 : 560
+                // The Look browser is a lazy list, which has no height of its own inside a scroll
+                // view. It gets a definite one, and the panel claims enough to show it whole.
+                let browsesLooks = editPanel == .look && !canvasState.isCropToolActive
+                let lookPanelHeight = min(panelLimit, geometry.size.height * 0.62)
                 VStack(spacing: 0) {
                     canvas
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -95,6 +101,11 @@
                                             DevelopInspectorView(viewModel: viewModel)
                                         case .color:
                                             ColorInspectorView(viewModel: viewModel)
+                                        case .look:
+                                            // Tools and picker take about 100 points. The floor
+                                            // keeps rows usable on a short window, which scrolls.
+                                            LookInspectorView(viewModel: viewModel)
+                                                .frame(height: max(320, lookPanelHeight - 100))
                                         }
                                     }
                                     .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -104,7 +115,8 @@
                                 }
                             }
                         }
-                        .frame(maxHeight: roomy ? 520 : 560)
+                        .frame(
+                            minHeight: browsesLooks ? lookPanelHeight : nil, maxHeight: panelLimit)
                         .background(.regularMaterial)
                     }
                 }
@@ -463,38 +475,13 @@
         @ViewBuilder
         private func editTools(roomy: Bool) -> some View {
             HStack(spacing: 12) {
-                Button("Fit", systemImage: "arrow.down.right.and.arrow.up.left") {
-                    viewModel.fitCanvas()
+                // A phone has no room for four titles, and a wrapped title grows the row until
+                // the panel below it is off screen. Narrow rows keep the icons and their labels.
+                ViewThatFits(in: .horizontal) {
+                    toolButtons
+                    toolButtons.labelStyle(.iconOnly)
                 }
-                .accessibilityHint("Fit the full photo in the canvas")
-                Button("Inspect", systemImage: "plus.magnifyingglass") {
-                    guard imageExtent.width > 0, imageExtent.height > 0 else { return }
-                    viewModel.toggleCanvasZoom(
-                        at: CGPoint(x: viewportSize.width / 2, y: viewportSize.height / 2),
-                        viewportSize: viewportSize)
-                }
-                .accessibilityHint("Toggle between fit and inspection zoom")
-                Button("Crop", systemImage: "crop.rotate") {
-                    viewModel.cancelWhiteBalanceSampling()
-                    viewModel.beginCrop()
-                }
-                .accessibilityHint("Open crop, rotate, and straighten controls")
-                AutoToolbarButton(isInProgress: viewModel.isAutoAdjustmentInProgress) {
-                    if viewModel.isAutoAdjustmentInProgress {
-                        viewModel.cancelAutoAdjustment()
-                    } else {
-                        viewModel.runAutoAdjustment()
-                    }
-                }
-                .buttonStyle(.bordered)
-                .disabled(!viewModel.canRunAutoAdjustment && !viewModel.isAutoAdjustmentInProgress)
-                .accessibilityLabel(viewModel.autoLook.autoAdjustmentState.accessibilityLabel)
-                .accessibilityHint(
-                    viewModel.autoLook.autoAdjustmentState.accessibilityHint(
-                        isAvailable: viewModel.canRunAutoAdjustment
-                    )
-                )
-                .accessibilityIdentifier("mobile-auto-adjustment")
+                .layoutPriority(1)
                 Spacer(minLength: 0)
                 Text(photoName)
                     .lineLimit(1)
@@ -526,6 +513,45 @@
                     .padding(.horizontal)
                     .padding(.vertical, 8)
                     .accessibilityIdentifier("mobile-auto-feedback")
+            }
+        }
+
+        private var toolButtons: some View {
+            HStack(spacing: 12) {
+                Button("Fit", systemImage: "arrow.down.right.and.arrow.up.left") {
+                    viewModel.fitCanvas()
+                }
+                .accessibilityHint("Fit the full photo in the canvas")
+                Button("Inspect", systemImage: "plus.magnifyingglass") {
+                    guard imageExtent.width > 0, imageExtent.height > 0 else { return }
+                    viewModel.toggleCanvasZoom(
+                        at: CGPoint(x: viewportSize.width / 2, y: viewportSize.height / 2),
+                        viewportSize: viewportSize)
+                }
+                .accessibilityHint("Toggle between fit and inspection zoom")
+                Button("Crop", systemImage: "crop.rotate") {
+                    viewModel.cancelWhiteBalanceSampling()
+                    viewModel.beginCrop()
+                }
+                .accessibilityHint("Open crop, rotate, and straighten controls")
+                AutoToolbarButton(isInProgress: viewModel.isAutoAdjustmentInProgress) {
+                    if viewModel.isAutoAdjustmentInProgress {
+                        viewModel.cancelAutoAdjustment()
+                    } else {
+                        viewModel.runAutoAdjustment()
+                    }
+                }
+                .buttonStyle(.bordered)
+                .disabled(
+                    !viewModel.canRunAutoAdjustment && !viewModel.isAutoAdjustmentInProgress
+                )
+                .accessibilityLabel(viewModel.autoLook.autoAdjustmentState.accessibilityLabel)
+                .accessibilityHint(
+                    viewModel.autoLook.autoAdjustmentState.accessibilityHint(
+                        isAvailable: viewModel.canRunAutoAdjustment
+                    )
+                )
+                .accessibilityIdentifier("mobile-auto-adjustment")
             }
         }
 
