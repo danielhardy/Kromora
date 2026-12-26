@@ -89,6 +89,8 @@ final class ExportWorkflowCoordinator {
     /// Holds one private directory per staged single-photo export.
     private let stagingRoot: URL
     private(set) var stagedSingleExport: StagedSingleExport?
+    /// Staged files Photos is still reading. Discarding one only forgets it; the delivery removes it.
+    @ObservationIgnored private var filesInPhotosDelivery: Set<URL> = []
 
     init(
         export: ExportCoordinator,
@@ -221,10 +223,13 @@ final class ExportWorkflowCoordinator {
 
     /// Releases the staged file after delivery or cancellation.
     func discardStagedSingleExport() {
-        guard let stagedSingleExport else { return }
-        try? FileManager.default.removeItem(
-            at: stagedSingleExport.fileURL.deletingLastPathComponent())
-        self.stagedSingleExport = nil
+        guard let staged = stagedSingleExport else { return }
+        stagedSingleExport = nil
+        if !filesInPhotosDelivery.contains(staged.fileURL) { removeStagedFile(staged) }
+    }
+
+    private func removeStagedFile(_ staged: StagedSingleExport) {
+        try? FileManager.default.removeItem(at: staged.fileURL.deletingLastPathComponent())
     }
 
     /// A native destination's cancellation or failure leaves the staged file available for retry.
@@ -255,6 +260,14 @@ final class ExportWorkflowCoordinator {
         guard staged == stagedSingleExport else {
             throw PhotosDeliveryError.libraryUnavailable("the staged export is no longer available")
         }
+        guard filesInPhotosDelivery.insert(staged.fileURL).inserted else {
+            throw PhotosDeliveryError.assetCreationFailed("This export is already being added.")
+        }
+        defer {
+            filesInPhotosDelivery.remove(staged.fileURL)
+            // Discarded or replaced while Photos was reading it.
+            if staged != stagedSingleExport { removeStagedFile(staged) }
+        }
         let result = try await export.deliverAddOnly(
             fileURL: staged.fileURL, filename: staged.fileName, format: staged.options.format
         )
@@ -262,7 +275,8 @@ final class ExportWorkflowCoordinator {
             throw PhotosDeliveryError.assetCreationFailed(
                 "Photos did not confirm that the export was added.")
         }
-        discardStagedSingleExport()
+        // A newer export may have replaced this one while Photos was working. Leave that one staged.
+        if staged == stagedSingleExport { stagedSingleExport = nil }
         destination?.setExportStatus("Added \(staged.fileName) to Photos")
         return result
     }

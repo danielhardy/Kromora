@@ -26,6 +26,7 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
 
     private final class PhotosDelivery: PhotosDelivering {
         var shouldFail = false
+        var whileDelivering: (@MainActor () async -> Void)?
         var deliveries: [(URL, String, ExportFormat)] = []
 
         func deliver(
@@ -38,6 +39,7 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
             fileURL: URL, filename: String, format: ExportFormat
         ) async throws -> PhotosDeliveryResult {
             deliveries.append((fileURL, filename, format))
+            await whileDelivering?()
             if shouldFail {
                 throw PhotosDeliveryError.libraryUnavailable("Photos is unavailable")
             }
@@ -235,6 +237,58 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         XCTAssertNil(workflow.stagedSingleExport)
         XCTAssertFalse(FileManager.default.fileExists(atPath: staged.fileURL.path))
         XCTAssertEqual(request.source.backing, .data(sourceBytes))
+    }
+
+    func testDiscardAndReplacementDuringPhotosDeliveryKeepTheRightFiles() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent(
+                "KromoraPhotosStagingTest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let photos = PhotosDelivery()
+        let destination = Destination()
+        let workflow = ExportWorkflowCoordinator(
+            export: ExportCoordinator(engine: FakeRenderEngine(), photosDelivery: photos),
+            delivery: AppKitExportDelivery(),
+            destination: destination,
+            stagingRoot: root
+        )
+        let request = ExportSingleRequest(
+            assetID: PhotoAssetID(rawValue: "photos-in-flight"),
+            source: ImageSource(
+                backing: .data(Data([1])), kind: .standard,
+                nativeExtent: CGSize(width: 2, height: 2)),
+            document: EditDocument(), lut: nil, baseName: "InFlight")
+
+        for shouldFail in [false, true] {
+            photos.shouldFail = shouldFail
+            let firstResult = await workflow.stageSingleExport(
+                request: request, options: ExportOptions(format: .png), fileName: "First.png")
+            let first = try XCTUnwrap(firstResult)
+            var replacement: StagedSingleExport?
+            photos.whileDelivering = {
+                workflow.discardStagedSingleExport()
+                XCTAssertTrue(
+                    FileManager.default.fileExists(atPath: first.fileURL.path),
+                    "Photos is still reading the file")
+                replacement = await workflow.stageSingleExport(
+                    request: request, options: ExportOptions(format: .png),
+                    fileName: "Second.png")
+            }
+
+            do {
+                _ = try await workflow.deliverStagedSingleExportToPhotos(first)
+                XCTAssertFalse(shouldFail)
+            } catch {
+                XCTAssertTrue(shouldFail, "\(error)")
+            }
+
+            let second = try XCTUnwrap(replacement)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: first.fileURL.path))
+            XCTAssertEqual(workflow.stagedSingleExport, second)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: second.fileURL.path))
+        }
+        workflow.discardStagedSingleExport()
     }
 
     func testFailedStagedSingleExportRemovesPartialFileAndReportsFailure() async {

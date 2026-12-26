@@ -245,9 +245,10 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
 
         let deliver = app.buttons["mobile-single-image-deliver"]
         XCTAssertTrue(deliver.waitForExistence(timeout: 5))
+        let addToPhotos = app.buttons["mobile-single-image-add-to-photos"]
         XCTAssertTrue(
-            app.buttons["mobile-single-image-add-to-photos"].exists,
-            "The staged export offers direct Photos delivery alongside Files and sharing.")
+            addToPhotos.isHittable && deliver.isHittable,
+            "Photos, Files and sharing are all on screen in the half-height sheet.")
         deliver.tap()
         XCTAssertTrue(
             app.cells["Save to Files"].waitForExistence(timeout: 10),

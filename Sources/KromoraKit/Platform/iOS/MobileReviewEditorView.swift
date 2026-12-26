@@ -721,6 +721,7 @@
                             cancelStagedExport()
                             dismiss()
                         }
+                        .disabled(isDeliveringToPhotos)
                     }
                     if staged == nil {
                         ToolbarItem(placement: .confirmationAction) {
@@ -732,10 +733,13 @@
                     } else {
                         ToolbarItem(placement: .confirmationAction) {
                             Button("Done") { dismiss() }
+                                .disabled(isDeliveringToPhotos)
                         }
                     }
                 }
             }
+            // The outcome, and any retry, can only be shown while this sheet is up.
+            .interactiveDismissDisabled(isDeliveringToPhotos)
             .sheet(isPresented: $isDeliveryPresented) {
                 if let staged {
                     MobileExportActivitySheet(fileURL: staged.fileURL) { completed, error in
@@ -812,27 +816,10 @@
 
         private func stagedResult(_ result: StagedSingleExport) -> some View {
             Form {
+                // The actions and any failure come before the details, so retry and the Files
+                // alternative stay on screen in the half-height sheet.
                 Section("Ready for delivery") {
                     Label(result.fileName, systemImage: "photo")
-                    LabeledContent("Format", value: result.options.format.rawValue)
-                    LabeledContent("Revision", value: String(result.revision))
-                    if let lookName = result.lookName {
-                        LabeledContent("Look", value: lookName)
-                    }
-                    if let attributes = try? FileManager.default.attributesOfItem(
-                        atPath: result.fileURL.path),
-                        let size = attributes[.size] as? Int64
-                    {
-                        LabeledContent(
-                            "File Size",
-                            value: ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
-                        )
-                    }
-                    Text(
-                        "Add the rendered file to Photos, or save it to Files and share it with another app."
-                    )
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
                     if let deliveryFailure {
                         Label(deliveryFailure, systemImage: "exclamationmark.triangle")
                             .foregroundStyle(.red)
@@ -852,6 +839,27 @@
                     }
                     .disabled(isDeliveringToPhotos)
                     .accessibilityIdentifier("mobile-single-image-deliver")
+                }
+
+                Section {
+                    LabeledContent("Format", value: result.options.format.rawValue)
+                    LabeledContent("Revision", value: String(result.revision))
+                    if let lookName = result.lookName {
+                        LabeledContent("Look", value: lookName)
+                    }
+                    if let attributes = try? FileManager.default.attributesOfItem(
+                        atPath: result.fileURL.path),
+                        let size = attributes[.size] as? Int64
+                    {
+                        LabeledContent(
+                            "File Size",
+                            value: ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+                        )
+                    }
+                } footer: {
+                    Text(
+                        "Add the rendered file to Photos, or save it to Files and share it with another app."
+                    )
                 }
             }
         }
@@ -874,12 +882,8 @@
             isDeliveringToPhotos = true
             Task { @MainActor in
                 do {
-                    let receipt = try await deliverToPhotos(result)
-                    guard receipt.assetAdded else {
-                        throw PhotosDeliveryError.assetCreationFailed(
-                            "Photos did not confirm that the export was added."
-                        )
-                    }
+                    // Returns only once Photos confirms the asset was added.
+                    _ = try await deliverToPhotos(result)
                     staged = nil
                     dismiss()
                 } catch {

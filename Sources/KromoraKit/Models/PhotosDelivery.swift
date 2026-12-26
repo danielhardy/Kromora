@@ -10,18 +10,26 @@ enum PhotosAuthorizationState: String, Codable, Sendable, Equatable {
     case authorized
     case limited
 
+    #if os(macOS)
+        private static let systemName = "macOS"
+        private static let settingsName = "System Settings"
+    #else
+        private static let systemName = "iOS"
+        private static let settingsName = "Settings"
+    #endif
+
     var recoveryMessage: String? {
         switch self {
         case .authorized:
             return nil
         case .notDetermined:
-            return "Allow Kromora to add photos when macOS asks for Photos access, then retry."
+            return "Allow Kromora to add photos when \(Self.systemName) asks for Photos access, then retry."
         case .denied:
-            return "Photos access is denied. Enable Kromora in System Settings > Privacy & Security > Photos, then retry."
+            return "Photos access is denied. Enable Kromora in \(Self.settingsName) > Privacy & Security > Photos, then retry."
         case .restricted:
-            return "Photos access is restricted by macOS or device policy and cannot be changed in Kromora."
+            return "Photos access is restricted by \(Self.systemName) or device policy and cannot be changed in Kromora."
         case .limited:
-            return "Photos access is limited. Review Kromora’s Photos access in System Settings, then retry."
+            return "Photos access is limited. Review Kromora’s Photos access in \(Self.settingsName), then retry."
         }
     }
 }
@@ -116,11 +124,12 @@ final class PhotoKitDelivery: PhotosDelivering {
     func deliverAddOnly(
         fileURL: URL, filename: String, format: ExportFormat
     ) async throws -> PhotosDeliveryResult {
-        let authorization = if let addOnlyAuthorization {
-            await addOnlyAuthorization()
-        } else {
-            await authorizationState(for: .addOnly, requestIfNeeded: true)
-        }
+        let authorization =
+            if let addOnlyAuthorization {
+                await addOnlyAuthorization()
+            } else {
+                await authorizationState(for: .addOnly, requestIfNeeded: true)
+            }
         guard authorization == .authorized else {
             throw PhotosDeliveryError.authorization(authorization)
         }
@@ -131,10 +140,9 @@ final class PhotoKitDelivery: PhotosDelivering {
             if let addOnlyTransaction {
                 try await addOnlyTransaction(fileURL, filename, format)
             } else {
+                // The placeholder identifier is ignored: add-only access cannot fetch the asset.
                 _ = try await createAsset(
-                    resource: .file(fileURL), filename: filename, format: format,
-                    requireIdentifier: false
-                )
+                    resource: .file(fileURL), filename: filename, format: format)
             }
         } catch let error as PhotosDeliveryError {
             throw error
@@ -177,9 +185,10 @@ final class PhotoKitDelivery: PhotosDelivering {
 
         let assetIdentifier: String
         do {
-            guard let identifier = try await createAsset(
-                resource: resource, filename: filename, format: format
-            ) else {
+            guard
+                let identifier = try await createAsset(
+                    resource: resource, filename: filename, format: format), !identifier.isEmpty
+            else {
                 throw PhotosDeliveryError.assetCreationFailed(
                     "Photos did not return an asset identifier.")
             }
@@ -214,11 +223,9 @@ final class PhotoKitDelivery: PhotosDelivering {
             await PHPhotoLibrary.requestAuthorization(for: accessLevel))
     }
 
+    /// Returns the new asset's placeholder identifier, if PhotoKit supplied one.
     private func createAsset(
-        resource: Resource,
-        filename: String,
-        format: ExportFormat,
-        requireIdentifier: Bool = true
+        resource: Resource, filename: String, format: ExportFormat
     ) async throws -> String? {
         let identifier = Mutex<String?>(nil)
         let uniformTypeIdentifier = format.utType.identifier
@@ -237,19 +244,10 @@ final class PhotoKitDelivery: PhotosDelivering {
             case .data(let data):
                 request.addResource(with: .photo, data: data, options: resourceOptions)
             }
-            if requireIdentifier {
-                let createdIdentifier = request.placeholderForCreatedAsset?.localIdentifier
-                identifier.withLock { $0 = createdIdentifier }
-            }
+            let createdIdentifier = request.placeholderForCreatedAsset?.localIdentifier
+            identifier.withLock { $0 = createdIdentifier }
         }
-        guard let assetIdentifier = identifier.withLock({ $0 }), !assetIdentifier.isEmpty else {
-            if requireIdentifier {
-                throw PhotosDeliveryError.assetCreationFailed(
-                    "Photos did not return an asset identifier.")
-            }
-            return nil
-        }
-        return assetIdentifier
+        return identifier.withLock { $0 }
     }
 
     private func addAsset(withIdentifier identifier: String, toAlbumNamed name: String) async throws {
