@@ -53,6 +53,135 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertFalse(app.alerts.firstMatch.exists, "Relaunch must not present an error alert.")
     }
 
+    func testImportCullEditUndoRedoSwitchRelaunchCompareAndExport() throws {
+        let library = ["-kromora-ui-test-library", UUID().uuidString]
+        let firstJPEG = try fixtureJPEG(color: .systemBlue)
+        let secondJPEG = try fixtureJPEG(color: .systemOrange)
+
+        app.launchArguments = library + [
+            "-kromora-ui-test-import-jpeg", firstJPEG.base64EncodedString(),
+            "-kromora-ui-test-import-jpeg", secondJPEG.base64EncodedString(),
+        ]
+        app.launch()
+        let firstPhoto = gridElement(containing: ["kromora-ui-test-import"])
+        XCTAssertTrue(firstPhoto.waitForExistence(timeout: 30), "First fixture should import.")
+        choose("Pick", from: "Flag", on: firstPhoto)
+        choose("4 Stars", from: "Rating", on: firstPhoto)
+
+        let firstGridItem = gridElement(containing: ["rated 4 of 5", "picked"])
+        XCTAssertTrue(firstGridItem.waitForExistence(timeout: 10), "Culling state should remain visible.")
+        firstGridItem.tap()
+        XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
+        let review = element("mobile-photo-review")
+        XCTAssertTrue(review.waitForExistence(timeout: 10))
+        let initialState = try XCTUnwrap(review.value as? String)
+        XCTAssertTrue(initialState.contains("asset "), "Review exposes the selected asset identity.")
+        XCTAssertTrue(initialState.contains("revision "), "Review exposes the edit revision.")
+        let firstAsset = try XCTUnwrap(value(after: "asset ", in: initialState))
+
+        app.buttons["Edit Photo"].tap()
+        let light = app.buttons["Light"]
+        XCTAssertTrue(light.waitForExistence(timeout: 10))
+        light.tap()
+        let exposure = app.sliders["Exposure"].firstMatch
+        XCTAssertTrue(exposure.waitForExistence(timeout: 10))
+        let initialEditorState = try XCTUnwrap(element("mobile-photo-editor").value as? String)
+        exposure.adjust(toNormalizedSliderPosition: 0.6)
+        wait(
+            for: NSPredicate(format: "value != %@", "+0.00 EV"), on: exposure,
+            "The real Exposure slider commits an edit.")
+        let canvas = element("mobile-photo-editor")
+        wait(for: NSPredicate(format: "value != %@", initialEditorState), on: canvas,
+             "The edit must update the active asset's value.")
+        let editedState = try XCTUnwrap(canvas.value as? String)
+        XCTAssertTrue(editedState.contains(firstAsset))
+        let editedRevision = try XCTUnwrap(value(after: "revision ", in: editedState))
+        let editedExposure = try XCTUnwrap(value(after: "exposure ", in: editedState))
+        XCTAssertNotEqual(editedExposure, "0.0", "Exposure must differ from its neutral value.")
+
+        let undo = app.buttons["mobile-edit-undo"]
+        XCTAssertTrue(undo.isEnabled, "An edit enables Undo.")
+        undo.tap()
+        wait(for: NSPredicate(format: "value CONTAINS %@", "exposure 0.0"), on: canvas, "Undo restores neutral exposure.")
+        let undoneState = try XCTUnwrap(canvas.value as? String)
+        XCTAssertTrue(undoneState.contains(firstAsset))
+        XCTAssertNotEqual(value(after: "revision ", in: undoneState), editedRevision)
+
+        let redo = app.buttons["mobile-edit-redo"]
+        XCTAssertTrue(redo.isEnabled, "Undo enables Redo.")
+        redo.tap()
+        wait(for: NSPredicate(format: "value CONTAINS %@", "exposure \(editedExposure)"), on: canvas, "Redo restores the edit.")
+        let redoneState = try XCTUnwrap(canvas.value as? String)
+        XCTAssertTrue(redoneState.contains(firstAsset))
+        XCTAssertNotEqual(value(after: "revision ", in: redoneState), value(after: "revision ", in: undoneState))
+
+        let libraryButton = app.buttons["Library"]
+        XCTAssertTrue(libraryButton.waitForExistence(timeout: 5))
+        libraryButton.tap()
+        firstGridItem.tap()
+        app.buttons["Edit Photo"].tap()
+        let next = app.buttons["Next Photo"]
+        wait(
+            for: NSPredicate(format: "isEnabled == true"), on: next,
+            "The second fixture should import as a distinct asset.")
+        next.tap()
+        let secondCanvas = element("mobile-photo-editor")
+        wait(for: NSPredicate(format: "value CONTAINS %@", "exposure 0.0"), on: secondCanvas, "Switching assets loads its own edit document.")
+        let secondState = try XCTUnwrap(secondCanvas.value as? String)
+        XCTAssertFalse(secondState.contains(firstAsset), "Asset switching changes identity.")
+        XCTAssertTrue(secondState.contains("revision 0"), "The untouched asset starts at revision zero.")
+        app.buttons["Previous Photo"].tap()
+        wait(for: NSPredicate(format: "value CONTAINS %@", firstAsset), on: secondCanvas, "Switching back restores the first asset.")
+        wait(for: NSPredicate(format: "value CONTAINS %@", "exposure \(editedExposure)"), on: secondCanvas, "Switching back restores its committed edit.")
+
+        app.terminate()
+        app.launchArguments = library
+        app.launch()
+        let persisted = gridElement(containing: ["rated 4 of 5", "picked"])
+        XCTAssertTrue(persisted.waitForExistence(timeout: 30), "Culling state survives relaunch.")
+        persisted.tap()
+        XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
+        let reopenedReview = element("mobile-photo-review")
+        wait(for: NSPredicate(format: "value CONTAINS %@", firstAsset), on: reopenedReview, "Relaunch restores the selected asset.")
+        XCTAssertFalse(app.alerts.firstMatch.exists, "Relaunch must not present an error alert.")
+
+        app.buttons["mobile-review-before-after"].tap()
+        wait(for: NSPredicate(format: "value CONTAINS %@", "Original"), on: reopenedReview, "Compare presents the original frame.")
+        app.buttons["Show Edited"].tap()
+        wait(for: NSPredicate(format: "value CONTAINS %@", "Edited"), on: reopenedReview, "Compare returns to the edited frame.")
+        app.buttons["Edit Photo"].tap()
+        let reopenedEditor = element("mobile-photo-editor")
+        wait(for: NSPredicate(format: "value CONTAINS %@", "exposure \(editedExposure)"), on: reopenedEditor, "Relaunch restores the edit value.")
+        app.buttons["mobile-single-image-export"].tap()
+        let prepare = app.buttons["Prepare"]
+        XCTAssertTrue(prepare.waitForExistence(timeout: 10))
+        prepare.tap()
+        XCTAssertTrue(app.navigationBars["Export Ready"].waitForExistence(timeout: 30))
+        let reopenedOutput = element("mobile-export-reopened-image")
+        XCTAssertTrue(reopenedOutput.waitForExistence(timeout: 10))
+        let expectedExportDimensions = UIDevice.current.userInterfaceIdiom == .pad
+            ? "1280 × 960 pixels"
+            : "1920 × 1440 pixels"
+        XCTAssertEqual(
+            reopenedOutput.value as? String, expectedExportDimensions,
+            "The staged export must reopen at the device's full render resolution.")
+        XCTAssertFalse(app.alerts.firstMatch.exists, "The workflow must not present an error alert.")
+    }
+
+    private func fixtureJPEG(color: UIColor) throws -> Data {
+        let size = CGSize(width: 640, height: 480)
+        let image = UIGraphicsImageRenderer(size: size).image { context in
+            color.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+        return try XCTUnwrap(image.jpegData(compressionQuality: 0.95))
+    }
+
+    private func value(after marker: String, in text: String) -> String? {
+        guard let range = text.range(of: marker) else { return nil }
+        return text[range.upperBound...].split(separator: ",", maxSplits: 1).first.map(String.init)
+    }
+
     func testLibraryReviewEditAndBackRestoresSelection() throws {
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 48))
         let image = renderer.image { context in

@@ -67,7 +67,13 @@
             let frames =
                 paneLayout(viewportSize).isSplit
                 ? "Original and Edited side by side" : showsOriginal ? "Original" : "Edited"
-            return "\(photoName), \(frames), \(canvasState.navigation.zoomAccessibilityValue)"
+            let presentation = "\(photoName), \(frames), \(canvasState.navigation.zoomAccessibilityValue)"
+            #if DEBUG
+                if MobileUITestLaunch.current != nil, let assetID = viewModel.activeAssetID {
+                    return "\(presentation), asset \(assetID), revision \(viewModel.editedThumbnailDocumentRevision(for: assetID)), exposure \(viewModel.document.light.exposure)"
+                }
+            #endif
+            return presentation
         }
 
         var body: some View {
@@ -510,6 +516,18 @@
             .padding(.horizontal)
             .padding(.vertical, 10)
             .background(.bar)
+            HStack(spacing: 12) {
+                Button("Undo", systemImage: "arrow.uturn.backward") { viewModel.undo() }
+                    .disabled(!viewModel.canUndo)
+                    .accessibilityIdentifier("mobile-edit-undo")
+                Button("Redo", systemImage: "arrow.uturn.forward") { viewModel.redo() }
+                    .disabled(!viewModel.canRedo)
+                    .accessibilityIdentifier("mobile-edit-redo")
+                Spacer()
+            }
+            .buttonStyle(.bordered)
+            .padding(.horizontal)
+            .padding(.bottom, 8)
             if viewModel.isAutoAdjustmentInProgress {
                 HStack(spacing: 10) {
                     ProgressView(value: viewModel.autoLook.autoAdjustmentProgress)
@@ -828,6 +846,14 @@
                 // alternative stay on screen in the half-height sheet.
                 Section("Ready for delivery") {
                     Label(result.fileName, systemImage: "photo")
+                    #if DEBUG
+                        if MobileUITestLaunch.current != nil {
+                            Text("Reopened image")
+                                .accessibilityElement()
+                                .accessibilityIdentifier("mobile-export-reopened-image")
+                                .accessibilityValue(reopenedImageDescription(result.fileURL))
+                        }
+                    #endif
                     if let deliveryFailure {
                         Label(deliveryFailure, systemImage: "exclamationmark.triangle")
                             .foregroundStyle(.red)
@@ -871,6 +897,17 @@
                 }
             }
         }
+
+        #if DEBUG
+            /// Reopen the staged file through UIKit so the app-level test checks the real encoded
+            /// output without exposing the app container's temporary file URL to XCTest.
+            private func reopenedImageDescription(_ url: URL) -> String {
+                guard let image = UIImage(contentsOfFile: url.path), let cgImage = image.cgImage else {
+                    return "Unreadable"
+                }
+                return "\(cgImage.width) × \(cgImage.height) pixels"
+            }
+        #endif
 
         private func beginPreparation() {
             guard !isPreparing else { return }

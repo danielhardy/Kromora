@@ -33,7 +33,7 @@
         /// Files picker's selection. Release builds do not contain it.
         struct MobileUITestLaunch {
             let libraryID: UUID
-            let importJPEG: Data?
+            let importJPEGs: [Data]
 
             static let current = MobileUITestLaunch(arguments: ProcessInfo.processInfo.arguments)
 
@@ -48,8 +48,12 @@
                 let requested = value(after: "-kromora-ui-test-library")
                 guard let id = requested.flatMap(UUID.init(uuidString:)) else { return nil }
                 libraryID = id
-                importJPEG = value(after: "-kromora-ui-test-import-jpeg")
-                    .flatMap { Data(base64Encoded: $0) }
+                importJPEGs = arguments.enumerated().compactMap { index, argument in
+                    guard argument == "-kromora-ui-test-import-jpeg",
+                        arguments.indices.contains(index + 1)
+                    else { return nil }
+                    return Data(base64Encoded: arguments[index + 1])
+                }
             }
 
             /// A private registry whose active library is an ordinary app-local instance, so

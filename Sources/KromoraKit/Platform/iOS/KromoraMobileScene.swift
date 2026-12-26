@@ -148,14 +148,25 @@
         #if DEBUG
             /// Hands the UI test's image to the same import entry point the Files picker uses.
             private func importUITestFixture(into viewModel: AppViewModel) async {
-                guard !didRunUITestImport, let data = MobileUITestLaunch.current?.importJPEG
+                guard !didRunUITestImport,
+                    let testLaunch = MobileUITestLaunch.current,
+                    !testLaunch.importJPEGs.isEmpty
                 else { return }
                 didRunUITestImport = true
                 await launch.waitForLibraryOpen()
-                let url = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("kromora-ui-test-import.jpg")
-                guard (try? data.write(to: url, options: .atomic)) != nil else { return }
-                viewModel.openImages(urls: [url])
+                let fixtureDirectory = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("ui-test-\(testLaunch.libraryID.uuidString)", isDirectory: true)
+                    .appendingPathComponent("imports", isDirectory: true)
+                try? FileManager.default.createDirectory(
+                    at: fixtureDirectory, withIntermediateDirectories: true)
+                let urls = testLaunch.importJPEGs.compactMap { jpeg -> URL? in
+                    let url = fixtureDirectory
+                        .appendingPathComponent("kromora-ui-test-import-\(UUID().uuidString).jpg")
+                    guard (try? jpeg.write(to: url, options: .atomic)) != nil else { return nil }
+                    return url
+                }
+                guard urls.count == testLaunch.importJPEGs.count else { return }
+                viewModel.openImages(urls: urls)
             }
         #endif
 
