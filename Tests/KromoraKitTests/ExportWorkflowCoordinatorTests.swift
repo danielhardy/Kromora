@@ -24,6 +24,27 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         func presentExportError(_ message: String) { errors.append(message) }
     }
 
+    private final class PhotosDelivery: PhotosDelivering {
+        var shouldFail = false
+        var deliveries: [(URL, String, ExportFormat)] = []
+
+        func deliver(
+            fileURL: URL, filename: String, format: ExportFormat, options: PhotosExportOptions
+        ) async throws -> PhotosDeliveryResult {
+            throw PhotosDeliveryError.libraryUnavailable("the read/write path is not used")
+        }
+
+        func deliverAddOnly(
+            fileURL: URL, filename: String, format: ExportFormat
+        ) async throws -> PhotosDeliveryResult {
+            deliveries.append((fileURL, filename, format))
+            if shouldFail {
+                throw PhotosDeliveryError.libraryUnavailable("Photos is unavailable")
+            }
+            return PhotosDeliveryResult(assetAdded: true)
+        }
+    }
+
     private func makeWorkflow(
         shareRoot: URL? = nil, sheets: any AppKitPanelPresenting = FakeSheets()
     ) -> (ExportWorkflowCoordinator, Destination) {
@@ -164,6 +185,56 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         XCTAssertEqual(workflow.stagedSingleExport, next)
         XCTAssertTrue(FileManager.default.fileExists(atPath: next.fileURL.path))
         workflow.discardStagedSingleExport()
+    }
+
+    func testPhotosDeliveryFailureKeepsStagedFileForRetryAndReceiptConsumesIt() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent(
+                "KromoraPhotosStagingTest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let photos = PhotosDelivery()
+        photos.shouldFail = true
+        let destination = Destination()
+        let workflow = ExportWorkflowCoordinator(
+            export: ExportCoordinator(engine: FakeRenderEngine(), photosDelivery: photos),
+            delivery: AppKitExportDelivery(),
+            destination: destination,
+            stagingRoot: root
+        )
+        let sourceBytes = Data([2, 3, 5, 7])
+        let request = ExportSingleRequest(
+            assetID: PhotoAssetID(rawValue: "photos-retry"),
+            source: ImageSource(
+                backing: .data(sourceBytes), kind: .standard,
+                nativeExtent: CGSize(width: 2, height: 2)),
+            document: EditDocument(), lut: nil, baseName: "Retry")
+        let stagedResult = await workflow.stageSingleExport(
+            request: request, options: ExportOptions(format: .png), fileName: "Retry.png")
+        let staged = try XCTUnwrap(stagedResult)
+        let stagedBytes = try Data(contentsOf: staged.fileURL)
+
+        do {
+            _ = try await workflow.deliverStagedSingleExportToPhotos(staged)
+            XCTFail("expected the injected Photos failure")
+        } catch {
+            XCTAssertEqual(
+                error as? PhotosDeliveryError, .libraryUnavailable("Photos is unavailable"))
+        }
+        XCTAssertEqual(workflow.stagedSingleExport, staged)
+        XCTAssertEqual(try Data(contentsOf: staged.fileURL), stagedBytes)
+        XCTAssertEqual(request.source.backing, .data(sourceBytes))
+
+        photos.shouldFail = false
+        let receipt = try await workflow.deliverStagedSingleExportToPhotos(staged)
+        XCTAssertTrue(receipt.assetAdded)
+        XCTAssertEqual(photos.deliveries.count, 2)
+        XCTAssertEqual(photos.deliveries[0].0, staged.fileURL)
+        XCTAssertEqual(photos.deliveries[0].1, staged.fileName)
+        XCTAssertEqual(photos.deliveries[0].2, .png)
+        XCTAssertNil(workflow.stagedSingleExport)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staged.fileURL.path))
+        XCTAssertEqual(request.source.backing, .data(sourceBytes))
     }
 
     func testFailedStagedSingleExportRemovesPartialFileAndReportsFailure() async {

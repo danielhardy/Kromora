@@ -21,7 +21,7 @@ enum PhotosAuthorizationState: String, Codable, Sendable, Equatable {
         case .restricted:
             return "Photos access is restricted by macOS or device policy and cannot be changed in Kromora."
         case .limited:
-            return "Photos access is limited. Allow full access in System Settings > Privacy & Security > Photos to retry album delivery."
+            return "Photos access is limited. Review Kromora’s Photos access in System Settings, then retry."
         }
     }
 }
@@ -79,15 +79,29 @@ protocol PhotosDelivering {
         format: ExportFormat,
         options: PhotosExportOptions
     ) async throws -> PhotosDeliveryResult
+
+    /// Adds a single completed export without reading the Photos library or modifying albums.
+    /// Mobile export uses this path so it needs only add-only permission.
+    func deliverAddOnly(
+        fileURL: URL, filename: String, format: ExportFormat
+    ) async throws -> PhotosDeliveryResult
 }
 
 /// Production PhotoKit adapter. It is called only after the file export has committed.
 @MainActor
 final class PhotoKitDelivery: PhotosDelivering {
     private let library: PHPhotoLibrary
+    private let addOnlyAuthorization: (@MainActor () async -> PhotosAuthorizationState)?
+    private let addOnlyTransaction: (@MainActor (URL, String, ExportFormat) async throws -> Void)?
 
-    init(library: PHPhotoLibrary = .shared()) {
+    init(
+        library: PHPhotoLibrary = .shared(),
+        addOnlyAuthorization: (@MainActor () async -> PhotosAuthorizationState)? = nil,
+        addOnlyTransaction: (@MainActor (URL, String, ExportFormat) async throws -> Void)? = nil
+    ) {
         self.library = library
+        self.addOnlyAuthorization = addOnlyAuthorization
+        self.addOnlyTransaction = addOnlyTransaction
     }
 
     func deliver(
@@ -97,6 +111,38 @@ final class PhotoKitDelivery: PhotosDelivering {
         options: PhotosExportOptions
     ) async throws -> PhotosDeliveryResult {
         try await deliver(resource: .file(fileURL), filename: filename, format: format, options: options)
+    }
+
+    func deliverAddOnly(
+        fileURL: URL, filename: String, format: ExportFormat
+    ) async throws -> PhotosDeliveryResult {
+        let authorization = if let addOnlyAuthorization {
+            await addOnlyAuthorization()
+        } else {
+            await authorizationState(for: .addOnly, requestIfNeeded: true)
+        }
+        guard authorization == .authorized else {
+            throw PhotosDeliveryError.authorization(authorization)
+        }
+        if let reason = library.unavailabilityReason {
+            throw PhotosDeliveryError.libraryUnavailable(reason.localizedDescription)
+        }
+        do {
+            if let addOnlyTransaction {
+                try await addOnlyTransaction(fileURL, filename, format)
+            } else {
+                _ = try await createAsset(
+                    resource: .file(fileURL), filename: filename, format: format,
+                    requireIdentifier: false
+                )
+            }
+        } catch let error as PhotosDeliveryError {
+            throw error
+        } catch {
+            if error is CancellationError { throw error }
+            throw PhotosDeliveryError.assetCreationFailed(error.localizedDescription)
+        }
+        return PhotosDeliveryResult(assetAdded: true)
     }
 
     /// For callers that already own the encoded bytes in memory. Exports written to disk use
@@ -121,7 +167,7 @@ final class PhotoKitDelivery: PhotosDelivering {
         format: ExportFormat,
         options: PhotosExportOptions
     ) async throws -> PhotosDeliveryResult {
-        let authorization = await authorizationState(requestIfNeeded: true)
+        let authorization = await authorizationState(for: .readWrite, requestIfNeeded: true)
         guard authorization == .authorized || authorization == .limited else {
             throw PhotosDeliveryError.authorization(authorization)
         }
@@ -131,7 +177,13 @@ final class PhotoKitDelivery: PhotosDelivering {
 
         let assetIdentifier: String
         do {
-            assetIdentifier = try await createAsset(resource: resource, filename: filename, format: format)
+            guard let identifier = try await createAsset(
+                resource: resource, filename: filename, format: format
+            ) else {
+                throw PhotosDeliveryError.assetCreationFailed(
+                    "Photos did not return an asset identifier.")
+            }
+            assetIdentifier = identifier
         } catch {
             throw PhotosDeliveryError.assetCreationFailed(error.localizedDescription)
         }
@@ -153,13 +205,21 @@ final class PhotoKitDelivery: PhotosDelivering {
         }
     }
 
-    private func authorizationState(requestIfNeeded: Bool) async -> PhotosAuthorizationState {
-        let current = Self.map(PHPhotoLibrary.authorizationStatus(for: .readWrite))
+    private func authorizationState(
+        for accessLevel: PHAccessLevel, requestIfNeeded: Bool
+    ) async -> PhotosAuthorizationState {
+        let current = Self.map(PHPhotoLibrary.authorizationStatus(for: accessLevel))
         guard current == .notDetermined, requestIfNeeded else { return current }
-        return Self.map(await PHPhotoLibrary.requestAuthorization(for: .readWrite))
+        return Self.map(
+            await PHPhotoLibrary.requestAuthorization(for: accessLevel))
     }
 
-    private func createAsset(resource: Resource, filename: String, format: ExportFormat) async throws -> String {
+    private func createAsset(
+        resource: Resource,
+        filename: String,
+        format: ExportFormat,
+        requireIdentifier: Bool = true
+    ) async throws -> String? {
         let identifier = Mutex<String?>(nil)
         let uniformTypeIdentifier = format.utType.identifier
         // PhotoKit invokes change blocks on an arbitrary serial queue. Keep this block explicitly
@@ -177,11 +237,17 @@ final class PhotoKitDelivery: PhotosDelivering {
             case .data(let data):
                 request.addResource(with: .photo, data: data, options: resourceOptions)
             }
-            let createdIdentifier = request.placeholderForCreatedAsset?.localIdentifier
-            identifier.withLock { $0 = createdIdentifier }
+            if requireIdentifier {
+                let createdIdentifier = request.placeholderForCreatedAsset?.localIdentifier
+                identifier.withLock { $0 = createdIdentifier }
+            }
         }
         guard let assetIdentifier = identifier.withLock({ $0 }), !assetIdentifier.isEmpty else {
-            throw PhotosDeliveryError.assetCreationFailed("Photos did not return an asset identifier.")
+            if requireIdentifier {
+                throw PhotosDeliveryError.assetCreationFailed(
+                    "Photos did not return an asset identifier.")
+            }
+            return nil
         }
         return assetIdentifier
     }

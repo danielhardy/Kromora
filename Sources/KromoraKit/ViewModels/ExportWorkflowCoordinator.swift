@@ -247,6 +247,26 @@ final class ExportWorkflowCoordinator {
         return nil
     }
 
+    /// Delivers a staged raster to Photos using the add-only adapter. The caller owns presentation;
+    /// failures leave the staged file available for another attempt or Files/share delivery.
+    func deliverStagedSingleExportToPhotos(
+        _ staged: StagedSingleExport
+    ) async throws -> PhotosDeliveryResult {
+        guard staged == stagedSingleExport else {
+            throw PhotosDeliveryError.libraryUnavailable("the staged export is no longer available")
+        }
+        let result = try await export.deliverAddOnly(
+            fileURL: staged.fileURL, filename: staged.fileName, format: staged.options.format
+        )
+        guard result.assetAdded else {
+            throw PhotosDeliveryError.assetCreationFailed(
+                "Photos did not confirm that the export was added.")
+        }
+        discardStagedSingleExport()
+        destination?.setExportStatus("Added \(staged.fileName) to Photos")
+        return result
+    }
+
     /// Share the active photo, or every selected photo when the selection has more than one item.
     func shareDialog() {
         guard let destination, !refusesNewExport() else { return }

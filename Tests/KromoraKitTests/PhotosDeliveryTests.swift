@@ -21,6 +21,9 @@ final class PhotosDeliveryTests: TempDirectoryTestCase {
         var calls: [Call] = []
         var result = PhotosDeliveryResult(assetAdded: true)
         var error: Error?
+        var addOnlyCalls: [(URL, String, ExportFormat)] = []
+        var addOnlyResult = PhotosDeliveryResult(assetAdded: true)
+        var addOnlyError: Error?
         var isScopeReleased: () -> Bool = { false }
 
         func deliver(
@@ -45,6 +48,14 @@ final class PhotosDeliveryTests: TempDirectoryTestCase {
             )
             if let error { throw error }
             return result
+        }
+
+        func deliverAddOnly(
+            fileURL: URL, filename: String, format: ExportFormat
+        ) async throws -> PhotosDeliveryResult {
+            addOnlyCalls.append((fileURL, filename, format))
+            if let addOnlyError { throw addOnlyError }
+            return addOnlyResult
         }
     }
 
@@ -75,6 +86,86 @@ final class PhotosDeliveryTests: TempDirectoryTestCase {
         XCTAssertEqual(try JSONDecoder().decode(PhotosExportOptions.self, from: encoded), options)
         XCTAssertEqual(PhotosAuthorizationState.denied.recoveryMessage?.contains("System Settings"), true)
         XCTAssertEqual(PhotosAuthorizationState.limited.recoveryMessage?.contains("limited"), true)
+    }
+
+    func testAddOnlyDeliveryUsesAddOnlyAuthorizationAndReturnsReceipt() async throws {
+        let file = tempDirectory.appendingPathComponent("export.jpg")
+        let bytes = Data([0x11, 0x22, 0x33])
+        try bytes.write(to: file)
+        var transactionCalls = 0
+        let delivery = PhotoKitDelivery(
+            addOnlyAuthorization: { .authorized },
+            addOnlyTransaction: { url, filename, format in
+                transactionCalls += 1
+                XCTAssertEqual(url, file)
+                XCTAssertEqual(filename, "export.jpg")
+                XCTAssertEqual(format, .jpeg)
+            }
+        )
+
+        let receipt = try await delivery.deliverAddOnly(
+            fileURL: file, filename: "export.jpg", format: .jpeg
+        )
+
+        XCTAssertEqual(receipt, PhotosDeliveryResult(assetAdded: true))
+        XCTAssertEqual(transactionCalls, 1)
+        XCTAssertEqual(
+            try Data(contentsOf: file), bytes, "delivery leaves its staged file intact")
+    }
+
+    func testAddOnlyAuthorizationRefusalDoesNotStartTransaction() async throws {
+        for state: PhotosAuthorizationState in [.denied, .restricted, .limited, .notDetermined] {
+            var transactionCalls = 0
+            let delivery = PhotoKitDelivery(
+                addOnlyAuthorization: { state },
+                addOnlyTransaction: { _, _, _ in transactionCalls += 1 }
+            )
+
+            do {
+                _ = try await delivery.deliverAddOnly(
+                    fileURL: tempDirectory.appendingPathComponent("unused.jpg"),
+                    filename: "unused.jpg", format: .jpeg
+                )
+                XCTFail("expected authorization refusal for \(state)")
+            } catch {
+                XCTAssertEqual(error as? PhotosDeliveryError, .authorization(state))
+            }
+            XCTAssertEqual(transactionCalls, 0)
+        }
+    }
+
+    func testAddOnlyTransactionFailureIsReportedAndCanBeRetried() async throws {
+        let file = tempDirectory.appendingPathComponent("retry.jpg")
+        let bytes = Data([0xA, 0xB])
+        try bytes.write(to: file)
+        var shouldFail = true
+        var transactionCalls = 0
+        let delivery = PhotoKitDelivery(
+            addOnlyAuthorization: { .authorized },
+            addOnlyTransaction: { _, _, _ in
+                transactionCalls += 1
+                if shouldFail {
+                    throw PhotosDeliveryError.libraryUnavailable("library offline")
+                }
+                shouldFail = true
+            }
+        )
+
+        do {
+            _ = try await delivery.deliverAddOnly(
+                fileURL: file, filename: "retry.jpg", format: .jpeg)
+            XCTFail("expected unavailable-library failure")
+        } catch {
+            XCTAssertEqual(error as? PhotosDeliveryError, .libraryUnavailable("library offline"))
+        }
+        shouldFail = false
+        let receipt = try await delivery.deliverAddOnly(
+            fileURL: file, filename: "retry.jpg", format: .jpeg)
+
+        XCTAssertTrue(receipt.assetAdded)
+        XCTAssertEqual(transactionCalls, 2)
+        XCTAssertEqual(
+            try Data(contentsOf: file), bytes, "a failed attempt and retry never alter the source")
     }
 
     func testSinglePhotosFailureLeavesCommittedFileAndReportsSeparateFailure() async throws {

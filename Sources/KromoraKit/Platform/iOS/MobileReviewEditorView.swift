@@ -206,6 +206,10 @@
                         cancelStagedExport: {
                             viewModel.exportWorkflow.discardStagedSingleExport()
                         },
+                        deliverToPhotos: { staged in
+                            try await viewModel.exportWorkflow
+                                .deliverStagedSingleExportToPhotos(staged)
+                        },
                         finishDelivery: { staged, completed, error in
                             viewModel.exportWorkflow.finishStagedSingleExport(
                                 staged, completed: completed, error: error
@@ -634,6 +638,7 @@
         let request: ExportSingleRequest
         let prepare: (ExportOptions, String) async -> StagedSingleExport?
         let cancelStagedExport: () -> Void
+        let deliverToPhotos: (StagedSingleExport) async throws -> PhotosDeliveryResult
         let finishDelivery: (StagedSingleExport, Bool, (any Error)?) -> String?
         @Environment(\.dismiss) private var dismiss
         @State private var format: ExportFormat
@@ -651,6 +656,7 @@
         @State private var preparationTask: Task<Void, Never>?
         @State private var isDeliveryPresented = false
         @State private var deliveryFailure: String?
+        @State private var isDeliveringToPhotos = false
 
         init(
             request: ExportSingleRequest,
@@ -659,11 +665,13 @@
             initialFilenamePolicy: ExportFilenamePolicy,
             prepare: @escaping (ExportOptions, String) async -> StagedSingleExport?,
             cancelStagedExport: @escaping () -> Void,
+            deliverToPhotos: @escaping (StagedSingleExport) async throws -> PhotosDeliveryResult,
             finishDelivery: @escaping (StagedSingleExport, Bool, (any Error)?) -> String?
         ) {
             self.request = request
             self.prepare = prepare
             self.cancelStagedExport = cancelStagedExport
+            self.deliverToPhotos = deliverToPhotos
             self.finishDelivery = finishDelivery
             _format = State(initialValue: initialFormat)
             _quality = State(initialValue: initialQuality)
@@ -820,7 +828,9 @@
                             value: ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
                         )
                     }
-                    Text("Save the rendered file to Files or share it with another app.")
+                    Text(
+                        "Add the rendered file to Photos, or save it to Files and share it with another app."
+                    )
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     if let deliveryFailure {
@@ -828,10 +838,19 @@
                             .foregroundStyle(.red)
                             .accessibilityIdentifier("mobile-single-image-delivery-failure")
                     }
+                    Button(
+                        isDeliveringToPhotos ? "Adding to Photos…" : "Add to Photos",
+                        systemImage: "photo.badge.plus"
+                    ) {
+                        addToPhotos(result)
+                    }
+                    .disabled(isDeliveringToPhotos)
+                    .accessibilityIdentifier("mobile-single-image-add-to-photos")
                     Button("Save or Share…", systemImage: "square.and.arrow.up") {
                         deliveryFailure = nil
                         isDeliveryPresented = true
                     }
+                    .disabled(isDeliveringToPhotos)
                     .accessibilityIdentifier("mobile-single-image-deliver")
                 }
             }
@@ -846,6 +865,27 @@
                 staged = await prepare(currentOptions, currentName)
                 isPreparing = false
                 preparationTask = nil
+            }
+        }
+
+        private func addToPhotos(_ result: StagedSingleExport) {
+            guard !isDeliveringToPhotos else { return }
+            deliveryFailure = nil
+            isDeliveringToPhotos = true
+            Task { @MainActor in
+                do {
+                    let receipt = try await deliverToPhotos(result)
+                    guard receipt.assetAdded else {
+                        throw PhotosDeliveryError.assetCreationFailed(
+                            "Photos did not confirm that the export was added."
+                        )
+                    }
+                    staged = nil
+                    dismiss()
+                } catch {
+                    deliveryFailure = "Photos delivery failed: \(error.localizedDescription)"
+                }
+                isDeliveringToPhotos = false
             }
         }
     }

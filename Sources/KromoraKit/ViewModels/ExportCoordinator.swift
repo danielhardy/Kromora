@@ -83,6 +83,17 @@ final class ExportCoordinator {
     var lutResolver: ((LUTID?, EditSourceReference?) -> CubeLUT?)?
     private let editStore: EditDocumentStore?
 
+    func deliverAddOnly(
+        fileURL: URL, filename: String, format: ExportFormat
+    ) async throws -> PhotosDeliveryResult {
+        guard let photosDelivery else {
+            throw PhotosDeliveryError.libraryUnavailable("Photos delivery is unavailable")
+        }
+        return try await photosDelivery.deliverAddOnly(
+            fileURL: fileURL, filename: filename, format: format
+        )
+    }
+
     init(
         engine: any RenderEngining = RenderEngine.shared,
         exportEngine: (any RenderEngining)? = nil,
