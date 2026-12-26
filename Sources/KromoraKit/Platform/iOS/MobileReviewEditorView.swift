@@ -1,5 +1,6 @@
 #if os(iOS)
     import SwiftUI
+    import UIKit
 
     enum MobileStage: Equatable {
         case library
@@ -204,6 +205,11 @@
                         },
                         cancelStagedExport: {
                             viewModel.exportWorkflow.discardStagedSingleExport()
+                        },
+                        finishDelivery: { delivered, failure in
+                            viewModel.exportWorkflow.finishStagedSingleExport(
+                                delivered: delivered, failure: failure
+                            )
                         }
                     )
                     .presentationDetents([.medium, .large])
@@ -628,6 +634,7 @@
         let request: ExportSingleRequest
         let prepare: (ExportOptions, String) async -> StagedSingleExport?
         let cancelStagedExport: () -> Void
+        let finishDelivery: (Bool, String?) -> Void
         @Environment(\.dismiss) private var dismiss
         @State private var format: ExportFormat
         @State private var quality: Double
@@ -642,6 +649,7 @@
         @State private var isPreparing = false
         @State private var staged: StagedSingleExport?
         @State private var preparationTask: Task<Void, Never>?
+        @State private var isDeliveryPresented = false
 
         init(
             request: ExportSingleRequest,
@@ -649,11 +657,13 @@
             initialQuality: Double,
             initialFilenamePolicy: ExportFilenamePolicy,
             prepare: @escaping (ExportOptions, String) async -> StagedSingleExport?,
-            cancelStagedExport: @escaping () -> Void
+            cancelStagedExport: @escaping () -> Void,
+            finishDelivery: @escaping (Bool, String?) -> Void
         ) {
             self.request = request
             self.prepare = prepare
             self.cancelStagedExport = cancelStagedExport
+            self.finishDelivery = finishDelivery
             _format = State(initialValue: initialFormat)
             _quality = State(initialValue: initialQuality)
             _appendsLook = State(initialValue: initialFilenamePolicy.appendsLook)
@@ -715,6 +725,19 @@
                             Button("Done") { dismiss() }
                         }
                     }
+                }
+            }
+            .sheet(isPresented: $isDeliveryPresented) {
+                if let staged {
+                    MobileExportActivitySheet(fileURL: staged.fileURL) { completed, error in
+                        isDeliveryPresented = false
+                        finishDelivery(completed, error?.localizedDescription)
+                        if completed {
+                            self.staged = nil
+                            dismiss()
+                        }
+                    }
+                    .ignoresSafeArea()
                 }
             }
             .onDisappear {
@@ -796,9 +819,13 @@
                             value: ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
                         )
                     }
-                    Text("The rendered file is staged and ready for the delivery step.")
+                    Text("Save the rendered file to Files or share it with another app.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                    Button("Save or Share…", systemImage: "square.and.arrow.up") {
+                        isDeliveryPresented = true
+                    }
+                    .accessibilityIdentifier("mobile-single-image-deliver")
                 }
             }
         }
@@ -814,5 +841,25 @@
                 preparationTask = nil
             }
         }
+    }
+
+    /// Presents the system's Files and sharing destinations for one already rendered file. The
+    /// completion callback is the lifetime boundary: the owner keeps the source file until UIKit
+    /// reports completion, cancellation, or provider failure.
+    @MainActor
+    private struct MobileExportActivitySheet: UIViewControllerRepresentable {
+        let fileURL: URL
+        let completion: @MainActor (Bool, (any Error)?) -> Void
+
+        func makeUIViewController(context: Context) -> UIActivityViewController {
+            let controller = UIActivityViewController(
+                activityItems: [fileURL], applicationActivities: nil)
+            controller.completionWithItemsHandler = { _, completed, _, error in
+                Task { @MainActor in completion(completed, error) }
+            }
+            return controller
+        }
+
+        func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
     }
 #endif

@@ -242,6 +242,20 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             app.navigationBars["Export Ready"].waitForExistence(timeout: 30),
             "Preparing stages the rendered file.")
         attachScreenshot(named: "export-ready")
+
+        let deliver = app.buttons["mobile-single-image-deliver"]
+        XCTAssertTrue(deliver.waitForExistence(timeout: 5))
+        deliver.tap()
+        XCTAssertTrue(
+            app.cells["Save to Files"].waitForExistence(timeout: 10),
+            "The native activity sheet offers Files delivery for the staged file.")
+        let sheetTop = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08))
+        let sheetBottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.92))
+        sheetTop.press(forDuration: 0.1, thenDragTo: sheetBottom)
+        XCTAssertTrue(
+            app.navigationBars["Export Ready"].waitForExistence(timeout: 10),
+            "Cancelling delivery keeps the staged export available.")
+        XCTAssertTrue(deliver.exists)
         app.buttons["Done"].tap()
         XCTAssertTrue(export.waitForExistence(timeout: 10))
         XCTAssertFalse(app.alerts.firstMatch.exists)

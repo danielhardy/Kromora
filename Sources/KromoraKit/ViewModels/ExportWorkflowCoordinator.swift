@@ -227,6 +227,17 @@ final class ExportWorkflowCoordinator {
         self.stagedSingleExport = nil
     }
 
+    /// A native destination's cancellation or failure leaves the staged file available for retry.
+    /// Only a destination-reported success consumes it; repeated callbacks are harmless.
+    func finishStagedSingleExport(delivered: Bool, failure: String? = nil) {
+        guard stagedSingleExport != nil else { return }
+        if delivered {
+            discardStagedSingleExport()
+        } else if let failure {
+            destination?.presentExportError("Delivery failed: \(failure)")
+        }
+    }
+
     /// Share the active photo, or every selected photo when the selection has more than one item.
     func shareDialog() {
         guard let destination, !refusesNewExport() else { return }

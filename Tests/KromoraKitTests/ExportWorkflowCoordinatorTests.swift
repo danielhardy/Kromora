@@ -108,6 +108,43 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         XCTAssertNil(workflow.stagedSingleExport)
     }
 
+    func testStagedSingleDeliveryRetainsFileForRetryAndConsumesOnlyReportedSuccess() async throws {
+        let destination = Destination()
+        let workflow = ExportWorkflowCoordinator(
+            export: ExportCoordinator(engine: FakeRenderEngine(), photosDelivery: nil),
+            delivery: AppKitExportDelivery(),
+            destination: destination
+        )
+        let sourceBytes = Data([4, 8, 15, 16, 23, 42])
+        let request = ExportSingleRequest(
+            assetID: PhotoAssetID(rawValue: "delivery-retry"),
+            source: ImageSource(
+                backing: .data(sourceBytes), kind: .standard,
+                nativeExtent: CGSize(width: 2, height: 1)),
+            document: EditDocument(), lut: nil, baseName: "Delivery")
+        let stageResult = await workflow.stageSingleExport(
+            request: request, options: ExportOptions(format: .png), fileName: "Delivery.png")
+        let staged = try XCTUnwrap(stageResult)
+
+        workflow.finishStagedSingleExport(
+            delivered: false, failure: "The destination refused the file")
+        XCTAssertEqual(workflow.stagedSingleExport, staged)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: staged.fileURL.path))
+        XCTAssertEqual(destination.errors, ["Delivery failed: The destination refused the file"])
+
+        // Dismissal is a cancellation, so retry sees the same staged output.
+        workflow.finishStagedSingleExport(delivered: false)
+        XCTAssertEqual(workflow.stagedSingleExport, staged)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: staged.fileURL.path))
+        XCTAssertEqual(request.source.backing, .data(sourceBytes))
+
+        workflow.finishStagedSingleExport(delivered: true)
+        workflow.finishStagedSingleExport(delivered: true)
+        XCTAssertNil(workflow.stagedSingleExport)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staged.fileURL.path))
+        XCTAssertEqual(request.source.backing, .data(sourceBytes))
+    }
+
     func testFailedStagedSingleExportRemovesPartialFileAndReportsFailure() async {
         let engine = FakeRenderEngine()
         await engine.setFailAfterWritingPartialStagingFile(true)
