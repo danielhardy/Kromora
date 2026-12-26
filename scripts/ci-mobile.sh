@@ -69,7 +69,7 @@ cd "$project_root"
 command_name="${1:-}"
 case "$command_name" in
     build|verify|audit|test|smoke|all|affected) ;;
-    *) print -u2 "usage: $0 {build|verify|audit|test|smoke|all|affected [--audit] [--smoke] [--pad] Suite ...}"; exit 2 ;;
+    *) print -u2 "usage: $0 {build|verify|audit|test|smoke|all|affected [--audit] [--smoke | --ui Class[/testMethod] ...] [--pad] Suite ...}"; exit 2 ;;
 esac
 
 # `affected` arguments.
@@ -89,7 +89,7 @@ if [[ "$command_name" == affected ]]; then
             --pad) affected_pad=1 ;;
             --ui)
                 shift
-                if (( $# == 0 )) || [[ "$1" == -* ]]; then
+                if (( $# == 0 )) || [[ -z "$1" || "$1" == -* ]]; then
                     print -u2 -- "--ui needs a Class[/testMethod]"
                     exit 2
                 fi
@@ -105,7 +105,7 @@ if [[ "$command_name" == affected ]]; then
         exit 2
     fi
     if (( ${#affected_suites} == 0 && ! affected_audit && ! affected_smoke && ! ${#affected_ui} )); then
-        print -u2 "affected needs at least one suite, --audit or --smoke"
+        print -u2 "affected needs at least one suite, --audit, --smoke or --ui"
         exit 2
     fi
 fi
@@ -913,7 +913,7 @@ do_smoke() {
 # selector cannot hide a misspelled selector in the same request.
 do_affected_ui() {
     write_environment
-    local form sim_id derived inventory enum_log enum_rc missing_file selector
+    local form sim_id derived inventory enum_log enum_rc missing_file
     for form in "${smoke_forms[@]}"; do
         ensure_destination "$form" KromoraMobile || return $?
         if [[ "$form" == phone ]]; then sim_id="$phone_sim_id"; else sim_id="$pad_sim_id"; fi
@@ -933,7 +933,7 @@ do_affected_ui() {
             return 3
         fi
         missing_file="$run_dir/ui-missing-$form.txt"
-        python3 - "$inventory" "$missing_file" "${affected_ui[@]}" <<'PY'
+        python3 - "$inventory" "$missing_file" "${affected_ui[@]}" <<'PY' || return 3
 import json, pathlib, sys
 inventory = json.loads(pathlib.Path(sys.argv[1]).read_text())
 tests = set()
@@ -949,9 +949,12 @@ for selector in sys.argv[3:]:
         missing.append(selector)
 pathlib.Path(sys.argv[2]).write_text("".join(item + "\n" for item in missing))
 PY
-        local -a only_ui=()
-        for selector in "${affected_ui[@]}"; do only_ui+=("$selector"); done
-        run_simulator_tests ui KromoraMobile "$smoke_timeout" "$form" "${only_ui[@]}" || return $?
+        # Recorded before the run: the valid selectors' ui-<form> step can pass, and steps.jsonl
+        # must still not read as all passed.
+        if [[ -s "$missing_file" ]]; then
+            record_step "ui-selectors-$form" incomplete "$enum_log" ""
+        fi
+        run_simulator_tests ui KromoraMobile "$smoke_timeout" "$form" "${affected_ui[@]}" || return $?
         if [[ -s "$missing_file" ]]; then
             print -u2 "incomplete gate: requested UI selector(s) matched no tests: $(<"$missing_file")"
             return 3
