@@ -228,14 +228,23 @@ final class ExportWorkflowCoordinator {
     }
 
     /// A native destination's cancellation or failure leaves the staged file available for retry.
-    /// Only a destination-reported success consumes it; repeated callbacks are harmless.
-    func finishStagedSingleExport(delivered: Bool, failure: String? = nil) {
-        guard stagedSingleExport != nil else { return }
-        if delivered {
-            discardStagedSingleExport()
-        } else if let failure {
-            destination?.presentExportError("Delivery failed: \(failure)")
+    /// Only a destination-reported success without an error consumes it. A callback for anything but
+    /// the current staged export is ignored, so a late one cannot remove another job's file.
+    ///
+    /// Returns the failure to show. The caller presents it beside the staged result: an app-level
+    /// alert would dismiss the sheet that owns the file, and with it the retry.
+    func finishStagedSingleExport(
+        _ export: StagedSingleExport, completed: Bool, error: (any Error)?
+    ) -> String? {
+        guard export == stagedSingleExport else { return nil }
+        if let error {
+            guard (error as? CocoaError)?.code != .userCancelled else { return nil }
+            let message = "Delivery failed: \(error.localizedDescription)"
+            destination?.setExportStatus(message)
+            return message
         }
+        if completed { discardStagedSingleExport() }
+        return nil
     }
 
     /// Share the active photo, or every selected photo when the selection has more than one item.

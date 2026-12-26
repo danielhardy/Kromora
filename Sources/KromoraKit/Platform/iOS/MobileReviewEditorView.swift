@@ -206,9 +206,9 @@
                         cancelStagedExport: {
                             viewModel.exportWorkflow.discardStagedSingleExport()
                         },
-                        finishDelivery: { delivered, failure in
+                        finishDelivery: { staged, completed, error in
                             viewModel.exportWorkflow.finishStagedSingleExport(
-                                delivered: delivered, failure: failure
+                                staged, completed: completed, error: error
                             )
                         }
                     )
@@ -634,7 +634,7 @@
         let request: ExportSingleRequest
         let prepare: (ExportOptions, String) async -> StagedSingleExport?
         let cancelStagedExport: () -> Void
-        let finishDelivery: (Bool, String?) -> Void
+        let finishDelivery: (StagedSingleExport, Bool, (any Error)?) -> String?
         @Environment(\.dismiss) private var dismiss
         @State private var format: ExportFormat
         @State private var quality: Double
@@ -650,6 +650,7 @@
         @State private var staged: StagedSingleExport?
         @State private var preparationTask: Task<Void, Never>?
         @State private var isDeliveryPresented = false
+        @State private var deliveryFailure: String?
 
         init(
             request: ExportSingleRequest,
@@ -658,7 +659,7 @@
             initialFilenamePolicy: ExportFilenamePolicy,
             prepare: @escaping (ExportOptions, String) async -> StagedSingleExport?,
             cancelStagedExport: @escaping () -> Void,
-            finishDelivery: @escaping (Bool, String?) -> Void
+            finishDelivery: @escaping (StagedSingleExport, Bool, (any Error)?) -> String?
         ) {
             self.request = request
             self.prepare = prepare
@@ -731,8 +732,8 @@
                 if let staged {
                     MobileExportActivitySheet(fileURL: staged.fileURL) { completed, error in
                         isDeliveryPresented = false
-                        finishDelivery(completed, error?.localizedDescription)
-                        if completed {
+                        deliveryFailure = finishDelivery(staged, completed, error)
+                        if completed, error == nil {
                             self.staged = nil
                             dismiss()
                         }
@@ -822,7 +823,13 @@
                     Text("Save the rendered file to Files or share it with another app.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                    if let deliveryFailure {
+                        Label(deliveryFailure, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("mobile-single-image-delivery-failure")
+                    }
                     Button("Save or Share…", systemImage: "square.and.arrow.up") {
+                        deliveryFailure = nil
                         isDeliveryPresented = true
                     }
                     .accessibilityIdentifier("mobile-single-image-deliver")

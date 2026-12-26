@@ -126,23 +126,44 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
             request: request, options: ExportOptions(format: .png), fileName: "Delivery.png")
         let staged = try XCTUnwrap(stageResult)
 
-        workflow.finishStagedSingleExport(
-            delivered: false, failure: "The destination refused the file")
+        let refusal = NSError(
+            domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError,
+            userInfo: [NSLocalizedDescriptionKey: "The destination refused the file"])
+        let failure = "Delivery failed: The destination refused the file"
+        XCTAssertEqual(
+            workflow.finishStagedSingleExport(staged, completed: false, error: refusal), failure)
+        // An error is never an acknowledgment, even beside a completed flag.
+        XCTAssertEqual(
+            workflow.finishStagedSingleExport(staged, completed: true, error: refusal), failure)
         XCTAssertEqual(workflow.stagedSingleExport, staged)
         XCTAssertTrue(FileManager.default.fileExists(atPath: staged.fileURL.path))
-        XCTAssertEqual(destination.errors, ["Delivery failed: The destination refused the file"])
+        XCTAssertEqual(destination.statuses.last, failure)
+        XCTAssertEqual(
+            destination.errors, [],
+            "An app-level alert would dismiss the sheet that keeps the file for retry.")
 
         // Dismissal is a cancellation, so retry sees the same staged output.
-        workflow.finishStagedSingleExport(delivered: false)
+        XCTAssertNil(workflow.finishStagedSingleExport(staged, completed: false, error: nil))
+        XCTAssertNil(
+            workflow.finishStagedSingleExport(
+                staged, completed: false, error: CocoaError(.userCancelled)))
         XCTAssertEqual(workflow.stagedSingleExport, staged)
         XCTAssertTrue(FileManager.default.fileExists(atPath: staged.fileURL.path))
         XCTAssertEqual(request.source.backing, .data(sourceBytes))
 
-        workflow.finishStagedSingleExport(delivered: true)
-        workflow.finishStagedSingleExport(delivered: true)
+        XCTAssertNil(workflow.finishStagedSingleExport(staged, completed: true, error: nil))
         XCTAssertNil(workflow.stagedSingleExport)
         XCTAssertFalse(FileManager.default.fileExists(atPath: staged.fileURL.path))
         XCTAssertEqual(request.source.backing, .data(sourceBytes))
+
+        // A late callback for the consumed export leaves the next one's file alone.
+        let nextResult = await workflow.stageSingleExport(
+            request: request, options: ExportOptions(format: .png), fileName: "Delivery.png")
+        let next = try XCTUnwrap(nextResult)
+        XCTAssertNil(workflow.finishStagedSingleExport(staged, completed: true, error: nil))
+        XCTAssertEqual(workflow.stagedSingleExport, next)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: next.fileURL.path))
+        workflow.discardStagedSingleExport()
     }
 
     func testFailedStagedSingleExportRemovesPartialFileAndReportsFailure() async {
