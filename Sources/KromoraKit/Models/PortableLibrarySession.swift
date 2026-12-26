@@ -1008,10 +1008,9 @@ final class PortableLibrarySession {
         return result
     }
 
-    nonisolated private static func membershipFingerprintOffMain(at rootURL: URL) async -> [String: Data]? {
-        await Task.detached(priority: .utility) {
-            membershipFingerprint(at: rootURL)
-        }.value
+    @concurrent
+    private static func membershipFingerprintOffMain(at rootURL: URL) async -> [String: Data]? {
+        membershipFingerprint(at: rootURL)
     }
 
     /// Restarts a culling drain held dirty across background suspension. Changes enqueued
