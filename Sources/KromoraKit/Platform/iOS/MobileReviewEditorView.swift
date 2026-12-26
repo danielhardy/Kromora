@@ -67,13 +67,24 @@
             let frames =
                 paneLayout(viewportSize).isSplit
                 ? "Original and Edited side by side" : showsOriginal ? "Original" : "Edited"
-            let presentation = "\(photoName), \(frames), \(canvasState.navigation.zoomAccessibilityValue)"
+            let zoom = canvasState.navigation.zoomAccessibilityValue
             #if DEBUG
                 if MobileUITestLaunch.current != nil, let assetID = viewModel.activeAssetID {
-                    return "\(presentation), asset \(assetID), revision \(viewModel.editedThumbnailDocumentRevision(for: assetID)), exposure \(viewModel.document.light.exposure)"
+                    // Ahead of the zoom, which stays last as it is for VoiceOver. `revision`
+                    // counts this process's edits; `saved edit` is the package's current
+                    // revision, which survives a relaunch.
+                    return [
+                        photoName,
+                        frames,
+                        "asset \(assetID)",
+                        "revision \(viewModel.editedThumbnailDocumentRevision(for: assetID))",
+                        "exposure \(viewModel.document.light.exposure)",
+                        "saved edit \(viewModel.durableCurrentEditRevision)",
+                        zoom,
+                    ].joined(separator: ", ")
                 }
             #endif
-            return presentation
+            return "\(photoName), \(frames), \(zoom)"
         }
 
         var body: some View {
@@ -109,10 +120,10 @@
                                         case .color:
                                             ColorInspectorView(viewModel: viewModel)
                                         case .look:
-                                            // Tools and picker take about 100 points. The floor
+                                            // Tools, history and picker take about 150 points. The floor
                                             // keeps rows usable on a short window, which scrolls.
                                             LookInspectorView(viewModel: viewModel)
-                                                .frame(height: max(320, lookPanelHeight - 100))
+                                                .frame(height: max(320, lookPanelHeight - 150))
                                         }
                                     }
                                     .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -851,7 +862,7 @@
                             Text("Reopened image")
                                 .accessibilityElement()
                                 .accessibilityIdentifier("mobile-export-reopened-image")
-                                .accessibilityValue(reopenedImageDescription(result.fileURL))
+                                .accessibilityValue(reopenedImageDescription(result))
                         }
                     #endif
                     if let deliveryFailure {
@@ -900,12 +911,30 @@
 
         #if DEBUG
             /// Reopen the staged file through UIKit so the app-level test checks the real encoded
-            /// output without exposing the app container's temporary file URL to XCTest.
-            private func reopenedImageDescription(_ url: URL) -> String {
-                guard let image = UIImage(contentsOfFile: url.path), let cgImage = image.cgImage else {
-                    return "Unreadable"
+            /// output without exposing the app container's temporary file URL to XCTest. The
+            /// average green level shows whether the edit reached the pixels.
+            private func reopenedImageDescription(_ result: StagedSingleExport) -> String {
+                guard let cgImage = UIImage(contentsOfFile: result.fileURL.path)?.cgImage,
+                    let space = CGColorSpace(name: CGColorSpace.sRGB)
+                else { return "Unreadable" }
+                var pixel = [UInt8](repeating: 0, count: 4)
+                let sampled = pixel.withUnsafeMutableBytes { bytes -> Bool in
+                    guard
+                        let context = CGContext(
+                            data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                            bytesPerRow: 4, space: space,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                    else { return false }
+                    context.draw(cgImage, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                    return true
                 }
-                return "\(cgImage.width) × \(cgImage.height) pixels"
+                guard sampled else { return "Unreadable" }
+                return [
+                    "\(cgImage.width) × \(cgImage.height) pixels",
+                    "green \(pixel[1])",
+                    "asset \(result.assetID.map { "\($0)" } ?? "none")",
+                    "revision \(result.revision)",
+                ].joined(separator: ", ")
             }
         #endif
 

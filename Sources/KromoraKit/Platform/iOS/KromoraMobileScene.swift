@@ -159,9 +159,10 @@
                     .appendingPathComponent("imports", isDirectory: true)
                 try? FileManager.default.createDirectory(
                     at: fixtureDirectory, withIntermediateDirectories: true)
-                let urls = testLaunch.importJPEGs.compactMap { jpeg -> URL? in
+                // Numbered in argument order, so the grid's name sort is the same on every run.
+                let urls = testLaunch.importJPEGs.enumerated().compactMap { index, jpeg -> URL? in
                     let url = fixtureDirectory
-                        .appendingPathComponent("kromora-ui-test-import-\(UUID().uuidString).jpg")
+                        .appendingPathComponent("kromora-ui-test-import-\(index + 1).jpg")
                     guard (try? jpeg.write(to: url, options: .atomic)) != nil else { return nil }
                     return url
                 }
