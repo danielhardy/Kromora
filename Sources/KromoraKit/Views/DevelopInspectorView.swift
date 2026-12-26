@@ -250,6 +250,9 @@ struct DevelopInspectorView: View {
         .opacity(enabled ? 1 : 0.55)
         .disabled(!enabled)
         .help(enabled ? "" : "Not supported by this RAW decoder")
+        #if os(iOS)
+            .modifier(UnsupportedControlReason(isSupported: enabled))
+        #endif
     }
 
     private func readout(for control: DevelopControl) -> String {
@@ -263,3 +266,22 @@ struct DevelopInspectorView: View {
         ColorSettingFormatting.tint(value)
     }
 }
+
+#if os(iOS)
+    /// `.help` is only an accessibility hint on iOS, so an unavailable control also says why on
+    /// screen. Applied outside the row's dimming so the reason stays legible.
+    private struct UnsupportedControlReason: ViewModifier {
+        let isSupported: Bool
+
+        func body(content: Content) -> some View {
+            VStack(alignment: .leading, spacing: 4) {
+                content
+                if !isSupported {
+                    Text("Not supported by this RAW decoder")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+#endif

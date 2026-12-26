@@ -12,10 +12,11 @@ struct ResetIconButton: View {
         let hint: String
     }
 
+    /// Shared with the inspector's other icon buttons, so they present one touch target.
     #if os(macOS)
-        private static let iconSide: CGFloat = 24
+        static let iconSide: CGFloat = 24
     #else
-        private static let iconSide: CGFloat = 32
+        static let iconSide: CGFloat = 32
     #endif
 
     let title: String

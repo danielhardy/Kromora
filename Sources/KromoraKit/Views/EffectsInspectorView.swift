@@ -17,9 +17,15 @@ struct EffectsInspectorView: View {
     @State private var vignetteAdvancedExpanded = false
     @State private var grainAdvancedExpanded = false
 
-    private static let sharpeningAdvanced: [DetailControl] = [.sharpeningRadius, .sharpeningDetail, .sharpeningMasking]
-    private static let noiseAdvanced: [DetailControl] = [.luminanceDetail, .luminanceContrast, .colorDetail, .colorContrast]
-    private static let vignetteAdvanced: [VignetteControl] = [.midpoint, .roundness, .feather, .highlights]
+    private static let sharpeningAdvanced: [DetailControl] = [
+        .sharpeningRadius, .sharpeningDetail, .sharpeningMasking,
+    ]
+    private static let noiseAdvanced: [DetailControl] = [
+        .luminanceDetail, .luminanceContrast, .colorDetail, .colorContrast,
+    ]
+    private static let vignetteAdvanced: [VignetteControl] = [
+        .midpoint, .roundness, .feather, .highlights,
+    ]
     private static let grainAdvanced: [GrainControl] = [.size, .roughness]
 
     var body: some View {
@@ -92,8 +98,10 @@ struct EffectsInspectorView: View {
                 ) {
                     VStack(alignment: .leading, spacing: 12) {
                         ForEach(Self.sharpeningAdvanced, id: \.self) { detailRow($0) }
-                        Text("Masking protects smooth areas; higher values restrict sharpening to stronger edges.")
-                            .font(.caption2).foregroundStyle(.secondary)
+                        Text(
+                            "Masking protects smooth areas; higher values restrict sharpening to stronger edges."
+                        )
+                        .font(.caption2).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -202,7 +210,10 @@ struct EffectsInspectorView: View {
             value: viewModel.detailBinding(for: control),
             range: control.range,
             neutral: control.neutral,
-            readout: { value in control == .sharpeningRadius ? String(format: "%.1f px", value) : String(format: "%.0f", value) },
+            readout: { value in
+                control == .sharpeningRadius
+                    ? String(format: "%.1f px", value) : String(format: "%.0f", value)
+            },
             reset: { viewModel.resetDetail(control) }
         )
     }
@@ -234,15 +245,21 @@ struct EffectsInspectorView: View {
     }
 
     private var sharpeningHasAdvancedAdjustments: Bool {
-        Self.sharpeningAdvanced.contains { $0.value(in: viewModel.document.effects.detail) != $0.neutral }
+        Self.sharpeningAdvanced.contains {
+            $0.value(in: viewModel.document.effects.detail) != $0.neutral
+        }
     }
 
     private var noiseHasAdvancedAdjustments: Bool {
-        Self.noiseAdvanced.contains { $0.value(in: viewModel.document.effects.detail) != $0.neutral }
+        Self.noiseAdvanced.contains {
+            $0.value(in: viewModel.document.effects.detail) != $0.neutral
+        }
     }
 
     private var vignetteHasAdvancedAdjustments: Bool {
-        Self.vignetteAdvanced.contains { $0.value(in: viewModel.document.effects.vignette) != $0.neutral }
+        Self.vignetteAdvanced.contains {
+            $0.value(in: viewModel.document.effects.vignette) != $0.neutral
+        }
     }
 
     private var grainHasAdvancedAdjustments: Bool {
@@ -265,7 +282,7 @@ struct EffectsInspectorView: View {
         } label: {
             Image(systemName: "slider.horizontal.3")
                 .font(.system(size: 11, weight: .medium))
-                .frame(width: 24, height: 24)
+                .frame(width: ResetIconButton.iconSide, height: ResetIconButton.iconSide)
                 .overlay(alignment: .topTrailing) {
                     if isModified && !isExpanded.wrappedValue {
                         Circle().fill(KromoraTheme.primaryAccent).frame(width: 5, height: 5)
@@ -359,10 +376,15 @@ struct InspectorAdvancedBand<Content: View>: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(KromoraTheme.advancedBand)
         .overlay(alignment: .top) { Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 1) }
-        .overlay(alignment: .bottom) { Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 1) }
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 1)
+        }
         .padding(.horizontal, -InspectorStyle.contentInset)
         .padding(.top, 12)
-        .transition(.modifier(active: BandRevealTransition(progress: 0), identity: BandRevealTransition(progress: 1)))
+        .transition(
+            .modifier(
+                active: BandRevealTransition(progress: 0),
+                identity: BandRevealTransition(progress: 1)))
     }
 }
 
@@ -382,7 +404,9 @@ private struct RevealHeightLayout: Layout {
         return CGSize(width: size.width, height: size.height * progress)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
         subviews.first?.place(
             at: bounds.origin, anchor: .topLeading,
             proposal: ProposedViewSize(width: bounds.width, height: nil)
@@ -445,8 +469,7 @@ private struct EffectsValueRow<Accessory: View>: View {
                 accessibilityTitle: title,
                 accessibilityReadout: readout(value),
                 onEditingChanged: { editing in
-                    if editing { beginInteraction() }
-                    else { endInteraction() }
+                    if editing { beginInteraction() } else { endInteraction() }
                 },
                 onReset: reset
             )

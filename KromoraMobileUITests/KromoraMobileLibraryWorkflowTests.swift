@@ -531,6 +531,26 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(color.waitForExistence(timeout: 10))
         color.tap()
         wait(for: selected, on: color, "Color should be selectable.")
+
+        let effects = app.buttons["Effects"]
+        effects.tap()
+        wait(for: selected, on: effects, "Effects should be selectable.")
+        let texture = app.buttons["Texture"].firstMatch
+        XCTAssertTrue(texture.waitForExistence(timeout: 5))
+        texture.tap()
+        let textureField = app.textFields["Texture"].firstMatch
+        XCTAssertTrue(textureField.waitForExistence(timeout: 5))
+        textureField.typeText("25\n")
+        XCTAssertTrue(texture.waitForExistence(timeout: 5))
+        XCTAssertEqual(texture.value as? String, "+25")
+        app.buttons["mobile-edit-undo"].tap()
+        wait(
+            for: NSPredicate(format: "value == %@", "+0"), on: texture,
+            "One undo should remove the whole numeric entry.")
+        // The toggle trait changes the element type, so match on the label alone.
+        app.descendants(matching: .any)["Advanced Sharpening controls"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Masking"].firstMatch.waitForExistence(timeout: 5))
+
         let light = app.buttons["Light"]
         light.tap()
         wait(for: selected, on: light, "Light should be selectable.")

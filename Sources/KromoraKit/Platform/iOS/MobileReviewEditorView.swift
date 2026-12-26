@@ -137,15 +137,18 @@
                             }
                         }
                         .frame(
-                            minHeight: browsesLooks ? lookPanelHeight : nil, maxHeight: panelLimit)
+                            minHeight: browsesLooks ? lookPanelHeight : nil, maxHeight: panelLimit
+                        )
                         .background(.regularMaterial)
                     }
                 }
                 .background(KromoraTheme.canvasBackground)
-                .sheet(isPresented: Binding(
-                    get: { viewModel.lookSave.isSheetPresented },
-                    set: { if !$0 { viewModel.dismissSaveLook() } }
-                )) {
+                .sheet(
+                    isPresented: Binding(
+                        get: { viewModel.lookSave.isSheetPresented },
+                        set: { if !$0 { viewModel.dismissSaveLook() } }
+                    )
+                ) {
                     // Full height: a medium detent truncates the omitted-edits warning.
                     LookSaveSheet(coordinator: viewModel.lookSave)
                         .presentationDetents([.large])
