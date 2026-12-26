@@ -11,11 +11,9 @@ struct ColorInspectorView: View {
 
     @State private var whiteBalanceExpanded = true
     @State private var colorExpanded = true
-#if os(macOS)
     @State private var mixerExpanded = false
     @State private var gradingExpanded = false
     @State private var selectedMixerChannel: ColorMixerChannelName = .red
-#endif
 
     var body: some View {
         InspectorScrollingContent {
@@ -23,19 +21,8 @@ struct ColorInspectorView: View {
                 header
                 whiteBalanceSection
                 colorSection
-#if os(macOS)
                 mixerSection
                 gradingSection
-#else
-                if viewModel.document.color.hasMixerOrGradingAdjustments {
-                    Label(
-                        "Color Mixer or Grading edits are applied to this photo. Edit them on Mac.",
-                        systemImage: "info.circle"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                }
-#endif
             }
             .padding(InspectorStyle.contentInset)
         }
@@ -190,7 +177,6 @@ struct ColorInspectorView: View {
         }
     }
 
-#if os(macOS)
     private var mixerSection: some View {
         InspectorDisclosure(
             "Color Mixer / HSL",
@@ -268,8 +254,6 @@ struct ColorInspectorView: View {
         }
     }
 
-#endif
-
     private func valueRow(
         title: String,
         value: Binding<Double>,
@@ -316,7 +300,6 @@ struct ColorInspectorView: View {
         { value in String(format: "%.0f", value) }
     }
 
-#if os(macOS)
     private func gradingGlobalFieldFormat(
         for control: ColorGradingGlobalControl
     ) -> FloatingPointFormatStyle<Double> {
@@ -324,10 +307,8 @@ struct ColorInspectorView: View {
             ? ColorSettingFormatting.signedWholeNumberFormat
             : ColorSettingFormatting.wholeNumberFormat
     }
-#endif
 }
 
-#if os(macOS)
 /// Eight hue-neighborhood chips. Selection is view-local; an edit dot marks non-identity channels.
 private struct ColorMixerChannelStrip: View {
     @Binding var selected: ColorMixerChannelName
@@ -375,6 +356,9 @@ private struct ColorMixerChannelStrip: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+#if os(iOS)
+                .frame(minWidth: 44, minHeight: 44)
+#endif
                 .help(channel.title)
                 .accessibilityLabel("\(channel.title) mixer channel")
                 .accessibilityValue(selected == channel ? "Selected" : "Not selected")
@@ -471,8 +455,6 @@ private struct ColorMixerChannelPanel: View {
     }
 }
 
-#endif
-
 /// Shared slider + numeric-entry row for the supported baseline Color controls.
 private struct ColorValueRow: View {
     let title: String
@@ -555,7 +537,6 @@ private struct ColorValueRow: View {
     }
 }
 
-#if os(macOS)
 /// The rasterized hue field, with each pixel mapped through the persisted wheel convention.
 struct ColorGradingWheelDisc: View {
     private static let rasterSide = 512
@@ -644,9 +625,27 @@ private struct ColorGradingZoneUnit: View {
     let beginInteraction: () -> Void
     let endInteraction: () -> Void
 
-    private let wheelDiameter: CGFloat = 112
-    private let arcWidth: CGFloat = 22
-    private let arcHeight: CGFloat = 112
+    private var wheelDiameter: CGFloat {
+#if os(iOS)
+        144
+#else
+        112
+#endif
+    }
+    private var arcWidth: CGFloat {
+#if os(iOS)
+        44
+#else
+        22
+#endif
+    }
+    private var arcHeight: CGFloat {
+#if os(iOS)
+        144
+#else
+        112
+#endif
+    }
 
     var body: some View {
         VStack(spacing: 4) {
@@ -699,6 +698,37 @@ private struct ColorGradingZoneUnit: View {
                 .font(.subheadline.weight(.semibold))
                 .frame(maxWidth: .infinity)
                 .accessibilityAddTraits(.isHeader)
+
+#if os(iOS)
+            ColorValueRow(
+                title: "\(title) Hue",
+                value: Binding(get: { wheel.hue }, set: { wheel.hue = $0 }),
+                range: ColorGradingWheel.hueRange,
+                neutral: ColorGradingWheel.neutral.hue,
+                trackStyle: .hue,
+                readout: { "\(Int($0.rounded()))°" },
+                fieldFormat: ColorSettingFormatting.wholeNumberFormat,
+                reset: reset,
+                resetActionTitle: "Reset \(title) color grading",
+                beginInteraction: beginInteraction,
+                endInteraction: endInteraction,
+                usesTemperatureSlider: false
+            )
+            ColorValueRow(
+                title: "\(title) Saturation",
+                value: Binding(get: { wheel.saturation }, set: { wheel.saturation = $0 }),
+                range: ColorGradingWheel.saturationRange,
+                neutral: ColorGradingWheel.neutral.saturation,
+                trackStyle: .saturation,
+                readout: { "\(Int($0.rounded()))%" },
+                fieldFormat: ColorSettingFormatting.wholeNumberFormat,
+                reset: reset,
+                resetActionTitle: "Reset \(title) color grading",
+                beginInteraction: beginInteraction,
+                endInteraction: endInteraction,
+                usesTemperatureSlider: false
+            )
+#endif
         }
         .padding(.vertical, 5)
         .accessibilityElement(children: .contain)
@@ -1008,5 +1038,3 @@ private struct ColorGradingWheelControl: View {
         )
     }
 }
-
-#endif

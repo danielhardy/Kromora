@@ -96,6 +96,57 @@ final class ColorInspectorTests: TempDirectoryTestCase {
         XCTAssertEqual(viewModel.adjustmentValue(for: .temperature), 9100)
     }
 
+    func testMixerAndGradingValuesFollowTheirPhotoAcrossSourceSwitches() async throws {
+        let first = try Fixtures.writeGradientPNG(
+            width: 32, height: 24, named: "color-mixer-first.png", in: tempDirectory)
+        let second = try Fixtures.writeGradientPNG(
+            width: 32, height: 24, named: "color-mixer-second.png", in: tempDirectory)
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine())
+
+        viewModel.openImage(url: first)
+        try await waitUntil("the first image to load") {
+            viewModel.sourceName == "color-mixer-first.png"
+        }
+        viewModel.mixerBinding(for: .blue, control: .hue).wrappedValue = -18
+        viewModel.gradingBinding(for: .shadows, control: .saturation).wrappedValue = 42
+
+        viewModel.openImage(url: second)
+        try await waitUntil("the second image to load") {
+            viewModel.sourceName == "color-mixer-second.png"
+        }
+        XCTAssertEqual(viewModel.mixerChannelValue(.blue), .neutral)
+        XCTAssertEqual(viewModel.gradingWheelValue(.shadows), .neutral)
+
+        viewModel.mixerBinding(for: .red, control: .luminance).wrappedValue = 15
+        viewModel.openImage(url: first)
+        try await waitUntil("the first image to reopen") {
+            viewModel.sourceName == "color-mixer-first.png"
+        }
+        XCTAssertEqual(viewModel.mixerChannelValue(.blue), ColorMixerChannel(hue: -18))
+        XCTAssertEqual(viewModel.mixerChannelValue(.red), .neutral)
+        XCTAssertEqual(viewModel.gradingWheelValue(.shadows), ColorGradingWheel(saturation: 42))
+    }
+
+    func testMixerAndGradingGestureCreatesOneUndoStep() async throws {
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine())
+        try await openStandardImage(viewModel)
+        let startingUndoDepth = viewModel.undoDepth
+
+        viewModel.beginPreviewInteraction()
+        for value in stride(from: 0.0, through: 40.0, by: 5.0) {
+            viewModel.mixerBinding(for: .cyan, control: .saturation).wrappedValue = value
+            viewModel.gradingBinding(for: .highlights, control: .hue).wrappedValue = value * 2
+        }
+        viewModel.endPreviewInteraction()
+
+        XCTAssertEqual(viewModel.mixerChannelValue(.cyan).saturation, 40)
+        XCTAssertEqual(viewModel.gradingWheelValue(.highlights).hue, 80)
+        XCTAssertEqual(viewModel.undoDepth, startingUndoDepth + 1)
+        viewModel.undo()
+        XCTAssertEqual(viewModel.mixerChannelValue(.cyan), .neutral)
+        XCTAssertEqual(viewModel.gradingWheelValue(.highlights), .neutral)
+    }
+
     func testWhiteBalancePresetsUseTheEditableDocumentAndUndoHistory() async throws {
         let viewModel = makeAppViewModel(engine: FakeRenderEngine())
         try await openStandardImage(viewModel)
