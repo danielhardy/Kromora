@@ -570,6 +570,117 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertEqual(exposure.value as? String, "+0.00 EV")
     }
 
+    /// Handles take double-taps only where they are drawn, so the last step also catches a handle
+    /// that has drifted away from its point on the curve.
+    func testToneCurvePointDragNumericEntryDoubleTapDeleteAndUndo() throws {
+        let size = CGSize(width: 640, height: 480)
+        let image = UIGraphicsImageRenderer(size: size).image { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+        let jpeg = try XCTUnwrap(image.jpegData(compressionQuality: 0.9))
+        app.launchArguments = [
+            "-kromora-ui-test-library", UUID().uuidString,
+            "-kromora-ui-test-import-jpeg", jpeg.base64EncodedString(),
+        ]
+        app.launch()
+        let photo = gridElement(containing: ["kromora-ui-test-import"])
+        XCTAssertTrue(photo.waitForExistence(timeout: 30))
+        photo.tap()
+        XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
+        app.buttons["Edit Photo"].tap()
+        XCTAssertTrue(app.buttons["Light"].waitForExistence(timeout: 10))
+        app.buttons["Light"].tap()
+        // The toggle trait changes the element type, so match on the label alone.
+        let tone = app.descendants(matching: .any)["Tone"].firstMatch
+        XCTAssertTrue(tone.waitForExistence(timeout: 5))
+        tone.tap()
+
+        let graph = element("Master tone curve")
+        XCTAssertTrue(graph.waitForExistence(timeout: 5))
+        let points = app.buttons.matching(NSPredicate(format: "label == %@", "Tone curve point"))
+        XCTAssertEqual(points.count, 2)
+        // The inspector scrolls inside the mobile panel, and the graph takes its own touches:
+        // scroll the panel from beside Undo, then the inspector from its section title.
+        func scroll(from start: XCUICoordinate, by distance: CGFloat) {
+            start.press(
+                forDuration: 0.05,
+                thenDragTo: start.withOffset(CGVector(dx: 0, dy: -distance)),
+                withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        let undo = app.buttons["mobile-edit-undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 5))
+        let panelTop = undo.frame.minY - 60
+        scroll(
+            from: app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: app.frame.maxX - 40, dy: undo.frame.midY)),
+            by: 160)
+        let toggle = app.descendants(matching: .any)["Tone Curve"].firstMatch
+        scroll(
+            from: toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)),
+            by: toggle.frame.minY - panelTop + 25)
+        XCTAssertLessThan(
+            graph.frame.minY + graph.frame.width * 0.75, app.frame.maxY - 40,
+            "The part of the graph the test touches is on screen.")
+        // The plot is inset nine points from the graph edge.
+        let side = app.buttons["Master channel"].frame.width * 4
+        func location(input: CGFloat, output: CGFloat) -> XCUICoordinate {
+            graph.coordinate(withNormalizedOffset: .zero).withOffset(
+                CGVector(dx: 9 + input * (side - 18), dy: 9 + (1 - output) * (side - 18)))
+        }
+        location(input: 0.5, output: 0.5).tap()
+        let delete = app.buttons["Delete point"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 5), "A tap on the curve adds a point.")
+        XCTAssertEqual(points.count, 3)
+
+        location(input: 0.5, output: 0.5)
+            .press(forDuration: 0.1, thenDragTo: location(input: 0.5, output: 0.75))
+        let output = app.buttons["Tone curve point output"].firstMatch
+        XCTAssertTrue(output.waitForExistence(timeout: 5))
+        let dragged = try XCTUnwrap(Double(output.value as? String ?? ""))
+        XCTAssertEqual(dragged, 0.75, accuracy: 0.04, "A finished drag keeps the new output.")
+        attachScreenshot(named: "tone-curve-dragged-point")
+        app.buttons["mobile-edit-undo"].tap()
+        wait(
+            for: NSPredicate(format: "value == %@", "0.50"), on: output,
+            "One undo removes the whole drag.")
+
+        // Undo scrolled the panel back. Bring the readout on screen here: a tap that XCUITest
+        // has to scroll for can land while the panel is still moving.
+        scroll(from: toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)), by: 440)
+        output.tap()
+        let field = app.textFields["Tone curve point output"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("0.7\n")
+        wait(
+            for: NSPredicate(format: "value == %@", "0.70"), on: output,
+            "An exact output applies to the selected point.")
+
+        location(input: 0.5, output: 0.7).doubleTap()
+        wait(
+            for: NSPredicate { _, _ in points.count == 2 }, on: graph,
+            "A double tap on the drawn handle deletes the point.")
+
+        let channel = app.buttons["Master channel"]
+        func scrollFurther() {
+            scroll(
+                from: channel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)),
+                by: 150)
+        }
+        scrollFurther()
+        app.descendants(matching: .any)["Advanced Curve"].firstMatch.tap()
+        let region = app.sliders["Highlights"]
+        XCTAssertTrue(region.waitForExistence(timeout: 5))
+        if !region.isHittable { scrollFurther() }
+        let neutral = try XCTUnwrap(region.value as? String)
+        region.adjust(toNormalizedSliderPosition: 0.9)
+        wait(for: NSPredicate(format: "value != %@", neutral), on: region, "The drag applies.")
+        app.buttons["mobile-edit-undo"].tap()
+        wait(
+            for: NSPredicate(format: "value == %@", neutral), on: region,
+            "One undo removes the whole parametric drag.")
+    }
+
     func testBundledLookAppliesAtAnIntensityAndResets() throws {
         let size = CGSize(width: 640, height: 480)
         let image = UIGraphicsImageRenderer(size: size).image { context in

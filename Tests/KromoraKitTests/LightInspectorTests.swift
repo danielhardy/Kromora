@@ -58,6 +58,26 @@ final class LightInspectorTests: TempDirectoryTestCase {
         XCTAssertEqual(viewModel.document.light.whites, 20)
     }
 
+    func testCancelledCurveDragRestoresTheDocumentAndRecordsNoUndoStep() {
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine())
+        viewModel.updateDocument { $0.light.exposure = 1 }
+        viewModel.updateDocument(preservingAutoResult: true) {
+            $0.lastAutoRunFingerprint = AutoRunFingerprint(sourceFingerprint: "source", documentHash: "document")
+        }
+        let original = viewModel.document
+        let depth = viewModel.undoDepth
+
+        viewModel.beginPreviewInteraction()
+        viewModel.addToneCurvePoint(input: 0.5, channel: .red)
+        _ = viewModel.moveToneCurvePoint(fromInput: 0.5, input: 0.5, output: 0.8, channel: .red)
+        XCTAssertNotEqual(viewModel.document, original)
+        viewModel.restoreLightAfterCancelledDrag(from: original)
+        viewModel.endPreviewInteraction()
+
+        XCTAssertEqual(viewModel.document, original)
+        XCTAssertEqual(viewModel.undoDepth, depth)
+    }
+
     func testToneCurveResetClearsOnlySelectedChannelAndIsUndoable() {
         let viewModel = makeAppViewModel(engine: FakeRenderEngine())
         let masterCurve = LightToneCurve(points: [

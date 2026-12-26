@@ -35,6 +35,18 @@ extension AppViewModel {
 
     var hasLightAdjustments: Bool { !document.light.isIdentity }
 
+    /// Put back the Light values from before a drag the system cancelled. Call it inside the drag's
+    /// undo group, so ending the group records nothing.
+    func restoreLightAfterCancelledDrag(from original: EditDocument) {
+        // Preserving Auto state keeps the restore from counting as a manual edit of its own.
+        updateDocument(
+            debounced: true, invalidatesComparisonBaseline: false, preservingAutoResult: true
+        ) {
+            $0.light = original.light
+            $0.lastAutoRunFingerprint = original.lastAutoRunFingerprint
+        }
+    }
+
     /// Replace a curve point while keeping its slot ordered between adjacent controls.
     func setToneCurvePoint(_ point: LightCurvePoint, input: Double? = nil, output: Double? = nil,
                            channel: ToneCurveChannel = .master) {

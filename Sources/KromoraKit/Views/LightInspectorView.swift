@@ -134,6 +134,11 @@ private struct ToneCurveEditor: View {
     let viewModel: AppViewModel
     @State private var curveDrag: CurveDragState?
     @State private var selectedPointInput: Double?
+#if os(iOS)
+    // Gesture state also resets when the system cancels a drag, which reports no end.
+    @GestureState private var isCurveDragActive = false
+    @State private var documentBeforeDrag: EditDocument?
+#endif
     @Binding var channel: ToneCurveChannel
 
     private enum CurveDragState: Equatable {
@@ -171,6 +176,12 @@ private struct ToneCurveEditor: View {
                     // drag operation. Handle views only provide their double-click removal gesture;
                     // selecting and moving every point therefore uses one graph coordinate space.
                     .gesture(curveDragGesture(size: size))
+#if os(iOS)
+                    // A finished drag has already cleared its state in `onEnded`.
+                    .onChange(of: isCurveDragActive) { _, active in
+                        if !active { cancelCurveDrag() }
+                    }
+#endif
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel("\(channel.rawValue) tone curve")
                 }
@@ -317,6 +328,8 @@ private struct ToneCurveEditor: View {
                     .disabled(editablePoints.first == point || editablePoints.last == point)
                     .accessibilityHint("Curve endpoints cannot be deleted")
                 }
+                // Selecting another point closes an open entry rather than retargeting it.
+                .id(editablePoints.firstIndex(of: point))
             }
         }
         .padding(.top, 4)
@@ -427,6 +440,11 @@ private struct ToneCurveEditor: View {
             .frame(width: 2 * LightToneCurve.handleRadius, height: 2 * LightToneCurve.handleRadius)
             .shadow(radius: 1)
             .contentShape(Circle())
+#if os(iOS)
+            // Size the touch target before positioning: a frame applied afterwards moves the handle.
+            .frame(width: 44, height: 44)
+            .contentShape(Circle())
+#endif
             .position(position(for: point, in: size))
         .simultaneousGesture(
             SpatialTapGesture(count: 2)
@@ -448,13 +466,16 @@ private struct ToneCurveEditor: View {
             viewModel.setToneCurvePoint(point, output: output, channel: channel)
         }
 #if os(iOS)
-        .frame(width: 44, height: 44)
-        .contentShape(Circle())
+        // VoiceOver activation selects the point, which reveals its numeric fields and Delete.
+        .accessibilityAction { selectedPointInput = point.input }
 #endif
     }
 
     private func curveDragGesture(size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 0)
+#if os(iOS)
+            .updating($isCurveDragActive) { _, active, _ in active = true }
+#endif
             .onChanged { value in
                 updateCurveDrag(at: value.location, translation: value.translation, in: size)
             }
@@ -471,6 +492,9 @@ private struct ToneCurveEditor: View {
         let hasMoved = translation.width != 0 || translation.height != 0
 
         if curveDrag == nil {
+#if os(iOS)
+            documentBeforeDrag = viewModel.document
+#endif
             let curve = viewModel.document.light.toneCurve(for: channel)
             if let existing = curve.nearestHandle(to: location, in: size, hitRadius: pointHitRadius) {
                 viewModel.beginPreviewInteraction()
@@ -521,6 +545,17 @@ private struct ToneCurveEditor: View {
         curveDrag = nil
         viewModel.endPreviewInteraction()
     }
+
+#if os(iOS)
+    private func cancelCurveDrag() {
+        guard curveDrag != nil else { return }
+        if let documentBeforeDrag {
+            viewModel.restoreLightAfterCancelledDrag(from: documentBeforeDrag)
+        }
+        selectedPointInput = nil
+        finishCurveDrag()
+    }
+#endif
 
     private func coordinate(for location: CGPoint, in size: CGSize) -> (input: Double, output: Double) {
         let width = max(size.width, 1)
@@ -579,6 +614,13 @@ struct ParametricToneCurveControls: View {
         }
     }
 
+    /// One touch drag is one undo step. The Mac slider does not report editing for these rows.
+    private func sliderEditingChanged(_ editing: Bool) {
+#if os(iOS)
+        if editing { viewModel.beginPreviewInteraction() } else { viewModel.endPreviewInteraction() }
+#endif
+    }
+
     private func regionSlider(_ title: String, amount: Bool) -> some View {
         let keyPath: WritableKeyPath<ParametricToneCurve, Double>
         switch title {
@@ -627,7 +669,8 @@ struct ParametricToneCurveControls: View {
                 )
             }
             NeutralOriginSlider(value: parametricBinding, in: range, neutral: 0,
-               accessibilityTitle: title, accessibilityReadout: String(format: "%.2f", value))
+               accessibilityTitle: title, accessibilityReadout: String(format: "%.2f", value),
+               onEditingChanged: sliderEditingChanged)
         }
     }
 }
