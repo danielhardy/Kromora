@@ -99,30 +99,26 @@ enum KromoraStorage {
             .appendingPathComponent("LibraryIndex.store")
     }
 
-    static func picturesDirectory(fileManager: FileManager = .default) -> URL {
-        fileManager.urls(for: .picturesDirectory, in: .userDomainMask).first
-            ?? homeDirectory(fileManager: fileManager).appendingPathComponent(
-                "Pictures", isDirectory: true
-            )
-    }
-
-    /// The fallback home for the Pictures default. `homeDirectoryForCurrentUser` is macOS-only, so the
-    /// other platforms use the process home, which is their container.
-    private static func homeDirectory(fileManager: FileManager) -> URL {
+    /// Where user-visible files go by default: Pictures on macOS, and the container's Documents on
+    /// iOS. An iOS device does not allow creating anything at the container root, so there is no
+    /// `Pictures` folder to use there. The simulator does not enforce that.
+    static func userContentDirectory(fileManager: FileManager = .default) -> URL {
         #if os(macOS)
-        return fileManager.homeDirectoryForCurrentUser
+        return fileManager.urls(for: .picturesDirectory, in: .userDomainMask).first
+            ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent(
+                "Pictures", isDirectory: true)
         #else
-        return URL(filePath: NSHomeDirectory(), directoryHint: .isDirectory)
+        return URL.documentsDirectory
         #endif
     }
 
     static func defaultExportDirectory(fileManager: FileManager = .default) -> URL {
-        picturesDirectory(fileManager: fileManager)
+        userContentDirectory(fileManager: fileManager)
             .appendingPathComponent(defaultExportDirectoryName, isDirectory: true)
     }
 
     static func defaultUserLookDirectory(fileManager: FileManager = .default) -> URL {
-        picturesDirectory(fileManager: fileManager)
+        userContentDirectory(fileManager: fileManager)
             .appendingPathComponent(defaultUserLookDirectoryName, isDirectory: true)
     }
 
@@ -139,8 +135,7 @@ enum KromoraStorage {
     /// The one user-visible library package. Application Support remains the home for rebuildable
     /// projections and device-local caches; it is never a second library.
     static var defaultPortableLibraryPackageURL: URL {
-        let pictures = picturesDirectory()
-        return pictures.appendingPathComponent(portableLibraryPackageName, isDirectory: true)
+        userContentDirectory().appendingPathComponent(portableLibraryPackageName, isDirectory: true)
     }
 
     static func root(in base: URL, fileManager: FileManager = .default) -> URL {

@@ -91,7 +91,7 @@ final class LocalLibraryRegistryTests: TempDirectoryTestCase {
         XCTAssertEqual(try restarted.activeEntry().instanceID, second.instanceID)
     }
 
-    // Simulator only: these replace the package at the real Pictures default.
+    // Simulator only: these replace the package at the real default location.
     #if os(iOS) && targetEnvironment(simulator)
     func testMobileDefaultEntrySurvivesContainerRelocation() throws {
         let packageURL = KromoraStorage.defaultPortableLibraryPackageURL
@@ -104,7 +104,7 @@ final class LocalLibraryRegistryTests: TempDirectoryTestCase {
 
         // An entry written with a path from the container's previous location still resolves.
         var snapshot = try registry.loadSnapshot()
-        snapshot.entries[0].rootPath = "/previous-container/Pictures/Kromora Library.kromoralibrary"
+        snapshot.entries[0].rootPath = "/previous-container/Documents/Kromora Library.kromoralibrary"
         snapshot.entries[0].volumeIdentifier = "previous-volume"
         snapshot.entries[0].fileIdentifier = "previous-file"
         try JSONEncoder().encode(snapshot).write(to: registry.registryURL, options: .atomic)

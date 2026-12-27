@@ -2,32 +2,36 @@ import XCTest
 
 @testable import KromoraKit
 
-/// Mac defaults for user-visible destinations. Production keeps these exact locations; the
-/// platform seam only changes how the fallback home is found.
+/// Per-platform defaults for user-visible destinations. Production keeps these exact locations.
 final class KromoraStorageTests: XCTestCase {
-    func testPicturesDirectoryIsTheUserPicturesFolder() throws {
-        let pictures = try XCTUnwrap(
-            FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first
-        )
-
-        XCTAssertEqual(KromoraStorage.picturesDirectory(), pictures)
-    }
-
-    func testUserVisibleDefaultsAreNamedFoldersInsidePictures() {
-        let pictures = KromoraStorage.picturesDirectory()
+    func testUserContentDirectoryIsPicturesOnMacAndDocumentsOnIOS() throws {
+        #if os(macOS)
+        let directory = FileManager.SearchPathDirectory.picturesDirectory
+        #else
+        // A device refuses to create a Pictures folder in the container, which the simulator allows.
+        let directory = FileManager.SearchPathDirectory.documentDirectory
+        #endif
+        let expected = try XCTUnwrap(FileManager.default.urls(for: directory, in: .userDomainMask).first)
 
         XCTAssertEqual(
-            KromoraStorage.defaultExportDirectory().deletingLastPathComponent(), pictures)
+            KromoraStorage.userContentDirectory().standardizedFileURL, expected.standardizedFileURL)
+    }
+
+    func testUserVisibleDefaultsAreNamedFoldersInsideUserContent() {
+        let content = KromoraStorage.userContentDirectory()
+
+        XCTAssertEqual(
+            KromoraStorage.defaultExportDirectory().deletingLastPathComponent(), content)
         XCTAssertEqual(
             KromoraStorage.defaultExportDirectory().lastPathComponent,
             KromoraStorage.defaultExportDirectoryName)
         XCTAssertEqual(
-            KromoraStorage.defaultUserLookDirectory().deletingLastPathComponent(), pictures)
+            KromoraStorage.defaultUserLookDirectory().deletingLastPathComponent(), content)
         XCTAssertEqual(
             KromoraStorage.defaultUserLookDirectory().lastPathComponent,
             KromoraStorage.defaultUserLookDirectoryName)
         XCTAssertEqual(
-            KromoraStorage.defaultPortableLibraryPackageURL.deletingLastPathComponent(), pictures)
+            KromoraStorage.defaultPortableLibraryPackageURL.deletingLastPathComponent(), content)
     }
 
     func testInstanceStorageRootsAreOwnedAndIndexKeyedByInstance() {

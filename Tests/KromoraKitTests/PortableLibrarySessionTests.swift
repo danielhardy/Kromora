@@ -39,12 +39,12 @@ final class PortableLibrarySessionTests: TempDirectoryTestCase {
         }
     }
 
-    func testDefaultPackageLivesInPicturesWithCanonicalName() {
+    func testDefaultPackageLivesInUserContentWithCanonicalName() {
         let packageURL = KromoraStorage.defaultPortableLibraryPackageURL
         XCTAssertEqual(packageURL.lastPathComponent, KromoraStorage.portableLibraryPackageName)
         XCTAssertEqual(
             packageURL.deletingLastPathComponent().lastPathComponent,
-            "Pictures"
+            KromoraStorage.userContentDirectory().lastPathComponent
         )
     }
 

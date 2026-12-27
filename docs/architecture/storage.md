@@ -40,6 +40,8 @@ are not opened as a fallback or alternate authority.
 | Preferences and security-scoped bookmarks | `KromoraSettings` / workflow owners | `UserDefaults` | Operational configuration, not library content | Not required for package portability; users may need to reselect external folders on another Mac |
 | Import/save scratch files and partial export files | Coordinating workflow | System temporary directory or destination-adjacent `.partial` file | Transient; removed on completion/failure | Never required; cancellation cleanup is best-effort |
 
+The `~/Pictures/` paths above are the Mac defaults. On iOS the default library package, exports and Looks live in the app container's `Documents/`, because a device does not allow creating a `Pictures` folder there.
+
 Both frame stores accept and retain frames only when the frame identity and its signature refer to
 resolved source identities. A browsing placeholder contains no source-byte fingerprint, so writes
 with one are skipped; legacy placeholder records become misses and are removed when read or during
@@ -161,7 +163,7 @@ Writer ownership has two policies, selected by opening route. The established Ma
 its `manifest.lock` heartbeat info file (180-second expiry; a conclusively dead same-host
 writer is recoverable early, an expired lease under a live or unverifiable writer only after
 explicit confirmation). App-local instances and the mobile default (the iOS starter package at
-its Pictures location, KRMA-1411) opened on iOS instead take the session-lifetime
+`Documents/Kromora Library.kromoralibrary` in its container, KRMA-1411) opened on iOS instead take the session-lifetime
 OS lock (KRMA-1316): an exclusive non-blocking `flock` on the open package directory held for
 the whole writable session, a process-local registry keyed by the directory inode, and a fresh
 owner token in the `manifest.lock` witness. Elapsed time never revokes that ownership — a

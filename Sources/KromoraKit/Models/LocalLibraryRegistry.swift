@@ -16,7 +16,7 @@ struct LocalLibraryInstanceEntry: Codable, Equatable, Sendable {
     enum Kind: String, Codable, Sendable {
         /// App-owned package under the Libraries root, named by instance ID.
         case appLocal
-        /// Kromora's iOS starter package at its stable Pictures location.
+        /// Kromora's iOS starter package at its stable Documents location.
         case mobileDefault
         /// User-chosen package outside app-owned storage (the existing Mac library choice).
         case external
@@ -340,10 +340,10 @@ struct LocalLibraryRegistry: Sendable {
             displayName: displayName, expectedLogicalID: expectedLogicalID, provenance: provenance)
     }
 
-    /// Registers the iOS starter package at its stable Pictures location. This exact path
+    /// Registers the iOS starter package at its stable Documents location. This exact path
     /// is the only package outside Libraries/ that receives mobile session-lock recovery.
     /// No absolute path is recorded: iOS can move the app's data container across updates
-    /// and device restores, so the entry always means "the current Pictures default", and
+    /// and device restores, so the entry always means "the current default location", and
     /// ``resolve(_:)`` checks its logical library ID.
     func registerMobileDefaultPackage(at url: URL) throws -> LocalLibraryInstanceEntry {
         guard Self.canonicalPath(url) == Self.canonicalPath(KromoraStorage.defaultPortableLibraryPackageURL),
