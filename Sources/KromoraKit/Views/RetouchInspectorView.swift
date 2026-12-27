@@ -16,6 +16,14 @@ struct RetouchInspectorView: View {
         _interaction = Bindable(wrappedValue: viewModel.retouchInteractionState)
     }
 
+    private static var emptySpotsHint: String {
+        #if os(macOS)
+            "Paint on the photo to add a spot. Press Q to arm the brush."
+        #else
+            "Tap Brush, then paint on the photo to add a spot."
+        #endif
+    }
+
     var body: some View {
         InspectorScrollingContent {
             VStack(alignment: .leading, spacing: InspectorStyle.contentSpacing) {
@@ -95,7 +103,7 @@ struct RetouchInspectorView: View {
                         } else {
                             Text(
                                 viewModel.document.retouch.spots.isEmpty
-                                    ? "Paint on the photo to add a spot. Press Q to arm the brush."
+                                    ? Self.emptySpotsHint
                                     : "Choose a spot above or on the photo to edit it."
                             )
                             .font(.caption).foregroundStyle(.secondary)
@@ -346,6 +354,8 @@ struct RetouchInspectorView: View {
             }
             .font(InspectorStyle.fieldLabel)
             Slider(value: value, in: range)
+                .accessibilityLabel(title)
+                .accessibilityValue(String(format: format, value.wrappedValue * scale))
         }
     }
 

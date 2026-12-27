@@ -80,6 +80,70 @@ final class RetouchWorkflowCoordinatorTests: XCTestCase {
         XCTAssertTrue(destination.document.retouch.spots.isEmpty)
     }
 
+    func testTouchReachPicksUpTheNearestHandleAndOnlyTheSelectedSource() throws {
+        let destination = FakeRetouchDestination()
+        func spot(at x: Double, sourceOffset: Double) -> RetouchSpot {
+            RetouchSpot(
+                mode: .clone,
+                region: RetouchRegion(
+                    samples: [BrushSample(point: CGPoint(x: x, y: 0.5))], radius: 0.01),
+                source: .manual(offset: CGVector(dx: 0, dy: sourceOffset)))
+        }
+        destination.document.retouch.spots = [
+            spot(at: 0.3, sourceOffset: 0.2), spot(at: 0.6, sourceOffset: 0.04),
+        ]
+        let ids = destination.document.retouch.spots.map(\.id)
+        let workflow = RetouchWorkflowCoordinator(destination: destination)
+        workflow.setArmed(true)
+
+        // A pointer needs to be on the pin; a touch nearby picks it up.
+        workflow.beginGesture(at: CGPoint(x: 0.3, y: 0.53), hitSlop: 0.05)
+        workflow.updateGesture(to: CGPoint(x: 0.3, y: 0.43))
+        workflow.endGesture()
+        XCTAssertEqual(destination.document.retouch.spots.count, 2)
+        XCTAssertEqual(
+            destination.document.retouch.spots[0].region.samples[0].point.y, 0.4, accuracy: 1e-9)
+        XCTAssertEqual(workflow.interactionState.selectedSpotID, ids[0])
+
+        // The second spot's ring is not drawn while the first is selected, so a touch on it
+        // paints instead of dragging an invisible source.
+        workflow.beginGesture(at: CGPoint(x: 0.6, y: 0.58), hitSlop: 0.02)
+        workflow.endGesture()
+        XCTAssertEqual(destination.document.retouch.spots.count, 3)
+        XCTAssertEqual(destination.document.retouch.spots[1].source?.offset.dy, 0.04)
+
+        // Selected, its pin and ring are both in reach and the closer one wins.
+        workflow.interactionState.select(ids[1])
+        workflow.beginGesture(at: CGPoint(x: 0.6, y: 0.535), hitSlop: 0.05)
+        workflow.updateGesture(to: CGPoint(x: 0.6, y: 0.7))
+        workflow.endGesture()
+        XCTAssertEqual(destination.document.retouch.spots.count, 3)
+        XCTAssertEqual(
+            destination.document.retouch.spots[1].region.samples[0].point.y, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(
+            try XCTUnwrap(destination.document.retouch.spots[1].source?.offset.dy), 0.2,
+            accuracy: 1e-9)
+    }
+
+    func testOverlappingStrokeKeepsTheEarlierSpotUnchanged() throws {
+        let destination = FakeRetouchDestination()
+        let workflow = RetouchWorkflowCoordinator(destination: destination)
+        workflow.setArmed(true)
+        workflow.beginGesture(at: CGPoint(x: 0.2, y: 0.5))
+        workflow.updateGesture(to: CGPoint(x: 0.7, y: 0.5))
+        workflow.endGesture()
+        let first = try XCTUnwrap(destination.document.retouch.spots.first)
+
+        // Crosses the first stroke away from its pin, so it paints rather than moves.
+        workflow.beginGesture(at: CGPoint(x: 0.5, y: 0.3))
+        workflow.updateGesture(to: CGPoint(x: 0.5, y: 0.7))
+        workflow.endGesture()
+
+        XCTAssertEqual(destination.document.retouch.spots.count, 2)
+        XCTAssertEqual(destination.document.retouch.spots[0].id, first.id)
+        XCTAssertEqual(destination.document.retouch.spots[0].region, first.region)
+    }
+
     func testMovingDestinationKeepsManualSourceAtAbsolutePoint() {
         let destination = FakeRetouchDestination()
         let spot = RetouchSpot(

@@ -99,7 +99,12 @@ final class RetouchWorkflowCoordinator {
         destination?.setRetouchCanvasActive(armed)
     }
 
-    func beginGesture(at point: CGPoint, pressure: Double? = nil, modifiers: EventModifiers = []) {
+    /// `hitSlop` is extra reach around handles for touch, as a fraction of the shorter source
+    /// side. Zero keeps pointer hit testing.
+    func beginGesture(
+        at point: CGPoint, pressure: Double? = nil, modifiers: EventModifiers = [],
+        hitSlop: Double = 0
+    ) {
         guard !isShutDown, let destination, interactionState.isArmed, normalized(point) else { return }
         startPoint = point
         isShiftSegment = modifiers.contains(.shift)
@@ -117,25 +122,67 @@ final class RetouchWorkflowCoordinator {
         if modifiers.contains(.option), let hit = hitTest(point, spots: destination.document.retouch.spots) {
             deleteSpot(hit.id); return
         }
-        if let sourceHit = destination.document.retouch.spots.reversed().first(where: {
-            $0.source != nil && distance(point, sourcePoint(of: $0)) < max($0.region.radius * 1.5, 0.006)
-        }) {
-            interactionState.select(sourceHit.id)
-            gesture = .source(sourceHit.id); startSource = sourceHit.source
-            interactionState.setHandle(.source(sourceHit.id))
-            return
-        }
-        if let hit = hitTest(point, spots: destination.document.retouch.spots) {
-            interactionState.select(hit.id)
-            if let source = hit.source, distance(point, sourcePoint(of: hit)) < max(hit.region.radius * 1.5, 0.006) {
-                gesture = .source(hit.id); startSource = source
-                interactionState.setHandle(.source(hit.id))
+        if hitSlop > 0 {
+            let spots = destination.document.retouch.spots
+            if let handle = nearestHandle(to: point, spots: spots, reach: hitSlop) {
+                beginDrag(of: handle.spot, source: handle.isSource)
             } else {
-                gesture = .move(hit.id); startRegion = hit.region; startSource = hit.source
-                interactionState.setHandle(.destination(hit.id))
+                beginStroke(at: point, pressure: pressure)
             }
             return
         }
+        if let sourceHit = destination.document.retouch.spots.reversed().first(where: {
+            $0.source != nil && distance(point, sourcePoint(of: $0)) < max($0.region.radius * 1.5, 0.006)
+        }) {
+            beginDrag(of: sourceHit, source: true)
+            return
+        }
+        if let hit = hitTest(point, spots: destination.document.retouch.spots) {
+            let isSource =
+                hit.source != nil
+                && distance(point, sourcePoint(of: hit)) < max(hit.region.radius * 1.5, 0.006)
+            beginDrag(of: hit, source: isSource)
+            return
+        }
+        beginStroke(at: point, pressure: pressure)
+    }
+
+    /// The closest handle within reach. Only the selected spot draws its source ring, so only that
+    /// source can be picked up.
+    private func nearestHandle(
+        to point: CGPoint, spots: [RetouchSpot], reach: Double
+    ) -> (spot: RetouchSpot, isSource: Bool)? {
+        var best: (spot: RetouchSpot, isSource: Bool, distance: Double)?
+        func consider(_ spot: RetouchSpot, isSource: Bool, at center: CGPoint) {
+            let separation = distance(point, center)
+            guard separation <= max(reach, 0.006), separation <= (best?.distance ?? .infinity)
+            else { return }
+            best = (spot, isSource, separation)
+        }
+        for spot in spots where spot.isVisible {
+            guard let center = spot.region.samples.first?.point else { continue }
+            if spot.id == interactionState.selectedSpotID, spot.source != nil {
+                consider(spot, isSource: true, at: sourcePoint(of: spot))
+            }
+            consider(spot, isSource: false, at: center)
+        }
+        return best.map { ($0.spot, $0.isSource) }
+    }
+
+    private func beginDrag(of spot: RetouchSpot, source isSource: Bool) {
+        interactionState.select(spot.id)
+        startSource = spot.source
+        if isSource {
+            gesture = .source(spot.id)
+            interactionState.setHandle(.source(spot.id))
+        } else {
+            gesture = .move(spot.id)
+            startRegion = spot.region
+            interactionState.setHandle(.destination(spot.id))
+        }
+    }
+
+    private func beginStroke(at point: CGPoint, pressure: Double?) {
         interactionState.select(nil)
         gesture = .create
         interactionState.setHandle(.create)

@@ -260,8 +260,15 @@
                 .onChange(of: stage) {
                     comparison.dismiss(in: viewModel)
                     viewModel.cancelWhiteBalanceSampling()
+                    viewModel.retouchWorkflow.setArmed(false)
+                }
+                // Leaving Retouch disarms its brush, as choosing another tab does on the Mac.
+                .onChange(of: editPanel) { previous, panel in
+                    if previous == .retouch { viewModel.retouchWorkflow.setArmed(false) }
+                    if panel == .retouch { viewModel.cancelWhiteBalanceSampling() }
                 }
                 .onDisappear {
+                    viewModel.retouchWorkflow.setArmed(false)
                     comparison.dismiss(in: viewModel)
                     viewModel.cancelWhiteBalanceSampling()
                     viewModel.isInspectorPresented = false
@@ -414,9 +421,7 @@
                         }
                         WhiteBalanceLoupeOverlay(
                             state: viewModel.whiteBalance, viewportSize: size)
-                        if stage == .edit, editPanel == .retouch, showsCanvas, !layout.isSplit,
-                            !canvasState.isCropToolActive
-                        {
+                        if showsRetouchOverlay(in: layout) {
                             RetouchCanvasOverlay(
                                 viewModel: viewModel,
                                 state: viewModel.retouchInteractionState,
@@ -431,10 +436,10 @@
                 }
                 .contentShape(Rectangle())
                 .simultaneousGesture(
-                    pinchGesture(in: layout), isEnabled: !canvasState.isCropToolActive
+                    pinchGesture(in: layout), isEnabled: canvasGesturesEnabled(in: layout)
                 )
                 .simultaneousGesture(
-                    dragGesture(in: layout), isEnabled: !canvasState.isCropToolActive
+                    dragGesture(in: layout), isEnabled: canvasGesturesEnabled(in: layout)
                 )
                 .simultaneousGesture(
                     SpatialTapGesture(count: 2)
@@ -447,7 +452,7 @@
                                 at: layout.panePoint(for: value.location),
                                 viewportSize: layout.paneSize)
                         },
-                    isEnabled: !canvasState.isCropToolActive
+                    isEnabled: canvasGesturesEnabled(in: layout)
                 )
                 .onAppear {
                     viewportSize = size
@@ -475,6 +480,18 @@
             .accessibilityValue(canvasAccessibilityValue)
             .accessibilityHint(
                 "Pinch to zoom, double tap to fit or inspect, and swipe between photos in Review")
+        }
+
+        private func showsRetouchOverlay(in layout: ReviewPaneLayout) -> Bool {
+            stage == .edit && editPanel == .retouch && showsCanvas && !layout.isSplit
+                && !canvasState.isCropToolActive
+        }
+
+        /// An armed brush owns the canvas. Its pointer surface sends pan and zoom itself, and the
+        /// SwiftUI gestures would otherwise take the touch away from the stroke.
+        private func canvasGesturesEnabled(in layout: ReviewPaneLayout) -> Bool {
+            !canvasState.isCropToolActive
+                && !(showsRetouchOverlay(in: layout) && viewModel.retouchInteractionState.isArmed)
         }
 
         private func comparisonSurface(

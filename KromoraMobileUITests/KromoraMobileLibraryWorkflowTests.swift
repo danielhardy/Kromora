@@ -402,6 +402,72 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(auto.isEnabled)
     }
 
+    /// An armed retouch brush owns the canvas: painting adds spots without the canvas zooming
+    /// underneath, and leaving the panel hands the gestures back.
+    func testRetouchBrushPaintsSpotsWithoutMovingTheCanvas() throws {
+        let jpeg = try fixtureJPEG(color: UIColor(red: 0.2, green: 0.3, blue: 0.4, alpha: 1))
+        app.launchArguments = [
+            "-kromora-ui-test-library", UUID().uuidString,
+            "-kromora-ui-test-import-jpeg", jpeg.base64EncodedString(),
+        ]
+        app.launch()
+        let photo = gridElement(containing: ["kromora-ui-test-import"])
+        XCTAssertTrue(photo.waitForExistence(timeout: 30))
+        photo.tap()
+        XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
+        app.buttons["Edit Photo"].tap()
+        let retouch = app.buttons["Retouch"]
+        XCTAssertTrue(retouch.waitForExistence(timeout: 10))
+        retouch.tap()
+        let brush = app.buttons["mobile-retouch-brush"]
+        XCTAssertTrue(brush.waitForExistence(timeout: 10))
+        brush.tap()
+        XCTAssertEqual(brush.label, "Done")
+
+        let canvas = element("mobile-photo-editor")
+        let center = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.press(
+            forDuration: 0.05, thenDragTo: center.withOffset(CGVector(dx: 30, dy: 0)))
+        XCTAssertTrue(
+            app.staticTexts["1 spots"].waitForExistence(timeout: 10),
+            "A drag with the armed brush adds one spot.")
+        attachScreenshot(named: "retouch-first-spot")
+
+        // The first tap paints and the second picks up the spot it made.
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.25)).doubleTap()
+        XCTAssertTrue(app.staticTexts["2 spots"].waitForExistence(timeout: 10))
+        let afterDoubleTap = try XCTUnwrap(canvas.value as? String)
+        XCTAssertTrue(
+            afterDoubleTap.hasSuffix(", Fit"),
+            "A double tap with the brush must not zoom the canvas: \(afterDoubleTap)")
+
+        let undo = app.buttons["mobile-edit-undo"]
+        undo.tap()
+        XCTAssertTrue(
+            app.staticTexts["1 spots"].waitForExistence(timeout: 10),
+            "One Undo removes one painted spot.")
+
+        canvas.pinch(withScale: 2, velocity: 1)
+        wait(
+            for: NSPredicate(format: "value CONTAINS %@", "of Fit"), on: canvas,
+            "Two fingers still zoom with the brush armed.")
+        XCTAssertTrue(app.staticTexts["1 spots"].exists, "A pinch paints nothing.")
+
+        // Leaving the panel disarms, as choosing another inspector tab does on the Mac.
+        app.buttons["Light"].tap()
+        app.buttons["Fit"].tap()
+        wait(for: NSPredicate(format: "value ENDSWITH %@", ", Fit"), on: canvas, "Fit resets zoom.")
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
+        wait(
+            for: NSPredicate(format: "value CONTAINS %@", "of Fit"), on: canvas,
+            "Without the brush a double tap zooms again.")
+        app.buttons["Retouch"].tap()
+        XCTAssertTrue(brush.waitForExistence(timeout: 10))
+        XCTAssertEqual(brush.label, "Brush", "Returning to Retouch starts disarmed.")
+        XCTAssertTrue(app.staticTexts["1 spots"].exists)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+    }
+
     /// The sheet must show its form on the first presentation and stage a real render.
     func testSingleImageExportShowsOptionsAndStagesTheRender() throws {
         let size = CGSize(width: 640, height: 480)
