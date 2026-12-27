@@ -85,10 +85,10 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertEqual(value(after: "exposure ", in: initialState), "0.0")
         let firstAsset = try XCTUnwrap(value(after: "asset ", in: initialState))
 
-        app.buttons["Edit Photo"].tap()
+        openPhotoInEditor()
         let light = app.buttons["Light"]
         XCTAssertTrue(light.waitForExistence(timeout: 10))
-        light.tap()
+        chooseTool("Light")
         let exposure = app.sliders["Exposure"].firstMatch
         XCTAssertTrue(exposure.waitForExistence(timeout: 10))
         let initialEditorState = try XCTUnwrap(element("mobile-photo-editor").value as? String)
@@ -132,7 +132,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(libraryButton.waitForExistence(timeout: 5))
         libraryButton.tap()
         firstGridItem.tap()
-        app.buttons["Edit Photo"].tap()
+        openPhotoInEditor()
         let next = app.buttons["Next Photo"]
         wait(
             for: NSPredicate(format: "isEnabled == true"), on: next,
@@ -193,7 +193,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         wait(
             for: NSPredicate(format: "value CONTAINS %@", "Edited"), on: reopenedReview,
             "Compare returns to the edited frame.")
-        app.buttons["Edit Photo"].tap()
+        openPhotoInEditor()
         let reopenedEditor = element("mobile-photo-editor")
         wait(
             for: NSPredicate(format: "value CONTAINS %@", "exposure \(editedExposure),"),
@@ -320,7 +320,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             for: NSPredicate(format: "value CONTAINS %@", ", Original, "), on: canvas,
             "Before/after switches the presented frame without leaving Review.")
         XCTAssertTrue(app.buttons["Show Edited"].exists)
-        edit.tap()
+        openPhotoInEditor()
         XCTAssertTrue(
             app.buttons["Inspect"].waitForExistence(timeout: 10),
             "Review hands off to Edit without opening another document.")
@@ -360,10 +360,10 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         app.launch()
         gridElement(containing: ["kromora-ui-test-import"]).tap()
         XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
-        app.buttons["Edit Photo"].tap()
+        openPhotoInEditor()
         let crop = app.buttons["Crop"]
         XCTAssertTrue(crop.waitForExistence(timeout: 10))
-        crop.tap()
+        chooseTool("Crop")
         XCTAssertTrue(element("mobile-crop-workspace").waitForExistence(timeout: 10))
         XCTAssertTrue(element("mobile-crop-overlay").exists)
         attachScreenshot(named: "crop-entry")
@@ -372,7 +372,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         app.buttons["Cancel"].tap()
         XCTAssertTrue(app.buttons["Crop"].waitForExistence(timeout: 10))
 
-        app.buttons["Crop"].tap()
+        chooseTool("Crop")
         XCTAssertTrue(element("mobile-crop-workspace").waitForExistence(timeout: 10))
         app.buttons["Done"].tap()
         XCTAssertTrue(app.buttons["Crop"].waitForExistence(timeout: 10))
@@ -394,7 +394,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         gridElement(containing: ["kromora-ui-test-import"]).tap()
         let edit = app.buttons["Edit Photo"]
         XCTAssertTrue(edit.waitForExistence(timeout: 10))
-        edit.tap()
+        openPhotoInEditor()
 
         let auto = app.buttons["mobile-auto-adjustment"]
         XCTAssertTrue(auto.waitForExistence(timeout: 10))
@@ -438,10 +438,10 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(photo.waitForExistence(timeout: 30))
         photo.tap()
         XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
-        app.buttons["Edit Photo"].tap()
+        openPhotoInEditor()
         let retouch = app.buttons["Retouch"]
         XCTAssertTrue(retouch.waitForExistence(timeout: 10))
-        retouch.tap()
+        chooseTool("Retouch")
         let brush = app.buttons["mobile-retouch-brush"]
         XCTAssertTrue(brush.waitForExistence(timeout: 10))
         brush.tap()
@@ -477,14 +477,14 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["1 spots"].exists, "A pinch paints nothing.")
 
         // Leaving the panel disarms, as choosing another inspector tab does on the Mac.
-        app.buttons["Light"].tap()
+        chooseTool("Light")
         app.buttons["Fit"].tap()
         wait(for: NSPredicate(format: "value ENDSWITH %@", ", Fit"), on: canvas, "Fit resets zoom.")
         canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
         wait(
             for: NSPredicate(format: "value CONTAINS %@", "of Fit"), on: canvas,
             "Without the brush a double tap zooms again.")
-        app.buttons["Retouch"].tap()
+        chooseTool("Retouch")
         XCTAssertTrue(brush.waitForExistence(timeout: 10))
         XCTAssertEqual(brush.label, "Brush", "Returning to Retouch starts disarmed.")
         XCTAssertTrue(app.staticTexts["1 spots"].exists)
@@ -504,11 +504,11 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(photo.waitForExistence(timeout: 30))
         photo.tap()
         XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
-        app.buttons["Edit Photo"].tap()
+        openPhotoInEditor()
 
         let masks = app.buttons["Masks"]
         XCTAssertTrue(masks.waitForExistence(timeout: 10))
-        masks.tap()
+        chooseTool("Masks")
         let subject = app.buttons["Add Subject mask"]
         XCTAssertTrue(subject.waitForExistence(timeout: 10))
         subject.tap()
@@ -535,11 +535,11 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(photo.waitForExistence(timeout: 30))
         photo.tap()
         XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
-        app.buttons["Edit Photo"].tap()
+        openPhotoInEditor()
 
         let masks = app.buttons["Masks"]
         XCTAssertTrue(masks.waitForExistence(timeout: 10))
-        masks.tap()
+        chooseTool("Masks")
         let addMask = app.buttons["Add Mask"]
         XCTAssertTrue(addMask.waitForExistence(timeout: 10))
         addMask.tap()
@@ -656,7 +656,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(photo.waitForExistence(timeout: 30))
         photo.tap()
         XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
-        app.buttons["Edit Photo"].tap()
+        openPhotoInEditor()
         let export = app.buttons["mobile-single-image-export"]
         XCTAssertTrue(export.waitForExistence(timeout: 10))
         export.tap()
@@ -762,7 +762,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         wait(for: zoomed, on: canvas, "Rotation keeps the photo and its zoom.")
         XCTAssertFalse(previous.isEnabled, "Rotation keeps the selection.")
 
-        app.buttons["Edit Photo"].tap()
+        openPhotoInEditor()
         let editor = element("mobile-photo-editor")
         wait(for: zoomed, on: editor, "The Edit transition keeps the photo and its zoom.")
         app.buttons["Fit"].tap()
@@ -799,16 +799,16 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         }
         gridElement(containing: ["kromora-ui-test-import"]).tap()
         XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
-        app.buttons["Edit Photo"].tap()
+        openPhotoInEditor()
 
         let selected = NSPredicate(format: "isSelected == true")
         let color = app.buttons["Color"]
         XCTAssertTrue(color.waitForExistence(timeout: 10))
-        color.tap()
+        chooseTool("Color")
         wait(for: selected, on: color, "Color should be selectable.")
 
         let effects = app.buttons["Effects"]
-        effects.tap()
+        chooseTool("Effects")
         wait(for: selected, on: effects, "Effects should be selectable.")
         let texture = app.buttons["Texture"].firstMatch
         XCTAssertTrue(texture.waitForExistence(timeout: 5))
@@ -827,7 +827,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(app.buttons["Masking"].firstMatch.waitForExistence(timeout: 5))
 
         let light = app.buttons["Light"]
-        light.tap()
+        chooseTool("Light")
         wait(for: selected, on: light, "Light should be selectable.")
 
         let exposure = app.buttons["Exposure"].firstMatch
@@ -863,9 +863,9 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(photo.waitForExistence(timeout: 30))
         photo.tap()
         XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
-        app.buttons["Edit Photo"].tap()
+        openPhotoInEditor()
         XCTAssertTrue(app.buttons["Light"].waitForExistence(timeout: 10))
-        app.buttons["Light"].tap()
+        chooseTool("Light")
         // The toggle trait changes the element type, so match on the label alone.
         let tone = app.descendants(matching: .any)["Tone"].firstMatch
         XCTAssertTrue(tone.waitForExistence(timeout: 5))
@@ -970,10 +970,10 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         app.launch()
         gridElement(containing: ["kromora-ui-test-import"]).tap()
         XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
-        app.buttons["Edit Photo"].tap()
+        openPhotoInEditor()
         let looks = app.buttons["Looks"]
         XCTAssertTrue(looks.waitForExistence(timeout: 10))
-        looks.tap()
+        chooseTool("Looks")
 
         let none = app.buttons["None"].firstMatch
         XCTAssertTrue(none.waitForExistence(timeout: 10))
@@ -1035,10 +1035,10 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         app.launch()
         gridElement(containing: ["kromora-ui-test-import"]).tap()
         XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
-        app.buttons["Edit Photo"].tap()
+        openPhotoInEditor()
         let looks = app.buttons["Looks"]
         XCTAssertTrue(looks.waitForExistence(timeout: 10))
-        looks.tap()
+        chooseTool("Looks")
 
         let save = app.buttons["Save current edit as Look"]
         XCTAssertTrue(save.waitForExistence(timeout: 10))
@@ -1104,10 +1104,10 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         app.launch()
         gridElement(containing: ["kromora-ui-test-import"]).tap()
         XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
-        app.buttons["Edit Photo"].tap()
+        openPhotoInEditor()
         let color = app.buttons["Color"]
         XCTAssertTrue(color.waitForExistence(timeout: 10))
-        color.tap()
+        chooseTool("Color")
 
         let temperature = app.buttons["Temperature"].firstMatch
         XCTAssertTrue(temperature.waitForExistence(timeout: 5))
@@ -1132,7 +1132,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         // Opening Crop leaves sampling, so only one Done and Cancel pair is ever on screen.
         start.tap()
         XCTAssertTrue(done.waitForExistence(timeout: 5))
-        app.buttons["Crop"].tap()
+        chooseTool("Crop")
         XCTAssertTrue(done.waitForNonExistence(timeout: 5), "Crop ends sampling.")
         app.buttons["Cancel"].firstMatch.tap()
 
@@ -1169,9 +1169,9 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(photo.waitForExistence(timeout: 30))
         photo.tap()
         XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
-        app.buttons["Edit Photo"].tap()
+        openPhotoInEditor()
         XCTAssertTrue(app.buttons["Color"].waitForExistence(timeout: 10))
-        app.buttons["Color"].tap()
+        chooseTool("Color")
         XCTAssertTrue(app.buttons["mobile-edit-undo"].waitForExistence(timeout: 5))
 
         // Scrolls from the right margin, clear of the sliders, wheels and arcs.
@@ -1250,10 +1250,10 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         }
         gridElement(containing: ["kromora-ui-test-import"]).tap()
         XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
-        app.buttons["Edit Photo"].tap()
+        openPhotoInEditor()
         let light = app.buttons["Light"]
         XCTAssertTrue(light.waitForExistence(timeout: 10))
-        light.tap()
+        chooseTool("Light")
         let exposure = app.buttons["Exposure"].firstMatch
         XCTAssertTrue(exposure.waitForExistence(timeout: 5))
         exposure.tap()
@@ -1296,6 +1296,26 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         }
         cancel.tap()
         XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+    }
+
+    /// Selects a library photo when supplied, then enters its editor through the app action.
+    @discardableResult
+    private func openPhotoInEditor(_ photo: XCUIElement? = nil) -> XCUIElement {
+        photo?.tap()
+        let edit = app.buttons["Edit Photo"]
+        XCTAssertTrue(
+            edit.waitForExistence(timeout: 10), "The selected photo should offer Edit Photo.")
+        edit.tap()
+        let editor = element("mobile-photo-editor")
+        XCTAssertTrue(editor.waitForExistence(timeout: 10), "Edit Photo should open the editor.")
+        return editor
+    }
+
+    /// Selects a named editor tool after waiting for the control to appear.
+    private func chooseTool(_ name: String) {
+        let tool = app.buttons[name].firstMatch
+        XCTAssertTrue(tool.waitForExistence(timeout: 10), "Missing editor tool \(name).")
+        tool.tap()
     }
 
     private func element(_ identifier: String) -> XCUIElement {
