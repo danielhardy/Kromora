@@ -13,17 +13,23 @@ struct VirtualCopySpaceEstimate: Equatable, Sendable {
     let requiredBytes: UInt64
     let availableBytes: UInt64?
 
+    /// Matches the importer's preflight. An unknown capacity does not block; the import decides.
+    var hasRoom: Bool { availableBytes.map { requiredBytes <= $0 } ?? true }
+
     var message: String {
         let required = ByteCountFormatter.string(fromByteCount: Int64(clamping: requiredBytes), countStyle: .file)
         guard let availableBytes else { return "Requires about \(required) of free space" }
         let available = ByteCountFormatter.string(fromByteCount: Int64(clamping: availableBytes), countStyle: .file)
+        guard hasRoom else {
+            return "Not enough free space: a copy needs about \(required); \(available) available"
+        }
         return "Requires about \(required); \(available) available"
     }
 }
 
 /// Owns the presentation snapshot behind `AppViewModel.virtualCopySourceDescription` and
-/// `canCreateVirtualCopy`. The package record is read once per active-asset change, off the main
-/// actor, so view getters stay pure in-memory reads. The snapshot is presentation only: the
+/// `canCreateVirtualCopy`. The package record is read once per active-asset change, and again on
+/// an explicit `refresh()`, off the main actor, so view getters stay pure in-memory reads. The snapshot is presentation only: the
 /// create command still validates against package truth.
 @MainActor
 @Observable
@@ -80,9 +86,8 @@ final class VirtualCopyMetadataCoordinator {
     }
 
     var canCreate: Bool {
-        guard case .available(_, let estimate) = presentation else { return false }
-        guard let estimate, let available = estimate.availableBytes else { return true }
-        return estimate.requiredBytes <= available
+        if case .available = presentation { return true }
+        return false
     }
 
     /// Call when the active package asset changes. Repeated calls for the same asset do not reread.
@@ -94,10 +99,22 @@ final class VirtualCopyMetadataCoordinator {
         task = nil
         setPresentation(.unknown)
         guard let newID else { return }
+        read(newID)
+    }
+
+    /// Free space changes without the asset changing. Keeps the current snapshot while rereading.
+    func refresh() {
+        guard !isShutDown, let assetID else { return }
+        generation &+= 1
+        task?.cancel()
+        read(assetID)
+    }
+
+    private func read(_ id: PortablePhotoAssetID) {
         let expected = generation
         let reader = self.reader
         task = Task { [weak self] in
-            let result = await reader(newID)
+            let result = await reader(id)
             guard let self, !Task.isCancelled, self.generation == expected, !self.isShutDown
             else { return }
             self.setPresentation(result)

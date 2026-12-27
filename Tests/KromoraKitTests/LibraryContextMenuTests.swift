@@ -162,6 +162,30 @@ final class LibraryContextMenuTests: TempDirectoryTestCase {
         XCTAssertEqual(viewModel.collection.items[0].asset.rating, 0)
     }
 
+    /// KRMA-1357: the real session, package and coordinator wiring, not a fake copy seam.
+    func testFailedVirtualCopyOfTheOpenPhotoReachesTheHistorySurface() async throws {
+        let (viewModel, session) = try makeViewModel()
+        viewModel.selectPortableItem(at: 0)
+        XCTAssertTrue(viewModel.navigate(to: .edit))
+        for _ in 0..<2_000 where viewModel.activeSourceReference == nil {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let original = try XCTUnwrap(viewModel.activeSourceReference).portableAssetID
+        let managedURL = try session.package.embeddedSourceURL(
+            for: session.package.readAssetRecord(for: original))
+        try FileManager.default.removeItem(at: managedURL)
+
+        viewModel.createVirtualCopy()
+        for _ in 0..<2_000 where viewModel.editHistory.failureMessage == nil {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+
+        XCTAssertTrue(
+            viewModel.editHistory.failureMessage?.hasPrefix("Could not create virtual copy") == true,
+            viewModel.editHistory.failureMessage ?? "no failure was recorded")
+        XCTAssertEqual(session.assetCount, 3, "a failed copy adds nothing")
+    }
+
     // MARK: Library drag (KRMA-1260)
 
     func testDragFromOutsideTheSelectionCarriesOnlyThatPhoto() throws {

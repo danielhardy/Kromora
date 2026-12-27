@@ -16,6 +16,7 @@ struct EditHistorySection: View {
                     Spacer()
                     Button {
                         viewModel.refreshDurableEditHistory()
+                        if includesVirtualCopies { viewModel.refreshVirtualCopyEstimate() }
                     } label: {
                         Image(systemName: "arrow.clockwise")
                     }
@@ -81,18 +82,30 @@ struct EditHistorySection: View {
         .accessibilityIdentifier("durable-edit-history")
     }
 
+    /// The Mac leaves the action enabled and lets the import preflight explain a refusal.
+    private var hasRoomForVirtualCopy: Bool {
+        #if os(iOS)
+        viewModel.virtualCopySpaceEstimate?.hasRoom ?? true
+        #else
+        true
+        #endif
+    }
+
     @ViewBuilder
     private var virtualCopyControls: some View {
         if let source = viewModel.virtualCopySourceDescription {
             Label(source, systemImage: "square.on.square")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        if let estimate = viewModel.virtualCopySpaceEstimateMessage {
-            Text(estimate)
+        #if os(iOS)
+        if let estimate = viewModel.virtualCopySpaceEstimate {
+            Text(estimate.message)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("virtual-copy-space-estimate")
+                .onAppear { viewModel.refreshVirtualCopyEstimate() }
         }
+        #endif
         if viewModel.canCreateVirtualCopy {
             Button {
                 viewModel.createVirtualCopy()
@@ -104,7 +117,7 @@ struct EditHistorySection: View {
                 )
             }
             .buttonStyle(.plain)
-            .disabled(viewModel.isCreatingVirtualCopy)
+            .disabled(viewModel.isCreatingVirtualCopy || !hasRoomForVirtualCopy)
             .help(
                 "Create an independent library copy with its own edits and history. A virtual copy stores its own full copy of the original, so the original's size is added to the library for each copy."
             )

@@ -1866,9 +1866,9 @@ final class PortableLibrarySession {
         func take() -> Result<VirtualCopyResult, Error>? { value.withLock { $0 } }
     }
 
-    /// Copies one managed original into a new package asset, then records its source relationship.
-    /// The copy, content hash and relationship transaction run on the package-I/O lane (inline
-    /// for a session without a scheduler); only the incremental index update runs here. The
+    /// Copies one managed original into a new package asset that records its source relationship.
+    /// The copy, content hash and relationship commit in one transaction on the package-I/O lane
+    /// (inline for a session without a scheduler); only the incremental index update runs here. The
     /// caller persists the copied edit document under the returned independent identity.
     func createVirtualCopy(of sourceID: PortablePhotoAssetID) async throws -> VirtualCopyResult {
         try ensureWritableState()
@@ -1946,7 +1946,10 @@ final class PortableLibrarySession {
                 now: now
             )
             guard let copy = imported.imported.first else {
-                throw PortablePackageError.invalidVirtualCopy("the source original could not be copied")
+                // The importer collects per-item failures instead of throwing them.
+                let reason = imported.failures.first.map { ": \($0.reason)" } ?? ""
+                throw PortablePackageError.invalidVirtualCopy(
+                    "the source original could not be copied\(reason)")
             }
             let copyRecord = try package.readAssetRecord(for: copy.assetID)
             let shard = try package.readMembershipShard(PortableLibraryPackage.shard(for: copy.assetID))

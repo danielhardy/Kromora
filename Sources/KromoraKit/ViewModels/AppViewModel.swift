@@ -3858,39 +3858,13 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
 
     var virtualCopySourceDescription: String? { virtualCopyMetadata?.sourceDescription }
 
-    var virtualCopySpaceEstimateMessage: String? { virtualCopyMetadata?.spaceEstimate?.message }
+    var virtualCopySpaceEstimate: VirtualCopySpaceEstimate? { virtualCopyMetadata?.spaceEstimate }
 
     var canCreateVirtualCopy: Bool { virtualCopyMetadata?.canCreate ?? false }
 
     var isCreatingVirtualCopy: Bool { editHistory.isCreatingVirtualCopy }
 
-    func createVirtualCopy() {
-        guard let portableLibrary, let reference = activeSourceReference,
-              (try? portableLibrary.package.readAssetRecord(for: reference.portableAssetID)) != nil else {
-            statusMessage = "Virtual copies are available for photos in a Kromora library"
-            return
-        }
-        editHistory.createVirtualCopy(
-            of: reference,
-            makeCopy: {
-                let copy = try await portableLibrary.createVirtualCopy(of: reference.portableAssetID)
-                return .init(
-                    sourceReference: EditSourceReference(
-                        portableIdentity: copy.identity,
-                        assetID: PhotoAssetID(rawValue: "portable:\(copy.assetID.raw)")
-                    ),
-                    displayName: copy.displayName,
-                    assetID: copy.assetID
-                )
-            },
-            didCreate: { [weak self] copy in
-                guard let self else { return }
-                try await self.libraryBrowsingCoordinator.reloadPortableCollectionPrepared()
-                self.statusMessage = "Created virtual copy ‘\(copy.displayName)’"
-                self.openPortableAsset(copy.assetID)
-            }
-        )
-    }
+    func refreshVirtualCopyEstimate() { virtualCopyMetadata?.refresh() }
 
     func undo() {
         cancelAutoAdjustment()

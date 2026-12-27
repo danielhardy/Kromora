@@ -12,8 +12,8 @@ private actor ReadGate {
         return await withCheckedContinuation { continuations[id] = $0 }
     }
 
-    func waitUntilStarted(_ id: PortablePhotoAssetID) async {
-        if reads.contains(id) { return }
+    func waitUntilStarted(_ id: PortablePhotoAssetID, count: Int = 1) async {
+        if reads.filter({ $0 == id }).count >= count { return }
         await withCheckedContinuation { waiters[id] = $0 }
     }
 
@@ -96,7 +96,7 @@ final class VirtualCopyMetadataCoordinatorTests: XCTestCase {
         await coordinator.shutdown()
     }
 
-    func testInsufficientSpaceDisablesCopyAndShowsRequiredAndAvailableBytes() async {
+    func testInsufficientSpaceIsReportedWithRequiredAndAvailableBytes() async {
         let gate = ReadGate()
         let (coordinator, _) = make(gate)
         let source = PortablePhotoAssetID()
@@ -108,11 +108,33 @@ final class VirtualCopyMetadataCoordinatorTests: XCTestCase {
         )
         await coordinator.settleForTest()
 
-        XCTAssertFalse(coordinator.canCreate)
+        XCTAssertEqual(coordinator.spaceEstimate?.hasRoom, false)
         XCTAssertEqual(
             coordinator.spaceEstimate?.message,
-            "Requires about 200 bytes; 100 bytes available"
+            "Not enough free space: a copy needs about 200 bytes; 100 bytes available"
         )
+    }
+
+    func testRefreshRereadsFreeSpaceWithoutDroppingTheSnapshot() async {
+        let gate = ReadGate()
+        let (coordinator, _) = make(gate)
+        let source = PortablePhotoAssetID()
+        let short = VirtualCopyPresentation.available(
+            copyOf: nil, spaceEstimate: .init(requiredBytes: 200, availableBytes: 100))
+        coordinator.activeAssetChanged(to: source)
+        await gate.waitUntilStarted(source)
+        await gate.release(source, short)
+        await coordinator.settleForTest()
+
+        coordinator.refresh()
+        XCTAssertEqual(coordinator.presentation, short, "a reread must not blank the controls")
+        await gate.waitUntilStarted(source, count: 2)
+        await gate.release(
+            source, .available(copyOf: nil, spaceEstimate: .init(requiredBytes: 200, availableBytes: 300)))
+        await coordinator.settleForTest()
+
+        XCTAssertEqual(coordinator.spaceEstimate?.hasRoom, true)
+        await coordinator.shutdown()
     }
 
     func testRealPackageOriginalAndCopyAndMissingRecord() async throws {
@@ -196,7 +218,9 @@ final class VirtualCopyMetadataCoordinatorTests: XCTestCase {
         XCTAssertEqual(try package.readAssetRecord(for: second.assetID).copyOfAssetID, original)
         XCTAssertEqual(try package.readAssetRecord(for: original).copyOfAssetID, nil)
 
+        // The same removal discards a copy whose edits could not be saved.
         try session.removeFromLibrary(first.assetID)
+        XCTAssertEqual(session.assetCount, 2)
         await session.shutdown()
         let restoreLease = try PortablePackageLease.acquire(at: packageURL)
         _ = try package.restoreFromQuarantine(first.assetID, lease: restoreLease)
@@ -269,7 +293,11 @@ final class VirtualCopyMetadataCoordinatorTests: XCTestCase {
         do {
             _ = try await session.createVirtualCopy(of: original)
             XCTFail("a missing managed original cannot be copied")
-        } catch { }
+        } catch {
+            XCTAssertTrue(
+                error.localizedDescription.contains("could not be copied: "),
+                "the importer's reason is kept: \(error.localizedDescription)")
+        }
         XCTAssertEqual(session.assetCount, 1)
         await session.shutdown()
     }

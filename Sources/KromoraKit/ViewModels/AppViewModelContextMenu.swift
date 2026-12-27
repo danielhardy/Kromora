@@ -3,25 +3,6 @@ import AppKit
 #endif
 import Foundation
 
-private struct ContextMenuStoredEditsUnavailable: LocalizedError {
-    let status: EditDocumentStore.Status
-
-    var errorDescription: String? {
-        switch status {
-        case .ready, .relinked:
-            nil
-        case .opening:
-            "The library is still opening."
-        case .corrupt(let detail):
-            "Could not read this photo's saved edits (\(detail))."
-        case .packageFailure(let detail):
-            "Could not read this photo's saved edits from the library (\(detail))."
-        case .writeFailure(let detail):
-            "Could not verify this photo's saved edits (\(detail))."
-        }
-    }
-}
-
 // KRMA-1080: the photo context menu's target resolution and action routing. Every action delegates
 // to the existing library, edit-clipboard, export, virtual-copy, and deletion owners.
 extension AppViewModel {
@@ -124,47 +105,4 @@ extension AppViewModel {
         ) ?? []
     }
     #endif
-
-    /// Duplicates the photo under the pointer. The open photo uses its live document; any other
-    /// photo is copied from its durable edit, and the library is reloaded without opening the copy.
-    private func createVirtualCopy(of item: ImageCollection.Item) {
-        guard let portableLibrary else {
-            statusMessage = "Virtual copies are available for photos in a Kromora library"
-            return
-        }
-        let reference = EditSourceReference(
-            assetID: item.id, portableIdentity: item.asset.source.portableIdentity, url: item.url)
-        if reference == activeSourceReference {
-            createVirtualCopy()
-            return
-        }
-        editHistory.createVirtualCopy(
-            of: reference,
-            storedDocument: { [editStore] in
-                let result = await editStore.load(for: reference)
-                switch result.status {
-                case .ready, .relinked:
-                    return result.document
-                default:
-                    throw ContextMenuStoredEditsUnavailable(status: result.status)
-                }
-            },
-            makeCopy: {
-                let copy = try await portableLibrary.createVirtualCopy(of: reference.portableAssetID)
-                return .init(
-                    sourceReference: EditSourceReference(
-                        portableIdentity: copy.identity,
-                        assetID: PhotoAssetID(rawValue: "portable:\(copy.assetID.raw)")
-                    ),
-                    displayName: copy.displayName,
-                    assetID: copy.assetID
-                )
-            },
-            didCreate: { [weak self] copy in
-                guard let self else { return }
-                try await self.libraryBrowsingCoordinator.reloadPortableCollectionPrepared()
-                self.statusMessage = "Created virtual copy ‘\(copy.displayName)’"
-            }
-        )
-    }
 }

@@ -19,6 +19,7 @@ final class EditHistoryCoordinatorTests: XCTestCase {
         var failReads = false
         var failSelect = false
         var failSnapshot = false
+        var failCopy = false
         private(set) var calls: [String] = []
         private(set) var snapshots: [String] = []
         private(set) var savedDocuments: [EditDocument] = []
@@ -73,6 +74,7 @@ final class EditHistoryCoordinatorTests: XCTestCase {
         func setFailReads(_ value: Bool) { failReads = value }
         func setFailSelect(_ value: Bool) { failSelect = value }
         func setFailSnapshot(_ value: Bool) { failSnapshot = value }
+        func setFailCopy(_ value: Bool) { failCopy = value }
 
         func historySnapshot(for source: EditSourceReference) async throws -> PortablePackageEditHistorySnapshot {
             calls.append("history")
@@ -124,6 +126,7 @@ final class EditHistoryCoordinatorTests: XCTestCase {
             copiedFrom source: EditSourceReference
         ) async throws {
             calls.append("copy")
+            if failCopy { throw CocoaError(.fileWriteOutOfSpace) }
             savedDocuments.append(document)
             savedSources.append(copy)
             copiedFromSources.append(source)
@@ -771,6 +774,62 @@ final class EditHistoryCoordinatorTests: XCTestCase {
             }
         )?.value
         XCTAssertTrue(host.statuses.last?.hasPrefix("Could not create virtual copy") == true)
+    }
+
+    func testVirtualCopyWhoseEditsCannotBeSavedIsDiscardedAndReported() async throws {
+        let store = FakeStore()
+        await store.setFailCopy(true)
+        let host = Host()
+        host.reference = referenceA
+        let coordinator = makeCoordinator(store: store, host: host)
+        let copy = EditHistoryCoordinator.VirtualCopy(
+            sourceReference: referenceB, displayName: "Copy", assetID: PortablePhotoAssetID()
+        )
+        var discarded: [PortablePhotoAssetID] = []
+
+        await coordinator.createVirtualCopy(
+            of: referenceA, makeCopy: { copy }, discardCopy: { discarded.append($0.assetID) },
+            didCreate: { _ in XCTFail("a copy without its edits must not be handed off") }
+        )?.value
+
+        XCTAssertEqual(discarded, [copy.assetID])
+        XCTAssertTrue(coordinator.failureMessage?.hasPrefix("Could not create virtual copy") == true)
+        XCTAssertEqual(coordinator.failureMessage, host.statuses.last)
+
+        await coordinator.createVirtualCopy(
+            of: referenceA, makeCopy: { copy },
+            discardCopy: { _ in throw CocoaError(.fileWriteUnknown) }, didCreate: { _ in }
+        )?.value
+        XCTAssertTrue(coordinator.failureMessage?.contains("remains in the library") == true)
+    }
+
+    func testVirtualCopyFailureCanBeRoutedToAnotherSurface() async throws {
+        let store = FakeStore()
+        let host = Host()
+        host.reference = referenceA
+        let coordinator = makeCoordinator(store: store, host: host)
+        var reported: [String] = []
+
+        await coordinator.createVirtualCopy(
+            of: referenceA, makeCopy: { throw CocoaError(.fileWriteUnknown) },
+            reportFailure: { reported.append($0) }, didCreate: { _ in }
+        )?.value
+        host.flushResult = false
+        await coordinator.createVirtualCopy(
+            of: referenceA, makeCopy: { throw CocoaError(.fileWriteUnknown) },
+            reportFailure: { reported.append($0) }, didCreate: { _ in }
+        )?.value
+
+        XCTAssertEqual(reported.count, 2)
+        XCTAssertNil(coordinator.failureMessage, "one failure is not reported twice")
+        XCTAssertTrue(host.statuses.isEmpty)
+
+        await coordinator.createVirtualCopy(
+            of: referenceA, makeCopy: { throw CocoaError(.fileWriteUnknown) }, didCreate: { _ in }
+        )?.value
+        XCTAssertEqual(
+            coordinator.failureMessage,
+            "Could not create virtual copy: pending edits could not be saved")
     }
 
     func testVirtualCopySkipsCopyCreationWhenStoredEditsCannotBeRead() async throws {

@@ -20,6 +20,15 @@ protocol EditHistoryStore: Sendable {
 
 extension EditDocumentStore: EditHistoryStore {}
 
+/// The edits could not be saved and the copy could not be removed either.
+private struct UnremovedVirtualCopy: LocalizedError {
+    let name: String
+    let reason: String
+    var errorDescription: String? {
+        "its edits could not be saved (\(reason)), and ‘\(name)’ remains in the library without them"
+    }
+}
+
 /// Main-actor owner of the durable (package-backed) edit history of the active photo and of the
 /// store I/O that browses, restores, snapshots and branches it.
 ///
@@ -87,7 +96,7 @@ final class EditHistoryCoordinator {
     }
     private var failure: Failure?
 
-    /// The last restore or snapshot failure, for surfaces that have no status bar. It belongs to the
+    /// The last restore, snapshot or virtual-copy failure, for surfaces that have no status bar. It belongs to the
     /// photo it happened on and never follows the selection to another one.
     var failureMessage: String? {
         guard let failure, failure.reference == environment.activeSourceReference() else { return nil }
@@ -340,12 +349,16 @@ final class EditHistoryCoordinator {
     /// `didCreate` (which reloads the collection, reports and opens it). A throw from any step is
     /// reported once. Shutdown lets an accepted copy finish writing but suppresses `didCreate`.
     /// `makeCopy` is awaited, so the copy's file I/O can run off the main actor; a request made
-    /// while one is in flight returns nil.
+    /// while one is in flight returns nil. A copy whose edits cannot be saved is handed to
+    /// `discardCopy`, so no partial copy stays in the library. A failure is recorded in
+    /// `failureMessage` unless `reportFailure` routes it to another surface.
     @discardableResult
     func createVirtualCopy(
         of reference: EditSourceReference,
         storedDocument: (@MainActor () async throws -> EditDocument)? = nil,
         makeCopy: @escaping @MainActor () async throws -> VirtualCopy,
+        discardCopy: @escaping @MainActor (VirtualCopy) async throws -> Void = { _ in },
+        reportFailure: (@MainActor (String) -> Void)? = nil,
         didCreate: @escaping @MainActor (VirtualCopy) async throws -> Void
     ) -> Task<Void, Never>? {
         guard !isShutDown, !isCreatingVirtualCopy else { return nil }
@@ -357,21 +370,45 @@ final class EditHistoryCoordinator {
         let activeDocument = environment.currentDocument()
         return spawn { [self, store, environment] in
             defer { isCreatingVirtualCopy = false }
-            guard await environment.flushPersistence() else { return }
+            guard await environment.flushPersistence() else {
+                // Persistence reports its own status; this says the copy did not happen.
+                let message = "Could not create virtual copy: pending edits could not be saved"
+                if let reportFailure {
+                    reportFailure(message)
+                } else {
+                    failure = Failure(reference: reference, message: message)
+                }
+                return
+            }
             if !isInactive, environment.activeSourceReference() != reference { return }
             @MainActor func isStillValid() -> Bool { isInactive ? !isShutDown : isCurrent(reference) }
             do {
                 let document: EditDocument
                 if let storedDocument { document = try await storedDocument() } else { document = activeDocument }
                 let copy = try await makeCopy()
-                try await store.saveVirtualCopy(
-                    document, for: copy.sourceReference, copiedFrom: reference
-                )
+                do {
+                    try await store.saveVirtualCopy(
+                        document, for: copy.sourceReference, copiedFrom: reference
+                    )
+                } catch let saveError {
+                    do {
+                        try await discardCopy(copy)
+                    } catch {
+                        throw UnremovedVirtualCopy(
+                            name: copy.displayName, reason: saveError.localizedDescription)
+                    }
+                    throw saveError
+                }
                 guard isStillValid() else { return }
                 try await didCreate(copy)
             } catch {
                 guard isStillValid() else { return }
-                environment.reportStatus("Could not create virtual copy: \(error.localizedDescription)")
+                let message = "Could not create virtual copy: \(error.localizedDescription)"
+                if let reportFailure {
+                    reportFailure(message)
+                } else {
+                    report(message, for: reference)
+                }
             }
         }
     }
