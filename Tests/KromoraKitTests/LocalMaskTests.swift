@@ -355,11 +355,7 @@ final class MaskInteractionStateTests: XCTestCase {
         XCTAssertGreaterThan(stored.red, 0.83)
     }
 
-    func testCanvasToolsOmitGradientsOnIOS() {
-        #if os(iOS)
-            XCTAssertEqual(MaskingWorkspace.availableTools, [.selection, .brush, .erase])
-        #else
-            XCTAssertEqual(MaskingWorkspace.availableTools, MaskInteractionState.Tool.allCases)
-        #endif
+    func testCanvasToolsIncludeLinearAndRadialGradientsOnEveryPlatform() {
+        XCTAssertEqual(MaskingWorkspace.availableTools, MaskInteractionState.Tool.allCases)
     }
 }

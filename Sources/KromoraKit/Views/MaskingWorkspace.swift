@@ -124,11 +124,7 @@ struct MaskingWorkspace: View {
     }
 
     private var availableCanvasKinds: [MaskCreationKind] {
-        #if os(iOS)
-            [.brush]
-        #else
-            MaskCreationKind.canvasKinds
-        #endif
+        MaskCreationKind.canvasKinds
     }
 
     private var availableRangeKinds: [MaskCreationKind] {
@@ -145,13 +141,9 @@ struct MaskingWorkspace: View {
 
     // MARK: Canvas tool
 
-    /// Gradient tools stay off iOS until their controls land there (KRMA P4-20).
+    /// Brush and gradient controls share the canvas overlay on every platform.
     static var availableTools: [MaskInteractionState.Tool] {
-        #if os(iOS)
-            [.selection, .brush, .erase]
-        #else
-            MaskInteractionState.Tool.allCases
-        #endif
+        MaskInteractionState.Tool.allCases
     }
 
     private var toolPicker: some View {
@@ -2510,7 +2502,7 @@ struct MaskCanvasOverlay: View {
             (.fullStrength, full),
         ]
 
-        if distance(viewportPoint, rotation) <= 16 { return .rotation }
+        if distance(viewportPoint, rotation) <= 22 { return .rotation }
         let hits = bars.compactMap {
             handle, bar -> (handle: MaskInteractionState.LinearHandle, distance: CGFloat)? in
             let first = CGPoint(
@@ -2520,7 +2512,7 @@ struct MaskCanvasOverlay: View {
                 x: bar.x + normal.x * halfBarLength,
                 y: bar.y + normal.y * halfBarLength)
             let distance = distanceToSegment(viewportPoint, first, second)
-            return distance <= 14 ? (handle, distance) : nil
+            return distance <= 22 ? (handle, distance) : nil
         }
         return hits.min { $0.distance < $1.distance }?.handle
     }
@@ -2580,8 +2572,8 @@ struct MaskCanvasOverlay: View {
         let rotation = radialRotationHandle(
             definition: definition, center: center, transform: transform
         ).handle
-        if distance(viewportPoint, rotation) <= 16 { return .rotation }
-        if distance(viewportPoint, center) <= 16 { return .center }
+        if distance(viewportPoint, rotation) <= 22 { return .rotation }
+        if distance(viewportPoint, center) <= 22 { return .center }
 
         let cardinals: [(MaskInteractionState.RadialHandle, Double)] = [
             (.horizontalRadius, 0), (.verticalRadius, .pi / 2),
@@ -2590,7 +2582,7 @@ struct MaskCanvasOverlay: View {
         for (handle, parameter) in cardinals {
             if let candidate = radialGuidePoint(
                 definition: definition, parameter: parameter, scale: 1, transform: transform),
-                distance(viewportPoint, candidate) <= 14
+                distance(viewportPoint, candidate) <= 22
             {
                 return handle
             }
@@ -2602,7 +2594,7 @@ struct MaskCanvasOverlay: View {
         ] {
             if let candidate = radialGuidePoint(
                 definition: definition, parameter: parameter, scale: 1, transform: transform),
-                distance(viewportPoint, candidate) <= 14
+                distance(viewportPoint, candidate) <= 22
             {
                 return .corner
             }
@@ -2611,7 +2603,7 @@ struct MaskCanvasOverlay: View {
             let inner = radialGuidePoint(
                 definition: definition, parameter: 0,
                 scale: max(0, 1 - definition.feather), transform: transform),
-            distance(viewportPoint, inner) <= 14
+            distance(viewportPoint, inner) <= 22
         {
             return .innerBoundary
         }
