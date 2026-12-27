@@ -228,7 +228,6 @@ final class PackageSettingsTests: XCTestCase {
             "AnalysisDebugPanel.swift": "Mac analysis panel over the AppKit preview",
             "AppearanceModePicker.swift": "Bound to NSApplication appearance",
             "ContentView.swift": "Mac window shell; iOS shell is the mobile scene",
-            "FeatureSheetHosts.swift": "Mac AppKit sheet hosts; mobile sheets follow features",
             "ImageDropDelegate.swift": "AppKit drag destination; iPad drag and drop in P4-10",
             "KeyboardSurface.swift": "NSWindow key routing; iPad keys in P4-10",
             "KromoraAboutView.swift": "NSApplication about window; no iOS surface yet",

@@ -173,6 +173,7 @@
                     LookSaveSheet(coordinator: viewModel.lookSave)
                         .presentationDetents([.large])
                 }
+                .modifier(SelectiveCopySheetModifier(viewModel: viewModel))
                 .overlay(alignment: .bottomTrailing) {
                     if stage == .review && !roomy {
                         Button("Photo information", systemImage: "info.circle") {
@@ -225,6 +226,20 @@
                                 stage = .edit
                             }
                         } else {
+                            Menu("Edit Transfer", systemImage: "doc.on.doc") {
+                                Button("Copy All Edits", systemImage: "doc.on.doc") {
+                                    viewModel.copyAllEdits()
+                                }
+                                Button("Copy Selected Edits…", systemImage: "slider.horizontal.3") {
+                                    viewModel.presentSelectiveCopyDialog()
+                                }
+                                Divider()
+                                Button("Paste Edits", systemImage: "doc.on.clipboard") {
+                                    viewModel.pasteEdits()
+                                }
+                                .disabled(!viewModel.canPasteEdits)
+                            }
+                            .accessibilityIdentifier("mobile-edit-transfer")
                             Button("Export Selection", systemImage: "square.and.arrow.down") {
                                 let request = viewModel.exportTargetRequest
                                 batchExportPresentation = BatchExportPresentation(request: request)

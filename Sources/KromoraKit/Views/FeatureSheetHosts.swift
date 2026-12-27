@@ -1,6 +1,6 @@
-#if os(macOS)
 import SwiftUI
 
+#if os(macOS)
 /// Presents the derive, Look-save and removable-media sheets by observing those coordinators
 /// directly, so their presentation and progress changes never invalidate `ContentView` or the
 /// root `AppViewModel` observers. Ownership stays with `AppViewModel`; this only holds references.
@@ -57,24 +57,6 @@ struct RemovableMediaMenu: View {
             }
         }
         .disabled(!viewModel.canImportIntoPortableLibrary)
-    }
-}
-
-/// Presents the selective-copy sheet by observing the edit clipboard directly, so dialog and
-/// category changes never invalidate `ContentView` or the root `AppViewModel` observers.
-struct SelectiveCopySheetModifier: ViewModifier {
-    let viewModel: AppViewModel
-
-    func body(content: Content) -> some View {
-        @Bindable var clipboard = viewModel.editClipboardWorkflow
-        return content.sheet(isPresented: $clipboard.isSelectiveCopyDialogPresented) {
-            SelectiveCopySheet(
-                categories: $clipboard.selectiveCopyCategories,
-                sourceName: clipboard.selectiveCopySource?.name ?? viewModel.sourceName,
-                onCopy: clipboard.confirmSelectiveCopy,
-                onCancel: clipboard.cancelSelectiveCopy
-            )
-        }
     }
 }
 #endif
