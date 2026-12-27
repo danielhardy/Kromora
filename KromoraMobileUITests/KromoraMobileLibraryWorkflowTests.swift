@@ -60,10 +60,11 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         let firstJPEG = try fixtureJPEG(color: UIColor(red: 0.2, green: 0.3, blue: 0.4, alpha: 1))
         let secondJPEG = try fixtureJPEG(color: UIColor(red: 0.5, green: 0.3, blue: 0.2, alpha: 1))
 
-        app.launchArguments = library + [
-            "-kromora-ui-test-import-jpeg", firstJPEG.base64EncodedString(),
-            "-kromora-ui-test-import-jpeg", secondJPEG.base64EncodedString(),
-        ]
+        app.launchArguments =
+            library + [
+                "-kromora-ui-test-import-jpeg", firstJPEG.base64EncodedString(),
+                "-kromora-ui-test-import-jpeg", secondJPEG.base64EncodedString(),
+            ]
         app.launch()
         let firstPhoto = gridElement(containing: ["kromora-ui-test-import-1"])
         XCTAssertTrue(firstPhoto.waitForExistence(timeout: 30), "First fixture should import.")
@@ -71,13 +72,15 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         choose("4 Stars", from: "Rating", on: firstPhoto)
 
         let firstGridItem = gridElement(containing: ["rated 4 of 5", "picked"])
-        XCTAssertTrue(firstGridItem.waitForExistence(timeout: 10), "Culling state should remain visible.")
+        XCTAssertTrue(
+            firstGridItem.waitForExistence(timeout: 10), "Culling state should remain visible.")
         firstGridItem.tap()
         XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
         let review = element("mobile-photo-review")
         XCTAssertTrue(review.waitForExistence(timeout: 10))
         let initialState = try XCTUnwrap(review.value as? String)
-        XCTAssertTrue(initialState.contains("asset "), "Review exposes the selected asset identity.")
+        XCTAssertTrue(
+            initialState.contains("asset "), "Review exposes the selected asset identity.")
         XCTAssertEqual(value(after: "revision ", in: initialState), "0", "Nothing is edited yet.")
         XCTAssertEqual(value(after: "exposure ", in: initialState), "0.0")
         let firstAsset = try XCTUnwrap(value(after: "asset ", in: initialState))
@@ -94,8 +97,9 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             for: NSPredicate(format: "value != %@", "+0.00 EV"), on: exposure,
             "The real Exposure slider commits an edit.")
         let canvas = element("mobile-photo-editor")
-        wait(for: NSPredicate(format: "value != %@", initialEditorState), on: canvas,
-             "The edit must update the active asset's value.")
+        wait(
+            for: NSPredicate(format: "value != %@", initialEditorState), on: canvas,
+            "The edit must update the active asset's value.")
         let editedState = try XCTUnwrap(canvas.value as? String)
         XCTAssertTrue(editedState.contains(firstAsset))
         let editedRevision = try XCTUnwrap(value(after: "revision ", in: editedState))
@@ -106,7 +110,9 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         let undo = app.buttons["mobile-edit-undo"]
         wait(for: NSPredicate(format: "isEnabled == true"), on: undo, "An edit enables Undo.")
         undo.tap()
-        wait(for: NSPredicate(format: "value CONTAINS %@", "exposure 0.0,"), on: canvas, "Undo restores neutral exposure.")
+        wait(
+            for: NSPredicate(format: "value CONTAINS %@", "exposure 0.0,"), on: canvas,
+            "Undo restores neutral exposure.")
         let undoneState = try XCTUnwrap(canvas.value as? String)
         XCTAssertTrue(undoneState.contains(firstAsset))
         XCTAssertNotEqual(value(after: "revision ", in: undoneState), editedRevision)
@@ -114,7 +120,9 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         let redo = app.buttons["mobile-edit-redo"]
         XCTAssertTrue(redo.isEnabled, "Undo enables Redo.")
         redo.tap()
-        wait(for: NSPredicate(format: "value CONTAINS %@", "exposure \(editedExposure),"), on: canvas, "Redo restores the edit.")
+        wait(
+            for: NSPredicate(format: "value CONTAINS %@", "exposure \(editedExposure),"),
+            on: canvas, "Redo restores the edit.")
         let redoneState = try XCTUnwrap(canvas.value as? String)
         XCTAssertTrue(redoneState.contains(firstAsset))
         let redoneRevision = try XCTUnwrap(value(after: "revision ", in: redoneState))
@@ -131,7 +139,9 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             "The second fixture should import as a distinct asset.")
         next.tap()
         let secondCanvas = element("mobile-photo-editor")
-        wait(for: NSPredicate(format: "value CONTAINS %@", "exposure 0.0,"), on: secondCanvas, "Switching assets loads its own edit document.")
+        wait(
+            for: NSPredicate(format: "value CONTAINS %@", "exposure 0.0,"), on: secondCanvas,
+            "Switching assets loads its own edit document.")
         let secondState = try XCTUnwrap(secondCanvas.value as? String)
         XCTAssertFalse(secondState.contains(firstAsset), "Asset switching changes identity.")
         XCTAssertEqual(
@@ -139,8 +149,12 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             "The untouched asset starts at revision zero.")
         XCTAssertEqual(value(after: "saved edit ", in: secondState), "0")
         app.buttons["Previous Photo"].tap()
-        wait(for: NSPredicate(format: "value CONTAINS %@", firstAsset), on: secondCanvas, "Switching back restores the first asset.")
-        wait(for: NSPredicate(format: "value CONTAINS %@", "exposure \(editedExposure),"), on: secondCanvas, "Switching back restores its committed edit.")
+        wait(
+            for: NSPredicate(format: "value CONTAINS %@", firstAsset), on: secondCanvas,
+            "Switching back restores the first asset.")
+        wait(
+            for: NSPredicate(format: "value CONTAINS %@", "exposure \(editedExposure),"),
+            on: secondCanvas, "Switching back restores its committed edit.")
         wait(
             for: NSPredicate(format: "NOT value CONTAINS %@", "saved edit 0,"), on: secondCanvas,
             "The edit reaches the package.")
@@ -159,7 +173,9 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         persisted.tap()
         XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
         let reopenedReview = element("mobile-photo-review")
-        wait(for: NSPredicate(format: "value CONTAINS %@", firstAsset), on: reopenedReview, "Relaunch restores the selected asset.")
+        wait(
+            for: NSPredicate(format: "value CONTAINS %@", firstAsset), on: reopenedReview,
+            "Relaunch restores the selected asset.")
         XCTAssertFalse(app.alerts.firstMatch.exists, "Relaunch must not present an error alert.")
 
         wait(
@@ -170,12 +186,18 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         let relaunchedRevision = try XCTUnwrap(value(after: "revision ", in: relaunchedState))
 
         app.buttons["mobile-review-before-after"].tap()
-        wait(for: NSPredicate(format: "value CONTAINS %@", "Original"), on: reopenedReview, "Compare presents the original frame.")
+        wait(
+            for: NSPredicate(format: "value CONTAINS %@", "Original"), on: reopenedReview,
+            "Compare presents the original frame.")
         app.buttons["Show Edited"].tap()
-        wait(for: NSPredicate(format: "value CONTAINS %@", "Edited"), on: reopenedReview, "Compare returns to the edited frame.")
+        wait(
+            for: NSPredicate(format: "value CONTAINS %@", "Edited"), on: reopenedReview,
+            "Compare returns to the edited frame.")
         app.buttons["Edit Photo"].tap()
         let reopenedEditor = element("mobile-photo-editor")
-        wait(for: NSPredicate(format: "value CONTAINS %@", "exposure \(editedExposure),"), on: reopenedEditor, "Compare leaves the edit value alone.")
+        wait(
+            for: NSPredicate(format: "value CONTAINS %@", "exposure \(editedExposure),"),
+            on: reopenedEditor, "Compare leaves the edit value alone.")
         let comparedState = try XCTUnwrap(reopenedEditor.value as? String)
         XCTAssertEqual(value(after: "asset ", in: comparedState), firstAsset)
         XCTAssertEqual(value(after: "revision ", in: comparedState), relaunchedRevision)
@@ -196,7 +218,8 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertGreaterThan(green, 85, "The exposure edit must be in the exported pixels.")
         XCTAssertEqual(value(after: "asset ", in: output), firstAsset)
         XCTAssertEqual(value(after: "revision ", in: output), relaunchedRevision)
-        XCTAssertFalse(app.alerts.firstMatch.exists, "The workflow must not present an error alert.")
+        XCTAssertFalse(
+            app.alerts.firstMatch.exists, "The workflow must not present an error alert.")
     }
 
     private func fixtureJPEG(color: UIColor) throws -> Data {
@@ -465,6 +488,82 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(brush.waitForExistence(timeout: 10))
         XCTAssertEqual(brush.label, "Brush", "Returning to Retouch starts disarmed.")
         XCTAssertTrue(app.staticTexts["1 spots"].exists)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+    }
+
+    func testMaskBrushPaintsOnTheSelectedPhotoAndSurvivesPhotoSwitch() throws {
+        let firstJPEG = try fixtureJPEG(color: UIColor(red: 0.2, green: 0.3, blue: 0.4, alpha: 1))
+        let secondJPEG = try fixtureJPEG(color: UIColor(red: 0.5, green: 0.3, blue: 0.2, alpha: 1))
+        app.launchArguments = [
+            "-kromora-ui-test-library", UUID().uuidString,
+            "-kromora-ui-test-import-jpeg", firstJPEG.base64EncodedString(),
+            "-kromora-ui-test-import-jpeg", secondJPEG.base64EncodedString(),
+        ]
+        app.launch()
+        let photo = gridElement(containing: ["kromora-ui-test-import-1"])
+        XCTAssertTrue(photo.waitForExistence(timeout: 30))
+        photo.tap()
+        XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
+        app.buttons["Edit Photo"].tap()
+
+        let masks = app.buttons["Masks"]
+        XCTAssertTrue(masks.waitForExistence(timeout: 10))
+        masks.tap()
+        let addMask = app.buttons["Add Mask"]
+        XCTAssertTrue(addMask.waitForExistence(timeout: 10))
+        addMask.tap()
+        let brushMask = app.buttons["Brush"].firstMatch
+        XCTAssertTrue(brushMask.waitForExistence(timeout: 10))
+        brushMask.tap()
+        let brushTool = app.buttons["Mask tool Brush"]
+        XCTAssertTrue(brushTool.waitForExistence(timeout: 10))
+        brushTool.tap()
+
+        let maskCanvas = app.otherElements["mobile-mask-canvas"]
+        XCTAssertTrue(maskCanvas.waitForExistence(timeout: 10))
+        let canvas = element("mobile-photo-editor")
+        let start = maskCanvas.coordinate(withNormalizedOffset: CGVector(dx: 0.43, dy: 0.5))
+        start.press(
+            forDuration: 0.05,
+            thenDragTo: maskCanvas.coordinate(withNormalizedOffset: CGVector(dx: 0.57, dy: 0.5)))
+        wait(
+            for: NSPredicate(format: "value CONTAINS %@", "mask strokes 1"), on: canvas,
+            "The mounted UIKit pointer surface commits a brush stroke.")
+
+        let firstAsset = try XCTUnwrap(value(after: "asset ", in: canvas.value as? String ?? ""))
+        app.buttons["Next Photo"].tap()
+        wait(
+            for: NSPredicate(format: "NOT value CONTAINS %@", firstAsset), on: canvas,
+            "The editor switches to the next asset.")
+        wait(
+            for: NSPredicate(format: "value CONTAINS %@", "mask strokes 0"), on: canvas,
+            "The second photo starts without the first photo's mask stroke.")
+        addMask.tap()
+        brushMask.tap()
+        brushTool.tap()
+        let secondMaskCanvas = app.otherElements["mobile-mask-canvas"]
+        XCTAssertTrue(secondMaskCanvas.waitForExistence(timeout: 10))
+        let secondStart = secondMaskCanvas.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.42, dy: 0.5))
+        secondStart.press(
+            forDuration: 0.05,
+            thenDragTo: secondMaskCanvas.coordinate(
+                withNormalizedOffset: CGVector(dx: 0.58, dy: 0.5)))
+        wait(
+            for: NSPredicate(format: "value CONTAINS %@", "mask strokes 1"), on: canvas,
+            "Painting remains available after switching photos.")
+
+        app.buttons["Previous Photo"].tap()
+        wait(
+            for: NSPredicate(format: "value CONTAINS %@", firstAsset), on: canvas,
+            "Switching back restores the first photo.")
+        wait(
+            for: NSPredicate(format: "value CONTAINS %@", "mask strokes 1"), on: canvas,
+            "The first photo retains its own stroke.")
+        app.buttons["mobile-edit-undo"].tap()
+        wait(
+            for: NSPredicate(format: "value CONTAINS %@", "mask strokes 0"), on: canvas,
+            "Undo removes the first photo's painted stroke.")
         XCTAssertFalse(app.alerts.firstMatch.exists)
     }
 

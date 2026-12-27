@@ -1746,6 +1746,7 @@ struct MaskCanvasOverlay: View {
             .onChange(of: maskingState.activeTool) { _, _ in
                 cancelActiveGesture()
             }
+            .onDisappear { cancelActiveGesture() }
             .onChange(of: viewModel.isCropToolActive) { _, _ in
                 cancelActiveGesture()
             }
@@ -1824,6 +1825,7 @@ struct MaskCanvasOverlay: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Mask canvas")
+        .accessibilityIdentifier("mobile-mask-canvas")
         .accessibilityHint("Drag to edit the selected brush, linear, or radial mask")
         .accessibilityAction(named: "Move mask left") {
             _ = viewModel.nudgeSelectedMask(dx: -1, dy: 0)
@@ -2444,6 +2446,8 @@ struct MaskCanvasOverlay: View {
             let source = Optional(layer.components[index].source)
         else { return "" }
         switch source {
+        case .brush(let definition):
+            return "\(definition.strokes.count) brush strokes"
         case .linear(let definition):
             let angle = Int(definition.angleDegrees.rounded())
             let falloff = definition.falloff.formatted(

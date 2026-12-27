@@ -28,6 +28,7 @@
         @Binding var stage: MobileStage
         let onBack: () -> Void
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.displayScale) private var displayScale
         @Environment(\.horizontalSizeClass) private var horizontalSizeClass
         @State private var arbiter = CanvasTouchArbiter()
         @State private var isCanvasInteracting = false
@@ -46,6 +47,7 @@
         private static let cropHandleMargin: CGFloat = 12
 
         private var canvasState: CanvasInteractionState { viewModel.canvasState }
+        private var maskingState: MaskInteractionState { viewModel.maskInteractionState }
         private var imageExtent: CGRect {
             viewModel.previewSurface.presentationImageExtent ?? .zero
         }
@@ -78,6 +80,14 @@
             let zoom = canvasState.navigation.zoomAccessibilityValue
             #if DEBUG
                 if MobileUITestLaunch.current != nil, let assetID = viewModel.activeAssetID {
+                    let maskStrokeCount = viewModel.document.localAdjustments
+                        .flatMap(\.components)
+                        .reduce(0) { count, component in
+                            guard case .brush(let definition) = component.source else {
+                                return count
+                            }
+                            return count + definition.strokes.count
+                        }
                     // Ahead of the zoom, which stays last as it is for VoiceOver. `revision`
                     // counts this process's edits; `saved edit` is the package's current
                     // revision, which survives a relaunch.
@@ -86,6 +96,7 @@
                         frames,
                         "asset \(assetID)",
                         "revision \(viewModel.editedThumbnailDocumentRevision(for: assetID))",
+                        "mask strokes \(maskStrokeCount)",
                         "exposure \(viewModel.document.light.exposure)",
                         "saved edit \(viewModel.durableCurrentEditRevision)",
                         zoom,
@@ -261,14 +272,25 @@
                     comparison.dismiss(in: viewModel)
                     viewModel.cancelWhiteBalanceSampling()
                     viewModel.retouchWorkflow.setArmed(false)
+                    updateMaskingWorkspace()
                 }
                 // Leaving Retouch disarms its brush, as choosing another tab does on the Mac.
                 .onChange(of: editPanel) { previous, panel in
                     if previous == .retouch { viewModel.retouchWorkflow.setArmed(false) }
                     if panel == .retouch { viewModel.cancelWhiteBalanceSampling() }
+                    updateMaskingWorkspace()
                 }
+                .onChange(of: viewModel.activeAssetID) { _, _ in
+                    viewModel.cancelMaskGesture()
+                    updateMaskingWorkspace()
+                }
+                .onChange(of: viewModel.isLoading) { wasLoading, isLoading in
+                    if wasLoading, !isLoading { updateMaskingWorkspace() }
+                }
+                .onAppear { updateMaskingWorkspace() }
                 .onDisappear {
                     viewModel.retouchWorkflow.setArmed(false)
+                    viewModel.closeMaskingWorkspace()
                     comparison.dismiss(in: viewModel)
                     viewModel.cancelWhiteBalanceSampling()
                     viewModel.isInspectorPresented = false
@@ -333,8 +355,6 @@
                 case .masks:
                     MaskingWorkspace(viewModel: viewModel)
                         .frame(minHeight: 440)
-                        .onAppear { viewModel.openMaskingWorkspace() }
-                        .onDisappear { viewModel.closeMaskingWorkspace() }
                 case .retouch:
                     RetouchInspectorView(viewModel: viewModel)
                 }
@@ -432,6 +452,9 @@
                                 backingScale: 1
                             )
                         }
+                        if showsMaskOverlays(in: layout) {
+                            maskOverlays
+                        }
                     }
                 }
                 .contentShape(Rectangle())
@@ -487,11 +510,66 @@
                 && !canvasState.isCropToolActive
         }
 
+        private func showsMaskOverlays(in layout: ReviewPaneLayout) -> Bool {
+            stage == .edit && editPanel == .masks && showsCanvas && !layout.isSplit
+                && !canvasState.isCropToolActive && !showsOriginal
+        }
+
+        @ViewBuilder
+        private var maskOverlays: some View {
+            if viewModel.isMaskingWorkspaceActive, viewModel.sourceSize != .zero {
+                MaskDiscoveryOverlay(
+                    state: viewModel.maskingWorkflow.discoveryState,
+                    loadPixels: { [analysis = viewModel.photoAnalysisCoordinator] reference in
+                        await analysis.pixels(for: reference)
+                    },
+                    mapping: GeometryPointMapping(
+                        sourceSize: viewModel.maskingSource?.nativeExtent ?? viewModel.sourceSize,
+                        rotation: viewModel.document.rotation,
+                        crop: viewModel.document.crop),
+                    navigation: canvasState.navigation,
+                    backingScale: displayScale,
+                    reduceMotion: reduceMotion
+                )
+
+                if maskingState.showOverlay || maskingState.overlayPreviewTarget != nil,
+                    maskingState.selectedLayerID != nil || maskingState.hasDraft
+                        || maskingState.overlayPreviewTarget != nil
+                {
+                    MaskCanvasOverlay(
+                        viewModel: viewModel,
+                        maskingState: maskingState,
+                        sourceSize: GeometryPointMapping(
+                            sourceSize: viewModel.maskingSource?.nativeExtent
+                                ?? viewModel.sourceSize,
+                            rotation: viewModel.document.rotation,
+                            crop: viewModel.document.crop
+                        ).outputSize,
+                        crop: viewModel.document.crop,
+                        navigation: canvasState.navigation,
+                        backingScale: displayScale
+                    )
+                }
+            }
+        }
+
         /// An armed brush owns the canvas. Its pointer surface sends pan and zoom itself, and the
         /// SwiftUI gestures would otherwise take the touch away from the stroke.
         private func canvasGesturesEnabled(in layout: ReviewPaneLayout) -> Bool {
             !canvasState.isCropToolActive
                 && !(showsRetouchOverlay(in: layout) && viewModel.retouchInteractionState.isArmed)
+                && !(showsMaskOverlays(in: layout) && maskingState.activeTool != .selection)
+        }
+
+        private func updateMaskingWorkspace() {
+            guard stage == .edit, editPanel == .masks else {
+                viewModel.cancelMaskGesture()
+                viewModel.closeMaskingWorkspace()
+                return
+            }
+            if !viewModel.isLoading, viewModel.maskingSource != nil {
+                viewModel.openMaskingWorkspace()
+            }
         }
 
         private func comparisonSurface(

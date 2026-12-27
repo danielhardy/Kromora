@@ -516,7 +516,8 @@ struct MaskDiscoveryOverlay: View {
             view.isOpaque = false
             view.preferredFramesPerSecond = 24
             view.isPaused = state.request == nil
-            view.enableSetNeedsDisplay = true
+            // UIKit discovery animates from MTKView's frame callbacks while unpaused.
+            view.enableSetNeedsDisplay = false
             context.coordinator.attach(view)
             return view
         }
