@@ -33,9 +33,12 @@ extension MaskOverlayColor {
                 blue: Double(value.blueComponent), alpha: Double(value.alphaComponent)
             )
         #elseif os(iOS)
-            guard let components = UIColor(color).cgColor.components, components.count >= 4 else {
-                return nil
-            }
+            // Picker colors can be grayscale or wide gamut; recipes store sRGB, as on Mac.
+            guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
+                let value = UIColor(color).cgColor.converted(
+                    to: sRGB, intent: .defaultIntent, options: nil),
+                let components = value.components, components.count >= 4
+            else { return nil }
             self.init(
                 red: Double(components[0]), green: Double(components[1]),
                 blue: Double(components[2]), alpha: Double(components[3])

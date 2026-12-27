@@ -1,5 +1,6 @@
 import XCTest
 import CoreGraphics
+import SwiftUI
 @testable import KromoraKit
 
 final class LocalMaskTests: XCTestCase {
@@ -339,5 +340,26 @@ final class MaskInteractionStateTests: XCTestCase {
         state.beginDraft(layer)
         state.cancelDraft()
         XCTAssertFalse(state.hasDraft)
+    }
+
+    func testPickedOverlayColorIsStoredAsSRGB() throws {
+        let gray = try XCTUnwrap(MaskOverlayColor(Color(cgColor: CGColor(gray: 0.5, alpha: 1))))
+        XCTAssertEqual(gray.red, gray.green, accuracy: 0.001)
+        XCTAssertEqual(gray.red, gray.blue, accuracy: 0.001)
+        XCTAssertEqual(gray.alpha, 1, accuracy: 0.001)
+
+        let p3 = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+        let picked = try XCTUnwrap(CGColor(colorSpace: p3, components: [0.8, 0.3, 0.2, 1]))
+        let stored = try XCTUnwrap(MaskOverlayColor(Color(cgColor: picked)))
+        // The same color has a more saturated red in sRGB coordinates than in Display P3.
+        XCTAssertGreaterThan(stored.red, 0.83)
+    }
+
+    func testCanvasToolsOmitGradientsOnIOS() {
+        #if os(iOS)
+            XCTAssertEqual(MaskingWorkspace.availableTools, [.selection, .brush, .erase])
+        #else
+            XCTAssertEqual(MaskingWorkspace.availableTools, MaskInteractionState.Tool.allCases)
+        #endif
     }
 }

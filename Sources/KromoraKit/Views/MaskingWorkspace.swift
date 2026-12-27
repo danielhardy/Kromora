@@ -145,6 +145,15 @@ struct MaskingWorkspace: View {
 
     // MARK: Canvas tool
 
+    /// Gradient tools stay off iOS until their controls land there (KRMA P4-20).
+    static var availableTools: [MaskInteractionState.Tool] {
+        #if os(iOS)
+            [.selection, .brush, .erase]
+        #else
+            MaskInteractionState.Tool.allCases
+        #endif
+    }
+
     private var toolPicker: some View {
         VStack(alignment: .leading, spacing: 6) {
             Picker(
@@ -154,7 +163,7 @@ struct MaskingWorkspace: View {
                     set: { viewModel.setMaskTool($0) }
                 )
             ) {
-                ForEach(MaskInteractionState.Tool.allCases, id: \.self) { tool in
+                ForEach(Self.availableTools, id: \.self) { tool in
                     Label(tool.title, systemImage: tool.iconName)
                         .labelStyle(.iconOnly)
                         .accessibilityLabel("Mask tool \(tool.title)")
@@ -232,9 +241,11 @@ struct MaskingWorkspace: View {
             brushSlider("Feather", value: $maskingState.brushFeather, range: 0...1)
             brushSlider("Flow", value: $maskingState.brushFlow, range: 0...1)
             brushSlider("Density", value: $maskingState.brushDensity, range: 0...1)
-            Text("⌥-scroll or [ ] size · ⇧[ ] feather · Space pan")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+            #if os(macOS)
+                Text("⌥-scroll or [ ] size · ⇧[ ] feather · Space pan")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            #endif
         }
         .padding(9)
         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
