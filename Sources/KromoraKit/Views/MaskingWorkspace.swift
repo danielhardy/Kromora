@@ -1682,6 +1682,8 @@ struct MaskCanvasOverlay: View {
     let backingScale: CGFloat
 
     @State private var isDrawing = false
+    /// A pinch on the pointer surface holds a canvas interaction open until it ends.
+    @State private var isMagnifying = false
     @State private var lastPanPoint: CGPoint?
     @State private var gestureStartViewportPoint: CGPoint?
     @State private var maskImage: CGImage?
@@ -1841,11 +1843,24 @@ struct MaskCanvasOverlay: View {
         }
     }
 
+    /// A surface that is removed or disarmed mid-gesture reports no end, so this closes both the
+    /// stroke and the pinch.
     private func cancelActiveGesture() {
         viewModel.cancelMaskGesture()
+        setMagnifying(false)
         isDrawing = false
         gestureStartViewportPoint = nil
         lastPanPoint = nil
+    }
+
+    private func setMagnifying(_ magnifying: Bool) {
+        guard magnifying != isMagnifying else { return }
+        isMagnifying = magnifying
+        if magnifying {
+            viewModel.beginCanvasInteraction()
+        } else {
+            viewModel.endCanvasInteraction()
+        }
     }
 
     @ViewBuilder
@@ -1928,7 +1943,7 @@ struct MaskCanvasOverlay: View {
                     by: pow(1.01, steps), at: scroll.point, viewportSize: viewportSize)
             }
         case .magnified(let magnification):
-            if magnification.phase == .began { viewModel.beginCanvasInteraction() }
+            if magnification.phase == .began { setMagnifying(true) }
             if magnification.phase != .ended, magnification.factor.isFinite,
                 magnification.factor > 0
             {
@@ -1936,7 +1951,7 @@ struct MaskCanvasOverlay: View {
                     by: magnification.factor, at: magnification.point,
                     viewportSize: viewportSize)
             }
-            if magnification.phase == .ended { viewModel.endCanvasInteraction() }
+            if magnification.phase == .ended { setMagnifying(false) }
         case .translated(let translation):
             viewModel.panCanvas(by: translation.delta, viewportSize: viewportSize)
         case .moved(let samples):

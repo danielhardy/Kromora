@@ -515,6 +515,15 @@
                 && !canvasState.isCropToolActive && !showsOriginal
         }
 
+        /// The mask canvas, and with it the pointer surface, mounts only while there is a mask to
+        /// show or paint on. `PreviewView` applies the same conditions on the Mac.
+        private var mountsMaskCanvas: Bool {
+            viewModel.isMaskingWorkspaceActive && viewModel.sourceSize != .zero
+                && (maskingState.showOverlay || maskingState.overlayPreviewTarget != nil)
+                && (maskingState.selectedLayerID != nil || maskingState.hasDraft
+                    || maskingState.overlayPreviewTarget != nil)
+        }
+
         @ViewBuilder
         private var maskOverlays: some View {
             if viewModel.isMaskingWorkspaceActive, viewModel.sourceSize != .zero {
@@ -532,10 +541,7 @@
                     reduceMotion: reduceMotion
                 )
 
-                if maskingState.showOverlay || maskingState.overlayPreviewTarget != nil,
-                    maskingState.selectedLayerID != nil || maskingState.hasDraft
-                        || maskingState.overlayPreviewTarget != nil
-                {
+                if mountsMaskCanvas {
                     MaskCanvasOverlay(
                         viewModel: viewModel,
                         maskingState: maskingState,
@@ -549,16 +555,20 @@
                         navigation: canvasState.navigation,
                         backingScale: displayScale
                     )
+                    // Selection leaves the canvas to navigation, as on the Mac.
+                    .allowsHitTesting(maskingState.activeTool != .selection)
                 }
             }
         }
 
         /// An armed brush owns the canvas. Its pointer surface sends pan and zoom itself, and the
-        /// SwiftUI gestures would otherwise take the touch away from the stroke.
+        /// SwiftUI gestures would otherwise take the touch away from the stroke. A mask tool with no
+        /// mounted surface (hidden overlay, no selected mask) leaves navigation to the canvas.
         private func canvasGesturesEnabled(in layout: ReviewPaneLayout) -> Bool {
             !canvasState.isCropToolActive
                 && !(showsRetouchOverlay(in: layout) && viewModel.retouchInteractionState.isArmed)
-                && !(showsMaskOverlays(in: layout) && maskingState.activeTool != .selection)
+                && !(showsMaskOverlays(in: layout) && mountsMaskCanvas
+                    && maskingState.activeTool != .selection)
         }
 
         private func updateMaskingWorkspace() {

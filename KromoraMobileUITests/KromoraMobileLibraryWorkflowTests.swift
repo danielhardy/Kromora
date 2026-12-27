@@ -553,6 +553,30 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             for: NSPredicate(format: "value CONTAINS %@", "mask strokes 1"), on: canvas,
             "Painting remains available after switching photos.")
 
+        // With the overlay hidden nothing paints, so an armed brush must not also freeze the canvas.
+        let overlay = app.descendants(matching: .any)["Show overlay"].firstMatch
+        XCTAssertTrue(overlay.waitForExistence(timeout: 10))
+        overlay.tap()
+        XCTAssertTrue(secondMaskCanvas.waitForNonExistence(timeout: 10))
+        wait(for: NSPredicate(format: "value ENDSWITH %@", ", Fit"), on: canvas, "Fitted.")
+        canvas.doubleTap()
+        wait(
+            for: NSPredicate(format: "value CONTAINS %@", "of Fit"), on: canvas,
+            "Double tap zooms the canvas while the mask overlay is hidden.")
+        overlay.tap()
+        XCTAssertTrue(secondMaskCanvas.waitForExistence(timeout: 10))
+
+        let enable = app.buttons["Enable Brush"]
+        XCTAssertTrue(enable.waitForExistence(timeout: 10))
+        XCTAssertEqual(enable.value as? String, "On")
+        enable.tap()
+        wait(for: NSPredicate(format: "value == %@", "Off"), on: enable, "The mask turns off.")
+        app.buttons["Actions for Brush"].tap()
+        app.buttons["Delete"].tap()
+        wait(
+            for: NSPredicate(format: "value CONTAINS %@", "mask strokes 0"), on: canvas,
+            "Deleting the mask removes its stroke.")
+
         app.buttons["Previous Photo"].tap()
         wait(
             for: NSPredicate(format: "value CONTAINS %@", firstAsset), on: canvas,
