@@ -50,6 +50,34 @@
             await relaunched.shutdown()
         }
 
+        func testAdjustmentDialRejectsLateWritesAfterPhotoSwitch() async throws {
+            let packageURL = tempDirectory.appendingPathComponent("DialOwnership.kromoralibrary")
+            let session = try PortableLibrarySession(at: packageURL)
+            _ = try session.importURLs([
+                try Fixtures.writeGradientPNG(width: 32, height: 24, named: "dial-a.png", in: tempDirectory),
+                try Fixtures.writeGradientPNG(width: 48, height: 24, named: "dial-b.png", in: tempDirectory),
+            ])
+            await session.shutdown()
+
+            let (_, viewModel) = try await openLibrary(at: packageURL)
+            let idA = try itemID(named: "dial-a", in: viewModel)
+            let idB = try itemID(named: "dial-b", in: viewModel)
+            try await openPhoto(idA, in: viewModel)
+
+            let outgoingControl = AdjustmentValue.light(.exposure, in: viewModel)
+            outgoingControl.beginInteraction()
+            outgoingControl.value = 0.5
+            try await openPhoto(idB, in: viewModel)
+            outgoingControl.value = 1.5
+            outgoingControl.endInteraction()
+
+            XCTAssertEqual(viewModel.document.light.exposure, 0)
+            XCTAssertFalse(viewModel.isPreviewInteractionActive)
+            try await openPhoto(idA, in: viewModel)
+            XCTAssertEqual(viewModel.document.light.exposure, 0.5)
+            XCTAssertEqual(viewModel.undoDepth, 1)
+        }
+
         private func openLibrary(at packageURL: URL) async throws -> (AppLaunch, AppViewModel) {
             let launch = AppLaunch(
                 packageURL: packageURL,
