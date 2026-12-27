@@ -240,8 +240,6 @@ final class PackageSettingsTests: XCTestCase {
             "OnboardingViews.swift": "Mac welcome/tour windows; mobile in P4-13",
             "PreviewSurfaceView+AppKit.swift": "AppKit NSViewRepresentable host and pointer input; UIKit host is PreviewSurfaceView+UIKit.swift, presenter shared",
             "RecipeExtractorSheet.swift": "Mac extraction sheet; no mobile surface yet",
-            "RetouchCanvasOverlay.swift": "Mac canvas overlay; mobile retouch in P4-07",
-            "RetouchInspectorView.swift": "Mac Retouch panel; mobile retouch in P4-07",
             "ShareAnchorView.swift": "AppKit share anchor; iOS uses UIActivityViewController",
             "SourceBrowserView.swift": "Mac source browser; mobile shell navigates itself",
             "StatusBar.swift": "Mac window status bar with key hints; iOS reports in its editor and sheets",

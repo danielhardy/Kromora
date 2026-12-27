@@ -1,5 +1,3 @@
-#if os(macOS)
-import AppKit
 import SwiftUI
 
 /// Canvas guides and native pointer delivery for source-space retouch gestures.
@@ -21,10 +19,19 @@ struct RetouchCanvasOverlay: View {
                     draw(context: &context, size: size, mapping: mapping)
                 }
                 .allowsHitTesting(false)
+#if os(macOS)
                 MaskPointerSurface(isInteractive: state.isArmed,
                                    cursor: state.isSpacePanning ? .openHand : .crosshair) { event, modifiers in
                     handle(event, modifiers: modifiers, mapping: mapping, viewport: geometry.size)
                 }
+#else
+                MaskPointerSurface(
+                    isInteractive: state.isArmed,
+                    policy: viewModel.settings.pencilOnlyDrawing ? .pencilOnly : .fingerAndPencil
+                ) { event, modifiers in
+                    handle(event, modifiers: modifiers, mapping: mapping, viewport: geometry.size)
+                }
+#endif
             }
         }
         .accessibilityLabel("Retouch canvas")
@@ -175,4 +182,3 @@ struct RetouchCanvasOverlay: View {
         }
     }
 }
-#endif

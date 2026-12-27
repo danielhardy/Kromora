@@ -1,4 +1,3 @@
-#if os(macOS)
 import SwiftUI
 
 /// Value editor for retouch recipes. Geometry stays in source-normalized coordinates so the
@@ -23,6 +22,17 @@ struct RetouchInspectorView: View {
                 HStack {
                     Text("Heal").font(InspectorStyle.panelTitle).accessibilityAddTraits(.isHeader)
                     Spacer()
+#if os(iOS)
+                    Button {
+                        viewModel.retouchWorkflow.setArmed(!interaction.isArmed)
+                    } label: {
+                        Label(
+                            interaction.isArmed ? "Done" : "Brush",
+                            systemImage: interaction.isArmed ? "checkmark" : "paintbrush.pointed")
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("mobile-retouch-brush")
+#endif
                     ResetIconButton("Reset All Heal controls", disabled: viewModel.document.retouch.isIdentity) {
                         viewModel.updateDocument { $0.retouch = .neutral }
                         interaction.select(nil)
@@ -78,6 +88,7 @@ struct RetouchInspectorView: View {
                     }
                     .padding(.top, InspectorStyle.sectionContentInset)
                 }
+#if os(macOS)
                 InspectorDisclosure("Dust", isExpanded: $dustExpanded) {
                     VStack(alignment: .leading, spacing: 8) {
                         Toggle("A · Visualize Spots", isOn: Binding(
@@ -119,6 +130,7 @@ struct RetouchInspectorView: View {
                     }
                     .padding(.top, InspectorStyle.sectionContentInset)
                 }
+#endif
                 InspectorDisclosure("Red-Eye / Pet-Eye", isExpanded: $eyesExpanded) {
                     VStack(alignment: .leading, spacing: 10) {
                         Picker("Eye type", selection: $eyeKind) {
@@ -312,4 +324,3 @@ struct RetouchInspectorView: View {
         selectedEyeID = values[(index + step + values.count) % values.count].id
     }
 }
-#endif

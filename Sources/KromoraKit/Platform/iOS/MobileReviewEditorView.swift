@@ -15,6 +15,7 @@
         case color = "Color"
         case look = "Looks"
         case masks = "Masks"
+        case retouch = "Retouch"
 
         var id: Self { self }
     }
@@ -327,6 +328,8 @@
                         .frame(minHeight: 440)
                         .onAppear { viewModel.openMaskingWorkspace() }
                         .onDisappear { viewModel.closeMaskingWorkspace() }
+                case .retouch:
+                    RetouchInspectorView(viewModel: viewModel)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -411,6 +414,19 @@
                         }
                         WhiteBalanceLoupeOverlay(
                             state: viewModel.whiteBalance, viewportSize: size)
+                        if stage == .edit, editPanel == .retouch, showsCanvas, !layout.isSplit,
+                            !canvasState.isCropToolActive
+                        {
+                            RetouchCanvasOverlay(
+                                viewModel: viewModel,
+                                state: viewModel.retouchInteractionState,
+                                sourceSize: viewModel.sourceSize,
+                                crop: viewModel.document.crop,
+                                rotation: viewModel.document.rotation,
+                                navigation: canvasState.navigation,
+                                backingScale: 1
+                            )
+                        }
                     }
                 }
                 .contentShape(Rectangle())
