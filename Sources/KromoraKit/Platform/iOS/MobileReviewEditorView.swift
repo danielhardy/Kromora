@@ -26,9 +26,12 @@
         @Binding var stage: MobileStage
         let onBack: () -> Void
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.horizontalSizeClass) private var horizontalSizeClass
         @State private var arbiter = CanvasTouchArbiter()
         @State private var isCanvasInteracting = false
         @State private var viewportSize = CGSize.zero
+        @State private var inspectorWidth: CGFloat = 320
+        @State private var inspectorWidthAtDragStart: CGFloat?
         @State private var isInfoPresented = false
         @State private var editPanel: MobileEditPanel = .develop
         @State private var exportPresentation: ExportPresentation?
@@ -39,6 +42,7 @@
         /// Room for the corner handles. The photo and the crop overlay take the same inset, which
         /// keeps the frame registered with the pixels it crops.
         private static let cropHandleMargin: CGFloat = 12
+        private static let minimumRegularWorkspaceWidth: CGFloat = 600
 
         private var canvasState: CanvasInteractionState { viewModel.canvasState }
         private var imageExtent: CGRect {
@@ -55,10 +59,11 @@
         }
         private var showsOriginal: Bool { comparison.showsOriginal(in: viewModel) }
         private func paneLayout(_ size: CGSize) -> ReviewPaneLayout {
-            ReviewPaneLayout(
+            let splitThreshold: CGFloat = horizontalSizeClass == .regular ? 560 : 720
+            return ReviewPaneLayout(
                 canvasSize: size,
                 isSplit: viewModel.isSideBySideVisible && stage == .review
-                    && size.width >= ReviewPaneLayout.minimumSideBySideWidth)
+                    && size.width >= splitThreshold)
         }
         private var canvasAccessibilityValue: String {
             if !showsCanvas {
@@ -90,56 +95,43 @@
 
         var body: some View {
             GeometryReader { geometry in
-                let roomy = geometry.size.width >= ReviewPaneLayout.minimumSideBySideWidth
+                let roomy =
+                    horizontalSizeClass == .regular
+                    && geometry.size.width >= Self.minimumRegularWorkspaceWidth
                 let panelLimit: CGFloat = roomy ? 520 : 560
                 // The Look browser is a lazy list, which has no height of its own inside a scroll
                 // view. It gets a definite one, and the panel claims enough to show it whole.
                 let browsesLooks = editPanel == .look && !canvasState.isCropToolActive
                 let lookPanelHeight = min(panelLimit, geometry.size.height * 0.62)
-                VStack(spacing: 0) {
-                    canvas
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    // Below the canvas, so the controls never cover pixels and a touch on them
-                    // never reaches the sampling drag.
-                    if viewModel.whiteBalance.isSampling {
-                        WhiteBalanceSampleBar(viewModel: viewModel)
-                    }
-                    if stage == .edit {
-                        ScrollView {
-                            VStack(spacing: 0) {
-                                if canvasState.isCropToolActive {
-                                    cropWorkspace
-                                } else {
-                                    editTools(roomy: roomy)
-                                    editPanelPicker
-                                    Group {
-                                        switch editPanel {
-                                        case .light:
-                                            LightInspectorView(viewModel: viewModel)
-                                        case .develop:
-                                            DevelopInspectorView(viewModel: viewModel)
-                                        case .effects:
-                                            EffectsInspectorView(viewModel: viewModel)
-                                        case .color:
-                                            ColorInspectorView(viewModel: viewModel)
-                                        case .look:
-                                            // Tools, history and picker take about 150 points. The floor
-                                            // keeps rows usable on a short window, which scrolls.
-                                            LookInspectorView(viewModel: viewModel)
-                                                .frame(height: max(320, lookPanelHeight - 150))
-                                        }
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .topLeading)
-                                    // A new photo gets new controls. A numeric field left open
-                                    // would otherwise commit its text to the next photo.
-                                    .id(viewModel.activeAssetID)
-                                }
+                Group {
+                    if roomy {
+                        HStack(spacing: 0) {
+                            mobileFilmstrip
+                                .frame(width: 112)
+                            canvas
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            inspectorResizeHandle
+                            regularInspector(
+                                panelLimit: panelLimit, lookPanelHeight: lookPanelHeight,
+                                browsesLooks: browsesLooks
+                            )
+                            .frame(width: inspectorWidth)
+                        }
+                    } else {
+                        VStack(spacing: 0) {
+                            canvas
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            // Controls stay below the canvas so they never cover pixels or intercept sampling.
+                            if viewModel.whiteBalance.isSampling {
+                                WhiteBalanceSampleBar(viewModel: viewModel)
+                            }
+                            if stage == .edit {
+                                compactInspector(
+                                    panelLimit: panelLimit, lookPanelHeight: lookPanelHeight,
+                                    browsesLooks: browsesLooks
+                                )
                             }
                         }
-                        .frame(
-                            minHeight: browsesLooks ? lookPanelHeight : nil, maxHeight: panelLimit
-                        )
-                        .background(.regularMaterial)
                     }
                 }
                 .background(KromoraTheme.canvasBackground)
@@ -154,7 +146,7 @@
                         .presentationDetents([.large])
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    if stage == .review {
+                    if stage == .review && !roomy {
                         Button("Photo information", systemImage: "info.circle") {
                             isInfoPresented = true
                         }
@@ -258,6 +250,151 @@
                     viewModel.cancelWhiteBalanceSampling()
                 }
             }
+        }
+
+        private func compactInspector(
+            panelLimit: CGFloat, lookPanelHeight: CGFloat, browsesLooks: Bool
+        ) -> some View {
+            ScrollView {
+                VStack(spacing: 0) {
+                    if canvasState.isCropToolActive {
+                        cropWorkspace
+                    } else {
+                        editTools(roomy: false)
+                        editPanelPicker
+                        selectedEditPanel(lookPanelHeight: lookPanelHeight)
+                    }
+                }
+            }
+            .frame(minHeight: browsesLooks ? lookPanelHeight : nil, maxHeight: panelLimit)
+            .background(.regularMaterial)
+        }
+
+        private func regularInspector(
+            panelLimit: CGFloat, lookPanelHeight: CGFloat, browsesLooks: Bool
+        ) -> some View {
+            Group {
+                if stage == .review {
+                    ReviewInformationView(viewModel: viewModel)
+                } else {
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            if canvasState.isCropToolActive {
+                                cropWorkspace
+                            } else {
+                                editTools(roomy: true)
+                                editPanelPicker
+                                selectedEditPanel(lookPanelHeight: lookPanelHeight)
+                            }
+                        }
+                    }
+                    .frame(minHeight: browsesLooks ? lookPanelHeight : nil, maxHeight: panelLimit)
+                    .background(.regularMaterial)
+                }
+            }
+            .frame(maxHeight: .infinity)
+        }
+
+        @ViewBuilder
+        private func selectedEditPanel(lookPanelHeight: CGFloat) -> some View {
+            Group {
+                switch editPanel {
+                case .light:
+                    LightInspectorView(viewModel: viewModel)
+                case .develop:
+                    DevelopInspectorView(viewModel: viewModel)
+                case .effects:
+                    EffectsInspectorView(viewModel: viewModel)
+                case .color:
+                    ColorInspectorView(viewModel: viewModel)
+                case .look:
+                    LookInspectorView(viewModel: viewModel)
+                        .frame(height: max(320, lookPanelHeight - 150))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .id(viewModel.activeAssetID)
+        }
+
+        private var mobileFilmstrip: some View {
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: false) {
+                    LazyVStack(spacing: 8) {
+                        ForEach(viewModel.collection.thumbnailEntries) { entry in
+                            if let resolved = viewModel.collection.resolvedItem(for: entry) {
+                                let item = resolved.item
+                                Button {
+                                    viewModel.selectCollectionImage(
+                                        at: resolved.index, modifiers: [])
+                                } label: {
+                                    FilmstripThumbnail(
+                                        item: item, settings: viewModel.settings,
+                                        isSelected: viewModel.collection.selection.selectedIDs
+                                            .contains(item.id)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("mobile-filmstrip-\(resolved.index)")
+                                .id(item.id)
+                                .onAppear {
+                                    viewModel.collection.beginThumbnailDemand()
+                                    viewModel.collection.requestThumbnail(
+                                        for: item.id, priority: .adjacentFilmstrip)
+                                }
+                                .onDisappear {
+                                    viewModel.collection.releaseThumbnail(for: item.id)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 10)
+                }
+                .background(KromoraTheme.canvasBackground)
+                .overlay(alignment: .trailing) { Divider() }
+                .onAppear {
+                    viewModel.collection.beginThumbnailDemand()
+                    if let id = FilmstripLayout.centeredItemID(
+                        ids: viewModel.collection.items.map(\.id),
+                        selectedIndex: viewModel.collection.selectedIndex
+                    ) {
+                        proxy.scrollTo(id, anchor: .center)
+                    }
+                }
+                .onChange(of: viewModel.collection.selectedIndex) { _, index in
+                    guard viewModel.collection.items.indices.contains(index) else { return }
+                    proxy.scrollTo(viewModel.collection.items[index].id, anchor: .center)
+                }
+            }
+        }
+
+        private var inspectorResizeHandle: some View {
+            Rectangle()
+                .fill(.primary.opacity(0.12))
+                .frame(width: 8)
+                .overlay {
+                    Rectangle().fill(.clear).frame(width: 28)
+                        .contentShape(Rectangle())
+                        .gesture(
+                            DragGesture(minimumDistance: 1)
+                                .onChanged { value in
+                                    let start = inspectorWidthAtDragStart ?? inspectorWidth
+                                    inspectorWidthAtDragStart = start
+                                    inspectorWidth = min(
+                                        480, max(260, start - value.translation.width))
+                                }
+                                .onEnded { _ in inspectorWidthAtDragStart = nil }
+                        )
+                        .accessibilityElement()
+                        .accessibilityLabel("Inspector width")
+                        .accessibilityValue("\(Int(inspectorWidth)) points")
+                        .accessibilityAdjustableAction { direction in
+                            switch direction {
+                            case .increment: inspectorWidth = min(480, inspectorWidth + 24)
+                            case .decrement: inspectorWidth = max(260, inspectorWidth - 24)
+                            @unknown default: break
+                            }
+                        }
+                }
         }
 
         private var canvas: some View {

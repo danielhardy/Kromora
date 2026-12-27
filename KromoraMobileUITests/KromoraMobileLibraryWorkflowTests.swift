@@ -236,17 +236,25 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(
             edit.waitForExistence(timeout: 10),
             "Opening a photo enters Review and exposes the Edit action.")
-        let information = app.buttons["Photo information"]
-        XCTAssertTrue(information.exists, "Review exposes current-photo information.")
-        information.tap()
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            XCTAssertTrue(
+                app.buttons["mobile-filmstrip-0"].waitForExistence(timeout: 5),
+                "The regular-width workspace keeps the selected photo in its filmstrip.")
+        } else {
+            let information = app.buttons["Photo information"]
+            XCTAssertTrue(information.exists, "Review exposes current-photo information.")
+            information.tap()
+        }
         XCTAssertTrue(
             app.descendants(matching: .any)["review-photo-information"]
                 .waitForExistence(timeout: 5),
-            "The Info sheet presents metadata and the current histogram state.")
+            "The Info pane presents metadata and the current histogram state.")
         XCTAssertTrue(
             element("Current photo color histogram").waitForExistence(timeout: 10),
             "Opening Information computes the histogram of the current photo.")
-        app.swipeDown(velocity: .fast)
+        if UIDevice.current.userInterfaceIdiom != .pad {
+            app.swipeDown(velocity: .fast)
+        }
         defer { XCUIDevice.shared.orientation = .portrait }
         XCUIDevice.shared.orientation = .landscapeLeft
         let sideBySide = app.buttons["mobile-review-side-by-side"]
@@ -257,6 +265,14 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             wait(
                 for: NSPredicate(format: "value CONTAINS %@", "side by side"), on: canvas,
                 "Sufficient canvas width presents Original and Edited together.")
+        }
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            XCTAssertTrue(
+                app.buttons["mobile-filmstrip-0"].waitForExistence(timeout: 5),
+                "Rotation preserves the regular-width filmstrip and selected photo.")
+            XCTAssertTrue(
+                app.descendants(matching: .any)["review-photo-information"].exists,
+                "Rotation preserves the current Info and histogram pane.")
         }
         let comparison = app.buttons["mobile-review-before-after"]
         XCTAssertTrue(comparison.exists, "Review always exposes the single-photo comparison.")

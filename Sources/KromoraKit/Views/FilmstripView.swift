@@ -1,8 +1,10 @@
-#if os(macOS)
 import SwiftUI
+#if os(macOS)
 import AppKit
+#endif
 
 /// Horizontal thumbnail strip for browsing imported images.
+#if os(macOS)
 struct FilmstripView: View {
     @Bindable var collection: ImageCollection
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
@@ -91,6 +93,7 @@ struct FilmstripView: View {
         }
     }
 }
+#endif
 
 /// Geometry for the Edit filmstrip. The strip height is derived from the cell and optional
 /// caption so status badges do not reserve a second row below every thumbnail.
@@ -217,4 +220,3 @@ struct FilmstripThumbnail: View {
         .padding(4)
     }
 }
-#endif
