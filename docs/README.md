@@ -105,6 +105,8 @@ An **idea** is a proposal or historical brief that has not been ticketed.
 | [Initial concept](../.context/ideas/initial_concept.md) | Pre-fork brief. Not an open roadmap. |
 | [iCloud sync](../.context/ideas/2026-10-03-icloud-sync-plan.md) | Unticketed proposal. Storage policy stays authoritative until a phase ships. |
 | [iPhone and iPad universal app](../.context/plans/2026-12-17-ios-ipados-universal-app-plan.md) | v1.2 product, architecture, native UI, portability, and implementation roadmap; tracked by KRMA-1289. |
+| [iPhone and iPad redesign](../.context/plans/2026-12-27-iphone-ipad-redesign-plan.md) | Approved v1.2 mobile layout and build order, with [design images](../.context/plans/mobile-redesign/README.md). |
+| [Mac redesign](../.context/plans/2026-12-27-mac-redesign-plan.md) | The same design on the Mac, built after the iPhone and iPad review, with [design images](../.context/plans/mac-redesign/README.md). |
 | [`.dg/decisions/`](../.dg/decisions/), [`.dg/issues/`](../.dg/issues/) | Decision records and issue history. |
 
 ## Not documentation

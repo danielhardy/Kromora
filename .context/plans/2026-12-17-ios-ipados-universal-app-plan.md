@@ -61,6 +61,11 @@ These decisions are approved for roadmap planning and future runner implementati
 
 ### Adaptive information architecture
 
+> **Superseded for layout, 2026-12-27.** The [iPhone and iPad redesign](2026-12-27-iphone-ipad-redesign-plan.md)
+> replaces the Library, Photo review and Edit rows below, including the iPad sidebar, the inspector and the
+> separate review stage, and the layout advice in the editor table that follows. The requirements on
+> accessibility, undo, saving, input and shared editing behavior still apply.
+
 Prefer a shared, adaptable interface across Mac, iPad, and iPhone wherever it is practical. Review
 the existing Mac SwiftUI views, controls, layout, and interaction code before introducing a mobile
 equivalent; extract and reuse portable presentation as well as the underlying models and behavior.
