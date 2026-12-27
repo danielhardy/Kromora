@@ -50,7 +50,7 @@ struct ReviewInformationView: View {
                 }
                 EditHistorySection(
                     viewModel: viewModel, isExpanded: $editHistoryExpanded,
-                    snapshotName: $snapshotName)
+                    snapshotName: $snapshotName, includesVirtualCopies: true)
             }
             .padding()
         }

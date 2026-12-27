@@ -6,7 +6,19 @@ enum VirtualCopyPresentation: Equatable, Sendable {
     /// No source, or the relationship has not been read yet. Presents nothing and disables the action.
     case unknown
     /// The package record exists; `copyOf` is the parent for a virtual copy and nil for an original.
-    case available(copyOf: PortablePhotoAssetID?)
+    case available(copyOf: PortablePhotoAssetID?, spaceEstimate: VirtualCopySpaceEstimate?)
+}
+
+struct VirtualCopySpaceEstimate: Equatable, Sendable {
+    let requiredBytes: UInt64
+    let availableBytes: UInt64?
+
+    var message: String {
+        let required = ByteCountFormatter.string(fromByteCount: Int64(clamping: requiredBytes), countStyle: .file)
+        guard let availableBytes else { return "Requires about \(required) of free space" }
+        let available = ByteCountFormatter.string(fromByteCount: Int64(clamping: availableBytes), countStyle: .file)
+        return "Requires about \(required); \(available) available"
+    }
 }
 
 /// Owns the presentation snapshot behind `AppViewModel.virtualCopySourceDescription` and
@@ -42,17 +54,35 @@ final class VirtualCopyMetadataCoordinator {
         guard let record = try? package.readAssetRecord(for: assetID) else {
             return .unknown
         }
-        return .available(copyOf: record.copyOfAssetID)
+        guard let sourceURL = try? package.embeddedSourceURL(for: record),
+              let fileSize = try? sourceURL.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              fileSize >= 0 else {
+            return .available(copyOf: record.copyOfAssetID, spaceEstimate: nil)
+        }
+        let capacity = try? package.rootURL.resourceValues(
+            forKeys: [.volumeAvailableCapacityForImportantUsageKey]
+        ).volumeAvailableCapacityForImportantUsage
+        let availableBytes = capacity.flatMap { $0 > 0 ? UInt64($0) : nil }
+        return .available(
+            copyOf: record.copyOfAssetID,
+            spaceEstimate: .init(requiredBytes: UInt64(fileSize), availableBytes: availableBytes)
+        )
     }
 
     var sourceDescription: String? {
-        guard case .available(let parent?) = presentation else { return nil }
+        guard case .available(let parent?, _) = presentation else { return nil }
         return "Virtual copy of \(parent.raw.prefix(8))"
     }
 
+    var spaceEstimate: VirtualCopySpaceEstimate? {
+        guard case .available(_, let estimate) = presentation else { return nil }
+        return estimate
+    }
+
     var canCreate: Bool {
-        if case .available = presentation { return true }
-        return false
+        guard case .available(_, let estimate) = presentation else { return false }
+        guard let estimate, let available = estimate.availableBytes else { return true }
+        return estimate.requiredBytes <= available
     }
 
     /// Call when the active package asset changes. Repeated calls for the same asset do not reread.

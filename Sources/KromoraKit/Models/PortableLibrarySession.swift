@@ -1939,16 +1939,14 @@ final class PortableLibrarySession {
             let imported = try package.importSources(
                 [.init(url: sourceURL, name: displayName)],
                 lease: lease,
-                options: .init(duplicatePolicy: .importAnyway),
+                options: .init(
+                    duplicatePolicy: .importAnyway,
+                    virtualCopyOf: sourceID
+                ),
                 now: now
             )
             guard let copy = imported.imported.first else {
                 throw PortablePackageError.invalidVirtualCopy("the source original could not be copied")
-            }
-            try lease.withWriterMutationLock {
-                try package.markVirtualCopy(
-                    copy.assetID, of: sourceID, displayName: displayName, lease: lease, now: now()
-                )
             }
             let copyRecord = try package.readAssetRecord(for: copy.assetID)
             let shard = try package.readMembershipShard(PortableLibraryPackage.shard(for: copy.assetID))

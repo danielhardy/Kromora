@@ -3858,6 +3858,8 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
 
     var virtualCopySourceDescription: String? { virtualCopyMetadata?.sourceDescription }
 
+    var virtualCopySpaceEstimateMessage: String? { virtualCopyMetadata?.spaceEstimate?.message }
+
     var canCreateVirtualCopy: Bool { virtualCopyMetadata?.canCreate ?? false }
 
     var isCreatingVirtualCopy: Bool { editHistory.isCreatingVirtualCopy }

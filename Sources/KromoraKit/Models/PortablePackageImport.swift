@@ -38,6 +38,10 @@ struct PortablePackageImportOptions: Sendable {
     /// points (folder, removable media, picker, drop) enable this; internal callers that
     /// already own validated bytes leave it off.
     var validateFileSources: Bool
+    /// When set, the imported asset is recorded as a copy of this package asset in the same
+    /// transaction that publishes its original and membership. Used by virtual copies so an
+    /// interrupted relationship write cannot leave an unlinked duplicate behind.
+    var virtualCopyOf: PortablePhotoAssetID?
     /// Injectable available-capacity probe for the disk-space preflight, keyed by the package
     /// root. Nil reads the package volume directly. A nil return skips the preflight.
     var availableCapacityProvider: (@Sendable (URL) -> UInt64?)?
@@ -48,6 +52,7 @@ struct PortablePackageImportOptions: Sendable {
         chunkSize: Int = 1 << 20,
         copyMode: PortablePackageFileCopyMode = .automatic,
         validateFileSources: Bool = false,
+        virtualCopyOf: PortablePhotoAssetID? = nil,
         availableCapacityProvider: (@Sendable (URL) -> UInt64?)? = nil,
         timingObserver: (@Sendable (PortablePackageImportPhase, Duration) -> Void)? = nil
     ) {
@@ -55,6 +60,7 @@ struct PortablePackageImportOptions: Sendable {
         self.chunkSize = max(1, chunkSize)
         self.copyMode = copyMode
         self.validateFileSources = validateFileSources
+        self.virtualCopyOf = virtualCopyOf
         self.availableCapacityProvider = availableCapacityProvider
         self.timingObserver = timingObserver
     }
@@ -545,7 +551,8 @@ struct PortablePackageImporter: Sendable {
                     let record = PortablePackageAssetRecord(
                         identity: identity,
                         source: .embedded(relativePath: sourcePath),
-                        sourceChangeSignature: sourceChangeSignature
+                        sourceChangeSignature: sourceChangeSignature,
+                        copyOfAssetID: options.virtualCopyOf
                     )
                     try transaction.stage(data: try Self.encode(record), at: recordPath)
 

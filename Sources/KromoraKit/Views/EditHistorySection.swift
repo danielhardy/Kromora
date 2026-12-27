@@ -87,6 +87,12 @@ struct EditHistorySection: View {
             Label(source, systemImage: "square.on.square")
                 .font(.caption).foregroundStyle(.secondary)
         }
+        if let estimate = viewModel.virtualCopySpaceEstimateMessage {
+            Text(estimate)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("virtual-copy-space-estimate")
+        }
         if viewModel.canCreateVirtualCopy {
             Button {
                 viewModel.createVirtualCopy()
