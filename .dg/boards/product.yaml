@@ -8,9 +8,6 @@ columns:
   - id: ready
     name: Ready
     status: ready
-  - id: claimed
-    name: Claimed
-    status: claimed
   - id: review
     name: Review
     status: review

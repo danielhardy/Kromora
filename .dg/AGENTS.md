@@ -8,10 +8,10 @@ This project is managed with DispatchGraph: markdown issues, YAML boards, and an
 - Default claim actor: `codex`.
 - AI-created tickets may start in `ready` only when they have a meaningful objective, acceptance criteria, complete context, and no unresolved dependencies; otherwise they stay in `backlog`.
 - Skip permission prompts on pickup for: cursor, claude, opencode, codex, pi.
-- Pickup is enabled (`dg pickup`) with runner `codex` (model `gpt-6-luna`).
+- Pickup is enabled (`dg pickup`) with runner `claude` (model `sonnet`).
 - Yolo mode is enabled: pickup promotes successful `review` handoffs to `verification`, except issues marked `human_review_required: true`; those stay at the human review gate.
 - Worktree isolation is disabled; `dg pickup` permits only one active claim in this shared working tree and waits for it to be released or expire before starting another.
-- Counterpoint verification is enabled; default verifier: `claude` (model `sonnet`).
+- Counterpoint verification is enabled; default verifier: `codex` (model `gpt-6-luna`).
 - Pickup automatically moves successful implementation handoffs from `review` to `verification`, releases the implementation lease, and launches the verifier.
 - Verification uses its own process pool (max 1), independent from implementation pickup (max 1); worktrees isolate checkouts, but API spend and local services remain shared.
 - Verifiers review correctness, maintainability, security, and performance; apply only localized safe fixes; create `verification`-labeled child tickets for broader findings; for blocking implementation rework, update the issue body with exact corrections and send it to `ready`, or create a specific linked child; use `review` only when a human is needed or the issue has `human_review_required: true`; pass by completing to `done`.
@@ -33,7 +33,7 @@ mode keeps usage, runner identity, session ids, and output paths in the gitignor
 
 ## Status lifecycle
 
-`backlog → ready → claimed → review → verification → integrating → done`
+`backlog → ready → review → verification → integrating → done`
 
 ## Human blockers
 
@@ -46,7 +46,7 @@ returns to the saved stage when it was `verification`, and otherwise resumes at 
 
 ## Claiming work
 
-Always claim before starting. Claims expire (default 60 minutes). Release if you lose context.
+A claim is a lease on the issue's current stage, not a board column. Claiming ready work leaves it in `ready`; claiming verification leaves it in `verification`. Always claim before starting. Claims expire (default 60 minutes). Release if you lose context.
 
 ## Comments and actor identity
 

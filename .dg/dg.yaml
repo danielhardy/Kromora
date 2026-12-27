@@ -1,12 +1,11 @@
 name: Kromora
-format_version: 3
+format_version: 4
 id_prefix: KRMA
 description: Native macOS RAW photo editor
 default_board: product
 statuses:
   - backlog
   - ready
-  - claimed
   - review
   - verification
   - integrating
@@ -52,9 +51,9 @@ agents:
     enabled: true
     yolo: true
     runner:
-      kind: codex
-      model: gpt-6-luna
-      thinking: xhigh
+      kind: claude
+      model: sonnet
+      thinking: medium
     max_concurrency: 1
     labels: []
     context_budget: 12000
@@ -88,10 +87,10 @@ agents:
   verification:
     enabled: true
     max_concurrency: 1
-    default_actor: claude
+    default_actor: codex
     runner:
-      kind: claude
-      model: sonnet
+      kind: codex
+      model: gpt-6-luna
       thinking: high
     action_mode: safe_fixes
     completion: auto
