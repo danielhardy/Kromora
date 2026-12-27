@@ -117,10 +117,11 @@ final class EditorDocumentCoordinator {
     func adoptHistoryPosition(
         _ document: EditDocument,
         priorDocuments: [EditDocument],
+        currentDocument: EditDocument,
         for assetID: PhotoAssetID
     ) {
         activeHistory = EditHistory()
-        activeHistory.adoptTimeline(before: priorDocuments)
+        activeHistory.adoptTimeline(before: priorDocuments + [currentDocument])
         nextRevision &+= 1
         store(
             PhotoEditSession(document: document, history: activeHistory),

@@ -128,7 +128,7 @@ final class EditHistoryCoordinatorTests: XCTestCase {
         var document = EditDocument()
         var flushResult = true
         var events: [String] = []
-        var adopted: [(EditDocument, [EditDocument])] = []
+        var adopted: [(EditDocument, [EditDocument], EditDocument)] = []
         var statuses: [String] = []
         private var flushContinuation: CheckedContinuation<Void, Never>?
         private var flushEntered: CheckedContinuation<Void, Never>?
@@ -179,7 +179,9 @@ final class EditHistoryCoordinatorTests: XCTestCase {
                 currentDocument: { host.document },
                 endUndoGrouping: { host.events.append("endGrouping") },
                 flushPersistence: { await host.flush() },
-                adoptRestoredRevision: { document, prior in host.adopted.append((document, prior)) },
+                adoptRestoredRevision: { document, prior, current in
+                    host.adopted.append((document, prior, current))
+                },
                 reportStatus: { host.statuses.append($0) }
             )
         )
@@ -477,6 +479,33 @@ final class EditHistoryCoordinatorTests: XCTestCase {
         XCTAssertEqual(host.adopted[0].1.map(\.light.exposure), [0.1])
         let calls = await store.calls
         XCTAssertEqual(calls.filter { $0 == "select" }.count, 1)
+    }
+
+    func testRestoreUndoRedoTimelineIncludesThePreRestoreDocument() async throws {
+        let store = FakeStore()
+        let beforeRestore = revision(3, exposure: 0.4).document
+        await store.set(revisions: [
+            revision(1, exposure: 0.1), revision(2, exposure: 0.1, snapshot: "Keep"),
+            revision(3, exposure: 0.4),
+        ], current: 3)
+        let host = Host()
+        host.reference = referenceA
+        host.document = beforeRestore
+        let coordinator = makeCoordinator(store: store, host: host)
+        await coordinator.refresh()?.value
+
+        await coordinator.restore(2)?.value
+
+        let restored = try XCTUnwrap(host.adopted.last)
+        XCTAssertEqual(restored.0.light.exposure, 0.1)
+        XCTAssertEqual((restored.1 + [restored.2]).map(\.light.exposure), [0.1, 0.4])
+
+        var undo = EditHistory()
+        undo.adoptTimeline(before: restored.1 + [restored.2])
+        let undone = try XCTUnwrap(undo.undo(current: restored.0))
+        XCTAssertEqual(undone.light.exposure, 0.4)
+        let redone = try XCTUnwrap(undo.redo(current: undone))
+        XCTAssertEqual(redone.light.exposure, 0.1)
     }
 
     func testRestoreAbortsWithoutSelectingWhenFlushFails() async throws {

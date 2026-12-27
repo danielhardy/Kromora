@@ -339,8 +339,10 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
                 guard let persistence = self?.persistence else { return false }
                 return await persistence.flush() == .success
             },
-            adoptRestoredRevision: { [weak self] restored, priorDocuments in
-                self?.adoptRestoredEditRevision(restored, priorDocuments: priorDocuments)
+            adoptRestoredRevision: { [weak self] restored, priorDocuments, currentDocument in
+                self?.adoptRestoredEditRevision(
+                    restored, priorDocuments: priorDocuments, currentDocument: currentDocument
+                )
             },
             reportStatus: { [weak self] in self?.statusMessage = $0 }
         )
@@ -3842,9 +3844,14 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
 
     func saveEditSnapshot(named name: String) { editHistory.saveSnapshot(named: name) }
 
-    private func adoptRestoredEditRevision(_ restored: EditDocument, priorDocuments: [EditDocument]) {
+    private func adoptRestoredEditRevision(
+        _ restored: EditDocument, priorDocuments: [EditDocument], currentDocument: EditDocument
+    ) {
         if let documentAssetID {
-            editorDocument.adoptHistoryPosition(restored, priorDocuments: priorDocuments, for: documentAssetID)
+            editorDocument.adoptHistoryPosition(
+                restored, priorDocuments: priorDocuments, currentDocument: currentDocument,
+                for: documentAssetID
+            )
             editorDocument.activate(session: editorDocument.session(for: documentAssetID), for: documentAssetID)
         }
         applyHistoryDocument(restored, persist: false)

@@ -45,7 +45,9 @@ final class EditHistoryCoordinator {
         var flushPersistence: @MainActor () async -> Bool
         /// Move the in-memory session and document to a restored revision. `priorDocuments` are the
         /// non-snapshot revisions before it, oldest first.
-        var adoptRestoredRevision: @MainActor (_ document: EditDocument, _ priorDocuments: [EditDocument]) -> Void
+        var adoptRestoredRevision: @MainActor (
+            _ document: EditDocument, _ priorDocuments: [EditDocument], _ currentDocument: EditDocument
+        ) -> Void
         var reportStatus: @MainActor (String) -> Void
     }
 
@@ -215,7 +217,7 @@ final class EditHistoryCoordinator {
                 let priorDocuments = history
                     .filter { $0.revision < revision && $0.snapshotName == nil }
                     .map(\.document)
-                environment.adoptRestoredRevision(value.document, priorDocuments)
+                environment.adoptRestoredRevision(value.document, priorDocuments, environment.currentDocument())
                 refresh()
             } catch {
                 guard isCurrent(reference) else { return }
