@@ -22,18 +22,21 @@ struct RetouchInspectorView: View {
                 HStack {
                     Text("Heal").font(InspectorStyle.panelTitle).accessibilityAddTraits(.isHeader)
                     Spacer()
-#if os(iOS)
-                    Button {
-                        viewModel.retouchWorkflow.setArmed(!interaction.isArmed)
-                    } label: {
-                        Label(
-                            interaction.isArmed ? "Done" : "Brush",
-                            systemImage: interaction.isArmed ? "checkmark" : "paintbrush.pointed")
-                    }
-                    .buttonStyle(.bordered)
-                    .accessibilityIdentifier("mobile-retouch-brush")
-#endif
-                    ResetIconButton("Reset All Heal controls", disabled: viewModel.document.retouch.isIdentity) {
+                    #if os(iOS)
+                        Button {
+                            viewModel.retouchWorkflow.setArmed(!interaction.isArmed)
+                        } label: {
+                            Label(
+                                interaction.isArmed ? "Done" : "Brush",
+                                systemImage: interaction.isArmed
+                                    ? "checkmark" : "paintbrush.pointed")
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("mobile-retouch-brush")
+                    #endif
+                    ResetIconButton(
+                        "Reset All Heal controls", disabled: viewModel.document.retouch.isIdentity
+                    ) {
                         viewModel.updateDocument { $0.retouch = .neutral }
                         interaction.select(nil)
                     }
@@ -49,7 +52,8 @@ struct RetouchInspectorView: View {
                             Text("\(viewModel.document.retouch.spots.count) spots")
                             Spacer()
                             Picker("Overlay", selection: $interaction.overlayPolicy) {
-                                ForEach(RetouchInteractionState.OverlayPolicy.allCases, id: \.self) { policy in
+                                ForEach(RetouchInteractionState.OverlayPolicy.allCases, id: \.self)
+                                { policy in
                                     Text(policy.title).tag(policy)
                                 }
                             }
@@ -60,9 +64,14 @@ struct RetouchInspectorView: View {
                         if !viewModel.document.retouch.spots.isEmpty {
                             spotMenu
                         }
-                        slider("Size", value: spotRadiusBinding, range: 0.0005...0.25, format: "%.3f")
-                        slider("Feather", value: featherBinding, range: 0...1, format: "%.0f%%", scale: 100)
-                        slider("Opacity", value: opacityBinding, range: 0...1, format: "%.0f%%", scale: 100)
+                        slider(
+                            "Size", value: spotRadiusBinding, range: 0.0005...0.25, format: "%.3f")
+                        slider(
+                            "Feather", value: featherBinding, range: 0...1, format: "%.0f%%",
+                            scale: 100)
+                        slider(
+                            "Opacity", value: opacityBinding, range: 0...1, format: "%.0f%%",
+                            scale: 100)
                         if let spot = selectedSpot {
                             Toggle("Visible", isOn: spotBinding(\.isVisible))
                             nudgeRow("Move spot") { dx, dy in
@@ -74,63 +83,89 @@ struct RetouchInspectorView: View {
                             Button("Next Source") { viewModel.retouchWorkflow.nextSource() }
                                 .neutralActionButton()
                                 .help("Use the next automatic source candidate for this spot")
-                            Button("Delete Spot", role: .destructive) { removeSpot(spot.wrappedValue.id) }
-                                .neutralActionButton()
-                            Text("Drag the pin to move it and its source ring to choose a source. "
-                                 + "The arrows make the same moves from the keyboard or VoiceOver.")
-                                .font(.caption).foregroundStyle(.secondary)
-                        } else {
-                            Text(viewModel.document.retouch.spots.isEmpty
-                                 ? "Paint on the photo to add a spot. Press Q to arm the brush."
-                                 : "Choose a spot above or on the photo to edit it.")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.top, InspectorStyle.sectionContentInset)
-                }
-#if os(macOS)
-                InspectorDisclosure("Dust", isExpanded: $dustExpanded) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Toggle("A · Visualize Spots", isOn: Binding(
-                            get: { interaction.visualizationEnabled },
-                            set: { _ in viewModel.toggleRetouchVisualization() }
-                        ))
-                        slider("Threshold", value: Binding(
-                            get: { interaction.visualizationThreshold },
-                            set: { viewModel.setRetouchVisualizationThreshold($0) }
-                        ), range: 0.005...0.12, format: "%.3f")
-                        Button("Detect Dust") { viewModel.detectRetouchDust() }
+                            Button("Delete Spot", role: .destructive) {
+                                removeSpot(spot.wrappedValue.id)
+                            }
                             .neutralActionButton()
-                            .disabled(viewModel.previewSurface.image == nil)
-                        if !interaction.dustSuggestions.isEmpty {
-                            HStack {
-                                Text("\(interaction.dustSuggestions.count) suggestions").font(.caption)
-                                Spacer()
-                                Button("Accept All") { viewModel.retouchWorkflow.acceptAllDustSuggestions() }
-                                    .neutralActionButton()
-                                Button("Dismiss") { viewModel.retouchWorkflow.dismissAllDustSuggestions() }
-                                    .neutralActionButton()
-                            }
-                            ForEach(interaction.dustSuggestions.prefix(12)) { suggestion in
-                                HStack(spacing: 5) {
-                                    Text(String(format: "%.0f%%", suggestion.confidence * 100)).font(.caption2)
-                                    Spacer()
-                                    Button("Accept") { viewModel.retouchWorkflow.acceptDustSuggestion(suggestion.id) }
-                                        .neutralActionButton()
-                                    Button("×") { viewModel.retouchWorkflow.dismissDustSuggestion(suggestion.id) }
-                                        .buttonStyle(.plain).help("Dismiss suggestion")
-                                }
-                            }
-                            Text("Drag a dashed pin to move it or its ring to resize it before accepting.")
-                                .font(.caption2).foregroundStyle(.secondary)
+                            Text(
+                                "Drag the pin to move it and its source ring to choose a source. "
+                                    + "The arrows make the same moves from the keyboard or VoiceOver."
+                            )
+                            .font(.caption).foregroundStyle(.secondary)
                         } else {
-                            Text("Visualization changes only the canvas overlay. Detect Dust adds editable suggestions; the brush remains available for missed spots.")
-                                .font(.caption).foregroundStyle(.secondary)
+                            Text(
+                                viewModel.document.retouch.spots.isEmpty
+                                    ? "Paint on the photo to add a spot. Press Q to arm the brush."
+                                    : "Choose a spot above or on the photo to edit it."
+                            )
+                            .font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     .padding(.top, InspectorStyle.sectionContentInset)
                 }
-#endif
+                #if os(macOS)
+                    InspectorDisclosure("Dust", isExpanded: $dustExpanded) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Toggle(
+                                "A · Visualize Spots",
+                                isOn: Binding(
+                                    get: { interaction.visualizationEnabled },
+                                    set: { _ in viewModel.toggleRetouchVisualization() }
+                                ))
+                            slider(
+                                "Threshold",
+                                value: Binding(
+                                    get: { interaction.visualizationThreshold },
+                                    set: { viewModel.setRetouchVisualizationThreshold($0) }
+                                ), range: 0.005...0.12, format: "%.3f")
+                            Button("Detect Dust") { viewModel.detectRetouchDust() }
+                                .neutralActionButton()
+                                .disabled(viewModel.previewSurface.image == nil)
+                            if !interaction.dustSuggestions.isEmpty {
+                                HStack {
+                                    Text("\(interaction.dustSuggestions.count) suggestions").font(
+                                        .caption)
+                                    Spacer()
+                                    Button("Accept All") {
+                                        viewModel.retouchWorkflow.acceptAllDustSuggestions()
+                                    }
+                                    .neutralActionButton()
+                                    Button("Dismiss") {
+                                        viewModel.retouchWorkflow.dismissAllDustSuggestions()
+                                    }
+                                    .neutralActionButton()
+                                }
+                                ForEach(interaction.dustSuggestions.prefix(12)) { suggestion in
+                                    HStack(spacing: 5) {
+                                        Text(String(format: "%.0f%%", suggestion.confidence * 100))
+                                            .font(.caption2)
+                                        Spacer()
+                                        Button("Accept") {
+                                            viewModel.retouchWorkflow.acceptDustSuggestion(
+                                                suggestion.id)
+                                        }
+                                        .neutralActionButton()
+                                        Button("×") {
+                                            viewModel.retouchWorkflow.dismissDustSuggestion(
+                                                suggestion.id)
+                                        }
+                                        .buttonStyle(.plain).help("Dismiss suggestion")
+                                    }
+                                }
+                                Text(
+                                    "Drag a dashed pin to move it or its ring to resize it before accepting."
+                                )
+                                .font(.caption2).foregroundStyle(.secondary)
+                            } else {
+                                Text(
+                                    "Visualization changes only the canvas overlay. Detect Dust adds editable suggestions; the brush remains available for missed spots."
+                                )
+                                .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.top, InspectorStyle.sectionContentInset)
+                    }
+                #endif
                 InspectorDisclosure("Red-Eye / Pet-Eye", isExpanded: $eyesExpanded) {
                     VStack(alignment: .leading, spacing: 10) {
                         Picker("Eye type", selection: $eyeKind) {
@@ -139,28 +174,50 @@ struct RetouchInspectorView: View {
                         }
                         .pickerStyle(.segmented)
                         HStack {
-                            Button { addEye() } label: { Label("Add Eye", systemImage: "plus.circle") }
-                                .neutralActionButton()
+                            Button {
+                                addEye()
+                            } label: {
+                                Label("Add Eye", systemImage: "plus.circle")
+                            }
+                            .neutralActionButton()
                             Spacer()
-                            Button { selectEye(-1) } label: { Image(systemName: "chevron.left") }
-                                .neutralActionButton()
-                                .disabled(viewModel.document.retouch.eyes.isEmpty)
-                                .help("Previous eye")
-                            Button { selectEye(1) } label: { Image(systemName: "chevron.right") }
-                                .neutralActionButton()
-                                .disabled(viewModel.document.retouch.eyes.isEmpty)
-                                .help("Next eye")
+                            Button {
+                                selectEye(-1)
+                            } label: {
+                                Image(systemName: "chevron.left")
+                            }
+                            .neutralActionButton()
+                            .disabled(viewModel.document.retouch.eyes.isEmpty)
+                            .help("Previous eye")
+                            Button {
+                                selectEye(1)
+                            } label: {
+                                Image(systemName: "chevron.right")
+                            }
+                            .neutralActionButton()
+                            .disabled(viewModel.document.retouch.eyes.isEmpty)
+                            .help("Next eye")
                         }
                         if let eye = selectedEye {
                             Toggle("Visible", isOn: eyeBinding(\.isVisible))
                             eyeCoordinate("Center X", axis: .x)
                             eyeCoordinate("Center Y", axis: .y)
-                            slider("Width", value: eyeBinding(\.radiusX), range: 0.001...0.1, format: "%.3f")
-                            slider("Height", value: eyeBinding(\.radiusY), range: 0.001...0.1, format: "%.3f")
-                            slider("Pupil size", value: eyeBinding(\.pupilSize), range: 0...100, format: "%.0f%%")
-                            slider("Darkening", value: eyeBinding(\.darken), range: 0...100, format: "%.0f%%")
-                            Button("Delete Eye", role: .destructive) { removeEye(eye.wrappedValue.id) }
-                                .neutralActionButton()
+                            slider(
+                                "Width", value: eyeBinding(\.radiusX), range: 0.001...0.1,
+                                format: "%.3f")
+                            slider(
+                                "Height", value: eyeBinding(\.radiusY), range: 0.001...0.1,
+                                format: "%.3f")
+                            slider(
+                                "Pupil size", value: eyeBinding(\.pupilSize), range: 0...100,
+                                format: "%.0f%%")
+                            slider(
+                                "Darkening", value: eyeBinding(\.darken), range: 0...100,
+                                format: "%.0f%%")
+                            Button("Delete Eye", role: .destructive) {
+                                removeEye(eye.wrappedValue.id)
+                            }
+                            .neutralActionButton()
                         } else {
                             Text("Add an eye correction and tune pupil size and darkening.")
                                 .font(.caption).foregroundStyle(.secondary)
@@ -168,8 +225,10 @@ struct RetouchInspectorView: View {
                     }
                     .padding(.top, InspectorStyle.sectionContentInset)
                 }
-                Text("Coordinates use the uncropped source image. Use 1:1 zoom when placing fine corrections.")
-                    .font(.caption2).foregroundStyle(.secondary)
+                Text(
+                    "Coordinates use the uncropped source image. Use 1:1 zoom when placing fine corrections."
+                )
+                .font(.caption2).foregroundStyle(.secondary)
             }
             .padding(InspectorStyle.contentInset)
         }
@@ -184,58 +243,94 @@ struct RetouchInspectorView: View {
     /// always act on the spot the canvas highlights.
     private var selectedSpot: Binding<RetouchSpot>? {
         guard let id = interaction.selectedSpotID,
-              let index = viewModel.document.retouch.spots.firstIndex(where: { $0.id == id })
+            let index = viewModel.document.retouch.spots.firstIndex(where: { $0.id == id })
         else { return nil }
-        return Binding(get: { viewModel.document.retouch.spots[index] }, set: { value in
-            viewModel.updateDocument { $0.retouch.spots[index] = value }
-        })
+        return Binding(
+            get: { viewModel.document.retouch.spots[index] },
+            set: { value in
+                viewModel.updateDocument { $0.retouch.spots[index] = value }
+            })
     }
 
     private var selectedEye: Binding<EyeCorrection>? {
         guard let selectedEyeID,
-              let index = viewModel.document.retouch.eyes.firstIndex(where: { $0.id == selectedEyeID }) else { return nil }
-        return Binding(get: { viewModel.document.retouch.eyes[index] }, set: { value in
-            viewModel.updateDocument { $0.retouch.eyes[index] = value }
-        })
+            let index = viewModel.document.retouch.eyes.firstIndex(where: { $0.id == selectedEyeID }
+            )
+        else { return nil }
+        return Binding(
+            get: { viewModel.document.retouch.eyes[index] },
+            set: { value in
+                viewModel.updateDocument { $0.retouch.eyes[index] = value }
+            })
     }
 
-    private func spotBinding<Value>(_ keyPath: WritableKeyPath<RetouchSpot, Value>) -> Binding<Value> {
-        Binding(get: { selectedSpot?.wrappedValue[keyPath: keyPath] ?? RetouchSpot()[keyPath: keyPath] },
-                set: { value in if var spot = selectedSpot?.wrappedValue { spot[keyPath: keyPath] = value; selectedSpot?.wrappedValue = spot } })
+    private func spotBinding<Value>(_ keyPath: WritableKeyPath<RetouchSpot, Value>) -> Binding<
+        Value
+    > {
+        Binding(
+            get: {
+                selectedSpot?.wrappedValue[keyPath: keyPath] ?? RetouchSpot()[keyPath: keyPath]
+            },
+            set: { value in
+                if var spot = selectedSpot?.wrappedValue {
+                    spot[keyPath: keyPath] = value
+                    selectedSpot?.wrappedValue = spot
+                }
+            })
     }
 
-    private func eyeBinding<Value>(_ keyPath: WritableKeyPath<EyeCorrection, Value>) -> Binding<Value> {
-        Binding(get: { selectedEye?.wrappedValue[keyPath: keyPath] ?? EyeCorrection()[keyPath: keyPath] },
-                set: { value in if var eye = selectedEye?.wrappedValue { eye[keyPath: keyPath] = value; selectedEye?.wrappedValue = eye } })
+    private func eyeBinding<Value>(_ keyPath: WritableKeyPath<EyeCorrection, Value>) -> Binding<
+        Value
+    > {
+        Binding(
+            get: {
+                selectedEye?.wrappedValue[keyPath: keyPath] ?? EyeCorrection()[keyPath: keyPath]
+            },
+            set: { value in
+                if var eye = selectedEye?.wrappedValue {
+                    eye[keyPath: keyPath] = value
+                    selectedEye?.wrappedValue = eye
+                }
+            })
     }
 
     private enum Axis { case x, y }
 
     private func eyeCoordinate(_ title: String, axis: Axis) -> some View {
-        slider(title, value: Binding(get: {
-            guard let center = selectedEye?.wrappedValue.center else { return 0.5 }
-            return Double(axis == .x ? center.x : center.y)
-        }, set: { value in
-            guard var eye = selectedEye?.wrappedValue else { return }
-            if axis == .x { eye.center.x = value } else { eye.center.y = value }
-            selectedEye?.wrappedValue = eye
-        }), range: 0...1, format: "%.2f")
+        slider(
+            title,
+            value: Binding(
+                get: {
+                    guard let center = selectedEye?.wrappedValue.center else { return 0.5 }
+                    return Double(axis == .x ? center.x : center.y)
+                },
+                set: { value in
+                    guard var eye = selectedEye?.wrappedValue else { return }
+                    if axis == .x { eye.center.x = value } else { eye.center.y = value }
+                    selectedEye?.wrappedValue = eye
+                }), range: 0...1, format: "%.2f")
     }
 
     private var featherBinding: Binding<Double> {
-        Binding(get: { selectedSpot?.wrappedValue.feather ?? interaction.feather }, set: { value in
-            interaction.feather = value
-            guard var spot = selectedSpot?.wrappedValue else { return }
-            spot.feather = value; selectedSpot?.wrappedValue = spot
-        })
+        Binding(
+            get: { selectedSpot?.wrappedValue.feather ?? interaction.feather },
+            set: { value in
+                interaction.feather = value
+                guard var spot = selectedSpot?.wrappedValue else { return }
+                spot.feather = value
+                selectedSpot?.wrappedValue = spot
+            })
     }
 
     private var opacityBinding: Binding<Double> {
-        Binding(get: { selectedSpot?.wrappedValue.opacity ?? interaction.opacity }, set: { value in
-            interaction.opacity = value
-            guard var spot = selectedSpot?.wrappedValue else { return }
-            spot.opacity = value; selectedSpot?.wrappedValue = spot
-        })
+        Binding(
+            get: { selectedSpot?.wrappedValue.opacity ?? interaction.opacity },
+            set: { value in
+                interaction.opacity = value
+                guard var spot = selectedSpot?.wrappedValue else { return }
+                spot.opacity = value
+                selectedSpot?.wrappedValue = spot
+            })
     }
 
     private func slider(
@@ -243,19 +338,26 @@ struct RetouchInspectorView: View {
         format: String, scale: Double = 1
     ) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            HStack { Text(title); Spacer(); Text(String(format: format, value.wrappedValue * scale)).monospacedDigit().foregroundStyle(.secondary) }
-                .font(InspectorStyle.fieldLabel)
+            HStack {
+                Text(title)
+                Spacer()
+                Text(String(format: format, value.wrappedValue * scale)).monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            .font(InspectorStyle.fieldLabel)
             Slider(value: value, in: range)
         }
     }
 
     private var spotRadiusBinding: Binding<Double> {
-        Binding(get: { selectedSpot?.wrappedValue.region.radius ?? interaction.radius }, set: { value in
-            interaction.radius = value
-            guard var spot = selectedSpot?.wrappedValue else { return }
-            spot.region.radius = value
-            selectedSpot?.wrappedValue = spot
-        })
+        Binding(
+            get: { selectedSpot?.wrappedValue.region.radius ?? interaction.radius },
+            set: { value in
+                interaction.radius = value
+                guard var spot = selectedSpot?.wrappedValue else { return }
+                spot.region.radius = value
+                selectedSpot?.wrappedValue = spot
+            })
     }
 
     /// Every spot by name, so one can be selected without the pointer. A canvas drag selects it too.
@@ -315,7 +417,9 @@ struct RetouchInspectorView: View {
     }
 
     private func removeSpot(_ id: UUID) { viewModel.retouchWorkflow.deleteSpot(id) }
-    private func removeEye(_ id: UUID) { viewModel.updateDocument { $0.retouch.eyes.removeAll { $0.id == id } } }
+    private func removeEye(_ id: UUID) {
+        viewModel.updateDocument { $0.retouch.eyes.removeAll { $0.id == id } }
+    }
 
     private func selectEye(_ step: Int) {
         let values = viewModel.document.retouch.eyes
