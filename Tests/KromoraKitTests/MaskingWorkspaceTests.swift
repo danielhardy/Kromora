@@ -9,18 +9,6 @@ import XCTest
 
 @MainActor
 final class MaskingWorkspaceTests: TempDirectoryTestCase {
-    func testSemanticAndRangeMaskControlsAreAvailableAcrossPlatforms() {
-        for source in [
-            MaskSource.semantic(SemanticMaskDefinition(target: .subject)),
-            .luminance(LuminanceRangeDefinition()),
-            .color(ColorRangeDefinition()),
-            .depth(DepthRangeDefinition()),
-        ] {
-            XCTAssertTrue(
-                MaskingWorkspace.allowsComponentControls(MaskComponent(source: source)))
-        }
-    }
-
     func testEnteringRetouchSelectsHealByDefault() {
         let viewModel = makeAppViewModel(engine: FakeRenderEngine())
 

@@ -577,7 +577,10 @@ final class MaskingWorkflowCoordinator {
             } catch is CancellationError {
                 return
             } catch {
-                guard let self, let destination = self.destination,
+                // A provider may report cancellation as its own error; a cancelled request has
+                // nothing left to say.
+                guard !Task.isCancelled,
+                      let self, let destination = self.destination,
                       destination.maskingSourceRevision == sourceRevision,
                       destination.maskingSource?.cacheFingerprint == sourceFingerprint,
                       destination.maskingAssetID == assetID else { return }
@@ -621,7 +624,8 @@ final class MaskingWorkflowCoordinator {
     private func userFacingSmartMaskError(_ error: Error, target: SemanticTarget) -> String {
         if let localized = error as? LocalizedError, let description = localized.errorDescription,
            !description.isEmpty {
-            return "\(target.rawValue.capitalized) mask unavailable: \(description)."
+            let reason = description.hasSuffix(".") ? description : description + "."
+            return "\(target.rawValue.capitalized) mask unavailable: \(reason)"
         }
         return "The \(target.rawValue) mask is unavailable for this photo. Try another photo or retry."
     }
@@ -883,7 +887,8 @@ final class MaskingWorkflowCoordinator {
             } catch is CancellationError {
                 return
             } catch {
-                guard let self, let destination = self.destination,
+                guard !Task.isCancelled,
+                      let self, let destination = self.destination,
                       destination.maskingSourceRevision == sourceRevision,
                       destination.maskingSource?.cacheFingerprint == sourceFingerprint else { return }
                 let message = self.userFacingSmartMaskError(error, target: target)

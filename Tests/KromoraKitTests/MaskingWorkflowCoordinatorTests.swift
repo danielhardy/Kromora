@@ -221,6 +221,36 @@ final class MaskingWorkflowCoordinatorTests: XCTestCase {
         XCTAssertEqual(destination.statusMessages.last, "Mask analysis cancelled")
     }
 
+    func testSmartMaskResultForASupersededPhotoIsDiscarded() async {
+        let analysis = FakeAnalysisProvider()
+        await analysis.configure(delay: .milliseconds(50), result: .success(regionMask()))
+        let (coordinator, destination, _) = makeCoordinator(analysis: analysis)
+        destination.maskingSource = makeSource()
+        destination.maskingAssetID = PhotoAssetID(rawValue: "asset-1")
+
+        coordinator.createSmartMask(.subject)
+        destination.maskingAssetID = PhotoAssetID(rawValue: "asset-2")
+        await coordinator.waitForInFlightSmartMask()
+
+        XCTAssertTrue(destination.document.localAdjustments.isEmpty)
+    }
+
+    func testProviderErrorAfterCancellationDoesNotReplaceTheCancelledState() async {
+        let analysis = FakeAnalysisProvider()
+        await analysis.configure(
+            delay: .milliseconds(100), result: .failure(RegionMaskError.invalidPixelCount))
+        let (coordinator, destination, _) = makeCoordinator(analysis: analysis)
+        destination.maskingSource = makeSource()
+        destination.maskingAssetID = PhotoAssetID(rawValue: "asset-1")
+
+        coordinator.createSmartMask(.subject)
+        coordinator.cancelSmartMaskAnalysis()
+        try? await Task.sleep(for: .milliseconds(150))
+
+        XCTAssertEqual(coordinator.interactionState.resolutionState, .idle)
+        XCTAssertEqual(destination.statusMessages.last, "Mask analysis cancelled")
+    }
+
     func testCreateSmartMaskFailurePreparesRetryContext() async {
         let analysis = FakeAnalysisProvider()
         await analysis.configure(delay: .zero, result: .failure(RegionMaskError.invalidPixelCount))

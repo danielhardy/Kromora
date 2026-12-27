@@ -84,28 +84,31 @@ final class ExportSemanticMaskTests: TempDirectoryTestCase {
         XCTAssertEqual(outcome.failed, 0)
     }
 
-    func testBatchExportWithUnsupportedSemanticMaskLeavesNoFile() async throws {
-        let coordinator = makeCoordinator()
-        let destination = try folder("unsupported-mask")
-        let unavailable = EditDocument(localAdjustments: [
-            LocalAdjustmentLayer(
-                components: [
-                    MaskComponent(source: .semantic(SemanticMaskDefinition(target: .person)))
-                ],
-                adjustments: LocalAdjustments(exposure: 1)
+    func testBatchExportWithAMaskThatCannotBeProducedLeavesNoFile() async throws {
+        let unsupported: [MaskSource] = [
+            .semantic(SemanticMaskDefinition(target: .person)),
+            .depth(DepthRangeDefinition()),
+        ]
+        for (index, source) in unsupported.enumerated() {
+            let destination = try folder("unsupported-mask-\(index)")
+            let unavailable = EditDocument(localAdjustments: [
+                LocalAdjustmentLayer(
+                    components: [MaskComponent(source: source)],
+                    adjustments: LocalAdjustments(exposure: 1)
+                )
+            ])
+
+            let outcome = await makeCoordinator().performBatchExport(
+                [try makeItem(document: unavailable)], document: EditDocument(), lut: nil,
+                format: .png, to: destination
             )
-        ])
 
-        let outcome = await coordinator.performBatchExport(
-            [try makeItem(document: unavailable)], document: EditDocument(), lut: nil,
-            format: .png, to: destination
-        )
-
-        XCTAssertEqual(outcome.exported, 0)
-        XCTAssertEqual(outcome.failed, 1)
-        XCTAssertFalse(outcome.failures[0].reason.isEmpty)
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: destination.path), [])
-        XCTAssertEqual(unavailable.localAdjustments.count, 1)
+            XCTAssertEqual(outcome.exported, 0, "\(source)")
+            XCTAssertEqual(outcome.failed, 1, "\(source)")
+            XCTAssertEqual(outcome.failures.first?.reason.isEmpty, false, "\(source)")
+            let written = try FileManager.default.contentsOfDirectory(atPath: destination.path)
+            XCTAssertEqual(written, [], "\(source)")
+        }
     }
 
     func testBatchExportOfInMemorySourceRegeneratesTheSubjectMask() async throws {

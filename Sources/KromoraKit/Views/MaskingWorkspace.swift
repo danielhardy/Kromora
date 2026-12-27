@@ -33,7 +33,9 @@ struct MaskingWorkspace: View {
                 } else {
                     toolPicker
                     creationPrompt
-                    semanticAnalysisStatus
+                    #if os(iOS)
+                        semanticAnalysisStatus
+                    #endif
                     renderStatus
                     maskList
                     selectedInspector
@@ -55,6 +57,14 @@ struct MaskingWorkspace: View {
                 .font(InspectorStyle.panelTitle)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
+            #if os(iOS)
+                // In the header so a re-resolve during a slider drag never moves the controls.
+                if maskingState.resolutionState == .loading {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel("Analyzing selected mask")
+                }
+            #endif
             Toggle(isOn: $maskingState.showOverlay) {
                 Image(systemName: maskingState.showOverlay ? "eye" : "eye.slash")
             }
@@ -304,9 +314,18 @@ struct MaskingWorkspace: View {
             .font(.caption)
             .foregroundStyle(.secondary)
             .accessibilityLabel("Selected mask is empty")
-        case .idle, .loading, .ready, .unavailable, .failed:
-            // Progress and analysis failures live in the status bar so the panel never reflows
-            // under the pointer while a mask is being edited.
+        case .unavailable(let message), .failed(let message):
+            // The Mac shows analysis progress and failures in its status bar, so the panel never
+            // reflows under the pointer. iOS has no status bar, so the reason belongs here.
+            #if os(iOS)
+                statusBanner(
+                    title: "Mask analysis unavailable", message: message,
+                    retryTitle: "Retry mask analysis", retry: viewModel.retryMaskAnalysis
+                )
+            #else
+                EmptyView()
+            #endif
+        case .idle, .loading, .ready:
             EmptyView()
         }
 
@@ -590,344 +609,334 @@ struct MaskingWorkspace: View {
     /// in its menu and only surfaces here when it is on, so it can be turned back off.
     @ViewBuilder
     private func componentControls(_ component: MaskComponent, layerID: UUID) -> some View {
-        if Self.allowsComponentControls(component) {
-            if component.isInverted {
-                Toggle(
-                    "Invert this part",
-                    isOn: componentBinding(component.id, layerID: layerID, keyPath: \.isInverted)
-                )
-            }
-            switch component.source {
-            case .semantic(let definition):
-                maskSlider(
-                    "Soften edges",
-                    value: componentValue(
-                        component.id, layerID: layerID,
-                        get: { source in
-                            if case .semantic(let value) = source { return value.edgeFeather }
-                            return definition.edgeFeather
-                        },
-                        set: { source, value in
-                            if case .semantic(var current) = source {
-                                current.edgeFeather = value
-                                source = .semantic(current)
-                            }
-                        }), range: 0...1)
-                maskSlider(
-                    "Strength",
-                    value: componentValue(
-                        component.id, layerID: layerID,
-                        get: { source in
-                            if case .semantic(let value) = source { return value.density }
-                            return definition.density
-                        },
-                        set: { source, value in
-                            if case .semantic(var current) = source {
-                                current.density = value
-                                source = .semantic(current)
-                            }
-                        }), range: 0...1)
-            case .brush(let definition):
-                if definition.strokes.isEmpty {
-                    Text("Paint on the photo to add to this mask.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                if maskingState.activeTool != .brush, maskingState.activeTool != .erase {
-                    Button("Paint with Brush", systemImage: "paintbrush") {
-                        viewModel.setMaskTool(.brush)
-                    }
-                    .buttonStyle(.borderless)
+        if component.isInverted {
+            Toggle(
+                "Invert this part",
+                isOn: componentBinding(component.id, layerID: layerID, keyPath: \.isInverted)
+            )
+        }
+        switch component.source {
+        case .semantic(let definition):
+            maskSlider(
+                "Soften edges",
+                value: componentValue(
+                    component.id, layerID: layerID,
+                    get: { source in
+                        if case .semantic(let value) = source { return value.edgeFeather }
+                        return definition.edgeFeather
+                    },
+                    set: { source, value in
+                        if case .semantic(var current) = source {
+                            current.edgeFeather = value
+                            source = .semantic(current)
+                        }
+                    }), range: 0...1)
+            maskSlider(
+                "Strength",
+                value: componentValue(
+                    component.id, layerID: layerID,
+                    get: { source in
+                        if case .semantic(let value) = source { return value.density }
+                        return definition.density
+                    },
+                    set: { source, value in
+                        if case .semantic(var current) = source {
+                            current.density = value
+                            source = .semantic(current)
+                        }
+                    }), range: 0...1)
+        case .brush(let definition):
+            if definition.strokes.isEmpty {
+                Text("Paint on the photo to add to this mask.")
                     .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if maskingState.activeTool != .brush, maskingState.activeTool != .erase {
+                Button("Paint with Brush", systemImage: "paintbrush") {
+                    viewModel.setMaskTool(.brush)
                 }
-            case .linear(let definition):
-                maskSlider(
-                    "Angle",
-                    value: componentValue(
-                        component.id, layerID: layerID,
-                        get: { source in
-                            if case .linear(let value) = source { return value.angleDegrees }
-                            return definition.angleDegrees
-                        },
-                        set: { source, value in
-                            if case .linear(var current) = source {
-                                current.angleDegrees = value
-                                source = .linear(current)
-                            }
-                        }), range: -180...180, neutral: 0, readout: .degrees)
-                maskSlider(
-                    "Feather",
-                    value: componentValue(
-                        component.id, layerID: layerID,
-                        get: { source in
-                            if case .linear(let value) = source { return value.falloff }
-                            return definition.falloff
-                        },
-                        set: { source, value in
-                            if case .linear(var current) = source {
-                                current.falloff = value
-                                source = .linear(current)
-                            }
-                        }), range: 0...sqrt(2.0))
-                maskSlider(
-                    "Strength",
-                    value: componentValue(
-                        component.id, layerID: layerID,
-                        get: { source in
-                            if case .linear(let value) = source { return value.density }
-                            return definition.density
-                        },
-                        set: { source, value in
-                            if case .linear(var current) = source {
-                                current.density = value
-                                source = .linear(current)
-                            }
-                        }), range: 0...1)
-            case .radial(let definition):
-                // Selecting outside the ellipse is what Invert does; the separate switch only
-                // appears for a gradient already set that way, so it can be switched back.
-                if !definition.isInside {
-                    Toggle(
-                        "Apply outside the shape",
-                        isOn: Binding(
-                            get: { !definition.isInside },
-                            set: { outside in
-                                viewModel.updateMaskComponent(component.id, in: layerID) {
-                                    component in
-                                    if case .radial(var current) = component.source {
-                                        current.isInside = !outside
-                                        component.source = .radial(current)
-                                    }
+                .buttonStyle(.borderless)
+                .font(.caption)
+            }
+        case .linear(let definition):
+            maskSlider(
+                "Angle",
+                value: componentValue(
+                    component.id, layerID: layerID,
+                    get: { source in
+                        if case .linear(let value) = source { return value.angleDegrees }
+                        return definition.angleDegrees
+                    },
+                    set: { source, value in
+                        if case .linear(var current) = source {
+                            current.angleDegrees = value
+                            source = .linear(current)
+                        }
+                    }), range: -180...180, neutral: 0, readout: .degrees)
+            maskSlider(
+                "Feather",
+                value: componentValue(
+                    component.id, layerID: layerID,
+                    get: { source in
+                        if case .linear(let value) = source { return value.falloff }
+                        return definition.falloff
+                    },
+                    set: { source, value in
+                        if case .linear(var current) = source {
+                            current.falloff = value
+                            source = .linear(current)
+                        }
+                    }), range: 0...sqrt(2.0))
+            maskSlider(
+                "Strength",
+                value: componentValue(
+                    component.id, layerID: layerID,
+                    get: { source in
+                        if case .linear(let value) = source { return value.density }
+                        return definition.density
+                    },
+                    set: { source, value in
+                        if case .linear(var current) = source {
+                            current.density = value
+                            source = .linear(current)
+                        }
+                    }), range: 0...1)
+        case .radial(let definition):
+            // Selecting outside the ellipse is what Invert does; the separate switch only
+            // appears for a gradient already set that way, so it can be switched back.
+            if !definition.isInside {
+                Toggle(
+                    "Apply outside the shape",
+                    isOn: Binding(
+                        get: { !definition.isInside },
+                        set: { outside in
+                            viewModel.updateMaskComponent(component.id, in: layerID) {
+                                component in
+                                if case .radial(var current) = component.source {
+                                    current.isInside = !outside
+                                    component.source = .radial(current)
                                 }
-                            })
-                    )
-                }
-                maskSlider(
-                    "Angle",
-                    value: componentValue(
-                        component.id, layerID: layerID,
-                        get: { source in
-                            if case .radial(let value) = source {
-                                return value.rotation * 180 / .pi
-                            }
-                            return definition.rotation * 180 / .pi
-                        },
-                        set: { source, value in
-                            if case .radial(var current) = source {
-                                current.rotation = value * .pi / 180
-                                source = .radial(current)
-                            }
-                        }), range: -180...180, neutral: 0, readout: .degrees)
-                maskSlider(
-                    "Feather",
-                    value: componentValue(
-                        component.id, layerID: layerID,
-                        get: { source in
-                            if case .radial(let value) = source { return value.feather }
-                            return definition.feather
-                        },
-                        set: { source, value in
-                            if case .radial(var current) = source {
-                                current.feather = value
-                                source = .radial(current)
-                            }
-                        }), range: 0...1)
-                maskSlider(
-                    "Strength",
-                    value: componentValue(
-                        component.id, layerID: layerID,
-                        get: { source in
-                            if case .radial(let value) = source { return value.density }
-                            return definition.density
-                        },
-                        set: { source, value in
-                            if case .radial(var current) = source {
-                                current.density = value
-                                source = .radial(current)
-                            }
-                        }), range: 0...1)
-            case .luminance(let definition):
-                LuminanceRangeHistogram(
-                    data: viewModel.info.histogram,
-                    lower: componentValue(
-                        component.id, layerID: layerID,
-                        get: {
-                            if case .luminance(let value) = $0 { return value.lower }
-                            return definition.lower
-                        },
-                        set: { source, number in
-                            if case .luminance(var value) = source {
-                                value.lower = min(number, value.upper)
-                                source = .luminance(value)
-                            }
-                        }),
-                    upper: componentValue(
-                        component.id, layerID: layerID,
-                        get: {
-                            if case .luminance(let value) = $0 { return value.upper }
-                            return definition.upper
-                        },
-                        set: { source, number in
-                            if case .luminance(var value) = source {
-                                value.upper = max(number, value.lower)
-                                source = .luminance(value)
                             }
                         })
                 )
-                Text("Select tones in the source image.")
-                    .font(.caption).foregroundStyle(.secondary)
-                maskSlider(
-                    "Shadows",
-                    value: componentValue(
-                        component.id, layerID: layerID,
-                        get: {
-                            if case .luminance(let value) = $0 { return value.lower }
-                            return definition.lower
-                        },
-                        set: { source, number in
-                            if case .luminance(var value) = source {
-                                value.lower = min(number, value.upper)
-                                source = .luminance(value)
-                            }
-                        }), range: 0...1)
-                maskSlider(
-                    "Highlights",
-                    value: componentValue(
-                        component.id, layerID: layerID,
-                        get: {
-                            if case .luminance(let value) = $0 { return value.upper }
-                            return definition.upper
-                        },
-                        set: { source, number in
-                            if case .luminance(var value) = source {
-                                value.upper = max(number, value.lower)
-                                source = .luminance(value)
-                            }
-                        }), range: 0...1)
-                maskSlider(
-                    "Smoothness",
-                    value: componentValue(
-                        component.id, layerID: layerID,
-                        get: {
-                            if case .luminance(let value) = $0 { return value.smoothness }
-                            return definition.smoothness
-                        },
-                        set: { source, number in
-                            if case .luminance(var value) = source {
-                                value.smoothness = number
-                                source = .luminance(value)
-                            }
-                        }), range: 0...0.5)
-            case .color(let definition):
-                Text("Sample colors from the image, then refine the selection.")
-                    .font(.caption).foregroundStyle(.secondary)
-                ForEach(definition.samples) { sample in
-                    HStack {
-                        ColorPicker(
-                            "Sample",
-                            selection: colorSampleBinding(
-                                component.id, layerID: layerID, sampleID: sample.id
-                            ), supportsOpacity: false)
-                        if definition.samples.count > 1 {
-                            Button("Remove", systemImage: "minus.circle") {
-                                viewModel.updateMaskComponent(component.id, in: layerID) {
-                                    component in
-                                    guard case .color(var value) = component.source else { return }
-                                    value.samples.removeAll { $0.id == sample.id }
-                                    component.source = .color(value)
-                                }
-                            }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel("Remove color sample")
-                        }
-                    }
-                }
-                if definition.samples.count < 8 {
-                    Button("Add color sample", systemImage: "plus.circle") {
-                        viewModel.updateMaskComponent(component.id, in: layerID) { component in
-                            guard case .color(var value) = component.source,
-                                let sample = value.samples.last
-                            else { return }
-                            value.samples.append(
-                                ColorRangeSample(
-                                    red: sample.red, green: sample.green, blue: sample.blue
-                                ))
-                            component.source = .color(value)
-                        }
-                    }
-                    .buttonStyle(.borderless)
-                }
-                maskSlider(
-                    "Falloff",
-                    value: componentValue(
-                        component.id, layerID: layerID,
-                        get: {
-                            if case .color(let value) = $0 { return value.falloff }
-                            return definition.falloff
-                        },
-                        set: { source, number in
-                            if case .color(var value) = source {
-                                value.falloff = number
-                                source = .color(value)
-                            }
-                        }), range: 0.01...1)
-                maskSlider(
-                    "Refine",
-                    value: componentValue(
-                        component.id, layerID: layerID,
-                        get: {
-                            if case .color(let value) = $0 { return value.refinement }
-                            return definition.refinement
-                        },
-                        set: { source, number in
-                            if case .color(var value) = source {
-                                value.refinement = number
-                                source = .color(value)
-                            }
-                        }), range: 0...0.5)
-            case .depth(let definition):
-                Text(
-                    "Depth range masks need embedded depth data. Without it, this mask cannot render."
-                )
-                .font(.caption).foregroundStyle(.secondary)
-                maskSlider(
-                    "Near",
-                    value: componentValue(
-                        component.id, layerID: layerID,
-                        get: {
-                            if case .depth(let value) = $0 { return value.near }
-                            return definition.near
-                        },
-                        set: { source, number in
-                            if case .depth(var value) = source {
-                                value.near = min(number, value.far)
-                                source = .depth(value)
-                            }
-                        }), range: 0...1)
-                maskSlider(
-                    "Far",
-                    value: componentValue(
-                        component.id, layerID: layerID,
-                        get: {
-                            if case .depth(let value) = $0 { return value.far }
-                            return definition.far
-                        },
-                        set: { source, number in
-                            if case .depth(var value) = source {
-                                value.far = max(number, value.near)
-                                source = .depth(value)
-                            }
-                        }), range: 0...1)
             }
-        } else {
-            Text("This mask type is preserved. Its controls are available on Mac.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            maskSlider(
+                "Angle",
+                value: componentValue(
+                    component.id, layerID: layerID,
+                    get: { source in
+                        if case .radial(let value) = source {
+                            return value.rotation * 180 / .pi
+                        }
+                        return definition.rotation * 180 / .pi
+                    },
+                    set: { source, value in
+                        if case .radial(var current) = source {
+                            current.rotation = value * .pi / 180
+                            source = .radial(current)
+                        }
+                    }), range: -180...180, neutral: 0, readout: .degrees)
+            maskSlider(
+                "Feather",
+                value: componentValue(
+                    component.id, layerID: layerID,
+                    get: { source in
+                        if case .radial(let value) = source { return value.feather }
+                        return definition.feather
+                    },
+                    set: { source, value in
+                        if case .radial(var current) = source {
+                            current.feather = value
+                            source = .radial(current)
+                        }
+                    }), range: 0...1)
+            maskSlider(
+                "Strength",
+                value: componentValue(
+                    component.id, layerID: layerID,
+                    get: { source in
+                        if case .radial(let value) = source { return value.density }
+                        return definition.density
+                    },
+                    set: { source, value in
+                        if case .radial(var current) = source {
+                            current.density = value
+                            source = .radial(current)
+                        }
+                    }), range: 0...1)
+        case .luminance(let definition):
+            LuminanceRangeHistogram(
+                data: viewModel.info.histogram,
+                lower: componentValue(
+                    component.id, layerID: layerID,
+                    get: {
+                        if case .luminance(let value) = $0 { return value.lower }
+                        return definition.lower
+                    },
+                    set: { source, number in
+                        if case .luminance(var value) = source {
+                            value.lower = min(number, value.upper)
+                            source = .luminance(value)
+                        }
+                    }),
+                upper: componentValue(
+                    component.id, layerID: layerID,
+                    get: {
+                        if case .luminance(let value) = $0 { return value.upper }
+                        return definition.upper
+                    },
+                    set: { source, number in
+                        if case .luminance(var value) = source {
+                            value.upper = max(number, value.lower)
+                            source = .luminance(value)
+                        }
+                    })
+            )
+            Text("Select tones in the source image.")
+                .font(.caption).foregroundStyle(.secondary)
+            maskSlider(
+                "Shadows",
+                value: componentValue(
+                    component.id, layerID: layerID,
+                    get: {
+                        if case .luminance(let value) = $0 { return value.lower }
+                        return definition.lower
+                    },
+                    set: { source, number in
+                        if case .luminance(var value) = source {
+                            value.lower = min(number, value.upper)
+                            source = .luminance(value)
+                        }
+                    }), range: 0...1)
+            maskSlider(
+                "Highlights",
+                value: componentValue(
+                    component.id, layerID: layerID,
+                    get: {
+                        if case .luminance(let value) = $0 { return value.upper }
+                        return definition.upper
+                    },
+                    set: { source, number in
+                        if case .luminance(var value) = source {
+                            value.upper = max(number, value.lower)
+                            source = .luminance(value)
+                        }
+                    }), range: 0...1)
+            maskSlider(
+                "Smoothness",
+                value: componentValue(
+                    component.id, layerID: layerID,
+                    get: {
+                        if case .luminance(let value) = $0 { return value.smoothness }
+                        return definition.smoothness
+                    },
+                    set: { source, number in
+                        if case .luminance(var value) = source {
+                            value.smoothness = number
+                            source = .luminance(value)
+                        }
+                    }), range: 0...0.5)
+        case .color(let definition):
+            Text("Sample colors from the image, then refine the selection.")
+                .font(.caption).foregroundStyle(.secondary)
+            ForEach(definition.samples) { sample in
+                HStack {
+                    ColorPicker(
+                        "Sample",
+                        selection: colorSampleBinding(
+                            component.id, layerID: layerID, sampleID: sample.id
+                        ), supportsOpacity: false)
+                    if definition.samples.count > 1 {
+                        Button("Remove", systemImage: "minus.circle") {
+                            viewModel.updateMaskComponent(component.id, in: layerID) {
+                                component in
+                                guard case .color(var value) = component.source else { return }
+                                value.samples.removeAll { $0.id == sample.id }
+                                component.source = .color(value)
+                            }
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Remove color sample")
+                    }
+                }
+            }
+            if definition.samples.count < 8 {
+                Button("Add color sample", systemImage: "plus.circle") {
+                    viewModel.updateMaskComponent(component.id, in: layerID) { component in
+                        guard case .color(var value) = component.source,
+                            let sample = value.samples.last
+                        else { return }
+                        value.samples.append(
+                            ColorRangeSample(
+                                red: sample.red, green: sample.green, blue: sample.blue
+                            ))
+                        component.source = .color(value)
+                    }
+                }
+                .buttonStyle(.borderless)
+            }
+            maskSlider(
+                "Falloff",
+                value: componentValue(
+                    component.id, layerID: layerID,
+                    get: {
+                        if case .color(let value) = $0 { return value.falloff }
+                        return definition.falloff
+                    },
+                    set: { source, number in
+                        if case .color(var value) = source {
+                            value.falloff = number
+                            source = .color(value)
+                        }
+                    }), range: 0.01...1)
+            maskSlider(
+                "Refine",
+                value: componentValue(
+                    component.id, layerID: layerID,
+                    get: {
+                        if case .color(let value) = $0 { return value.refinement }
+                        return definition.refinement
+                    },
+                    set: { source, number in
+                        if case .color(var value) = source {
+                            value.refinement = number
+                            source = .color(value)
+                        }
+                    }), range: 0...0.5)
+        case .depth(let definition):
+            Text(
+                "Depth data is unavailable for this photo. Depth range masks need an embedded depth map."
+            )
+            .font(.caption).foregroundStyle(.secondary)
+            maskSlider(
+                "Near",
+                value: componentValue(
+                    component.id, layerID: layerID,
+                    get: {
+                        if case .depth(let value) = $0 { return value.near }
+                        return definition.near
+                    },
+                    set: { source, number in
+                        if case .depth(var value) = source {
+                            value.near = min(number, value.far)
+                            source = .depth(value)
+                        }
+                    }), range: 0...1)
+            maskSlider(
+                "Far",
+                value: componentValue(
+                    component.id, layerID: layerID,
+                    get: {
+                        if case .depth(let value) = $0 { return value.far }
+                        return definition.far
+                    },
+                    set: { source, number in
+                        if case .depth(var value) = source {
+                            value.far = max(number, value.near)
+                            source = .depth(value)
+                        }
+                    }), range: 0...1)
         }
-    }
-
-    static func allowsComponentControls(_ component: MaskComponent) -> Bool {
-        true
     }
 
     private func brushSlider(

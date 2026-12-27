@@ -374,6 +374,7 @@ struct MaskDiscoveryOverlay: View {
             private var requestID: UUID?
             private var revealStartedAt: TimeInterval?
             private var isDrawing = false
+            private var needsRedraw = false
 
             init(state: MaskDiscoveryState) {
                 self.state = state
@@ -422,7 +423,19 @@ struct MaskDiscoveryOverlay: View {
                     revealStartedAt = ProcessInfo.processInfo.systemUptime
                 }
                 view?.isPaused = state.request == nil || (reduceMotion && maskTexture != nil)
-                view?.setNeedsDisplay()
+                redrawIfPaused()
+            }
+
+            /// A paused `MTKView` with `enableSetNeedsDisplay` off never draws by itself, so the
+            /// resolved Reduce Motion frame, and the clear frame once a request ends, are drawn here.
+            private func redrawIfPaused() {
+                guard let view, view.isPaused else { return }
+                guard !isDrawing else {
+                    needsRedraw = true
+                    return
+                }
+                needsRedraw = false
+                view.draw()
             }
 
             func stop() {
@@ -486,7 +499,11 @@ struct MaskDiscoveryOverlay: View {
                 isDrawing = true
                 command.present(drawable)
                 command.addCompletedHandler { [weak self] _ in
-                    Task { @MainActor in self?.isDrawing = false }
+                    Task { @MainActor in
+                        guard let self else { return }
+                        self.isDrawing = false
+                        if self.needsRedraw { self.redrawIfPaused() }
+                    }
                 }
                 command.commit()
             }

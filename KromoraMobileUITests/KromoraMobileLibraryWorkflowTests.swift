@@ -491,6 +491,37 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertFalse(app.alerts.firstMatch.exists)
     }
 
+    /// A flat colour has no subject, and Vision does not run on the simulator at all. Either way
+    /// the Masks panel has to say why no mask appeared; iOS has no status bar to carry it.
+    func testSmartMaskThatCannotBeProducedSaysWhy() throws {
+        let jpeg = try fixtureJPEG(color: UIColor(red: 0.2, green: 0.3, blue: 0.4, alpha: 1))
+        app.launchArguments = [
+            "-kromora-ui-test-library", UUID().uuidString,
+            "-kromora-ui-test-import-jpeg", jpeg.base64EncodedString(),
+        ]
+        app.launch()
+        let photo = gridElement(containing: ["kromora-ui-test-import-1"])
+        XCTAssertTrue(photo.waitForExistence(timeout: 30))
+        photo.tap()
+        XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
+        app.buttons["Edit Photo"].tap()
+
+        let masks = app.buttons["Masks"]
+        XCTAssertTrue(masks.waitForExistence(timeout: 10))
+        masks.tap()
+        let subject = app.buttons["Add Subject mask"]
+        XCTAssertTrue(subject.waitForExistence(timeout: 10))
+        subject.tap()
+
+        let retry = app.buttons["Retry mask analysis"]
+        let empty = app.descendants(matching: .any)["Selected mask is empty"]
+        let reported = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in retry.exists || empty.exists }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [reported], timeout: 60), .completed)
+        XCTAssertFalse(app.buttons["Actions for Subject"].exists, "No approximate mask is added.")
+        attachScreenshot(named: "smart-mask-unavailable")
+    }
+
     func testMaskBrushPaintsOnTheSelectedPhotoAndSurvivesPhotoSwitch() throws {
         let firstJPEG = try fixtureJPEG(color: UIColor(red: 0.2, green: 0.3, blue: 0.4, alpha: 1))
         let secondJPEG = try fixtureJPEG(color: UIColor(red: 0.5, green: 0.3, blue: 0.2, alpha: 1))
