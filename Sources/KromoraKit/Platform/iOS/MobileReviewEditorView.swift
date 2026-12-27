@@ -1119,13 +1119,14 @@
             isRunning = true
             failure = nil
             Task { @MainActor in
-                let result = await export.performBatchExport(
+                // The importer returns the folder without starting its security scope; the
+                // coordinator starts and stops it around the job.
+                let result = await export.runBatchExport(
                     capturedRequest.items,
                     document: capturedRequest.document,
                     lut: capturedRequest.lut,
                     options: capturedOptions,
-                    to: folder,
-                    access: SecurityScopedResourceAccess.systemGranted(for: folder)
+                    to: folder
                 )
                 outcome = result
                 isRunning = false

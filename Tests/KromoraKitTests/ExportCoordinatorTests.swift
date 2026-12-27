@@ -421,6 +421,40 @@ final class ExportCoordinatorTests: TempDirectoryTestCase {
         XCTAssertTrue(statuses.contains { $0.hasPrefix("Export cancelled after 1 of 3") })
     }
 
+    /// A file that appears under the reserved name while the item renders is not this job's to
+    /// remove, and shutdown waits for an attached batch to unwind.
+    func testShutdownAwaitsAttachedBatchAndKeepsAForeignFileAtTheDestination() async throws {
+        let fake = FakeRenderEngine()
+        await fake.gateEncodeAfterFirst()
+        let coordinator = ExportCoordinator(engine: fake)
+        let items = try makeSources(["first", "second"])
+        let folder = try destinationFolder()
+        let task = Task {
+            await coordinator.runBatchExport(
+                items, document: EditDocument(), lut: nil,
+                options: ExportOptions(format: .png), to: folder
+            )
+        }
+        try await waitUntil { coordinator.batchCurrentItem == "second" }
+        let foreign = folder.appendingPathComponent("second.png")
+        try Data("foreign".utf8).write(to: foreign)
+
+        var didShutDown = false
+        let shutdown = Task {
+            await coordinator.shutdown()
+            didShutDown = true
+        }
+        try await waitUntil { coordinator.isShuttingDown }
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertFalse(didShutDown, "shutdown returned while an item was still rendering")
+        await fake.releaseEncode()
+        await shutdown.value
+
+        let outcome = await task.value
+        XCTAssertEqual(outcome.itemResults.map(\.state), [.exported, .notStarted])
+        XCTAssertEqual(try Data(contentsOf: foreign), Data("foreign".utf8))
+    }
+
     func testBatchExportKeepsFullResolutionWorkBoundedToOneItem() async throws {
         let fake = FakeRenderEngine()
         let coordinator = ExportCoordinator(engine: fake)

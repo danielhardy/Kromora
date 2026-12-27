@@ -696,6 +696,31 @@ final class ExportCoordinator {
         )
     }
 
+    /// Admits a batch and runs it as an attached task, so cancellation interrupts the current
+    /// render and shutdown awaits the job, as for a batch started from the setup panel.
+    func runBatchExport(
+        _ items: [BatchItem],
+        document: EditDocument,
+        lut: CubeLUT?,
+        options: ExportOptions,
+        to folder: URL
+    ) async -> BatchOutcome {
+        guard let jobID = admitJob(.batch, itemCount: items.count) else {
+            return BatchOutcome(exported: 0, failed: items.count, total: items.count)
+        }
+        let task = Task {
+            await performBatchExport(
+                items, document: document, lut: lut, options: options, to: folder, jobID: jobID
+            )
+        }
+        attach(task, to: jobID)
+        return await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
     /// Batch export using a complete, panel-independent policy.
     @discardableResult
     func performBatchExport(
@@ -802,6 +827,7 @@ final class ExportCoordinator {
                     reservedPaths: reservedPaths
                 )
                 reservedPaths.insert(dest.standardizedFileURL.path)
+                var committed = false
                 do {
                     try Task.checkCancellation()
                     guard !isCancellationRequested(jobID) else { throw CancellationError() }
@@ -822,6 +848,7 @@ final class ExportCoordinator {
                     ), using: exportEngine, to: dest, beforeCommit: {
                         guard !self.isCancellationRequested(jobID) else { throw CancellationError() }
                     })
+                    committed = true
                     try Task.checkCancellation()
                     guard !isCancellationRequested(jobID) else { throw CancellationError() }
                     exported += 1
@@ -850,7 +877,8 @@ final class ExportCoordinator {
                 } catch is CancellationError {
                     // Cancellation can arrive after the atomic move but before the caller resumes.
                     // That output was never reported as a completed item, so do not leave it behind.
-                    try? FileManager.default.removeItem(at: dest)
+                    // Before the move, anything at `dest` belongs to someone else.
+                    if committed { try? FileManager.default.removeItem(at: dest) }
                     cancelled = true
                     break
                 } catch {
@@ -884,7 +912,7 @@ final class ExportCoordinator {
                 itemResults.append(
                     BatchItemResult(
                         name: item.name, state: .notStarted, outputName: nil,
-                        reason: "Cancelled before export started"))
+                        reason: "Cancelled"))
             }
         }
         let outcome = BatchOutcome(
