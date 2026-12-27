@@ -694,6 +694,27 @@ final class MaskingWorkspaceTests: TempDirectoryTestCase {
         XCTAssertFalse(viewModel.maskInteractionState.hasDraft)
     }
 
+    func testInterruptedBrushStrokeDoesNotCommitOrChangeUndoHistory() throws {
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine())
+        viewModel.createMask(.brush)
+        viewModel.setMaskTool(.brush)
+        let before = viewModel.document
+        let undoBefore = viewModel.undoDepth
+
+        viewModel.beginMaskGesture(at: CGPoint(x: 0.2, y: 0.4))
+        viewModel.updateMaskGesture(to: CGPoint(x: 0.7, y: 0.6))
+        XCTAssertTrue(viewModel.maskInteractionState.hasDraft)
+
+        viewModel.cancelMaskGesture()
+        // A late platform drag/end after interruption must not resurrect the cancelled stroke.
+        viewModel.updateMaskGesture(to: CGPoint(x: 0.9, y: 0.9))
+        viewModel.endMaskGesture()
+
+        XCTAssertEqual(viewModel.document, before)
+        XCTAssertEqual(viewModel.undoDepth, undoBefore)
+        XCTAssertFalse(viewModel.maskInteractionState.hasDraft)
+    }
+
     func testFreshLinearCreationSelectsLayerAndComponentAndCommitsOneUndoableMask() throws {
         let viewModel = makeAppViewModel(engine: FakeRenderEngine())
 

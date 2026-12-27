@@ -14,6 +14,7 @@
         case effects = "Effects"
         case color = "Color"
         case look = "Looks"
+        case masks = "Masks"
 
         var id: Self { self }
     }
@@ -321,6 +322,11 @@
                 case .look:
                     LookInspectorView(viewModel: viewModel)
                         .frame(height: max(320, lookPanelHeight - 150))
+                case .masks:
+                    MaskingWorkspace(viewModel: viewModel)
+                        .frame(minHeight: 440)
+                        .onAppear { viewModel.openMaskingWorkspace() }
+                        .onDisappear { viewModel.closeMaskingWorkspace() }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)

@@ -1,6 +1,8 @@
-#if os(macOS)
-import AppKit
 import SwiftUI
+
+#if os(macOS)
+    import AppKit
+#endif
 
 /// Persistent local-mask editor. The workspace is an inspector tab, so it stays beside the canvas
 /// while the photographer changes masks, reopens saved recipes, or switches tools.
@@ -68,7 +70,7 @@ struct MaskingWorkspace: View {
     private var addMaskMenu: some View {
         Menu {
             Section("Smart masks") {
-                ForEach(MaskCreationKind.smartKinds, id: \.self) { kind in
+                ForEach(availableSmartKinds, id: \.self) { kind in
                     Button {
                         create(kind)
                     } label: {
@@ -77,7 +79,7 @@ struct MaskingWorkspace: View {
                 }
             }
             Section("Paint and gradients") {
-                ForEach(MaskCreationKind.canvasKinds, id: \.self) { kind in
+                ForEach(availableCanvasKinds, id: \.self) { kind in
                     Button {
                         create(kind)
                     } label: {
@@ -86,8 +88,10 @@ struct MaskingWorkspace: View {
                 }
             }
             Section("Range selectors") {
-                ForEach(MaskCreationKind.rangeKinds, id: \.self) { kind in
-                    Button { create(kind) } label: {
+                ForEach(availableRangeKinds, id: \.self) { kind in
+                    Button {
+                        create(kind)
+                    } label: {
                         Label(kind.title, systemImage: kind.iconName)
                     }
                 }
@@ -109,6 +113,34 @@ struct MaskingWorkspace: View {
         } else {
             viewModel.createMask(kind)
         }
+    }
+
+    private var availableSmartKinds: [MaskCreationKind] {
+        #if os(iOS)
+            []
+        #else
+            MaskCreationKind.smartKinds
+        #endif
+    }
+
+    private var availableCanvasKinds: [MaskCreationKind] {
+        #if os(iOS)
+            [.brush]
+        #else
+            MaskCreationKind.canvasKinds
+        #endif
+    }
+
+    private var availableRangeKinds: [MaskCreationKind] {
+        #if os(iOS)
+            []
+        #else
+            MaskCreationKind.rangeKinds
+        #endif
+    }
+
+    private var availableAddKinds: [MaskCreationKind] {
+        availableSmartKinds + availableCanvasKinds + availableRangeKinds
     }
 
     // MARK: Canvas tool
@@ -142,6 +174,17 @@ struct MaskingWorkspace: View {
 
             if maskingState.activeTool == .brush || maskingState.activeTool == .erase {
                 brushControls
+                #if os(iOS)
+                    Toggle(
+                        "Draw with Apple Pencil only",
+                        isOn: Binding(
+                            get: { viewModel.settings.pencilOnlyDrawing },
+                            set: { viewModel.settings.pencilOnlyDrawing = $0 }
+                        )
+                    )
+                    .font(.caption)
+                    .accessibilityHint("When enabled, fingers pan and zoom the photo")
+                #endif
             }
         }
     }
@@ -174,7 +217,7 @@ struct MaskingWorkspace: View {
 
     private var selectedGradientKind: MaskInteractionState.Tool? {
         guard let id = maskingState.selectedLayerID, let layer = inspectorLayer(id: id),
-              let index = layer.targetComponentIndex(selected: maskingState.selectedComponentID)
+            let index = layer.targetComponentIndex(selected: maskingState.selectedComponentID)
         else { return nil }
         switch layer.components[index].source {
         case .linear: return .linear
@@ -211,8 +254,8 @@ struct MaskingWorkspace: View {
                     Text(
                         "Drag from the zero-strength edge to the full-strength edge on the canvas."
                     )
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 4)
                 Button("Cancel") { viewModel.cancelMaskGesture() }
@@ -221,7 +264,9 @@ struct MaskingWorkspace: View {
                     .accessibilityLabel("Cancel linear gradient creation")
             }
             .padding(9)
-            .background(KromoraTheme.primaryAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+            .background(
+                KromoraTheme.primaryAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8)
+            )
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Linear gradient creation pending")
             .accessibilityHint("Drag across the canvas to create the gradient, or cancel")
@@ -237,8 +282,8 @@ struct MaskingWorkspace: View {
                 systemImage: "circle.dashed"
             )
             .font(.caption)
-                .foregroundStyle(.secondary)
-                .accessibilityLabel("Selected mask is empty")
+            .foregroundStyle(.secondary)
+            .accessibilityLabel("Selected mask is empty")
         case .idle, .loading, .ready, .unavailable, .failed:
             // Progress and analysis failures live in the status bar so the panel never reflows
             // under the pointer while a mask is being edited.
@@ -249,8 +294,9 @@ struct MaskingWorkspace: View {
         case .failed:
             statusBanner(
                 title: "Preview unavailable", message: viewModel.status.message,
-                retryTitle: "Retry preview", retry: viewModel.retryPreview)
-                .accessibilityHint("Retry without discarding the saved mask definition")
+                retryTitle: "Retry preview", retry: viewModel.retryPreview
+            )
+            .accessibilityHint("Retry without discarding the saved mask definition")
         default:
             EmptyView()
         }
@@ -329,7 +375,7 @@ struct MaskingWorkspace: View {
                 columns: [GridItem(.adaptive(minimum: 116), spacing: 6)], alignment: .leading,
                 spacing: 6
             ) {
-                ForEach(MaskCreationKind.allAddable, id: \.self) { kind in
+                ForEach(availableAddKinds, id: \.self) { kind in
                     Button {
                         create(kind)
                     } label: {
@@ -349,7 +395,8 @@ struct MaskingWorkspace: View {
     private var visibleLayers: [LocalAdjustmentLayer] {
         var layers = viewModel.document.localAdjustments
         if let draft = maskingState.draftLayer,
-           !layers.contains(where: { $0.id == draft.id }) {
+            !layers.contains(where: { $0.id == draft.id })
+        {
             layers.append(draft)
         }
         return layers
@@ -426,8 +473,10 @@ struct MaskingWorkspace: View {
             if let index = selectedPartIndex(in: layer) {
                 let component = layer.components[index]
                 HStack(spacing: 6) {
-                    Label(partTitle(component, index: index), systemImage: component.source.iconName)
-                        .font(.caption.weight(.semibold))
+                    Label(
+                        partTitle(component, index: index), systemImage: component.source.iconName
+                    )
+                    .font(.caption.weight(.semibold))
                     Spacer()
                     if component.source.brushDefinition == nil {
                         ResetIconButton(
@@ -469,17 +518,17 @@ struct MaskingWorkspace: View {
     private func refineMenu(_ layer: LocalAdjustmentLayer, mode: MaskCombineMode) -> some View {
         Menu {
             Section("Paint and gradients") {
-                ForEach(MaskCreationKind.canvasKinds, id: \.self) { kind in
+                ForEach(availableCanvasKinds, id: \.self) { kind in
                     refineButton(kind, layer: layer, mode: mode)
                 }
             }
             Section("Range selectors") {
-                ForEach(MaskCreationKind.rangeKinds, id: \.self) { kind in
+                ForEach(availableRangeKinds, id: \.self) { kind in
                     refineButton(kind, layer: layer, mode: mode)
                 }
             }
             Section("Smart selections") {
-                ForEach(MaskCreationKind.smartKinds, id: \.self) { kind in
+                ForEach(availableSmartKinds, id: \.self) { kind in
                     refineButton(kind, layer: layer, mode: mode)
                 }
             }
@@ -491,8 +540,9 @@ struct MaskingWorkspace: View {
         .neutralMenu()
         .fixedSize()
         .accessibilityLabel(mode == .subtract ? "Subtract from mask" : "Add to mask")
-        .help(mode == .subtract
-            ? "Remove an area from this mask" : "Add another area to this mask")
+        .help(
+            mode == .subtract
+                ? "Remove an area from this mask" : "Add another area to this mask")
     }
 
     private func refineButton(
@@ -520,229 +570,349 @@ struct MaskingWorkspace: View {
     /// in its menu and only surfaces here when it is on, so it can be turned back off.
     @ViewBuilder
     private func componentControls(_ component: MaskComponent, layerID: UUID) -> some View {
-        if component.isInverted {
-            Toggle(
-                "Invert this part",
-                isOn: componentBinding(component.id, layerID: layerID, keyPath: \.isInverted)
-            )
-        }
-        switch component.source {
-        case .semantic(let definition):
-            maskSlider(
-                "Soften edges",
-                value: componentValue(
-                    component.id, layerID: layerID,
-                    get: { source in
-                        if case .semantic(let value) = source { return value.edgeFeather }
-                        return definition.edgeFeather
-                    },
-                    set: { source, value in
-                        if case .semantic(var current) = source {
-                            current.edgeFeather = value
-                            source = .semantic(current)
-                        }
-                    }), range: 0...1)
-            maskSlider(
-                "Strength",
-                value: componentValue(
-                    component.id, layerID: layerID,
-                    get: { source in
-                        if case .semantic(let value) = source { return value.density }
-                        return definition.density
-                    },
-                    set: { source, value in
-                        if case .semantic(var current) = source {
-                            current.density = value
-                            source = .semantic(current)
-                        }
-                    }), range: 0...1)
-        case .brush(let definition):
-            if definition.strokes.isEmpty {
-                Text("Paint on the photo to add to this mask.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            if maskingState.activeTool != .brush, maskingState.activeTool != .erase {
-                Button("Paint with Brush", systemImage: "paintbrush") {
-                    viewModel.setMaskTool(.brush)
-                }
-                .buttonStyle(.borderless)
-                .font(.caption)
-            }
-        case .linear(let definition):
-            maskSlider(
-                "Angle",
-                value: componentValue(
-                    component.id, layerID: layerID,
-                    get: { source in
-                        if case .linear(let value) = source { return value.angleDegrees }
-                        return definition.angleDegrees
-                    },
-                    set: { source, value in
-                        if case .linear(var current) = source {
-                            current.angleDegrees = value
-                            source = .linear(current)
-                        }
-                    }), range: -180...180, neutral: 0, readout: .degrees)
-            maskSlider(
-                "Feather",
-                value: componentValue(
-                    component.id, layerID: layerID,
-                    get: { source in
-                        if case .linear(let value) = source { return value.falloff }
-                        return definition.falloff
-                    },
-                    set: { source, value in
-                        if case .linear(var current) = source {
-                            current.falloff = value
-                            source = .linear(current)
-                        }
-                    }), range: 0...sqrt(2.0))
-            maskSlider(
-                "Strength",
-                value: componentValue(
-                    component.id, layerID: layerID,
-                    get: { source in
-                        if case .linear(let value) = source { return value.density }
-                        return definition.density
-                    },
-                    set: { source, value in
-                        if case .linear(var current) = source {
-                            current.density = value
-                            source = .linear(current)
-                        }
-                    }), range: 0...1)
-        case .radial(let definition):
-            // Selecting outside the ellipse is what Invert does; the separate switch only
-            // appears for a gradient already set that way, so it can be switched back.
-            if !definition.isInside {
+        if allowsComponentControls(component) {
+            if component.isInverted {
                 Toggle(
-                    "Apply outside the shape",
-                    isOn: Binding(
-                        get: { !definition.isInside },
-                        set: { outside in
-                            viewModel.updateMaskComponent(component.id, in: layerID) { component in
-                                if case .radial(var current) = component.source {
-                                    current.isInside = !outside
-                                    component.source = .radial(current)
+                    "Invert this part",
+                    isOn: componentBinding(component.id, layerID: layerID, keyPath: \.isInverted)
+                )
+            }
+            switch component.source {
+            case .semantic(let definition):
+                maskSlider(
+                    "Soften edges",
+                    value: componentValue(
+                        component.id, layerID: layerID,
+                        get: { source in
+                            if case .semantic(let value) = source { return value.edgeFeather }
+                            return definition.edgeFeather
+                        },
+                        set: { source, value in
+                            if case .semantic(var current) = source {
+                                current.edgeFeather = value
+                                source = .semantic(current)
+                            }
+                        }), range: 0...1)
+                maskSlider(
+                    "Strength",
+                    value: componentValue(
+                        component.id, layerID: layerID,
+                        get: { source in
+                            if case .semantic(let value) = source { return value.density }
+                            return definition.density
+                        },
+                        set: { source, value in
+                            if case .semantic(var current) = source {
+                                current.density = value
+                                source = .semantic(current)
+                            }
+                        }), range: 0...1)
+            case .brush(let definition):
+                if definition.strokes.isEmpty {
+                    Text("Paint on the photo to add to this mask.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if maskingState.activeTool != .brush, maskingState.activeTool != .erase {
+                    Button("Paint with Brush", systemImage: "paintbrush") {
+                        viewModel.setMaskTool(.brush)
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+                }
+            case .linear(let definition):
+                maskSlider(
+                    "Angle",
+                    value: componentValue(
+                        component.id, layerID: layerID,
+                        get: { source in
+                            if case .linear(let value) = source { return value.angleDegrees }
+                            return definition.angleDegrees
+                        },
+                        set: { source, value in
+                            if case .linear(var current) = source {
+                                current.angleDegrees = value
+                                source = .linear(current)
+                            }
+                        }), range: -180...180, neutral: 0, readout: .degrees)
+                maskSlider(
+                    "Feather",
+                    value: componentValue(
+                        component.id, layerID: layerID,
+                        get: { source in
+                            if case .linear(let value) = source { return value.falloff }
+                            return definition.falloff
+                        },
+                        set: { source, value in
+                            if case .linear(var current) = source {
+                                current.falloff = value
+                                source = .linear(current)
+                            }
+                        }), range: 0...sqrt(2.0))
+                maskSlider(
+                    "Strength",
+                    value: componentValue(
+                        component.id, layerID: layerID,
+                        get: { source in
+                            if case .linear(let value) = source { return value.density }
+                            return definition.density
+                        },
+                        set: { source, value in
+                            if case .linear(var current) = source {
+                                current.density = value
+                                source = .linear(current)
+                            }
+                        }), range: 0...1)
+            case .radial(let definition):
+                // Selecting outside the ellipse is what Invert does; the separate switch only
+                // appears for a gradient already set that way, so it can be switched back.
+                if !definition.isInside {
+                    Toggle(
+                        "Apply outside the shape",
+                        isOn: Binding(
+                            get: { !definition.isInside },
+                            set: { outside in
+                                viewModel.updateMaskComponent(component.id, in: layerID) {
+                                    component in
+                                    if case .radial(var current) = component.source {
+                                        current.isInside = !outside
+                                        component.source = .radial(current)
+                                    }
                                 }
+                            })
+                    )
+                }
+                maskSlider(
+                    "Angle",
+                    value: componentValue(
+                        component.id, layerID: layerID,
+                        get: { source in
+                            if case .radial(let value) = source {
+                                return value.rotation * 180 / .pi
+                            }
+                            return definition.rotation * 180 / .pi
+                        },
+                        set: { source, value in
+                            if case .radial(var current) = source {
+                                current.rotation = value * .pi / 180
+                                source = .radial(current)
+                            }
+                        }), range: -180...180, neutral: 0, readout: .degrees)
+                maskSlider(
+                    "Feather",
+                    value: componentValue(
+                        component.id, layerID: layerID,
+                        get: { source in
+                            if case .radial(let value) = source { return value.feather }
+                            return definition.feather
+                        },
+                        set: { source, value in
+                            if case .radial(var current) = source {
+                                current.feather = value
+                                source = .radial(current)
+                            }
+                        }), range: 0...1)
+                maskSlider(
+                    "Strength",
+                    value: componentValue(
+                        component.id, layerID: layerID,
+                        get: { source in
+                            if case .radial(let value) = source { return value.density }
+                            return definition.density
+                        },
+                        set: { source, value in
+                            if case .radial(var current) = source {
+                                current.density = value
+                                source = .radial(current)
+                            }
+                        }), range: 0...1)
+            case .luminance(let definition):
+                LuminanceRangeHistogram(
+                    data: viewModel.info.histogram,
+                    lower: componentValue(
+                        component.id, layerID: layerID,
+                        get: {
+                            if case .luminance(let value) = $0 { return value.lower }
+                            return definition.lower
+                        },
+                        set: { source, number in
+                            if case .luminance(var value) = source {
+                                value.lower = min(number, value.upper)
+                                source = .luminance(value)
+                            }
+                        }),
+                    upper: componentValue(
+                        component.id, layerID: layerID,
+                        get: {
+                            if case .luminance(let value) = $0 { return value.upper }
+                            return definition.upper
+                        },
+                        set: { source, number in
+                            if case .luminance(var value) = source {
+                                value.upper = max(number, value.lower)
+                                source = .luminance(value)
                             }
                         })
                 )
-            }
-            maskSlider(
-                "Angle",
-                value: componentValue(
-                    component.id, layerID: layerID,
-                    get: { source in
-                        if case .radial(let value) = source { return value.rotation * 180 / .pi }
-                        return definition.rotation * 180 / .pi
-                    },
-                    set: { source, value in
-                        if case .radial(var current) = source {
-                            current.rotation = value * .pi / 180
-                            source = .radial(current)
-                        }
-                    }), range: -180...180, neutral: 0, readout: .degrees)
-            maskSlider(
-                "Feather",
-                value: componentValue(
-                    component.id, layerID: layerID,
-                    get: { source in
-                        if case .radial(let value) = source { return value.feather }
-                        return definition.feather
-                    },
-                    set: { source, value in
-                        if case .radial(var current) = source {
-                            current.feather = value
-                            source = .radial(current)
-                        }
-                    }), range: 0...1)
-            maskSlider(
-                "Strength",
-                value: componentValue(
-                    component.id, layerID: layerID,
-                    get: { source in
-                        if case .radial(let value) = source { return value.density }
-                        return definition.density
-                    },
-                    set: { source, value in
-                        if case .radial(var current) = source {
-                            current.density = value
-                            source = .radial(current)
-                        }
-                    }), range: 0...1)
-        case .luminance(let definition):
-            LuminanceRangeHistogram(
-                data: viewModel.info.histogram,
-                lower: componentValue(component.id, layerID: layerID,
-                    get: { if case .luminance(let value) = $0 { return value.lower }; return definition.lower },
-                set: { source, number in if case .luminance(var value) = source { value.lower = min(number, value.upper); source = .luminance(value) } }),
-                upper: componentValue(component.id, layerID: layerID,
-                    get: { if case .luminance(let value) = $0 { return value.upper }; return definition.upper },
-                set: { source, number in if case .luminance(var value) = source { value.upper = max(number, value.lower); source = .luminance(value) } })
-            )
-            Text("Select tones in the source image.")
-                .font(.caption).foregroundStyle(.secondary)
-            maskSlider("Shadows", value: componentValue(component.id, layerID: layerID,
-                get: { if case .luminance(let value) = $0 { return value.lower }; return definition.lower },
-                set: { source, number in if case .luminance(var value) = source { value.lower = min(number, value.upper); source = .luminance(value) } }), range: 0...1)
-            maskSlider("Highlights", value: componentValue(component.id, layerID: layerID,
-                get: { if case .luminance(let value) = $0 { return value.upper }; return definition.upper },
-                set: { source, number in if case .luminance(var value) = source { value.upper = max(number, value.lower); source = .luminance(value) } }), range: 0...1)
-            maskSlider("Smoothness", value: componentValue(component.id, layerID: layerID,
-                get: { if case .luminance(let value) = $0 { return value.smoothness }; return definition.smoothness },
-                set: { source, number in if case .luminance(var value) = source { value.smoothness = number; source = .luminance(value) } }), range: 0...0.5)
-        case .color(let definition):
-            Text("Sample colors from the image, then refine the selection.")
-                .font(.caption).foregroundStyle(.secondary)
-            ForEach(definition.samples) { sample in
-                HStack {
-                    ColorPicker("Sample", selection: colorSampleBinding(
-                        component.id, layerID: layerID, sampleID: sample.id
-                    ), supportsOpacity: false)
-                    if definition.samples.count > 1 {
-                        Button("Remove", systemImage: "minus.circle") {
-                            viewModel.updateMaskComponent(component.id, in: layerID) { component in
-                                guard case .color(var value) = component.source else { return }
-                                value.samples.removeAll { $0.id == sample.id }
-                                component.source = .color(value)
+                Text("Select tones in the source image.")
+                    .font(.caption).foregroundStyle(.secondary)
+                maskSlider(
+                    "Shadows",
+                    value: componentValue(
+                        component.id, layerID: layerID,
+                        get: {
+                            if case .luminance(let value) = $0 { return value.lower }
+                            return definition.lower
+                        },
+                        set: { source, number in
+                            if case .luminance(var value) = source {
+                                value.lower = min(number, value.upper)
+                                source = .luminance(value)
                             }
+                        }), range: 0...1)
+                maskSlider(
+                    "Highlights",
+                    value: componentValue(
+                        component.id, layerID: layerID,
+                        get: {
+                            if case .luminance(let value) = $0 { return value.upper }
+                            return definition.upper
+                        },
+                        set: { source, number in
+                            if case .luminance(var value) = source {
+                                value.upper = max(number, value.lower)
+                                source = .luminance(value)
+                            }
+                        }), range: 0...1)
+                maskSlider(
+                    "Smoothness",
+                    value: componentValue(
+                        component.id, layerID: layerID,
+                        get: {
+                            if case .luminance(let value) = $0 { return value.smoothness }
+                            return definition.smoothness
+                        },
+                        set: { source, number in
+                            if case .luminance(var value) = source {
+                                value.smoothness = number
+                                source = .luminance(value)
+                            }
+                        }), range: 0...0.5)
+            case .color(let definition):
+                Text("Sample colors from the image, then refine the selection.")
+                    .font(.caption).foregroundStyle(.secondary)
+                ForEach(definition.samples) { sample in
+                    HStack {
+                        ColorPicker(
+                            "Sample",
+                            selection: colorSampleBinding(
+                                component.id, layerID: layerID, sampleID: sample.id
+                            ), supportsOpacity: false)
+                        if definition.samples.count > 1 {
+                            Button("Remove", systemImage: "minus.circle") {
+                                viewModel.updateMaskComponent(component.id, in: layerID) {
+                                    component in
+                                    guard case .color(var value) = component.source else { return }
+                                    value.samples.removeAll { $0.id == sample.id }
+                                    component.source = .color(value)
+                                }
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("Remove color sample")
                         }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("Remove color sample")
                     }
                 }
-            }
-            if definition.samples.count < 8 {
-                Button("Add color sample", systemImage: "plus.circle") {
-                    viewModel.updateMaskComponent(component.id, in: layerID) { component in
-                        guard case .color(var value) = component.source,
-                              let sample = value.samples.last else { return }
-                        value.samples.append(ColorRangeSample(
-                            red: sample.red, green: sample.green, blue: sample.blue
-                        ))
-                        component.source = .color(value)
+                if definition.samples.count < 8 {
+                    Button("Add color sample", systemImage: "plus.circle") {
+                        viewModel.updateMaskComponent(component.id, in: layerID) { component in
+                            guard case .color(var value) = component.source,
+                                let sample = value.samples.last
+                            else { return }
+                            value.samples.append(
+                                ColorRangeSample(
+                                    red: sample.red, green: sample.green, blue: sample.blue
+                                ))
+                            component.source = .color(value)
+                        }
                     }
+                    .buttonStyle(.borderless)
                 }
-                .buttonStyle(.borderless)
-            }
-            maskSlider("Falloff", value: componentValue(component.id, layerID: layerID,
-                get: { if case .color(let value) = $0 { return value.falloff }; return definition.falloff },
-                set: { source, number in if case .color(var value) = source { value.falloff = number; source = .color(value) } }), range: 0.01...1)
-            maskSlider("Refine", value: componentValue(component.id, layerID: layerID,
-                get: { if case .color(let value) = $0 { return value.refinement }; return definition.refinement },
-                set: { source, number in if case .color(var value) = source { value.refinement = number; source = .color(value) } }), range: 0...0.5)
-        case .depth(let definition):
-            Text("Depth data is unavailable for this photo. Depth range masks need an embedded depth map.")
+                maskSlider(
+                    "Falloff",
+                    value: componentValue(
+                        component.id, layerID: layerID,
+                        get: {
+                            if case .color(let value) = $0 { return value.falloff }
+                            return definition.falloff
+                        },
+                        set: { source, number in
+                            if case .color(var value) = source {
+                                value.falloff = number
+                                source = .color(value)
+                            }
+                        }), range: 0.01...1)
+                maskSlider(
+                    "Refine",
+                    value: componentValue(
+                        component.id, layerID: layerID,
+                        get: {
+                            if case .color(let value) = $0 { return value.refinement }
+                            return definition.refinement
+                        },
+                        set: { source, number in
+                            if case .color(var value) = source {
+                                value.refinement = number
+                                source = .color(value)
+                            }
+                        }), range: 0...0.5)
+            case .depth(let definition):
+                Text(
+                    "Depth data is unavailable for this photo. Depth range masks need an embedded depth map."
+                )
                 .font(.caption).foregroundStyle(.secondary)
-            maskSlider("Near", value: componentValue(component.id, layerID: layerID,
-                get: { if case .depth(let value) = $0 { return value.near }; return definition.near },
-                set: { source, number in if case .depth(var value) = source { value.near = min(number, value.far); source = .depth(value) } }), range: 0...1)
-            maskSlider("Far", value: componentValue(component.id, layerID: layerID,
-                get: { if case .depth(let value) = $0 { return value.far }; return definition.far },
-                set: { source, number in if case .depth(var value) = source { value.far = max(number, value.near); source = .depth(value) } }), range: 0...1)
+                maskSlider(
+                    "Near",
+                    value: componentValue(
+                        component.id, layerID: layerID,
+                        get: {
+                            if case .depth(let value) = $0 { return value.near }
+                            return definition.near
+                        },
+                        set: { source, number in
+                            if case .depth(var value) = source {
+                                value.near = min(number, value.far)
+                                source = .depth(value)
+                            }
+                        }), range: 0...1)
+                maskSlider(
+                    "Far",
+                    value: componentValue(
+                        component.id, layerID: layerID,
+                        get: {
+                            if case .depth(let value) = $0 { return value.far }
+                            return definition.far
+                        },
+                        set: { source, number in
+                            if case .depth(var value) = source {
+                                value.far = max(number, value.near)
+                                source = .depth(value)
+                            }
+                        }), range: 0...1)
+            }
+        } else {
+            Text("This mask type is preserved. Its controls are available on Mac.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
+    }
+
+    private func allowsComponentControls(_ component: MaskComponent) -> Bool {
+        #if os(iOS)
+            if case .brush = component.source { return true }
+            return false
+        #else
+            true
+        #endif
     }
 
     private func brushSlider(
@@ -816,8 +986,11 @@ struct MaskingWorkspace: View {
                 width: 42,
                 font: .caption.monospacedDigit(),
                 onEditingChanged: { editing in
-                    if editing { viewModel.beginPreviewInteraction() }
-                    else { viewModel.endPreviewInteraction() }
+                    if editing {
+                        viewModel.beginPreviewInteraction()
+                    } else {
+                        viewModel.endPreviewInteraction()
+                    }
                 }
             )
         }
@@ -832,7 +1005,8 @@ struct MaskingWorkspace: View {
         // SwiftUI can evaluate a binding captured by the inspector after its layer has been
         // deleted, but before the inspector subtree is removed. Keep a value snapshot for that
         // short transition instead of indexing into an array that may already be empty.
-        let fallbackLayer = viewModel.document.localAdjustments.first(where: { $0.id == id })
+        let fallbackLayer =
+            viewModel.document.localAdjustments.first(where: { $0.id == id })
             ?? LocalAdjustmentLayer()
         let fallbackValue = fallbackLayer[keyPath: keyPath]
         return Binding(
@@ -865,9 +1039,10 @@ struct MaskingWorkspace: View {
     ) -> Binding<Double> {
         Binding(
             get: {
-                guard let component = inspectorLayer(id: layerID)?.components.first(where: {
-                    $0.id == componentID
-                })
+                guard
+                    let component = inspectorLayer(id: layerID)?.components.first(where: {
+                        $0.id == componentID
+                    })
                 else { return 0 }
                 return get(component.source)
             },
@@ -882,25 +1057,30 @@ struct MaskingWorkspace: View {
     ) -> Binding<Color> {
         Binding(
             get: {
-                guard let component = inspectorLayer(id: layerID)?.components.first(where: { $0.id == componentID }),
-                      case .color(let value) = component.source,
-                      let sample = value.samples.first(where: { $0.id == sampleID }) else { return .white }
-                return Color(.sRGB, red: sample.red, green: sample.green, blue: sample.blue, opacity: 1)
+                guard
+                    let component = inspectorLayer(id: layerID)?.components.first(where: {
+                        $0.id == componentID
+                    }),
+                    case .color(let value) = component.source,
+                    let sample = value.samples.first(where: { $0.id == sampleID })
+                else { return .white }
+                return Color(
+                    .sRGB, red: sample.red, green: sample.green, blue: sample.blue, opacity: 1)
             },
             set: { color in
-                guard let rgb = NSColor(color).usingColorSpace(.deviceRGB) else { return }
+                guard let rgb = MaskOverlayColor(color) else { return }
                 viewModel.updateMaskComponent(componentID, in: layerID) { component in
                     guard case .color(var value) = component.source,
-                          let index = value.samples.firstIndex(where: { $0.id == sampleID }) else { return }
-                    value.samples[index].red = Double(rgb.redComponent)
-                    value.samples[index].green = Double(rgb.greenComponent)
-                    value.samples[index].blue = Double(rgb.blueComponent)
+                        let index = value.samples.firstIndex(where: { $0.id == sampleID })
+                    else { return }
+                    value.samples[index].red = rgb.red
+                    value.samples[index].green = rgb.green
+                    value.samples[index].blue = rgb.blue
                     component.source = .color(value)
                 }
             }
         )
     }
-
 
 }
 
@@ -924,13 +1104,15 @@ private struct LuminanceRangeHistogram: View {
                     let barWidth = size.width / CGFloat(bins.count)
                     for index in bins.indices {
                         let height = size.height * CGFloat(bins[index]) / CGFloat(peak)
-                        let rect = CGRect(x: CGFloat(index) * barWidth,
-                                          y: size.height - height,
-                                          width: max(1, barWidth), height: height)
+                        let rect = CGRect(
+                            x: CGFloat(index) * barWidth,
+                            y: size.height - height,
+                            width: max(1, barWidth), height: height)
                         context.fill(Path(rect), with: .color(.secondary.opacity(0.6)))
                     }
-                    let selected = CGRect(x: size.width * lower, y: 0,
-                                          width: size.width * max(0, upper - lower), height: size.height)
+                    let selected = CGRect(
+                        x: size.width * lower, y: 0,
+                        width: size.width * max(0, upper - lower), height: size.height)
                     context.fill(Path(selected), with: .color(.orange.opacity(0.22)))
                     for value in [lower, upper] {
                         var line = Path()
@@ -940,19 +1122,22 @@ private struct LuminanceRangeHistogram: View {
                     }
                 }
                 .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        let fraction = min(1, max(0, value.location.x / max(1, geometry.size.width)))
-                        if draggedHandle == nil {
-                            draggedHandle = abs(fraction - lower) <= abs(fraction - upper) ? .lower : .upper
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            let fraction = min(
+                                1, max(0, value.location.x / max(1, geometry.size.width)))
+                            if draggedHandle == nil {
+                                draggedHandle =
+                                    abs(fraction - lower) <= abs(fraction - upper) ? .lower : .upper
+                            }
+                            switch draggedHandle {
+                            case .lower: lower = min(fraction, upper)
+                            case .upper: upper = max(fraction, lower)
+                            case nil: break
+                            }
                         }
-                        switch draggedHandle {
-                        case .lower: lower = min(fraction, upper)
-                        case .upper: upper = max(fraction, lower)
-                        case nil: break
-                        }
-                    }
-                    .onEnded { _ in draggedHandle = nil })
+                        .onEnded { _ in draggedHandle = nil })
             }
             .frame(height: 58)
             Text(data == nil ? "Loading histogram" : "Drag handles to select tonal range")
@@ -1079,15 +1264,15 @@ extension LocalAdjustmentControl {
     ]
 }
 
-fileprivate extension LocalAdjustmentControl {
-    var trackStyle: SliderTrackStyle {
+extension LocalAdjustmentControl {
+    fileprivate var trackStyle: SliderTrackStyle {
         switch self {
         case .temperature: return .temperature
         case .tint: return .tint
         case .saturation: return .saturation
         case .vibrance: return .vibrance
         case .exposure, .contrast, .highlights, .shadows, .whites, .blacks, .texture, .clarity,
-             .dehaze, .sharpness, .noiseReduction, .moireReduction:
+            .dehaze, .sharpness, .noiseReduction, .moireReduction:
             return .neutral
         }
     }
@@ -1543,16 +1728,19 @@ struct MaskCanvasOverlay: View {
                         presentation: presentation, in: &context
                     )
                 }
-                MaskPointerSurface(
-                    isInteractive: maskingState.activeTool != .selection
-                        && !viewModel.isCropToolActive,
-                    cursor: maskingState.isSpacePanning ? .openHand : .crosshair
-                ) { event, modifiers in
-                    handleNativePointer(event, modifiers: modifiers, transform: transform, viewportSize: geometry.size)
-                }
+                pointerSurface(transform: transform, viewportSize: geometry.size)
             }
             .accessibilityLabel(canvasAccessibilityLabel)
             .accessibilityValue(canvasAccessibilityValue)
+            .onChange(of: maskingState.activeTool) { _, _ in
+                cancelActiveGesture()
+            }
+            .onChange(of: viewModel.isCropToolActive) { _, _ in
+                cancelActiveGesture()
+            }
+            .onChange(of: viewModel.activeAssetID) { _, _ in
+                cancelActiveGesture()
+            }
             .onChange(of: maskingState.overlayPreviewTarget) { _, target in
                 if target == nil {
                     // The ordinary overlay image is retained while a row is previewed, so
@@ -1614,8 +1802,8 @@ struct MaskCanvasOverlay: View {
             }
             .onChange(of: maskingState.draftLayer) { previous, current in
                 guard current == nil, let previous,
-                      let stroke = liveStroke(in: previous),
-                      strokeWasCommitted(stroke.stroke.id)
+                    let stroke = liveStroke(in: previous),
+                    strokeWasCommitted(stroke.stroke.id)
                 else {
                     if current == nil { settlingStroke = nil }
                     return
@@ -1640,32 +1828,67 @@ struct MaskCanvasOverlay: View {
         }
     }
 
+    private func cancelActiveGesture() {
+        viewModel.cancelMaskGesture()
+        isDrawing = false
+        gestureStartViewportPoint = nil
+        lastPanPoint = nil
+    }
+
+    @ViewBuilder
+    private func pointerSurface(transform: CanvasMaskTransform, viewportSize: CGSize) -> some View {
+        let interactive = maskingState.activeTool != .selection && !viewModel.isCropToolActive
+        #if os(macOS)
+            MaskPointerSurface(
+                isInteractive: interactive,
+                cursor: maskingState.isSpacePanning ? .openHand : .crosshair
+            ) { event, modifiers in
+                handleNativePointer(
+                    event, modifiers: modifiers, transform: transform, viewportSize: viewportSize)
+            }
+        #else
+            MaskPointerSurface(
+                isInteractive: interactive,
+                policy: viewModel.settings.pencilOnlyDrawing ? .pencilOnly : .fingerAndPencil
+            ) { event, modifiers in
+                handleNativePointer(
+                    event, modifiers: modifiers, transform: transform, viewportSize: viewportSize)
+            }
+        #endif
+    }
+
     private func handleNativePointer(
         _ event: MaskNativePointerEvent, modifiers: EventModifiers, transform: CanvasMaskTransform,
         viewportSize: CGSize
     ) {
         func updateHover(_ sample: MaskNativePointerSample) {
-            maskingState.updateHoverPoint(transform.sourceNormalizedPoint(forViewport: sample.point))
+            maskingState.updateHoverPoint(
+                transform.sourceNormalizedPoint(forViewport: sample.point))
             maskingState.updateLinearHover(
                 maskingState.activeTool == .linear
                     ? linearHandle(at: sample.point, transform: transform) : nil
             )
         }
         func pan(_ sample: MaskNativePointerSample) {
-            guard let lastPanPoint else { self.lastPanPoint = sample.point; return }
+            guard let lastPanPoint else {
+                self.lastPanPoint = sample.point
+                return
+            }
             viewModel.panCanvas(
-                by: CGSize(width: sample.point.x - lastPanPoint.x,
-                           height: sample.point.y - lastPanPoint.y),
+                by: CGSize(
+                    width: sample.point.x - lastPanPoint.x,
+                    height: sample.point.y - lastPanPoint.y),
                 viewportSize: viewportSize)
             self.lastPanPoint = sample.point
         }
 
         func sourceDelta(for sample: MaskNativePointerSample) -> CGPoint? {
             guard let start = gestureStartViewportPoint else { return nil }
-            return transform.sourceNormalizedDelta(forViewportDelta: CGSize(
-                width: sample.point.x - start.x,
-                height: sample.point.y - start.y
-            ))
+            return transform.sourceNormalizedDelta(
+                forViewportDelta: CGSize(
+                    width: sample.point.x - start.x,
+                    height: sample.point.y - start.y
+                ))
         }
 
         switch event {
@@ -1694,7 +1917,8 @@ struct MaskCanvasOverlay: View {
         case .magnified(let magnification):
             if magnification.phase == .began { viewModel.beginCanvasInteraction() }
             if magnification.phase != .ended, magnification.factor.isFinite,
-                magnification.factor > 0 {
+                magnification.factor > 0
+            {
                 viewModel.zoomCanvas(
                     by: magnification.factor, at: magnification.point,
                     viewportSize: viewportSize)
@@ -1712,7 +1936,9 @@ struct MaskCanvasOverlay: View {
                 lastPanPoint = first.point
                 return
             }
-            guard let point = transform.sourceNormalizedPoint(forViewport: first.point) else { return }
+            guard let point = transform.sourceNormalizedPoint(forViewport: first.point) else {
+                return
+            }
             isDrawing = true
             gestureStartViewportPoint = first.point
             let handle = linearHandle(at: first.point, transform: transform) ?? .creation
@@ -1722,7 +1948,9 @@ struct MaskCanvasOverlay: View {
                 sourceSize: transform.sourceSize, pressure: first.pressure,
                 modifiers: modifiers)
             for sample in actualSamples.dropFirst() {
-                guard let point = transform.sourceNormalizedPoint(forViewport: sample.point) else { continue }
+                guard let point = transform.sourceNormalizedPoint(forViewport: sample.point) else {
+                    continue
+                }
                 viewModel.updateMaskGesture(
                     to: point, pressure: sample.pressure, modifiers: modifiers,
                     sourceDelta: sourceDelta(for: sample))
@@ -1768,9 +1996,11 @@ struct MaskCanvasOverlay: View {
         selectedComponentID: UUID?, soloComponentID: UUID?
     ) -> SemanticTarget? {
         guard let selectedLayerID,
-              let layer = layers.first(where: { $0.id == selectedLayerID }) else { return nil }
+            let layer = layers.first(where: { $0.id == selectedLayerID })
+        else { return nil }
         let componentID = soloComponentID ?? selectedComponentID
-        let component = componentID.flatMap { id in layer.components.first(where: { $0.id == id }) }
+        let component =
+            componentID.flatMap { id in layer.components.first(where: { $0.id == id }) }
             ?? layer.components.first
         guard let component, case .semantic(let definition) = component.source else { return nil }
         return definition.target
@@ -1780,10 +2010,10 @@ struct MaskCanvasOverlay: View {
     /// draft's target brush part, so it is that part's last stroke.
     private func liveStroke(in draft: LocalAdjustmentLayer?) -> LiveBrushStroke? {
         guard let draft,
-              maskingState.activeTool == .brush || maskingState.activeTool == .erase,
-              let index = draft.targetComponentIndex(selected: maskingState.selectedComponentID),
-              case .brush(let definition) = draft.components[index].source,
-              let stroke = definition.strokes.last
+            maskingState.activeTool == .brush || maskingState.activeTool == .erase,
+            let index = draft.targetComponentIndex(selected: maskingState.selectedComponentID),
+            case .brush(let definition) = draft.components[index].source,
+            let stroke = definition.strokes.last
         else { return nil }
         return LiveBrushStroke(
             stroke: stroke, subtracts: draft.components[index].mode == .subtract)
@@ -1799,15 +2029,10 @@ struct MaskCanvasOverlay: View {
     }
 
     private var overlayStyle: MaskOverlayStyle {
-        let color = NSColor(maskingState.overlayColor).usingColorSpace(.sRGB) ?? .orange
-        var red: CGFloat = 1
-        var green: CGFloat = 0.5
-        var blue: CGFloat = 0
-        var alpha: CGFloat = 1
-        color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        let color = maskingState.overlayColorValue
         return MaskOverlayStyle(
             inspection: maskingState.overlayInspection == .grayscale ? .grayscale : .colorWash,
-            red: red, green: green, blue: blue
+            red: color.red, green: color.green, blue: color.blue
         )
     }
 
@@ -1817,7 +2042,7 @@ struct MaskCanvasOverlay: View {
     /// track the pointer live, during creation as well as handle drags and slider edits.
     private var gradientDraftForOverlay: LocalAdjustmentLayer? {
         guard let draft = maskingState.draftLayer,
-              let index = draft.targetComponentIndex(
+            let index = draft.targetComponentIndex(
                 selected: maskingState.selectedComponentID)
         else { return nil }
         switch draft.components[index].source {
@@ -2083,10 +2308,14 @@ struct MaskCanvasOverlay: View {
         }
         func bar(through point: CGPoint) -> Path {
             Path { path in
-                path.move(to: CGPoint(
-                    x: point.x - normal.x * halfBarLength, y: point.y - normal.y * halfBarLength))
-                path.addLine(to: CGPoint(
-                    x: point.x + normal.x * halfBarLength, y: point.y + normal.y * halfBarLength))
+                path.move(
+                    to: CGPoint(
+                        x: point.x - normal.x * halfBarLength, y: point.y - normal.y * halfBarLength
+                    ))
+                path.addLine(
+                    to: CGPoint(
+                        x: point.x + normal.x * halfBarLength, y: point.y + normal.y * halfBarLength
+                    ))
             }
         }
 
@@ -2155,13 +2384,15 @@ struct MaskCanvasOverlay: View {
         ]
         for (parameter, handle) in sides {
             if let point = radialGuidePoint(
-                definition: definition, parameter: parameter, scale: 1, transform: transform) {
+                definition: definition, parameter: parameter, scale: 1, transform: transform)
+            {
                 drawKnob(at: point, emphasized: active == handle, opacity: opacity, in: &context)
             }
         }
         for parameter in [Double.pi / 4, .pi * 3 / 4, .pi * 5 / 4, .pi * 7 / 4] {
             if let point = radialGuidePoint(
-                definition: definition, parameter: parameter, scale: 1, transform: transform) {
+                definition: definition, parameter: parameter, scale: 1, transform: transform)
+            {
                 drawKnob(
                     at: point, radius: 3.5, emphasized: active == .corner, opacity: opacity,
                     in: &context)
@@ -2169,7 +2400,8 @@ struct MaskCanvasOverlay: View {
         }
         if definition.feather > 0,
             let inner = radialGuidePoint(
-                definition: definition, parameter: 0, scale: innerScale, transform: transform) {
+                definition: definition, parameter: 0, scale: innerScale, transform: transform)
+        {
             drawKnob(
                 at: inner, radius: 4, emphasized: active == .innerBoundary,
                 opacity: opacity * 0.9, in: &context)
@@ -2186,7 +2418,7 @@ struct MaskCanvasOverlay: View {
         else { return "Mask canvas" }
         if case .linear = layer.components[index].source {
             return "Linear gradient handles: zero-strength edge, center translation bar, "
-            + "full-strength edge, and rotation handle"
+                + "full-strength edge, and rotation handle"
         }
         if case .radial = layer.components[index].source {
             return "Radial gradient handles: center, horizontal and vertical radius, corner, "
@@ -2205,9 +2437,10 @@ struct MaskCanvasOverlay: View {
             let angle = Int(definition.angleDegrees.rounded())
             let falloff = definition.falloff.formatted(
                 .number.precision(.fractionLength(2)))
-            let active = maskingState.activeLinearHandle.map {
-                ", editing \($0.accessibilityTitle)"
-            } ?? ""
+            let active =
+                maskingState.activeLinearHandle.map {
+                    ", editing \($0.accessibilityTitle)"
+                } ?? ""
             return "Zero-strength side to full-strength side, angle \(angle) degrees, "
                 + "transition width \(falloff)\(active)"
         case .radial(let definition):
@@ -2248,11 +2481,14 @@ struct MaskCanvasOverlay: View {
         ]
 
         if distance(viewportPoint, rotation) <= 16 { return .rotation }
-        let hits = bars.compactMap { handle, bar -> (handle: MaskInteractionState.LinearHandle, distance: CGFloat)? in
-            let first = CGPoint(x: bar.x - normal.x * halfBarLength,
-                                y: bar.y - normal.y * halfBarLength)
-            let second = CGPoint(x: bar.x + normal.x * halfBarLength,
-                                 y: bar.y + normal.y * halfBarLength)
+        let hits = bars.compactMap {
+            handle, bar -> (handle: MaskInteractionState.LinearHandle, distance: CGFloat)? in
+            let first = CGPoint(
+                x: bar.x - normal.x * halfBarLength,
+                y: bar.y - normal.y * halfBarLength)
+            let second = CGPoint(
+                x: bar.x + normal.x * halfBarLength,
+                y: bar.y + normal.y * halfBarLength)
             let distance = distanceToSegment(viewportPoint, first, second)
             return distance <= 14 ? (handle, distance) : nil
         }
@@ -2305,34 +2541,39 @@ struct MaskCanvasOverlay: View {
         at viewportPoint: CGPoint, transform: CanvasMaskTransform
     ) -> MaskInteractionState.RadialHandle? {
         guard !maskingState.radialCreationPending,
-              let layer = activeLayer,
-              let index = layer.targetComponentIndex(selected: maskingState.selectedComponentID),
-              case .radial(let definition) = layer.components[index].source,
-              let center = transform.viewportPoint(forSourceNormalized: definition.center)
+            let layer = activeLayer,
+            let index = layer.targetComponentIndex(selected: maskingState.selectedComponentID),
+            case .radial(let definition) = layer.components[index].source,
+            let center = transform.viewportPoint(forSourceNormalized: definition.center)
         else { return nil }
 
         let rotation = radialRotationHandle(
-            definition: definition, center: center, transform: transform).handle
+            definition: definition, center: center, transform: transform
+        ).handle
         if distance(viewportPoint, rotation) <= 16 { return .rotation }
         if distance(viewportPoint, center) <= 16 { return .center }
 
         let cardinals: [(MaskInteractionState.RadialHandle, Double)] = [
             (.horizontalRadius, 0), (.verticalRadius, .pi / 2),
-            (.horizontalRadius, .pi), (.verticalRadius, .pi * 1.5)
+            (.horizontalRadius, .pi), (.verticalRadius, .pi * 1.5),
         ]
         for (handle, parameter) in cardinals {
             if let candidate = radialGuidePoint(
                 definition: definition, parameter: parameter, scale: 1, transform: transform),
-                distance(viewportPoint, candidate) <= 14 {
+                distance(viewportPoint, candidate) <= 14
+            {
                 return handle
             }
         }
 
-        for parameter in [Double.pi / 4, Double.pi * 3 / 4,
-                          Double.pi * 5 / 4, Double.pi * 7 / 4] {
+        for parameter in [
+            Double.pi / 4, Double.pi * 3 / 4,
+            Double.pi * 5 / 4, Double.pi * 7 / 4,
+        ] {
             if let candidate = radialGuidePoint(
                 definition: definition, parameter: parameter, scale: 1, transform: transform),
-                distance(viewportPoint, candidate) <= 14 {
+                distance(viewportPoint, candidate) <= 14
+            {
                 return .corner
             }
         }
@@ -2340,7 +2581,8 @@ struct MaskCanvasOverlay: View {
             let inner = radialGuidePoint(
                 definition: definition, parameter: 0,
                 scale: max(0, 1 - definition.feather), transform: transform),
-            distance(viewportPoint, inner) <= 14 {
+            distance(viewportPoint, inner) <= 14
+        {
             return .innerBoundary
         }
         return nil
@@ -2373,4 +2615,3 @@ extension LocalAdjustmentLayer {
         return copy
     }
 }
-#endif
