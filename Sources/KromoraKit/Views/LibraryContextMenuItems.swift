@@ -55,9 +55,11 @@ struct LibraryContextMenuItems: View {
 
         Divider()
 
+        #if !os(iOS)
         Button(count > 1 ? "Export \(count) Photos…" : "Export…") { run(.export) }
             .disabled(!state.isEnabled(.export))
             .help(state.disabledReason(for: .export) ?? "Export the developed photos")
+        #endif
         Button("Share…") { run(.share) }
             .disabled(!state.isEnabled(.share))
             .help(state.disabledReason(for: .share) ?? "Share the developed photos")

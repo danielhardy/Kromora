@@ -757,6 +757,21 @@ final class ExportCoordinator {
         // changing its live library selection while the panel-free operation is running, but that
         // must never add, remove, or reorder work in this batch.
         let operationItems = Array(items)
+        // Resolve every durable revision and Look before rendering the first item. A queued
+        // photo may be edited while an earlier encode is running, but this job must retain
+        // the revisions it admitted. Keep resolution failures attached to their own items.
+        var snapshots: [(PhotoAssetID?, Result<(EditDocument, CubeLUT?), any Error>)] = []
+        for item in operationItems {
+            let assetID = await item.resolvedAssetID()
+            do {
+                let resolution = try await resolvedDocument(
+                    for: item, assetID: assetID, fallback: document)
+                let itemLUT = try resolvedLUT(for: item, resolution: resolution, fallback: lut)
+                snapshots.append((assetID, .success((resolution.document, itemLUT))))
+            } catch {
+                snapshots.append((assetID, .failure(error)))
+            }
+        }
         let total = operationItems.count
         onStatus?("Exporting 0 of \(total)…")
 
@@ -778,7 +793,7 @@ final class ExportCoordinator {
             if hasDestinationScope { folder.stopAccessingSecurityScopedResource() }
         }
 
-        for item in operationItems {
+        for (item, snapshot) in zip(operationItems, snapshots) {
             guard !Task.isCancelled, !isCancellationRequested(jobID) else {
                 cancelled = true
                 break
@@ -787,16 +802,11 @@ final class ExportCoordinator {
             onStatus?("Exporting \(batchCompleted) of \(total)… \(item.name)")
             if let sourceAccess = await Self.sourceAccess(for: item, using: exportEngine) {
                 let source = sourceAccess.source
-                let itemAssetID = await item.resolvedAssetID()
-                let documentResolution: DocumentResolution
+                let itemAssetID = snapshot.0
+                let itemDocument: EditDocument
                 let itemLUT: CubeLUT?
                 do {
-                    documentResolution = try await resolvedDocument(
-                        for: item, assetID: itemAssetID, fallback: document
-                    )
-                    itemLUT = try resolvedLUT(
-                        for: item, resolution: documentResolution, fallback: lut
-                    )
+                    (itemDocument, itemLUT) = try snapshot.1.get()
                 } catch {
                     failed += 1
                     failures.append(ItemFailure(name: item.name, reason: error.localizedDescription))
@@ -814,7 +824,6 @@ final class ExportCoordinator {
                     cancelled = true
                     break
                 }
-                let itemDocument = documentResolution.document
                 // A typed single-photo name is used as written; otherwise derive it from the source
                 // name without its file extension (`DSC001.ARW` -> `DSC001`).
                 let base = (operationItems.count == 1 ? singleOutputName : nil)

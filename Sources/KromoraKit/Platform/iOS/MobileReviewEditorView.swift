@@ -418,12 +418,6 @@
                 }
                 .disabled(viewModel.exportSingleRequest == nil || viewModel.isExporting)
                 .accessibilityIdentifier("mobile-single-image-export")
-                Button("Export Selection", systemImage: "square.and.arrow.down") {
-                    let request = viewModel.exportTargetRequest
-                    batchExportPresentation = BatchExportPresentation(request: request)
-                }
-                .disabled(viewModel.isExporting || viewModel.collection.selectedAssetIDs.count < 2)
-                .accessibilityIdentifier("mobile-batch-export")
                 Divider()
                 Button("Copy All Edits", systemImage: "doc.on.doc") { viewModel.copyAllEdits() }
                 Button("Copy Selected Edits…", systemImage: "slider.horizontal.3") {

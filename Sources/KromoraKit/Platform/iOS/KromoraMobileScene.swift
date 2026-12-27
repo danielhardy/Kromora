@@ -39,6 +39,7 @@
         @State private var isManagingLibraries = false
         @State private var isChoosingFiles = false
         @State private var mobileStage: MobileStage = .library
+        @State private var batchExportPresentation: BatchExportPresentation?
         #if DEBUG
             @State private var didRunUITestImport = false
         #endif
@@ -103,6 +104,18 @@
             // Another library has its own composition and selection; it opens on its grid.
             .onChange(of: launch.viewModel.map(ObjectIdentifier.init)) { _, _ in
                 mobileStage = .library
+            }
+            .sheet(item: $batchExportPresentation) { presentation in
+                if let viewModel = launch.viewModel {
+                    MobileBatchExportSheet(
+                        request: presentation.request,
+                        export: viewModel.export,
+                        initialFormat: viewModel.export.lastUsedFormat,
+                        initialQuality: viewModel.export.lastUsedQuality,
+                        initialFilenamePolicy: viewModel.export.lastUsedFilenamePolicy
+                    )
+                    .presentationDetents([.medium, .large])
+                }
             }
             .sheet(isPresented: $isManagingLibraries) {
                 LocalLibraryManagerView(launch: launch)
@@ -312,6 +325,14 @@
         @ToolbarContentBuilder
         private func selectionModeToolbar(viewModel: AppViewModel) -> some ToolbarContent {
             if state.isSelectionMode {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Export Selection", systemImage: "square.and.arrow.up") {
+                        batchExportPresentation = BatchExportPresentation(
+                            request: viewModel.selectedBatchExportRequest)
+                    }
+                    .disabled(viewModel.isExporting || viewModel.collection.selectedAssetIDs.isEmpty)
+                    .accessibilityIdentifier("mobile-batch-export")
+                }
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", role: .destructive) {
                         if let snapshot = state.cancelSelectionMode() {

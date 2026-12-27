@@ -540,6 +540,32 @@ final class ExportCoordinatorTests: TempDirectoryTestCase {
         )
     }
 
+    func testBatchSnapshotsQueuedSavedEditBeforeRendering() async throws {
+        let package = makeEditPackageFixture()
+        let store = package.store()
+        let items = try makeRegisteredSources(["first", "second", "third"], package: package)
+        let url = try XCTUnwrap(items[2].url)
+        let reference = EditSourceReference(assetID: .file(url), url: url)
+        let original = EditDocument(adjustments: [.exposure(ev: 0.25)])
+        let changed = EditDocument(adjustments: [.exposure(ev: 1.0)])
+        try await store.save(original, for: reference)
+        let fake = FakeRenderEngine()
+        await fake.gateEncodeAfterFirst()
+        let coordinator = ExportCoordinator(engine: fake, editStore: store)
+        let folder = try destinationFolder()
+        let task = Task {
+            await coordinator.performBatchExport(
+                items, document: EditDocument(), lut: nil, format: .png, to: folder)
+        }
+        try await waitUntil { coordinator.batchCurrentItem == "second" }
+        try await store.save(changed, for: reference)
+        await fake.releaseEncode()
+        let outcome = await task.value
+        XCTAssertEqual(outcome.exported, 3)
+        let requests = await fake.encodeRequests
+        XCTAssertEqual(requests.first { $0.source?.backing == .url(url) }?.document, original)
+    }
+
     // MARK: - Per-item document resolution (KRMA-995)
 
     private func makeRegisteredSources(
