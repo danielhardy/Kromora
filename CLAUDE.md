@@ -49,6 +49,10 @@ in proportion to the change; leave full lanes to CI by default:
    actually run and any remaining verification gaps. For committed work, select suites using the
    implementation's base revision or explicit suite names; an empty diff against `HEAD` is not
    evidence that no verification is needed.
+   **Simulator runs:** a verifier does not repeat a UI smoke or affected simulator run that already passed on
+   the commit under review (check the handoff and `artifacts/mobile-ci/<sha>-*/steps.jsonl`, which must
+   show every step `passed`). Run it again only if you changed code or tests it covers, the evidence is
+   missing or incomplete, or you have a concrete concern that the run can answer; say which in the report.
 4. **Leave to CI:** full `fast`, `serial`, `identity`, `optional`, and `warning-gate` lanes and the full
    suite by default. Run a full lane locally only when explicitly required or justified by a concrete
    risk, failure, or changes to the test infrastructure itself; explain why in the handoff.
@@ -58,7 +62,8 @@ and the iPhone/iPad smoke; do not run `scripts/ci-mobile.sh test|smoke|audit|all
 change needs no mobile run. A change to portable code or tests adds `scripts/test-affected.sh --mobile`, which runs
 the affected portable suites on the iPhone simulator in an incremental build, and adds the plan audit or the UI
 smoke only when the change touches the plans, the project, the test file set or the iOS platform and mobile app
-files. `scripts/ci-mobile.sh build` remains the compile check for shared views and services. Run a full mobile
+files. That run is also the per-ticket iOS compile check: run `scripts/ci-mobile.sh build` (device and simulator
+Release) only when it ran no simulator step, or for a packaging ticket or phase gate. Run a full mobile
 lane locally only for a ticket about the mobile gate itself or an integrated phase gate, and say why in the handoff.
 While fixing a failing mobile UI test, rerun only that test with
 `scripts/ci-mobile.sh affected --ui Class/testMethod`; run the UI smoke once after it passes and before handoff.
