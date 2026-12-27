@@ -72,7 +72,9 @@
             super.updateTrackingAreas()
         }
 
-        override func mouseMoved(with event: NSEvent) { send(.moved(samples(for: event)), event.modifierFlags) }
+        override func mouseMoved(with event: NSEvent) {
+            send(.moved(samples(for: event)), event.modifierFlags)
+        }
         override func mouseExited(with event: NSEvent) { send(.exited, []) }
 
         override func scrollWheel(with event: NSEvent) {
@@ -104,13 +106,16 @@
                 .magnified(
                     MaskNativeMagnification(
                         point: convert(event.locationInWindow, from: nil),
-                        factor: 1 + Double(event.magnification), phase: phase)), event.modifierFlags)
+                        factor: 1 + Double(event.magnification), phase: phase)), event.modifierFlags
+            )
         }
         override func mouseDown(with event: NSEvent) {
             window?.makeFirstResponder(self)
             send(.began(samples(for: event)), event.modifierFlags)
         }
-        override func mouseDragged(with event: NSEvent) { send(.dragged(samples(for: event)), event.modifierFlags) }
+        override func mouseDragged(with event: NSEvent) {
+            send(.dragged(samples(for: event)), event.modifierFlags)
+        }
         override func mouseUp(with event: NSEvent) {
             send(.ended(samples(for: event).last), event.modifierFlags)
         }

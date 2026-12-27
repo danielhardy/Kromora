@@ -113,6 +113,7 @@ final class TouchSampleRoutingTests: XCTestCase {
             let second = FakeTouch(x: 30)
             view.touchesBegan([finger], with: FakeEvent())
             view.touchesBegan([second], with: FakeEvent())
+            second.move(to: 50)
             view.touchesMoved([finger, second], with: FakeEvent())
             XCTAssertTrue(events.contains { if case .cancelled = $0 { true } else { false } })
             XCTAssertTrue(events.contains { if case .translated = $0 { true } else { false } })
@@ -126,7 +127,10 @@ final class TouchSampleRoutingTests: XCTestCase {
             let pencil = FakeTouch(x: 20, type: .pencil, force: 1)
             view.touchesBegan([pencil], with: FakeEvent())
             XCTAssertTrue(events.contains { if case .cancelled = $0 { true } else { false } })
-            XCTAssertTrue(events.contains { if case .began(let values) = $0 { values.first?.pressure != nil } else { false } })
+            XCTAssertTrue(
+                events.contains {
+                    if case .began(let values) = $0 { values.first?.pressure != nil } else { false }
+                })
             events = []
             view.touchesBegan([FakeTouch(x: 30)], with: FakeEvent())
             XCTAssertFalse(events.contains { if case .cancelled = $0 { true } else { false } })
@@ -139,6 +143,7 @@ final class TouchSampleRoutingTests: XCTestCase {
             let second = FakeTouch(x: 10)
             view.touchesBegan([first], with: FakeEvent())
             view.touchesBegan([second], with: FakeEvent())
+            second.move(to: 30)
             view.touchesMoved([first, second], with: FakeEvent())
             XCTAssertFalse(events.contains { if case .began = $0 { true } else { false } })
             XCTAssertTrue(events.contains { if case .translated = $0 { true } else { false } })
@@ -152,12 +157,123 @@ final class TouchSampleRoutingTests: XCTestCase {
             finger.move(to: 12)
             view.touchesMoved([finger], with: FakeEvent())
             XCTAssertFalse(events.contains { if case .began = $0 { true } else { false } })
-            XCTAssertTrue(events.contains {
-                if case .translated(let value) = $0 { value.delta.width == 7 } else { false }
-            })
+            XCTAssertTrue(
+                events.contains {
+                    if case .translated(let value) = $0 { value.delta.width == 7 } else { false }
+                })
         }
 
-        private func viewForPolicy(_ view: MaskPointerUIView, _ policy: MobileDrawingPolicy) -> MaskPointerUIView {
+        func testPencilStartsANewStrokeWhileAPalmStillRests() {
+            let view = makeView()
+            let palm = FakeTouch(x: 10)
+            view.touchesBegan([palm], with: FakeEvent())
+            let first = FakeTouch(x: 20, type: .pencil, force: 1)
+            view.touchesBegan([first], with: FakeEvent())
+            view.touchesEnded([first], with: FakeEvent())
+            events = []
+
+            view.touchesBegan([FakeTouch(x: 40, type: .pencil, force: 1)], with: FakeEvent())
+
+            XCTAssertEqual(beganCount, 1)
+        }
+
+        func testPencilTakesOverATwoFingerGesture() {
+            let view = makeView()
+            let first = FakeTouch(x: 0)
+            let second = FakeTouch(x: 10)
+            view.touchesBegan([first], with: FakeEvent())
+            view.touchesBegan([second], with: FakeEvent())
+            events = []
+
+            let pencil = FakeTouch(x: 30, type: .pencil, force: 1)
+            view.touchesBegan([pencil], with: FakeEvent())
+            pencil.move(to: 35)
+            view.touchesMoved([pencil], with: FakeEvent())
+
+            XCTAssertEqual(beganCount, 1)
+            XCTAssertEqual(magnificationPhases, [.ended])
+            XCTAssertTrue(translations.isEmpty)
+            XCTAssertTrue(events.contains { if case .dragged = $0 { true } else { false } })
+        }
+
+        func testFingersLandingTogetherPanAndZoomWhenOnlyPencilDraws() {
+            let view = viewForPolicy(makeView(), .pencilOnly)
+            let first = FakeTouch(x: 0)
+            let second = FakeTouch(x: 10)
+            view.touchesBegan([first, second], with: FakeEvent())
+            first.move(to: 4)
+            second.move(to: 24)
+            view.touchesMoved([first, second], with: FakeEvent())
+
+            XCTAssertEqual(beganCount, 0)
+            XCTAssertEqual(magnificationPhases, [.began, .changed])
+            XCTAssertEqual(magnificationFactors.last, 2)
+            XCTAssertEqual(translations.map(\.width), [9])
+        }
+
+        func testFingersLiftingTogetherLeaveNoTouchBehind() {
+            let view = viewForPolicy(makeView(), .pencilOnly)
+            let first = FakeTouch(x: 0)
+            let second = FakeTouch(x: 10)
+            view.touchesBegan([first, second], with: FakeEvent())
+            view.touchesEnded([first, second], with: FakeEvent())
+            events = []
+
+            view.touchesBegan([FakeTouch(x: 30, type: .pencil, force: 1)], with: FakeEvent())
+
+            XCTAssertEqual(beganCount, 1)
+        }
+
+        func testAFingerThatLandedDuringAPencilStrokeDoesNotBlockLaterFingerDrawing() {
+            let view = makeView()
+            let pencil = FakeTouch(x: 20, type: .pencil, force: 1)
+            view.touchesBegan([pencil], with: FakeEvent())
+            view.touchesBegan([FakeTouch(x: 60)], with: FakeEvent())
+            view.touchesEnded([pencil], with: FakeEvent())
+            events = []
+
+            view.touchesBegan([FakeTouch(x: 5)], with: FakeEvent())
+
+            XCTAssertEqual(beganCount, 1)
+        }
+
+        func testLiftingOneOfThreeFingersDoesNotJumpTheCanvas() {
+            let view = makeView()
+            let first = FakeTouch(x: 0)
+            let second = FakeTouch(x: 10)
+            let third = FakeTouch(x: 90)
+            view.touchesBegan([first], with: FakeEvent())
+            view.touchesBegan([second], with: FakeEvent())
+            view.touchesBegan([third], with: FakeEvent())
+            events = []
+
+            view.touchesEnded([first], with: FakeEvent())
+
+            XCTAssertTrue(translations.allSatisfy { $0 == .zero })
+            XCTAssertTrue(magnificationFactors.allSatisfy { $0 == 1 })
+        }
+
+        private var beganCount: Int {
+            events.filter { if case .began = $0 { true } else { false } }.count
+        }
+
+        private var translations: [CGSize] {
+            events.compactMap { if case .translated(let value) = $0 { value.delta } else { nil } }
+        }
+
+        private var magnifications: [MaskNativeMagnification] {
+            events.compactMap { if case .magnified(let value) = $0 { value } else { nil } }
+        }
+
+        private var magnificationPhases: [MaskNativeMagnification.Phase] {
+            magnifications.map(\.phase)
+        }
+
+        private var magnificationFactors: [Double] { magnifications.map(\.factor) }
+
+        private func viewForPolicy(_ view: MaskPointerUIView, _ policy: MobileDrawingPolicy)
+            -> MaskPointerUIView
+        {
             view.policy = policy
             return view
         }

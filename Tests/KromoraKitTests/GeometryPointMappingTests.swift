@@ -81,7 +81,9 @@ final class GeometryPointMappingTests: XCTestCase {
     func testRetouchSourcePointMapsThroughViewportAndBack() throws {
         let mapping = GeometryPointMapping(
             sourceSize: CGSize(width: 1600, height: 1000), rotation: .clockwise90,
-            crop: CropAdjustments(straightenAngle: 4, flipHorizontal: true)
+            crop: CropAdjustments(
+                normalizedRect: CGRect(x: 0.1, y: 0.15, width: 0.75, height: 0.7),
+                straightenAngle: 4, flipHorizontal: true)
         )
         let source = CGPoint(x: 0.31, y: 0.64)
         var navigation = CanvasNavigation()
