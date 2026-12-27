@@ -51,3 +51,8 @@ INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = UIInterfaceOrientationPort
 
 // The app uses Swift 6; package compiler settings remain in Package.swift.
 SWIFT_VERSION = 6.0
+
+// Per-developer signing, needed to run on a physical device. The file is gitignored and optional, so the
+// team identifier stays out of the repository. To create it, add one line to Config/Local.xcconfig:
+// DEVELOPMENT_TEAM = <your team ID>
+#include? "Local.xcconfig"

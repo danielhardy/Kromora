@@ -312,7 +312,10 @@ final class XcodeProjectInvariantTests: XCTestCase {
             let includes = text.split(whereSeparator: \.isNewline).filter { $0.hasPrefix("#include") }
             XCTAssertEqual(includes.map(String.init), ["#include \"MobileBase.xcconfig\""], name)
         }
-        XCTAssertFalse(mobile.contains("#include"), "MobileBase.xcconfig must not inherit the Mac configuration.")
+        let baseIncludes = mobile.split(whereSeparator: \.isNewline).filter { $0.hasPrefix("#include") }
+        XCTAssertEqual(
+            baseIncludes.map(String.init), ["#include? \"Local.xcconfig\""],
+            "MobileBase.xcconfig may include only the optional per-developer file, never the Mac configuration.")
     }
 
     func testMacOnlySettingsStayOutOfTheMobileTargetAndIOSSettingsOutOfTheMacTarget() throws {

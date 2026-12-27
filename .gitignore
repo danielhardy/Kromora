@@ -23,6 +23,9 @@ DerivedData/
 *.dSYM.zip
 *.dSYM
 
+# Per-developer signing settings (Development Team), included optionally by Config/MobileBase.xcconfig
+Config/Local.xcconfig
+
 # Build products
 build/
 *.o

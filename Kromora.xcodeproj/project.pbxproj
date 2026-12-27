@@ -57,9 +57,9 @@
 				ActiveLibrarySelectionTests.swift,
 				AdjustInspectorTests.swift,
 				AppLaunchTests.swift,
+				ApplicationShellCoordinatorTests.swift,
 				AppViewModelSheetTests.swift,
 				AppViewModelTests.swift,
-				ApplicationShellCoordinatorTests.swift,
 				AutoAdjustmentTests.swift,
 				AutoPerformanceDiagnosticsTests.swift,
 				CanvasNavigationTests.swift,
@@ -74,9 +74,9 @@
 				DeriveCoordinatorTests.swift,
 				DevelopInspectorTests.swift,
 				EditClipboardTests.swift,
-				EditPersistenceIntegrationTests.swift,
 				EditedThumbnailCoordinatorTests.swift,
 				EditorCanvasViewportTests.swift,
+				EditPersistenceIntegrationTests.swift,
 				EffectsInspectorTests.swift,
 				EmbeddedFirstFrameTests.swift,
 				ExportCoordinatorTests.swift,
@@ -92,7 +92,6 @@
 				FocusedSceneValueTests.swift,
 				HealSourceTimingBenchmark.swift,
 				HistogramPlotAnimationTests.swift,
-				IOSPresentationProbeTests.swift,
 				ImageDropTests.swift,
 				ImageRotationTests.swift,
 				ImportedPhotoDurabilityTests.swift,
@@ -100,15 +99,15 @@
 				InfoInspectorViewTests.swift,
 				InputModifierTests.swift,
 				InspectorScrollCrashPathTests.swift,
-				KeyRoutingProbeTests.swift,
+				IOSPresentationProbeTests.swift,
 				KeyboardCommandRouterTests.swift,
 				KeyboardInventoryMatrixTests.swift,
 				KeyboardSurfaceWindowTests.swift,
+				KeyRoutingProbeTests.swift,
 				KromoraAboutTests.swift,
 				KromoraSettingsTests.swift,
 				KromoraThemeTests.swift,
 				KromoraWindowAppearanceControllerTests.swift,
-				LUTWorkflowTests.swift,
 				LargeImportLibraryGridBenchmark.swift,
 				LastKnownFrameReleaseBenchmark.swift,
 				LateBoundLibraryTests.swift,
@@ -135,10 +134,11 @@
 				LookInspectorViewTests.swift,
 				LookLUTExportTests.swift,
 				LookOrderMeasurementBenchmark.swift,
-				MaskOverlayIdentityTests.swift,
-				MaskResamplingPerformanceTests.swift,
+				LUTWorkflowTests.swift,
 				MaskingPanelTests.swift,
 				MaskingWorkspaceTests.swift,
+				MaskOverlayIdentityTests.swift,
+				MaskResamplingPerformanceTests.swift,
 				MediaVolumeTests.swift,
 				MenuCommandTests.swift,
 				MetalKernelParityTests.swift,
@@ -191,7 +191,7 @@
 				"Resources/MetalKernelGoldens/color-grading.rgba",
 				"Resources/MetalKernelGoldens/grain-seed.rgba",
 				"Resources/MetalKernelGoldens/hsl-mixer.rgba",
-				"Resources/MetalKernelGoldens/manifest.json",
+				Resources/MetalKernelGoldens/manifest.json,
 				"Resources/MetalKernelGoldens/mask-combine-subtract.rgba",
 				"Resources/MetalKernelGoldens/mask-invert.rgba",
 				"Resources/MetalKernelGoldens/mask-linear.rgba",
@@ -201,7 +201,6 @@
 				"Resources/MetalKernelGoldens/tone-curve-roi.rgba",
 				"Resources/MetalKernelGoldens/vignette-origin.rgba",
 				"Resources/MetalKernelGoldens/vignette-roi.rgba",
-				"Resources/PhotoIntelligence/README.md",
 				"Resources/PhotoIntelligence/ai-clear-backlit-portrait.jpg",
 				"Resources/PhotoIntelligence/ai-clipped-highlights.jpg",
 				"Resources/PhotoIntelligence/ai-clipped-shadows.jpg",
@@ -210,7 +209,8 @@
 				"Resources/PhotoIntelligence/ai-high-key-portrait.jpg",
 				"Resources/PhotoIntelligence/ai-low-key-portrait.jpg",
 				"Resources/PhotoIntelligence/ai-normal-daylight-street.jpg",
-				"Resources/PhotoIntelligence/manifest.json",
+				Resources/PhotoIntelligence/manifest.json,
+				Resources/PhotoIntelligence/README.md,
 				RetouchWorkflowCoordinatorTests.swift,
 				ReviewPromptTests.swift,
 				ShareCopyMemoryTests.swift,
@@ -219,7 +219,7 @@
 				SourceSessionCoordinatorTests.swift,
 				StoredEditAdoptionBenchmark.swift,
 				StoredEditAdoptionTests.swift,
-				"Support/BodyProbe.swift",
+				Support/BodyProbe.swift,
 				TerminationGuardTests.swift,
 				TextureAllocationBenchmark.swift,
 				ThumbnailSwitchLifecycleTests.swift,
@@ -237,7 +237,7 @@
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		A79400000000000000000008 /* Kromora */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (A79400000000000000000023 /* PBXFileSystemSynchronizedBuildFileExceptionSet */, ); explicitFileTypes = {}; explicitFolders = (); path = Kromora; sourceTree = "<group>"; };
 		A79400000000000000000038 /* KromoraMobile */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (A79400000000000000000036 /* PBXFileSystemSynchronizedBuildFileExceptionSet */, ); explicitFileTypes = {}; explicitFolders = (); path = KromoraMobile; sourceTree = "<group>"; };
-		A79400000000000000000045 /* KromoraKitTests */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (A79400000000000000000046 /* PBXFileSystemSynchronizedBuildFileExceptionSet */, ); explicitFileTypes = {}; explicitFolders = (); path = Tests/KromoraKitTests; sourceTree = "<group>"; };
+		A79400000000000000000045 /* Tests/KromoraKitTests */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (A79400000000000000000046 /* PBXFileSystemSynchronizedBuildFileExceptionSet */, ); explicitFileTypes = {}; explicitFolders = (); path = Tests/KromoraKitTests; sourceTree = "<group>"; };
 		A79400000000000000000047 /* KromoraMobileUITests */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = KromoraMobileUITests; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
@@ -282,7 +282,7 @@
 				A79400000000000000000008 /* Kromora */,
 				A79400000000000000000038 /* KromoraMobile */,
 				A79400000000000000000047 /* KromoraMobileUITests */,
-				A79400000000000000000045 /* KromoraKitTests */,
+				A79400000000000000000045 /* Tests/KromoraKitTests */,
 				A79400000000000000000018 /* Config */,
 				A79400000000000000000009 /* Products */,
 			);
@@ -375,7 +375,7 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				A79400000000000000000045 /* KromoraKitTests */,
+				A79400000000000000000045 /* Tests/KromoraKitTests */,
 			);
 			name = KromoraPortableTests;
 			packageProductDependencies = (
@@ -548,22 +548,6 @@
 			};
 			name = Release;
 		};
-		A7940000000000000000003C /* Debug */ = {
-			isa = XCBuildConfiguration;
-			baseConfigurationReference = A79400000000000000000034 /* MobileDebug.xcconfig */;
-			buildSettings = {
-				DEAD_CODE_STRIPPING = YES;
-			};
-			name = Debug;
-		};
-		A7940000000000000000003D /* Release */ = {
-			isa = XCBuildConfiguration;
-			baseConfigurationReference = A79400000000000000000035 /* MobileRelease.xcconfig */;
-			buildSettings = {
-				DEAD_CODE_STRIPPING = YES;
-			};
-			name = Release;
-		};
 		A79400000000000000000013 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -640,6 +624,22 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
+			};
+			name = Release;
+		};
+		A7940000000000000000003C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = A79400000000000000000034 /* MobileDebug.xcconfig */;
+			buildSettings = {
+				DEAD_CODE_STRIPPING = YES;
+			};
+			name = Debug;
+		};
+		A7940000000000000000003D /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = A79400000000000000000035 /* MobileRelease.xcconfig */;
+			buildSettings = {
+				DEAD_CODE_STRIPPING = YES;
 			};
 			name = Release;
 		};

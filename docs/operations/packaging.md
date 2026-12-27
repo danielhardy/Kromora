@@ -39,6 +39,9 @@ Use Xcode 27 or newer with the macOS 27 SDK. This builds the Release, arm64 app 
 app, not a Catalyst or Designed-for-iPad build of the Mac app, and it links the same `KromoraKit` package
 product and nothing else. Its settings are in [`MobileBase.xcconfig`](../../Config/MobileBase.xcconfig),
 [`MobileDebug.xcconfig`](../../Config/MobileDebug.xcconfig) and [`MobileRelease.xcconfig`](../../Config/MobileRelease.xcconfig).
+
+To run on a physical device, create `Config/Local.xcconfig` (gitignored) with `DEVELOPMENT_TEAM = <your team ID>`; `MobileBase.xcconfig` includes it when present. Leave the Team menu in Xcode alone, because choosing a team there writes it into the committed project file.
+
 `MobileBase.xcconfig` does not include `Base.xcconfig`, so no Mac setting reaches the target and no iOS setting
 reaches the Mac target (the Mac target is pinned to `SUPPORTED_PLATFORMS = macosx`).
 
