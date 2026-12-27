@@ -1547,8 +1547,8 @@ struct MaskCanvasOverlay: View {
                     isInteractive: maskingState.activeTool != .selection
                         && !viewModel.isCropToolActive,
                     cursor: maskingState.isSpacePanning ? .openHand : .crosshair
-                ) { event in
-                    handleNativePointer(event, transform: transform, viewportSize: geometry.size)
+                ) { event, modifiers in
+                    handleNativePointer(event, modifiers: modifiers, transform: transform, viewportSize: geometry.size)
                 }
             }
             .accessibilityLabel(canvasAccessibilityLabel)
@@ -1641,7 +1641,7 @@ struct MaskCanvasOverlay: View {
     }
 
     private func handleNativePointer(
-        _ event: MaskNativePointerEvent, transform: CanvasMaskTransform,
+        _ event: MaskNativePointerEvent, modifiers: EventModifiers, transform: CanvasMaskTransform,
         viewportSize: CGSize
     ) {
         func updateHover(_ sample: MaskNativePointerSample) {
@@ -1700,10 +1700,12 @@ struct MaskCanvasOverlay: View {
                     viewportSize: viewportSize)
             }
             if magnification.phase == .ended { viewModel.endCanvasInteraction() }
+        case .translated(let translation):
+            viewModel.panCanvas(by: translation.delta, viewportSize: viewportSize)
         case .moved(let samples):
             if let sample = samples.last { updateHover(sample) }
-        case .began(let samples):
-            let actualSamples = samples.filter { !$0.isPredicted }
+        case .began:
+            let actualSamples = event.actualSamples
             guard let first = actualSamples.first else { return }
             updateHover(first)
             if maskingState.isSpacePanning {
@@ -1718,32 +1720,32 @@ struct MaskCanvasOverlay: View {
             viewModel.beginMaskGesture(
                 at: point, linearHandle: handle, radialHandle: radial,
                 sourceSize: transform.sourceSize, pressure: first.pressure,
-                modifiers: .current)
+                modifiers: modifiers)
             for sample in actualSamples.dropFirst() {
                 guard let point = transform.sourceNormalizedPoint(forViewport: sample.point) else { continue }
                 viewModel.updateMaskGesture(
-                    to: point, pressure: sample.pressure, modifiers: .current,
+                    to: point, pressure: sample.pressure, modifiers: modifiers,
                     sourceDelta: sourceDelta(for: sample))
             }
-        case .dragged(let samples):
-            for sample in samples where !sample.isPredicted {
+        case .dragged:
+            for sample in event.actualSamples {
                 updateHover(sample)
                 if maskingState.isSpacePanning {
                     pan(sample)
                 } else if let point = transform.sourceNormalizedPoint(forViewport: sample.point) {
                     viewModel.updateMaskGesture(
-                        to: point, pressure: sample.pressure, modifiers: .current,
+                        to: point, pressure: sample.pressure, modifiers: modifiers,
                         sourceDelta: sourceDelta(for: sample))
                 }
             }
-        case .ended(let sample):
-            if let sample {
+        case .ended:
+            if let sample = event.actualSamples.last {
                 updateHover(sample)
                 if maskingState.isSpacePanning {
                     lastPanPoint = nil
                 } else if let point = transform.sourceNormalizedPoint(forViewport: sample.point) {
                     viewModel.updateMaskGesture(
-                        to: point, pressure: sample.pressure, modifiers: .current,
+                        to: point, pressure: sample.pressure, modifiers: modifiers,
                         sourceDelta: sourceDelta(for: sample))
                 }
             }

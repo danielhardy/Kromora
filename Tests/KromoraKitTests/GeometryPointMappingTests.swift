@@ -84,12 +84,17 @@ final class GeometryPointMappingTests: XCTestCase {
             crop: CropAdjustments(straightenAngle: 4, flipHorizontal: true)
         )
         let source = CGPoint(x: 0.31, y: 0.64)
+        var navigation = CanvasNavigation()
+        navigation.setZoom(2.3)
+        navigation.pan(by: CGSize(width: -55, height: 24),
+                       imageExtent: CGRect(origin: .zero, size: mapping.outputSize),
+                       viewportSize: CGSize(width: 900, height: 700))
         let viewport = try XCTUnwrap(mapping.viewportPoint(
-            forRetouchPoint: source, navigation: CanvasNavigation(),
+            forRetouchPoint: source, navigation: navigation,
             viewportSize: CGSize(width: 900, height: 700), backingScale: 2
         ))
         let restored = try XCTUnwrap(mapping.retouchPoint(
-            forViewport: viewport, navigation: CanvasNavigation(),
+            forViewport: viewport, navigation: navigation,
             viewportSize: CGSize(width: 900, height: 700), backingScale: 2
         ))
         XCTAssertEqual(restored.x, source.x, accuracy: 1e-8)

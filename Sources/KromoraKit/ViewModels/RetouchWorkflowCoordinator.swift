@@ -236,6 +236,10 @@ final class RetouchWorkflowCoordinator {
     }
 
     func cancelGesture() {
+        if case .suggestion(let id) = gesture, let startSuggestion {
+            interactionState.setDustSuggestions(
+                interactionState.dustSuggestions.map { $0.id == id ? startSuggestion : $0 })
+        }
         gesture = nil; startRegion = nil; startSource = nil; samples = []; manualSourceOffset = nil; pendingRegion = nil; pendingSource = nil; isCommandCreatingSource = false; startSuggestion = nil; suggestionWasMoved = false; isResizingSuggestion = false
         interactionState.clearGesture()
     }

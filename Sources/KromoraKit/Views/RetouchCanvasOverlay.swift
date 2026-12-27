@@ -22,8 +22,8 @@ struct RetouchCanvasOverlay: View {
                 }
                 .allowsHitTesting(false)
                 MaskPointerSurface(isInteractive: state.isArmed,
-                                   cursor: state.isSpacePanning ? .openHand : .crosshair) { event in
-                    handle(event, mapping: mapping, viewport: geometry.size)
+                                   cursor: state.isSpacePanning ? .openHand : .crosshair) { event, modifiers in
+                    handle(event, modifiers: modifiers, mapping: mapping, viewport: geometry.size)
                 }
             }
         }
@@ -131,7 +131,7 @@ struct RetouchCanvasOverlay: View {
         return max(4, hypot(x.x-c.x,x.y-c.y))
     }
 
-    private func handle(_ event: MaskNativePointerEvent, mapping: GeometryPointMapping, viewport: CGSize) {
+    private func handle(_ event: MaskNativePointerEvent, modifiers: EventModifiers, mapping: GeometryPointMapping, viewport: CGSize) {
         func sourcePoint(_ p: CGPoint) -> CGPoint? {
             mapping.retouchPoint(forViewport: p, navigation: navigation, viewportSize: viewport, backingScale: backingScale)
         }
@@ -141,14 +141,14 @@ struct RetouchCanvasOverlay: View {
         case .cancelled:
             viewModel.retouchWorkflow.cancelGesture()
             lastPointerPoint = nil
-        case .began(let samples):
-            let actualSamples = samples.filter { !$0.isPredicted }
+        case .began:
+            let actualSamples = event.actualSamples
             lastPointerPoint = actualSamples.last?.point
             guard !state.isSpacePanning else { return }
             guard let sample = actualSamples.last, let p = sourcePoint(sample.point) else { return }
-            viewModel.retouchWorkflow.beginGesture(at: p, pressure: sample.pressure, modifiers: .current)
-        case .dragged(let samples):
-            for sample in samples where !sample.isPredicted {
+            viewModel.retouchWorkflow.beginGesture(at: p, pressure: sample.pressure, modifiers: modifiers)
+        case .dragged:
+            for sample in event.actualSamples {
                 if state.isSpacePanning {
                     if let previous = lastPointerPoint {
                         viewModel.panCanvas(by: CGSize(width: sample.point.x-previous.x, height: sample.point.y-previous.y), viewportSize: viewport)
@@ -158,9 +158,9 @@ struct RetouchCanvasOverlay: View {
                     viewModel.retouchWorkflow.updateGesture(to: p, pressure: sample.pressure)
                 }
             }
-        case .ended(let sample):
+        case .ended:
             if !state.isSpacePanning {
-                if let sample, let p = sourcePoint(sample.point) { viewModel.retouchWorkflow.updateGesture(to: p, pressure: sample.pressure) }
+                if let sample = event.actualSamples.last, let p = sourcePoint(sample.point) { viewModel.retouchWorkflow.updateGesture(to: p, pressure: sample.pressure) }
                 viewModel.retouchWorkflow.endGesture()
             }
             lastPointerPoint = nil
@@ -171,6 +171,7 @@ struct RetouchCanvasOverlay: View {
                 viewModel.zoomCanvas(by: 1 + scroll.deltaY * 0.002, at: scroll.point, viewportSize: viewport)
             }
         case .magnified(let value): viewModel.zoomCanvas(by: value.factor, at: value.point, viewportSize: viewport)
+        case .translated(let value): viewModel.panCanvas(by: value.delta, viewportSize: viewport)
         }
     }
 }

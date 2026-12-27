@@ -912,15 +912,22 @@ final class MaskingWorkspaceTests: TempDirectoryTestCase {
     func testSourceSwitchResetClearsTransientMaskPresentationState() {
         let viewModel = makeAppViewModel(engine: FakeRenderEngine())
         viewModel.createMask(.brush)
+        viewModel.setMaskTool(.brush)
         let layerID = viewModel.document.localAdjustments[0].id
         viewModel.maskInteractionState.toggleSolo(layerID: layerID)
-        viewModel.maskInteractionState.beginDraft(viewModel.document.localAdjustments[0])
+        viewModel.beginMaskGesture(at: CGPoint(x: 0.2, y: 0.4))
+        viewModel.updateMaskGesture(to: CGPoint(x: 0.3, y: 0.5))
+        XCTAssertTrue(viewModel.maskInteractionState.hasDraft)
 
         viewModel.maskInteractionState.resetForSource()
+        let afterSwitch = viewModel.document
+        viewModel.updateMaskGesture(to: CGPoint(x: 0.8, y: 0.8))
+        viewModel.endMaskGesture()
 
         XCTAssertNil(viewModel.maskInteractionState.selectedLayerID)
         XCTAssertNil(viewModel.maskInteractionState.soloLayerID)
         XCTAssertFalse(viewModel.maskInteractionState.hasDraft)
+        XCTAssertEqual(viewModel.document, afterSwitch)
     }
 
     func testOverlayPresentationControlsDoNotChangeDocumentOrUndoHistory() throws {

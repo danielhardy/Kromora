@@ -11,6 +11,12 @@ enum MaskNativePointerEvent: Sendable {
     case exited
     case scrolled(MaskNativeScroll)
     case magnified(MaskNativeMagnification)
+    case translated(MaskNativeTranslation)
+}
+
+struct MaskNativeTranslation: Sendable {
+    let point: CGPoint
+    let delta: CGSize
 }
 
 struct MaskNativeScroll: Sendable {
@@ -42,25 +48,17 @@ struct MaskNativePointerSample: Sendable, Equatable {
     }
 }
 
-/// Keeps prediction transient and replaces it as soon as real samples arrive.
-struct MaskPointerSampleBuffer: Sendable, Equatable {
-    private(set) var actual: [MaskNativePointerSample] = []
-    private(set) var predicted: [MaskNativePointerSample] = []
-
-    mutating func replace(
-        actual newActual: [MaskNativePointerSample],
-        predicted newPredicted: [MaskNativePointerSample] = []
-    ) {
-        actual.append(contentsOf: newActual.filter { !$0.isPredicted })
-        predicted = newPredicted.map {
-            MaskNativePointerSample(
-                point: $0.point, pressure: $0.pressure, time: $0.time, isPredicted: true)
+/// Durable gesture handlers must use only actual UIKit samples. Predictions are a replaceable UI preview.
+extension MaskNativePointerEvent {
+    var actualSamples: [MaskNativePointerSample] {
+        switch self {
+        case .moved(let samples), .began(let samples), .dragged(let samples):
+            return samples.filter { !$0.isPredicted }
+        case .ended(let sample):
+            return sample.map { $0.isPredicted ? [] : [$0] } ?? []
+        case .cancelled, .exited, .scrolled, .magnified, .translated:
+            return []
         }
-    }
-
-    mutating func clear() {
-        actual = []
-        predicted = []
     }
 }
 

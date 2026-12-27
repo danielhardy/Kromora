@@ -6,23 +6,11 @@ import XCTest
 final class TouchSampleRoutingTests: XCTestCase {
     func testActualSamplesReplacePredictionsWithoutPersistingPredictedValues() {
         let firstPrediction = sample(10, predicted: true)
-        var buffer = MaskPointerSampleBuffer()
-        buffer.replace(actual: [sample(1)], predicted: [firstPrediction])
-        XCTAssertEqual(buffer.actual.map(\.point.x), [1])
-        XCTAssertEqual(buffer.predicted.map(\.point.x), [10])
-
-        buffer.replace(actual: [sample(2), sample(3)], predicted: [sample(20, predicted: true)])
-        XCTAssertEqual(buffer.actual.map(\.point.x), [1, 2, 3])
-        XCTAssertEqual(buffer.predicted.map(\.point.x), [20])
-        XCTAssertTrue(buffer.actual.allSatisfy { !$0.isPredicted })
-    }
-
-    func testClearingAnInterruptedStrokeDropsActualAndPredictedSamples() {
-        var buffer = MaskPointerSampleBuffer()
-        buffer.replace(actual: [sample(1)], predicted: [sample(2, predicted: true)])
-        buffer.clear()
-        XCTAssertTrue(buffer.actual.isEmpty)
-        XCTAssertTrue(buffer.predicted.isEmpty)
+        let first = MaskNativePointerEvent.dragged([sample(1), firstPrediction])
+        XCTAssertEqual(first.actualSamples.map(\.point.x), [1])
+        let replacement = MaskNativePointerEvent.dragged([sample(2), sample(20, predicted: true)])
+        XCTAssertEqual(replacement.actualSamples.map(\.point.x), [2])
+        XCTAssertTrue(replacement.actualSamples.allSatisfy { !$0.isPredicted })
     }
 
     func testPencilOnlyPolicyLeavesFingerForNavigation() {
@@ -119,6 +107,61 @@ final class TouchSampleRoutingTests: XCTestCase {
             XCTAssertEqual(events.count, 1)
         }
 
+        func testSecondFingerCancelsFingerStrokeAndEmitsNavigation() {
+            let view = makeView()
+            let finger = FakeTouch(x: 10)
+            let second = FakeTouch(x: 30)
+            view.touchesBegan([finger], with: FakeEvent())
+            view.touchesBegan([second], with: FakeEvent())
+            view.touchesMoved([finger, second], with: FakeEvent())
+            XCTAssertTrue(events.contains { if case .cancelled = $0 { true } else { false } })
+            XCTAssertTrue(events.contains { if case .translated = $0 { true } else { false } })
+            XCTAssertTrue(events.contains { if case .magnified = $0 { true } else { false } })
+        }
+
+        func testPencilTakesOverFingerAndPencilOnlyFingerPairNavigates() {
+            var view = makeView()
+            let finger = FakeTouch(x: 10)
+            view.touchesBegan([finger], with: FakeEvent())
+            let pencil = FakeTouch(x: 20, type: .pencil, force: 1)
+            view.touchesBegan([pencil], with: FakeEvent())
+            XCTAssertTrue(events.contains { if case .cancelled = $0 { true } else { false } })
+            XCTAssertTrue(events.contains { if case .began(let values) = $0 { values.first?.pressure != nil } else { false } })
+            events = []
+            view.touchesBegan([FakeTouch(x: 30)], with: FakeEvent())
+            XCTAssertFalse(events.contains { if case .cancelled = $0 { true } else { false } })
+            XCTAssertFalse(events.contains { if case .translated = $0 { true } else { false } })
+            XCTAssertFalse(events.contains { if case .magnified = $0 { true } else { false } })
+
+            events = []
+            view = viewForPolicy(makeView(), .pencilOnly)
+            let first = FakeTouch(x: 0)
+            let second = FakeTouch(x: 10)
+            view.touchesBegan([first], with: FakeEvent())
+            view.touchesBegan([second], with: FakeEvent())
+            view.touchesMoved([first, second], with: FakeEvent())
+            XCTAssertFalse(events.contains { if case .began = $0 { true } else { false } })
+            XCTAssertTrue(events.contains { if case .translated = $0 { true } else { false } })
+            XCTAssertTrue(events.contains { if case .magnified = $0 { true } else { false } })
+        }
+
+        func testPencilOnlySingleFingerNavigatesWithoutStartingAStroke() {
+            let view = viewForPolicy(makeView(), .pencilOnly)
+            let finger = FakeTouch(x: 5)
+            view.touchesBegan([finger], with: FakeEvent())
+            finger.move(to: 12)
+            view.touchesMoved([finger], with: FakeEvent())
+            XCTAssertFalse(events.contains { if case .began = $0 { true } else { false } })
+            XCTAssertTrue(events.contains {
+                if case .translated(let value) = $0 { value.delta.width == 7 } else { false }
+            })
+        }
+
+        private func viewForPolicy(_ view: MaskPointerUIView, _ policy: MobileDrawingPolicy) -> MaskPointerUIView {
+            view.policy = policy
+            return view
+        }
+
         private func makeView() -> MaskPointerUIView {
             let view = MaskPointerUIView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
             view.isInteractive = true
@@ -131,7 +174,7 @@ final class TouchSampleRoutingTests: XCTestCase {
     }
 
     private final class FakeTouch: UITouch {
-        private let x: CGFloat
+        private var x: CGFloat
         private let fakeType: UITouch.TouchType
         private let fakeForce: CGFloat
 
@@ -147,6 +190,7 @@ final class TouchSampleRoutingTests: XCTestCase {
         override var maximumPossibleForce: CGFloat { 4 }
         override var timestamp: TimeInterval { TimeInterval(x) }
         override func location(in view: UIView?) -> CGPoint { CGPoint(x: x, y: 0) }
+        func move(to x: CGFloat) { self.x = x }
     }
 
     private final class FakeEvent: UIEvent {

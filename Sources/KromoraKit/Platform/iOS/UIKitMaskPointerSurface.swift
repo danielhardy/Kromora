@@ -29,6 +29,11 @@
         var onPointer: ((MaskNativePointerEvent, EventModifiers) -> Void)?
         var isInteractive = false
         private var activeTouch: UITouch?
+        private var navigationTouches: [ObjectIdentifier: UITouch] = [:]
+        private var lastNavigationCenter: CGPoint?
+        private var lastNavigationDistance: CGFloat?
+        private var singleNavigationTouch: UITouch?
+        private var lastSingleNavigationPoint: CGPoint?
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -45,17 +50,94 @@
         }
 
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            for touch in touches { navigationTouches[ObjectIdentifier(touch)] = touch }
+            if let singleNavigationTouch,
+                let pencil = touches.first(where: { $0.type == .pencil })
+            {
+                navigationTouches.removeValue(forKey: ObjectIdentifier(singleNavigationTouch))
+                self.singleNavigationTouch = nil
+                lastSingleNavigationPoint = nil
+                activeTouch = pencil
+                send(.began(samples(for: pencil, in: event, includePredicted: true)), event)
+                return
+            }
+            if activeTouch?.type == .pencil { return }
+            if policy == .pencilOnly, let finger = touches.first(where: { $0.type != .pencil }) {
+                if let singleNavigationTouch, singleNavigationTouch !== finger {
+                    self.singleNavigationTouch = nil
+                    lastSingleNavigationPoint = nil
+                    updateNavigation(event)
+                    return
+                }
+                singleNavigationTouch = finger
+                lastSingleNavigationPoint = finger.location(in: self)
+                return
+            }
+            if let activeTouch, activeTouch.type != .pencil,
+                let pencil = touches.first(where: { $0.type == .pencil })
+            {
+                self.activeTouch = nil
+                send(.cancelled, event)
+                self.activeTouch = pencil
+                send(.began(samples(for: pencil, in: event, includePredicted: true)), event)
+                return
+            }
+            if navigationTouches.count >= 2 {
+                if let activeTouch, activeTouch.type != .pencil {
+                    self.activeTouch = nil
+                    send(.cancelled, event)
+                }
+                updateNavigation(event)
+                return
+            }
             guard activeTouch == nil, let touch = drawingTouch(in: touches) else { return }
             activeTouch = touch
             send(.began(samples(for: touch, in: event, includePredicted: true)), event)
         }
 
         override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+            if let singleNavigationTouch, touches.contains(singleNavigationTouch) {
+                let point = singleNavigationTouch.location(in: self)
+                if let previous = lastSingleNavigationPoint {
+                    send(
+                        .translated(
+                            MaskNativeTranslation(
+                                point: point,
+                                delta: CGSize(
+                                    width: point.x - previous.x, height: point.y - previous.y))),
+                        event)
+                }
+                lastSingleNavigationPoint = point
+                return
+            }
+            if navigationTouches.count >= 2, activeTouch?.type != .pencil {
+                updateNavigation(event)
+                return
+            }
             guard let activeTouch, touches.contains(activeTouch) else { return }
             send(.dragged(samples(for: activeTouch, in: event, includePredicted: true)), event)
         }
 
         override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+            if let singleNavigationTouch, touches.contains(singleNavigationTouch) {
+                navigationTouches.removeValue(forKey: ObjectIdentifier(singleNavigationTouch))
+                self.singleNavigationTouch = nil
+                lastSingleNavigationPoint = nil
+                return
+            }
+            for touch in touches { navigationTouches.removeValue(forKey: ObjectIdentifier(touch)) }
+            if navigationTouches.count < 2 {
+                if let center = lastNavigationCenter {
+                    send(
+                        .magnified(
+                            MaskNativeMagnification(point: center, factor: 1, phase: .ended)), event
+                    )
+                }
+                lastNavigationCenter = nil
+                lastNavigationDistance = nil
+            } else if activeTouch?.type != .pencil {
+                updateNavigation(event)
+            }
             guard let activeTouch, touches.contains(activeTouch) else { return }
             self.activeTouch = nil
             // `.ended` carries one sample, so anything coalesced before it goes out as a drag first.
@@ -65,9 +147,54 @@
         }
 
         override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+            if let singleNavigationTouch, touches.contains(singleNavigationTouch) {
+                navigationTouches.removeValue(forKey: ObjectIdentifier(singleNavigationTouch))
+                self.singleNavigationTouch = nil
+                lastSingleNavigationPoint = nil
+                return
+            }
+            for touch in touches { navigationTouches.removeValue(forKey: ObjectIdentifier(touch)) }
+            if let center = lastNavigationCenter {
+                send(
+                    .magnified(MaskNativeMagnification(point: center, factor: 1, phase: .ended)),
+                    event)
+            }
+            lastNavigationCenter = nil
+            lastNavigationDistance = nil
             guard let activeTouch, touches.contains(activeTouch) else { return }
             self.activeTouch = nil
             send(.cancelled, event)
+        }
+
+        private func updateNavigation(_ event: UIEvent?) {
+            let points = navigationTouches.values.prefix(2).map { $0.location(in: self) }
+            guard points.count == 2 else { return }
+            let center = CGPoint(
+                x: (points[0].x + points[1].x) / 2,
+                y: (points[0].y + points[1].y) / 2)
+            let distance = hypot(points[1].x - points[0].x, points[1].y - points[0].y)
+            if let previousCenter = lastNavigationCenter {
+                send(
+                    .translated(
+                        MaskNativeTranslation(
+                            point: center,
+                            delta: CGSize(
+                                width: center.x - previousCenter.x,
+                                height: center.y - previousCenter.y))), event)
+            }
+            if let previousDistance = lastNavigationDistance, previousDistance > 0 {
+                send(
+                    .magnified(
+                        MaskNativeMagnification(
+                            point: center, factor: Double(distance / previousDistance),
+                            phase: .changed)), event)
+            } else {
+                send(
+                    .magnified(MaskNativeMagnification(point: center, factor: 1, phase: .began)),
+                    event)
+            }
+            lastNavigationCenter = center
+            lastNavigationDistance = distance
         }
 
         /// Modifiers come from the touch event itself; this view is never first responder, so it

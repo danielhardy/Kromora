@@ -73,6 +73,7 @@ public final class KromoraSettings {
         static let exportFolder = "Kromora.settings.defaultExportFolder"
         static let lastCopyCategories = "Kromora.settings.lastCopyCategories"
         static let maskOverlayAppearance = "Kromora.settings.maskOverlayAppearance"
+        static let pencilOnlyDrawing = "Kromora.settings.pencilOnlyDrawing"
         static let legacyDarkMode = "Lumo.alwaysDarkMode"
     }
 
@@ -105,6 +106,14 @@ public final class KromoraSettings {
         didSet {
             guard showClippingAlerts != oldValue else { return }
             preferences.set(showClippingAlerts, forKey: Key.showClippingAlerts)
+        }
+    }
+
+    /// When enabled, fingers navigate the canvas and only Apple Pencil draws on iPad.
+    public var pencilOnlyDrawing: Bool {
+        didSet {
+            guard pencilOnlyDrawing != oldValue else { return }
+            preferences.set(pencilOnlyDrawing, forKey: Key.pencilOnlyDrawing)
         }
     }
 
@@ -189,6 +198,7 @@ public final class KromoraSettings {
         self.openFirstPhotoWhenEnteringEdit =
             preferences.object(forKey: Key.openFirstPhotoWhenEnteringEdit) as? Bool ?? false
         self.showClippingAlerts = preferences.object(forKey: Key.showClippingAlerts) as? Bool ?? false
+        self.pencilOnlyDrawing = preferences.object(forKey: Key.pencilOnlyDrawing) as? Bool ?? false
         self.maskOverlayAppearance = Self.storedMaskOverlayAppearance(in: preferences)
         self.sourceFolderStatus = .notConfigured(.source)
         self.exportFolderStatus = .notConfigured(.export)
@@ -200,6 +210,7 @@ public final class KromoraSettings {
         self.openFirstPhotoWhenEnteringEdit =
             preferences.object(forKey: Key.openFirstPhotoWhenEnteringEdit) as? Bool ?? false
         self.showClippingAlerts = preferences.object(forKey: Key.showClippingAlerts) as? Bool ?? false
+        self.pencilOnlyDrawing = preferences.object(forKey: Key.pencilOnlyDrawing) as? Bool ?? false
         loadRecords()
         refreshFolderStatus()
     }

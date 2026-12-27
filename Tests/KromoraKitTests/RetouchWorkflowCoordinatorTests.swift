@@ -270,6 +270,34 @@ final class RetouchWorkflowCoordinatorTests: XCTestCase {
         XCTAssertEqual(destination.document.retouch.spots.map(\.id), [suggestion.id])
         XCTAssertTrue(workflow.interactionState.dustSuggestions.isEmpty)
     }
+
+    func testCancellingMovedDustSuggestionRestoresOriginal() throws {
+        let destination = FakeRetouchDestination()
+        let workflow = RetouchWorkflowCoordinator(destination: destination)
+        let suggestion = RetouchDustSuggestion(
+            id: UUID(), point: CGPoint(x: 0.4, y: 0.45), radius: 0.02, confidence: 0.8, seed: 71)
+        workflow.interactionState.setDustSuggestions([suggestion])
+        workflow.setArmed(true)
+        workflow.beginGesture(at: suggestion.point)
+        workflow.updateGesture(to: CGPoint(x: 0.52, y: 0.55))
+        workflow.cancelGesture()
+        XCTAssertEqual(try XCTUnwrap(workflow.interactionState.dustSuggestions.first), suggestion)
+        XCTAssertTrue(destination.document.retouch.spots.isEmpty)
+    }
+
+    func testSourceSwitchRejectsLateRetouchStrokeSamples() {
+        let destination = FakeRetouchDestination()
+        let workflow = RetouchWorkflowCoordinator(destination: destination)
+        workflow.setArmed(true)
+        workflow.beginGesture(at: CGPoint(x: 0.2, y: 0.3))
+        workflow.updateGesture(to: CGPoint(x: 0.4, y: 0.5))
+        workflow.activeSourceDidChange()
+        let afterSwitch = destination.document
+        workflow.updateGesture(to: CGPoint(x: 0.8, y: 0.9))
+        workflow.endGesture()
+        XCTAssertEqual(destination.document, afterSwitch)
+        XCTAssertFalse(workflow.interactionState.hasDraft)
+    }
 }
 
 // MARK: - Source-pick lifecycle (KRMA-1158)

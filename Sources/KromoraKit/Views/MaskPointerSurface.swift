@@ -10,7 +10,7 @@
         /// The system cursor while the pointer is over an interactive surface. Drawing tools use a
         /// precise crosshair so it sits inside the brush ring rather than an arrow tip beside it.
         var cursor: NSCursor = .crosshair
-        let onPointer: (MaskNativePointerEvent) -> Void
+        let onPointer: (MaskNativePointerEvent, EventModifiers) -> Void
 
         func makeNSView(context: Context) -> MaskPointerNSView {
             let view = MaskPointerNSView(frame: .zero)
@@ -28,7 +28,7 @@
     }
 
     final class MaskPointerNSView: NSView {
-        var onPointer: ((MaskNativePointerEvent) -> Void)?
+        var onPointer: ((MaskNativePointerEvent, EventModifiers) -> Void)?
         var isInteractive = false {
             didSet {
                 guard isInteractive != oldValue else { return }
@@ -72,8 +72,8 @@
             super.updateTrackingAreas()
         }
 
-        override func mouseMoved(with event: NSEvent) { send(.moved(samples(for: event))) }
-        override func mouseExited(with event: NSEvent) { send(.exited) }
+        override func mouseMoved(with event: NSEvent) { send(.moved(samples(for: event)), event.modifierFlags) }
+        override func mouseExited(with event: NSEvent) { send(.exited, []) }
 
         override func scrollWheel(with event: NSEvent) {
             guard isInteractive, event.scrollingDeltaY.isFinite else {
@@ -86,7 +86,7 @@
                         point: convert(event.locationInWindow, from: nil),
                         deltaY: Double(event.scrollingDeltaY),
                         isPrecise: event.hasPreciseScrollingDeltas,
-                        isOptionDown: event.modifierFlags.contains(.option))))
+                        isOptionDown: event.modifierFlags.contains(.option))), event.modifierFlags)
         }
 
         override func magnify(with event: NSEvent) {
@@ -104,15 +104,15 @@
                 .magnified(
                     MaskNativeMagnification(
                         point: convert(event.locationInWindow, from: nil),
-                        factor: 1 + Double(event.magnification), phase: phase)))
+                        factor: 1 + Double(event.magnification), phase: phase)), event.modifierFlags)
         }
         override func mouseDown(with event: NSEvent) {
             window?.makeFirstResponder(self)
-            send(.began(samples(for: event)))
+            send(.began(samples(for: event)), event.modifierFlags)
         }
-        override func mouseDragged(with event: NSEvent) { send(.dragged(samples(for: event))) }
+        override func mouseDragged(with event: NSEvent) { send(.dragged(samples(for: event)), event.modifierFlags) }
         override func mouseUp(with event: NSEvent) {
-            send(.ended(samples(for: event).last))
+            send(.ended(samples(for: event).last), event.modifierFlags)
         }
 
         private func samples(for event: NSEvent) -> [MaskNativePointerSample] {
@@ -136,9 +136,9 @@
             return touchSamples.isEmpty ? [main] : touchSamples
         }
 
-        private func send(_ event: MaskNativePointerEvent) {
+        private func send(_ event: MaskNativePointerEvent, _ flags: NSEvent.ModifierFlags) {
             guard isInteractive else { return }
-            onPointer?(event)
+            onPointer?(event, EventModifiers(flags))
         }
     }
 #endif

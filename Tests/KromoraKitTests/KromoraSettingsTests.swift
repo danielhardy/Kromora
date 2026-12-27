@@ -65,6 +65,15 @@ final class KromoraSettingsTests: TempDirectoryTestCase {
         XCTAssertTrue(relaunched.openFirstPhotoWhenEnteringEdit)
     }
 
+    func testPencilOnlyDrawingDefaultsOffAndPersistsAcrossRelaunch() {
+        let defaults = makeDefaults()
+        let first = KromoraSettings(preferences: defaults, userLookFolderURL: tempDirectory)
+        XCTAssertFalse(first.pencilOnlyDrawing)
+        first.pencilOnlyDrawing = true
+        let relaunched = KromoraSettings(preferences: defaults, userLookFolderURL: tempDirectory)
+        XCTAssertTrue(relaunched.pencilOnlyDrawing)
+    }
+
     func testPhotoNameVisibilityPersistsAcrossRelaunch() {
         let defaults = makeDefaults()
         let first = KromoraSettings(preferences: defaults, userLookFolderURL: tempDirectory)
