@@ -1231,6 +1231,73 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             "One undo should remove the whole drag.")
     }
 
+    /// Copy, paste onto another photo and undo through the toolbar menu. The selective sheet must
+    /// also keep its actions on screen in landscape, where the category list is taller than the
+    /// window. `isHittable` stays true for a clipped button, so the frames are compared.
+    func testEditTransferPastesOntoAnotherPhotoAndSelectiveSheetFitsLandscape() throws {
+        let library = ["-kromora-ui-test-library", UUID().uuidString]
+        for (index, color) in [UIColor.systemIndigo, UIColor.systemOrange].enumerated() {
+            let jpeg = try fixtureJPEG(color: color)
+            app.terminate()
+            app.launchArguments =
+                library + ["-kromora-ui-test-import-jpeg", jpeg.base64EncodedString()]
+            app.launch()
+            let photos = app.descendants(matching: .any).matching(
+                NSPredicate(format: "label CONTAINS %@", "kromora-ui-test-import"))
+            wait(
+                for: NSPredicate { _, _ in photos.count > index }, on: photos.firstMatch,
+                "Import \(index + 1) should reach the grid.")
+        }
+        gridElement(containing: ["kromora-ui-test-import"]).tap()
+        XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
+        app.buttons["Edit Photo"].tap()
+        let light = app.buttons["Light"]
+        XCTAssertTrue(light.waitForExistence(timeout: 10))
+        light.tap()
+        let exposure = app.buttons["Exposure"].firstMatch
+        XCTAssertTrue(exposure.waitForExistence(timeout: 5))
+        exposure.tap()
+        let field = app.textFields["Exposure"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("1\n")
+        XCTAssertTrue(exposure.waitForExistence(timeout: 5))
+
+        let transfer = app.buttons["Edit Transfer"].firstMatch
+        transfer.tap()
+        app.buttons["Copy All Edits"].tap()
+        app.buttons["Next Photo"].tap()
+        wait(
+            for: NSPredicate(format: "value == %@", "+0.00 EV"), on: exposure,
+            "The second photo starts unedited.")
+        transfer.tap()
+        app.buttons["Paste Edits"].tap()
+        wait(
+            for: NSPredicate(format: "value == %@", "+1.00 EV"), on: exposure,
+            "Paste applies the copied exposure.")
+        app.buttons["mobile-edit-undo"].tap()
+        wait(
+            for: NSPredicate(format: "value == %@", "+0.00 EV"), on: exposure,
+            "One undo removes the whole paste.")
+
+        transfer.tap()
+        app.buttons["Copy Selected Edits…"].tap()
+        let cancel = app.buttons["Cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        wait(
+            for: NSPredicate { [app] _, _ in app.frame.width > app.frame.height }, on: app,
+            "The app should rotate.")
+        for button in [cancel, app.buttons["Copy"]] {
+            wait(
+                for: NSPredicate { [app] _, _ in
+                    button.isHittable && app.frame.contains(button.frame)
+                }, on: button, "The sheet actions stay on screen.")
+        }
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+    }
+
     private func element(_ identifier: String) -> XCUIElement {
         app.descendants(matching: .any)[identifier].firstMatch
     }

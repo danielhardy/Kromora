@@ -27,6 +27,12 @@ protocol EditClipboardDestination: AnyObject {
     /// a category-limited paste never replaces the saved categories with neutral values.
     func loadClipboardBase(for reference: EditSourceReference) async -> EditDocumentLoadResult
     func flushClipboardPersistence()
+    /// The Look `reference` renders with. The package may be the only place its bytes exist.
+    func clipboardLook(_ id: LUTID, for reference: EditSourceReference) -> CubeLUT?
+    /// True when `reference` cannot get `look`'s exact bytes unless it is handed them.
+    func clipboardLookNeedsAdoption(_ look: CubeLUT, for reference: EditSourceReference) -> Bool
+    /// Makes `look` the destination's stored Look, so its next save embeds those bytes.
+    func adoptClipboardLook(_ look: CubeLUT, for reference: EditSourceReference) async
 }
 
 /// Owns clipboard values, selective-copy presentation/preferences, and single/batch paste routing.
@@ -37,6 +43,8 @@ final class EditClipboardCoordinator {
     private(set) var clipboard: EditClipboardPayload?
     private(set) var clipboardCategories: Set<EditClipboardPayload.Category> =
         Set(EditClipboardPayload.Category.allCases)
+    /// The copy source's Look, held so a paste can embed bytes that only its package revision has.
+    @ObservationIgnored private var clipboardLook: CubeLUT?
     var isSelectiveCopyDialogPresented = false
     var selectiveCopyCategories: Set<EditClipboardPayload.Category>
     /// The photo the open dialog copies from. `nil` means the open photo's live document.
@@ -102,7 +110,9 @@ final class EditClipboardCoordinator {
         }
         settings.lastCopyCategories = selectiveCopyCategories
         cancelPendingCopy()
-        copy(document: destination.clipboardDocument, categories: selectiveCopyCategories)
+        copy(
+            document: destination.clipboardDocument, categories: selectiveCopyCategories,
+            from: destination.clipboardActiveSourceReference)
         isSelectiveCopyDialogPresented = false
         let summary = categorySummary(allCategories: "all edits")
         destination.setClipboardStatus("Copied \(summary) from \(destination.clipboardSourceName)")
@@ -121,7 +131,9 @@ final class EditClipboardCoordinator {
             return
         }
         cancelPendingCopy()
-        copy(document: destination.clipboardDocument, categories: Set(EditClipboardPayload.Category.allCases))
+        copy(
+            document: destination.clipboardDocument, categories: Set(EditClipboardPayload.Category.allCases),
+            from: destination.clipboardActiveSourceReference)
         destination.setClipboardStatus("Copied all edits from \(destination.clipboardSourceName)")
     }
 
@@ -137,7 +149,7 @@ final class EditClipboardCoordinator {
         guard let destination else { return }
         cancelPendingCopy()
         if destination.clipboardActiveSourceReference == reference, destination.clipboardHasCopySource {
-            copy(document: destination.clipboardDocument, categories: categories)
+            copy(document: destination.clipboardDocument, categories: categories, from: reference)
             destination.setClipboardStatus("Copied \(categorySummary(categories, allCategories: "all edits")) from \(name)")
             return
         }
@@ -148,7 +160,7 @@ final class EditClipboardCoordinator {
             guard !Task.isCancelled else { return }
             switch result.status {
             case .ready, .relinked:
-                self.copy(document: result.document, categories: categories)
+                self.copy(document: result.document, categories: categories, from: reference)
                 destination.setClipboardStatus(
                     "Copied \(self.categorySummary(categories, allCategories: "all edits")) from \(name)")
             default:
@@ -160,9 +172,25 @@ final class EditClipboardCoordinator {
     /// A newer confirmed copy supersedes any durable read that has not completed yet.
     private func cancelPendingCopy() { copyTask?.cancel() }
 
-    private func copy(document: EditDocument, categories: Set<EditClipboardPayload.Category>) {
+    private func copy(
+        document: EditDocument, categories: Set<EditClipboardPayload.Category>,
+        from reference: EditSourceReference?
+    ) {
         clipboard = EditClipboardPayload(document: document)
         clipboardCategories = categories
+        clipboardLook = document.lut.lutID.flatMap { id in
+            reference.flatMap { destination?.clipboardLook(id, for: $0) }
+        }
+    }
+
+    /// The copied Look, when this paste carries it and `reference` has to be handed its bytes.
+    private func lookToAdopt(
+        _ look: CubeLUT?, for reference: EditSourceReference,
+        destination: any EditClipboardDestination
+    ) -> CubeLUT? {
+        guard clipboardCategories.contains(.lut), let look,
+              destination.clipboardLookNeedsAdoption(look, for: reference) else { return nil }
+        return look
     }
 
     /// Non-active destinations get their own session history and forced persistence snapshot,
@@ -173,16 +201,22 @@ final class EditClipboardCoordinator {
             destination.setClipboardStatus("Copy edits first")
             return
         }
-        let targets = destination.clipboardSelectedTargets
+        var targets = destination.clipboardSelectedTargets
+        let copiedLook = clipboardLook
         if targets.isEmpty {
             guard let isRAW = destination.clipboardActiveDestinationIsRAW else {
                 destination.setClipboardStatus("Open an image first")
                 return
             }
             destination.endUndoGrouping()
-            applyToActiveDocument(clipboard, isRAW: isRAW, destination: destination)
-            destination.setClipboardStatus(pasteCompletionMessage(photoCount: 1))
-            return
+            guard let reference = destination.clipboardActiveSourceReference,
+                  lookToAdopt(copiedLook, for: reference, destination: destination) != nil else {
+                applyToActiveDocument(clipboard, isRAW: isRAW, destination: destination)
+                destination.setClipboardStatus(pasteCompletionMessage(photoCount: 1))
+                return
+            }
+            // Handing over the Look suspends, so the open photo takes the deferred path below.
+            targets = [EditClipboardTarget(sourceReference: reference, isRAW: isRAW)]
         }
 
         destination.endUndoGrouping()
@@ -192,7 +226,7 @@ final class EditClipboardCoordinator {
             switch pasteOrDefer(target, clipboard: clipboard, destination: destination) {
             case .pasted: pastedCount += 1
             case .unchanged: break
-            case .needsDurableBase: deferred.append(target)
+            case .deferred: deferred.append(target)
             }
         }
         guard !deferred.isEmpty else {
@@ -211,6 +245,10 @@ final class EditClipboardCoordinator {
                     skipped.append(reference.url?.lastPathComponent ?? reference.assetID.description)
                     continue
                 }
+                if let look = self.lookToAdopt(copiedLook, for: reference, destination: destination) {
+                    await destination.adoptClipboardLook(look, for: reference)
+                    guard !Task.isCancelled else { return }
+                }
                 // A session may have appeared (or the photo become active) while the read was
                 // in flight; the resident value is newer than the durable one.
                 switch self.pasteOrDefer(
@@ -218,7 +256,7 @@ final class EditClipboardCoordinator {
                     durableBase: result.found ? result.document : EditDocument()
                 ) {
                 case .pasted: pasted += 1
-                case .unchanged, .needsDurableBase: break
+                case .unchanged, .deferred: break
                 }
             }
             guard let self, let destination = self.destination else { return }
@@ -226,15 +264,20 @@ final class EditClipboardCoordinator {
         }
     }
 
-    private enum PasteOutcome { case pasted, unchanged, needsDurableBase }
+    private enum PasteOutcome { case pasted, unchanged, deferred }
 
-    /// Paste to one target. With no resident session and no `durableBase`, the target needs an
-    /// asynchronous durable read first; a neutral or active-photo base is never substituted.
+    /// Paste to one target. With no `durableBase`, a target that has no resident session needs an
+    /// asynchronous durable read first, and one that needs the copied Look must adopt it first; a
+    /// neutral or active-photo base is never substituted.
     private func pasteOrDefer(
         _ target: EditClipboardTarget, clipboard: EditClipboardPayload,
         destination: any EditClipboardDestination, durableBase: EditDocument? = nil
     ) -> PasteOutcome {
         let reference = target.sourceReference
+        if durableBase == nil,
+           lookToAdopt(clipboardLook, for: reference, destination: destination) != nil {
+            return .deferred
+        }
         if destination.clipboardActiveSourceReference == reference {
             // Selection can advance before source preparation finishes. Restore the session
             // that owns the displayed source, rather than trusting the selected active ID.
@@ -249,7 +292,7 @@ final class EditClipboardCoordinator {
         } else if let durableBase {
             base = durableBase
         } else {
-            return .needsDurableBase
+            return .deferred
         }
         let updated = clipboard.applying(
             to: base, destinationIsRAW: target.isRAW, categories: clipboardCategories)

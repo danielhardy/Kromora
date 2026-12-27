@@ -62,6 +62,11 @@ final class FocusedSceneValueTests: TempDirectoryTestCase {
             EditDocumentLoadResult(document: EditDocument(), found: false, status: .ready)
         }
         func flushClipboardPersistence() {}
+        func clipboardLook(_ id: LUTID, for reference: EditSourceReference) -> CubeLUT? { nil }
+        func clipboardLookNeedsAdoption(_ look: CubeLUT, for reference: EditSourceReference) -> Bool {
+            false
+        }
+        func adoptClipboardLook(_ look: CubeLUT, for reference: EditSourceReference) async {}
     }
 
     func testSurfacePublishesRouterAndContextToTheScene() async throws {

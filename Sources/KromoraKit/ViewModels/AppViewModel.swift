@@ -5077,6 +5077,16 @@ extension AppViewModel: EditClipboardDestination {
         await editStore.load(for: reference)
     }
     func flushClipboardPersistence() { requestPersistenceFlush() }
+    func clipboardLook(_ id: LUTID, for reference: EditSourceReference) -> CubeLUT? {
+        resolvedLUT(id, for: reference)
+    }
+    func clipboardLookNeedsAdoption(_ look: CubeLUT, for reference: EditSourceReference) -> Bool {
+        lookSelection.resolve(look.lutID)?.contentHash != look.contentHash
+            || lookSelection.replacesStoredBytes(with: look, for: reference)
+    }
+    func adoptClipboardLook(_ look: CubeLUT, for reference: EditSourceReference) async {
+        await lookSelection.adopt(look, for: reference)
+    }
 }
 
 extension AppViewModel: ExportWorkflowDestination {

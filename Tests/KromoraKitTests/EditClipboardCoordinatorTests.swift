@@ -39,6 +39,17 @@ final class EditClipboardCoordinatorTests: TempDirectoryTestCase {
         func setClipboardStatus(_ message: String) { status = message }
         func persistInactiveClipboardDocument(_ document: EditDocument, for reference: EditSourceReference) {
             persisted.append((document, reference))
+            events.append("persist")
+        }
+        var sourceLook: CubeLUT?
+        var lookNeedsAdoption = false
+        var events: [String] = []
+        func clipboardLook(_ id: LUTID, for reference: EditSourceReference) -> CubeLUT? { sourceLook }
+        func clipboardLookNeedsAdoption(_ look: CubeLUT, for reference: EditSourceReference) -> Bool {
+            lookNeedsAdoption
+        }
+        func adoptClipboardLook(_ look: CubeLUT, for reference: EditSourceReference) async {
+            events.append("adopt")
         }
         var durableBases: [PhotoAssetID: EditDocumentLoadResult] = [:]
         func loadClipboardBase(for reference: EditSourceReference) async -> EditDocumentLoadResult {
@@ -235,6 +246,38 @@ final class EditClipboardCoordinatorTests: TempDirectoryTestCase {
         XCTAssertEqual(destination.status, "Pasted Light to 1 photo")
         XCTAssertTrue(destination.persisted.isEmpty)
         XCTAssertEqual(destination.flushes, 0)
+    }
+
+    func testInactivePasteAdoptsTheCopiedLookBeforePersistingOnlyWhenTheLookIsCopied() async throws {
+        let (workflow, destination, _) = makeWorkflow()
+        let cube = try Fixtures.writeCube(
+            Fixtures.identityCubeText(size: 2), named: "Copied.cube", in: tempDirectory)
+        let look = try CubeLUT(url: cube)
+        let sourceID = PhotoAssetID(rawValue: "source")
+        destination.clipboardActiveSourceReference = EditSourceReference(assetID: sourceID)
+        destination.clipboardDocument = EditDocument(lut: LUTSettings(lutID: look.lutID))
+        destination.sourceLook = look
+        destination.lookNeedsAdoption = true
+        workflow.copyAllEdits()
+
+        let targetID = PhotoAssetID(rawValue: "target")
+        destination.clipboardSelectedTargets = [
+            EditClipboardTarget(sourceReference: EditSourceReference(assetID: targetID), isRAW: false)
+        ]
+        workflow.pasteEdits()
+        XCTAssertTrue(destination.persisted.isEmpty, "nothing is written before the Look is handed over")
+        await workflow.waitForPendingPaste()
+        XCTAssertEqual(destination.events, ["adopt", "persist"])
+        XCTAssertEqual(destination.persisted.first?.document.lut.lutID, look.lutID)
+
+        destination.events = []
+        destination.clipboardDocument.light.exposure = 0.5
+        workflow.presentSelectiveCopyDialog()
+        workflow.selectiveCopyCategories = [.light]
+        workflow.confirmSelectiveCopy()
+        workflow.pasteEdits()
+        await workflow.waitForPendingPaste()
+        XCTAssertEqual(destination.events, ["persist"], "a paste without the Look adopts nothing")
     }
 
     func testBatchUsesDisplayedSourceIdentityDuringSelectionTransitionAndPreservesPerPhotoHistory() {

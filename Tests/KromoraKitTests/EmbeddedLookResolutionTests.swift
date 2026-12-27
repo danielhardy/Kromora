@@ -714,6 +714,60 @@ final class EmbeddedLookResolutionTests: TempDirectoryTestCase {
         XCTAssertEqual(embedded.contentHash, look.contentHash, file: file, line: line)
     }
 
+    /// KRMA-1358: a library moved from another device has its Looks only in the package. Pasting
+    /// must give the destination its own reference to those bytes, not just the Look's ID.
+    func testPastedEditsCarryALookThatExistsOnlyInThePackage() async throws {
+        let h = try makeHarness()
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine(), editStore: h.fixture.store())
+        func activeReference() throws -> EditSourceReference {
+            let item = try XCTUnwrap(
+                viewModel.collection.items.first { $0.id == viewModel.maskingAssetID })
+            return EditSourceReference(assetID: item.id, url: item.url)
+        }
+        try await openPhoto(viewModel, h.fixture)
+        let source = try activeReference()
+        // `openPhoto` only waits for some source, so open the second one and wait for the switch.
+        let second = try Fixtures.writeGradientPNG(
+            width: 16, height: 12, named: "destination-\(UUID().uuidString).png", in: tempDirectory)
+        try h.fixture.register(second)
+        viewModel.openImage(url: second)
+        try await waitUntil("the destination") {
+            viewModel.maskingAssetID != source.assetID && viewModel.sourceName == second.lastPathComponent
+                && !viewModel.isLoading
+        }
+        try h.fixture.register(assetID: try XCTUnwrap(viewModel.maskingAssetID), url: second)
+        for item in viewModel.collection.items { try h.fixture.register(item) }
+        let destination = try activeReference()
+        // Reopen through the collection item, as production does, so the open photo and the
+        // selection name the same file.
+        viewModel.openImage(url: try XCTUnwrap(destination.url))
+        try await waitUntil("the destination original") {
+            !viewModel.isLoading && viewModel.clipboardActiveSourceReference == destination
+        }
+        XCTAssertNotEqual(source.portableAssetID, destination.portableAssetID)
+
+        let writer = h.fixture.store()
+        await writer.setEmbeddedLookBytes([h.lookID.raw: h.lookBytes])
+        try await writer.save(lookedDocument(h), for: source)
+        let sourceReferences = try references(of: source, h)
+        try FileManager.default.removeItem(at: h.looksDirectory)
+        viewModel.editClipboardWorkflow.copyAllEdits(from: source, name: "source")
+        try await waitUntil("the copy") { viewModel.canPasteEdits }
+
+        viewModel.pasteEdits()
+        await viewModel.editClipboardWorkflow.waitForPendingPaste()
+
+        XCTAssertEqual(viewModel.document.lut.lutID, h.lookID)
+        XCTAssertEqual(viewModel.selectedLook?.contentHash, h.look.contentHash)
+        let flush = await viewModel.flushPendingWrites()
+        XCTAssertEqual(flush, .success)
+        XCTAssertEqual(try references(of: destination, h), sourceReferences)
+
+        viewModel.undo()
+        XCTAssertNil(viewModel.document.lut.lutID)
+        XCTAssertFalse(viewModel.canUndo, "a paste is one undo step")
+    }
+
     func testALookSavedToMyLooksIsEmbeddedAndSurvivesRemoval() async throws {
         let fixture = makeEditPackageFixture()
         let viewModel = makeAppViewModel(engine: FakeRenderEngine(), editStore: fixture.store())
