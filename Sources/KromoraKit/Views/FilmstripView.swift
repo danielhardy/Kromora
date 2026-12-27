@@ -1,66 +1,28 @@
 import SwiftUI
 #if os(macOS)
-import AppKit
+    import AppKit
 #endif
 
-/// Horizontal thumbnail strip for browsing imported images.
-#if os(macOS)
+/// Thumbnail strip for browsing imported images: horizontal under the Mac editor, vertical beside
+/// the canvas in the regular-width mobile workspace.
 struct FilmstripView: View {
     @Bindable var collection: ImageCollection
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     let settings: KromoraSettings
     let viewModel: AppViewModel
     let onSelect: (Int, LibrarySelectionModel.Modifiers) -> Void
+    var axis: Axis = .horizontal
 
     var body: some View {
         let entries = collection.thumbnailEntries
 
         ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 8) {
-                    ForEach(entries) { entry in
-                        if let resolved = collection.resolvedItem(for: entry) {
-                            let item = resolved.item
-                            Button {
-                                let modifiers = NSEvent.modifierFlags.intersection(.deviceIndependentFlagsMask)
-                                var selectionModifiers: LibrarySelectionModel.Modifiers = []
-                                if modifiers.contains(.command) { selectionModifiers.insert(.command) }
-                                if modifiers.contains(.shift) { selectionModifiers.insert(.shift) }
-                                onSelect(resolved.index, selectionModifiers)
-                            } label: {
-                                FilmstripThumbnail(
-                                    item: item,
-                                    settings: settings,
-                                    isSelected: collection.selection.selectedIDs.contains(item.id)
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            // Thumbnails stay VoiceOver buttons but never take keyboard focus: arrows
-                            // belong to the app-level key surface (`KeyboardSurface`), and a focused
-                            // NSButton would strand them on a control that cannot use them.
-                            .focusable(false)
-                            .overlay {
-                                LibraryContextClickRetarget {
-                                    viewModel.retargetLibrarySelection(toContext: item.id)
-                                }
-                                .accessibilityHidden(true)
-                            }
-                            .contextMenu { LibraryContextMenuItems(viewModel: viewModel, photoID: item.id) }
-                            // Use the source ID for navigation scrolling; the collection keeps the
-                            // reservation ID internally so this cell can be replaced in place.
-                            .id(item.id)
-                            .onAppear {
-                                // Child appearance can precede the scroll view's callback, so opt into
-                                // demand-driven work here as well as on the container.
-                                collection.beginThumbnailDemand()
-                                collection.requestThumbnail(
-                                    for: item.id, priority: .adjacentFilmstrip
-                                )
-                            }
-                            .onDisappear {
-                                collection.releaseThumbnail(for: item.id)
-                            }
-                        }
+            ScrollView(axis == .horizontal ? .horizontal : .vertical, showsIndicators: false) {
+                Group {
+                    if axis == .horizontal {
+                        LazyHStack(spacing: 8) { cells(entries) }
+                    } else {
+                        LazyVStack(spacing: 8) { cells(entries) }
                     }
                 }
                 .padding(.horizontal, FilmstripLayout.horizontalContentInset)
@@ -71,7 +33,10 @@ struct FilmstripView: View {
             .background(KromoraTheme.canvasBackground)
             // The strip owns its settings observation so a caption toggle resizes it without
             // invalidating the root view model.
-            .frame(height: FilmstripLayout.stripHeight(showPhotoNames: settings.showPhotoNames))
+            .frame(
+                height: axis == .horizontal
+                    ? FilmstripLayout.stripHeight(showPhotoNames: settings.showPhotoNames) : nil
+            )
             .onAppear {
                 collection.beginThumbnailDemand()
                 // The Library selection is set before the strip mounts, so `onChange` never fires
@@ -92,8 +57,61 @@ struct FilmstripView: View {
             }
         }
     }
+
+    private func cells(_ entries: [ImageCollection.ThumbnailEntry]) -> some View {
+        ForEach(entries) { entry in
+            if let resolved = collection.resolvedItem(for: entry) {
+                cell(resolved.item, at: resolved.index)
+            }
+        }
+    }
+
+    private func cell(_ item: ImageCollection.Item, at index: Int) -> some View {
+        Button {
+            var selectionModifiers: LibrarySelectionModel.Modifiers = []
+            #if os(macOS)
+                let modifiers = NSEvent.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                if modifiers.contains(.command) { selectionModifiers.insert(.command) }
+                if modifiers.contains(.shift) { selectionModifiers.insert(.shift) }
+            #endif
+            onSelect(index, selectionModifiers)
+        } label: {
+            FilmstripThumbnail(
+                item: item,
+                settings: settings,
+                isSelected: collection.selection.selectedIDs.contains(item.id)
+            )
+        }
+        .buttonStyle(.plain)
+        #if os(macOS)
+            // Thumbnails stay VoiceOver buttons but never take keyboard focus: arrows belong to
+            // the app-level key surface (`KeyboardSurface`), and a focused NSButton would strand
+            // them on a control that cannot use them.
+            .focusable(false)
+            .overlay {
+                LibraryContextClickRetarget {
+                    viewModel.retargetLibrarySelection(toContext: item.id)
+                }
+                .accessibilityHidden(true)
+            }
+            .contextMenu { LibraryContextMenuItems(viewModel: viewModel, photoID: item.id) }
+        #else
+            .accessibilityIdentifier("mobile-filmstrip-\(index)")
+        #endif
+        // Use the source ID for navigation scrolling; the collection keeps the reservation ID
+        // internally so this cell can be replaced in place.
+        .id(item.id)
+        .onAppear {
+            // Child appearance can precede the scroll view's callback, so opt into demand-driven
+            // work here as well as on the container.
+            collection.beginThumbnailDemand()
+            collection.requestThumbnail(for: item.id, priority: .adjacentFilmstrip)
+        }
+        .onDisappear {
+            collection.releaseThumbnail(for: item.id)
+        }
+    }
 }
-#endif
 
 /// Geometry for the Edit filmstrip. The strip height is derived from the cell and optional
 /// caption so status badges do not reserve a second row below every thumbnail.

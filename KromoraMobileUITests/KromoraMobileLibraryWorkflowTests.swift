@@ -104,7 +104,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertNotEqual(editedRevision, "0", "An edit advances the revision.")
 
         let undo = app.buttons["mobile-edit-undo"]
-        XCTAssertTrue(undo.isEnabled, "An edit enables Undo.")
+        wait(for: NSPredicate(format: "isEnabled == true"), on: undo, "An edit enables Undo.")
         undo.tap()
         wait(for: NSPredicate(format: "value CONTAINS %@", "exposure 0.0,"), on: canvas, "Undo restores neutral exposure.")
         let undoneState = try XCTUnwrap(canvas.value as? String)
@@ -254,12 +254,27 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             "Opening Information computes the histogram of the current photo.")
         if UIDevice.current.userInterfaceIdiom != .pad {
             app.swipeDown(velocity: .fast)
+        } else {
+            let resize = element("mobile-inspector-resize")
+            XCTAssertTrue(resize.waitForExistence(timeout: 5))
+            let grip = resize.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            // Narrower, so no window width limits the result.
+            grip.press(
+                forDuration: 0.1, thenDragTo: grip.withOffset(CGVector(dx: 40, dy: 0)),
+                withVelocity: .slow, thenHoldForDuration: 0.3)
+            wait(
+                for: NSPredicate(format: "value == %@", "280 points"), on: resize,
+                "Dragging the divider resizes the inspector by the distance dragged.")
+            attachScreenshot(named: "workspace-review-portrait")
         }
         defer { XCUIDevice.shared.orientation = .portrait }
         XCUIDevice.shared.orientation = .landscapeLeft
         let sideBySide = app.buttons["mobile-review-side-by-side"]
         XCTAssertTrue(sideBySide.waitForExistence(timeout: 5))
         let canvas = element("mobile-photo-review")
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            XCTAssertTrue(sideBySide.isEnabled, "A landscape iPad canvas is wide enough to split.")
+        }
         if sideBySide.isEnabled {
             sideBySide.tap()
             wait(
@@ -273,6 +288,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             XCTAssertTrue(
                 app.descendants(matching: .any)["review-photo-information"].exists,
                 "Rotation preserves the current Info and histogram pane.")
+            attachScreenshot(named: "workspace-review-landscape")
         }
         let comparison = app.buttons["mobile-review-before-after"]
         XCTAssertTrue(comparison.exists, "Review always exposes the single-photo comparison.")
@@ -289,6 +305,12 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             for: NSPredicate(format: "value CONTAINS %@", ", Edited, "),
             on: element("mobile-photo-editor"),
             "Leaving Review dismisses the comparison, so Edit shows the edited photo.")
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            attachScreenshot(named: "workspace-edit-landscape")
+            XCUIDevice.shared.orientation = .portrait
+            XCTAssertTrue(app.buttons["Inspect"].waitForExistence(timeout: 5))
+            attachScreenshot(named: "workspace-edit-portrait")
+        }
 
         let back = app.buttons["Library"]
         XCTAssertTrue(back.waitForExistence(timeout: 5))
@@ -958,7 +980,10 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         let wheel = app.descendants(matching: .any)["Highlights color grading wheel"].firstMatch
         XCTAssertTrue(wheel.waitForExistence(timeout: 5))
         scroll(until: wheel, by: 150)
-        XCTAssertEqual(wheel.frame.midX, app.frame.midX, accuracy: 1, "The wheel is centered.")
+        // Centred in the inspector, which is the whole width only when the layout is stacked.
+        XCTAssertEqual(
+            wheel.frame.midX, element("mobile-edit-panel-picker").frame.midX, accuracy: 1,
+            "The wheel is centered.")
         let neutral = try XCTUnwrap(wheel.value as? String)
         let start = wheel.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.7))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -60)))

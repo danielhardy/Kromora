@@ -1,6 +1,8 @@
 import SwiftUI
 
-/// Shared photo facts and render histogram used while reviewing the active asset.
+/// Shared photo facts and render histogram used while reviewing the active asset. The histogram is
+/// only computed while `isInspectorPresented` is set, which the presenting view owns: a sheet and a
+/// docked pane can overlap, and neither one going away may stop the other's histogram.
 struct ReviewInformationView: View {
     let viewModel: AppViewModel
     @State private var editHistoryExpanded = false
@@ -66,9 +68,6 @@ struct ReviewInformationView: View {
         } message: { message in
             Text(message)
         }
-        // The histogram is only computed while an inspector is showing it.
-        .onAppear { viewModel.isInspectorPresented = true }
-        .onDisappear { viewModel.isInspectorPresented = false }
     }
 }
 

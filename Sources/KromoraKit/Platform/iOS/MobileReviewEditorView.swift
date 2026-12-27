@@ -30,8 +30,8 @@
         @State private var arbiter = CanvasTouchArbiter()
         @State private var isCanvasInteracting = false
         @State private var viewportSize = CGSize.zero
-        @State private var inspectorWidth: CGFloat = 320
-        @State private var inspectorWidthAtDragStart: CGFloat?
+        @State private var preferredInspectorWidth: CGFloat = 320
+        @GestureState private var resizeStartWidth: CGFloat?
         @State private var isInfoPresented = false
         @State private var editPanel: MobileEditPanel = .develop
         @State private var exportPresentation: ExportPresentation?
@@ -42,7 +42,6 @@
         /// Room for the corner handles. The photo and the crop overlay take the same inset, which
         /// keeps the frame registered with the pixels it crops.
         private static let cropHandleMargin: CGFloat = 12
-        private static let minimumRegularWorkspaceWidth: CGFloat = 600
 
         private var canvasState: CanvasInteractionState { viewModel.canvasState }
         private var imageExtent: CGRect {
@@ -59,11 +58,12 @@
         }
         private var showsOriginal: Bool { comparison.showsOriginal(in: viewModel) }
         private func paneLayout(_ size: CGSize) -> ReviewPaneLayout {
-            let splitThreshold: CGFloat = horizontalSizeClass == .regular ? 560 : 720
+            let minimumWidth = ReviewPaneLayout.minimumSideBySideWidth(
+                isRegularSizeClass: horizontalSizeClass == .regular)
             return ReviewPaneLayout(
                 canvasSize: size,
                 isSplit: viewModel.isSideBySideVisible && stage == .review
-                    && size.width >= splitThreshold)
+                    && size.width >= minimumWidth)
         }
         private var canvasAccessibilityValue: String {
             if !showsCanvas {
@@ -95,44 +95,58 @@
 
         var body: some View {
             GeometryReader { geometry in
-                let roomy =
-                    horizontalSizeClass == .regular
-                    && geometry.size.width >= Self.minimumRegularWorkspaceWidth
-                let panelLimit: CGFloat = roomy ? 520 : 560
+                let workspace = ReviewWorkspaceLayout(
+                    width: geometry.size.width,
+                    isRegularSizeClass: horizontalSizeClass == .regular,
+                    preferredInspectorWidth: preferredInspectorWidth)
+                let roomy = workspace.isRegular
+                // The sheet and the docked pane both show the histogram.
+                let showsInformation = isInfoPresented || (roomy && stage == .review)
                 // The Look browser is a lazy list, which has no height of its own inside a scroll
                 // view. It gets a definite one, and the panel claims enough to show it whole.
                 let browsesLooks = editPanel == .look && !canvasState.isCropToolActive
-                let lookPanelHeight = min(panelLimit, geometry.size.height * 0.62)
-                Group {
+                let lookPanelHeight = min(560, geometry.size.height * 0.62)
+                // One stack for both widths, so the canvas keeps its identity across a resize or
+                // rotation and only the columns around it come and go.
+                HStack(spacing: 0) {
                     if roomy {
-                        HStack(spacing: 0) {
-                            mobileFilmstrip
-                                .frame(width: 112)
-                            canvas
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            inspectorResizeHandle
-                            regularInspector(
-                                panelLimit: panelLimit, lookPanelHeight: lookPanelHeight,
-                                browsesLooks: browsesLooks
-                            )
-                            .frame(width: inspectorWidth)
+                        FilmstripView(
+                            collection: viewModel.collection, settings: viewModel.settings,
+                            viewModel: viewModel,
+                            onSelect: { index, modifiers in
+                                viewModel.selectCollectionImage(at: index, modifiers: modifiers)
+                            },
+                            axis: .vertical
+                        )
+                        .frame(width: ReviewWorkspaceLayout.filmstripWidth)
+                        .overlay(alignment: .trailing) { Divider() }
+                    }
+                    VStack(spacing: 0) {
+                        canvas
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        // Below the canvas, so the controls never cover pixels and a touch on them
+                        // never reaches the sampling drag.
+                        if viewModel.whiteBalance.isSampling {
+                            WhiteBalanceSampleBar(viewModel: viewModel)
                         }
-                    } else {
-                        VStack(spacing: 0) {
-                            canvas
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            // Controls stay below the canvas so they never cover pixels or intercept sampling.
-                            if viewModel.whiteBalance.isSampling {
-                                WhiteBalanceSampleBar(viewModel: viewModel)
-                            }
-                            if stage == .edit {
-                                compactInspector(
-                                    panelLimit: panelLimit, lookPanelHeight: lookPanelHeight,
-                                    browsesLooks: browsesLooks
-                                )
-                            }
+                        if !roomy && stage == .edit {
+                            compactInspector(
+                                lookPanelHeight: lookPanelHeight, browsesLooks: browsesLooks)
                         }
                     }
+                    if roomy {
+                        inspectorResizeHandle(workspace)
+                            .zIndex(1)
+                        regularInspector(workspaceHeight: geometry.size.height)
+                            .frame(width: workspace.inspectorWidth)
+                    }
+                }
+                .onChange(of: showsInformation, initial: true) { _, shows in
+                    viewModel.isInspectorPresented = shows
+                }
+                // The docked pane replaces the sheet when the window widens under it.
+                .onChange(of: roomy) { _, isRoomy in
+                    if isRoomy { isInfoPresented = false }
                 }
                 .background(KromoraTheme.canvasBackground)
                 .sheet(
@@ -191,7 +205,7 @@
                             } label: {
                                 Label("Side by Side", systemImage: "rectangle.split.2x1")
                             }
-                            .disabled(!roomy)
+                            .disabled(!workspace.allowsSideBySide)
                             .accessibilityIdentifier("mobile-review-side-by-side")
                             Button("Edit Photo", systemImage: "slider.horizontal.3") {
                                 stage = .edit
@@ -248,13 +262,12 @@
                 .onDisappear {
                     comparison.dismiss(in: viewModel)
                     viewModel.cancelWhiteBalanceSampling()
+                    viewModel.isInspectorPresented = false
                 }
             }
         }
 
-        private func compactInspector(
-            panelLimit: CGFloat, lookPanelHeight: CGFloat, browsesLooks: Bool
-        ) -> some View {
+        private func compactInspector(lookPanelHeight: CGFloat, browsesLooks: Bool) -> some View {
             ScrollView {
                 VStack(spacing: 0) {
                     if canvasState.isCropToolActive {
@@ -266,13 +279,12 @@
                     }
                 }
             }
-            .frame(minHeight: browsesLooks ? lookPanelHeight : nil, maxHeight: panelLimit)
+            .frame(minHeight: browsesLooks ? lookPanelHeight : nil, maxHeight: 560)
             .background(.regularMaterial)
         }
 
-        private func regularInspector(
-            panelLimit: CGFloat, lookPanelHeight: CGFloat, browsesLooks: Bool
-        ) -> some View {
+        /// The docked column always runs the full height of the workspace.
+        private func regularInspector(workspaceHeight: CGFloat) -> some View {
             Group {
                 if stage == .review {
                     ReviewInformationView(viewModel: viewModel)
@@ -284,11 +296,10 @@
                             } else {
                                 editTools(roomy: true)
                                 editPanelPicker
-                                selectedEditPanel(lookPanelHeight: lookPanelHeight)
+                                selectedEditPanel(lookPanelHeight: workspaceHeight)
                             }
                         }
                     }
-                    .frame(minHeight: browsesLooks ? lookPanelHeight : nil, maxHeight: panelLimit)
                     .background(.regularMaterial)
                 }
             }
@@ -316,81 +327,36 @@
             .id(viewModel.activeAssetID)
         }
 
-        private var mobileFilmstrip: some View {
-            ScrollViewReader { proxy in
-                ScrollView(.vertical, showsIndicators: false) {
-                    LazyVStack(spacing: 8) {
-                        ForEach(viewModel.collection.thumbnailEntries) { entry in
-                            if let resolved = viewModel.collection.resolvedItem(for: entry) {
-                                let item = resolved.item
-                                Button {
-                                    viewModel.selectCollectionImage(
-                                        at: resolved.index, modifiers: [])
-                                } label: {
-                                    FilmstripThumbnail(
-                                        item: item, settings: viewModel.settings,
-                                        isSelected: viewModel.collection.selection.selectedIDs
-                                            .contains(item.id)
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("mobile-filmstrip-\(resolved.index)")
-                                .id(item.id)
-                                .onAppear {
-                                    viewModel.collection.beginThumbnailDemand()
-                                    viewModel.collection.requestThumbnail(
-                                        for: item.id, priority: .adjacentFilmstrip)
-                                }
-                                .onDisappear {
-                                    viewModel.collection.releaseThumbnail(for: item.id)
-                                }
-                            }
-                        }
-                    }
-                    .padding(.vertical, 10)
-                }
-                .background(KromoraTheme.canvasBackground)
-                .overlay(alignment: .trailing) { Divider() }
-                .onAppear {
-                    viewModel.collection.beginThumbnailDemand()
-                    if let id = FilmstripLayout.centeredItemID(
-                        ids: viewModel.collection.items.map(\.id),
-                        selectedIndex: viewModel.collection.selectedIndex
-                    ) {
-                        proxy.scrollTo(id, anchor: .center)
-                    }
-                }
-                .onChange(of: viewModel.collection.selectedIndex) { _, index in
-                    guard viewModel.collection.items.indices.contains(index) else { return }
-                    proxy.scrollTo(viewModel.collection.items[index].id, anchor: .center)
-                }
+        private func inspectorResizeHandle(_ workspace: ReviewWorkspaceLayout) -> some View {
+            let width = workspace.inspectorWidth
+            let resize = { (proposed: CGFloat) in
+                preferredInspectorWidth = workspace.clampedInspectorWidth(proposed)
             }
-        }
-
-        private var inspectorResizeHandle: some View {
-            Rectangle()
+            return Rectangle()
                 .fill(.primary.opacity(0.12))
-                .frame(width: 8)
+                .frame(width: ReviewWorkspaceLayout.resizeHandleWidth)
                 .overlay {
                     Rectangle().fill(.clear).frame(width: 28)
                         .contentShape(Rectangle())
                         .gesture(
-                            DragGesture(minimumDistance: 1)
-                                .onChanged { value in
-                                    let start = inspectorWidthAtDragStart ?? inspectorWidth
-                                    inspectorWidthAtDragStart = start
-                                    inspectorWidth = min(
-                                        480, max(260, start - value.translation.width))
+                            // Global space: the handle moves with the width it is changing, and
+                            // gesture state also resets when the system cancels the drag.
+                            DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                                .updating($resizeStartWidth) { _, start, _ in
+                                    if start == nil { start = width }
                                 }
-                                .onEnded { _ in inspectorWidthAtDragStart = nil }
+                                .onChanged { value in
+                                    resize((resizeStartWidth ?? width) - value.translation.width)
+                                }
                         )
                         .accessibilityElement()
                         .accessibilityLabel("Inspector width")
-                        .accessibilityValue("\(Int(inspectorWidth)) points")
+                        .accessibilityValue("\(Int(width)) points")
+                        .accessibilityIdentifier("mobile-inspector-resize")
                         .accessibilityAdjustableAction { direction in
                             switch direction {
-                            case .increment: inspectorWidth = min(480, inspectorWidth + 24)
-                            case .decrement: inspectorWidth = max(260, inspectorWidth - 24)
+                            case .increment: resize(width + 24)
+                            case .decrement: resize(width - 24)
                             @unknown default: break
                             }
                         }

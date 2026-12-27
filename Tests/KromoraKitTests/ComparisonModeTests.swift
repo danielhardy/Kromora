@@ -99,6 +99,46 @@ final class ComparisonModeTests: TempDirectoryTestCase {
         XCTAssertEqual(split.panePoint(for: CGPoint(x: 505, y: 20)), CGPoint(x: 100, y: 20))
     }
 
+    func testReviewWorkspaceLayoutDocksOnlyInARegularWideWindow() {
+        func layout(_ width: CGFloat, regular: Bool) -> ReviewWorkspaceLayout {
+            ReviewWorkspaceLayout(
+                width: width, isRegularSizeClass: regular, preferredInspectorWidth: 320)
+        }
+        XCTAssertTrue(layout(1032, regular: true).isRegular)
+        XCTAssertFalse(layout(599, regular: true).isRegular)
+        XCTAssertFalse(layout(1032, regular: false).isRegular)
+        XCTAssertEqual(layout(1032, regular: true).canvasWidth, 592)
+        XCTAssertEqual(layout(390, regular: false).canvasWidth, 390)
+    }
+
+    func testReviewWorkspaceInspectorNeverSqueezesTheCanvas() {
+        var workspace = ReviewWorkspaceLayout(
+            width: 700, isRegularSizeClass: true, preferredInspectorWidth: 480)
+        XCTAssertEqual(workspace.inspectorWidth, 340)
+        XCTAssertEqual(workspace.canvasWidth, ReviewWorkspaceLayout.minimumCanvasWidth)
+        XCTAssertEqual(workspace.clampedInspectorWidth(0), 260)
+
+        workspace = ReviewWorkspaceLayout(
+            width: 600, isRegularSizeClass: true, preferredInspectorWidth: 480)
+        XCTAssertEqual(workspace.inspectorWidth, 260, "The inspector keeps its usable minimum.")
+
+        workspace = ReviewWorkspaceLayout(
+            width: 1376, isRegularSizeClass: true, preferredInspectorWidth: 900)
+        XCTAssertEqual(workspace.inspectorWidth, 480)
+    }
+
+    func testReviewSideBySideIsOfferedOnlyWhenTheCanvasCanSplit() {
+        func allows(_ width: CGFloat, regular: Bool) -> Bool {
+            ReviewWorkspaceLayout(
+                width: width, isRegularSizeClass: regular, preferredInspectorWidth: 320
+            ).allowsSideBySide
+        }
+        XCTAssertTrue(allows(750, regular: false), "A compact landscape window still splits.")
+        XCTAssertFalse(allows(402, regular: false))
+        XCTAssertFalse(allows(834, regular: true), "Docked columns leave too little canvas.")
+        XCTAssertTrue(allows(1032, regular: true))
+    }
+
     func testFirstLaunchDefaultsToSinglePhoto() {
         let viewModel = makeViewModel(defaults: makeDefaults())
 

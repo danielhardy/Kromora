@@ -658,6 +658,8 @@ struct NeutralOriginSlider: View {
     private let onReset: (() -> Void)?
     @State private var isEditing = false
     @State private var writes = SliderWriteFilter()
+    @State private var sequence = SliderEditingSequence()
+    @State private var settledEnd: Task<Void, Never>?
 
     init(
         value: Binding<Double>, in range: ClosedRange<Double>, neutral: Double,
@@ -684,14 +686,22 @@ struct NeutralOriginSlider: View {
                 get: { value },
                 set: { proposed in
                     guard writes.accepts(proposed, current: value, in: range) else { return }
+                    // A drag with no end of its own is grouped by its bursts of writes.
+                    if sequence.endsWhenSettled { editingChanged(true) }
                     value = snapping.snapped(proposed)
+                    if sequence.endsWhenSettled { endWhenSettled() }
                 }
             ),
             in: range,
             neutralValue: neutral,
             // The name comes from `accessibilityLabel` alone; a text label here is read twice.
             label: { EmptyView() },
-            onEditingChanged: editingChanged
+            onEditingChanged: { editing in
+                settledEnd?.cancel()
+                sequence.report(editing, isEditing: isEditing, at: .now)
+                editingChanged(editing)
+                if sequence.endsWhenSettled { endWhenSettled() }
+            }
         )
         .tint(trackStyle == .neutral ? Color.accentColor : trackColor)
         .accessibilityLabel(accessibilityTitle ?? "Adjustment")
@@ -702,7 +712,10 @@ struct NeutralOriginSlider: View {
             onReset()
         }
         // A photo or stage change can remove the slider mid-drag, which reports no end.
-        .onDisappear { editingChanged(false) }
+        .onDisappear {
+            settledEnd?.cancel()
+            editingChanged(false)
+        }
     }
 
     private var trackColor: Color {
@@ -711,6 +724,15 @@ struct NeutralOriginSlider: View {
         case .tint: .purple
         case .saturation, .vibrance: .pink
         default: .accentColor
+        }
+    }
+
+    private func endWhenSettled() {
+        settledEnd?.cancel()
+        settledEnd = Task {
+            try? await Task.sleep(for: SliderEditingSequence.settleDelay)
+            guard !Task.isCancelled else { return }
+            editingChanged(false)
         }
     }
 
