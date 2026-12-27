@@ -834,12 +834,15 @@ final class EditPersistenceIntegrationTests: TempDirectoryTestCase {
             viewModel.durableCurrentEditRevision == selectedRevision
         }
         XCTAssertEqual(viewModel.document, originalHistory.first!.document)
+        XCTAssertTrue(viewModel.canUndo)
+        XCTAssertFalse(viewModel.canRedo)
 
         viewModel.undo()
         try await waitUntil("undo selecting the pre-restore revision") {
             viewModel.durableCurrentEditRevision == revisions[4]
         }
         XCTAssertEqual(viewModel.document, expectedCurrent)
+        XCTAssertTrue(viewModel.canRedo)
         XCTAssertEqual(
             viewModel.durableEditHistory.map(\.revision), originalHistory.map(\.revision))
         viewModel.redo()
@@ -847,6 +850,8 @@ final class EditPersistenceIntegrationTests: TempDirectoryTestCase {
             viewModel.durableCurrentEditRevision == selectedRevision
         }
         XCTAssertEqual(viewModel.document, originalHistory.first!.document)
+        XCTAssertTrue(viewModel.canUndo)
+        XCTAssertFalse(viewModel.canRedo)
         XCTAssertEqual(
             viewModel.durableEditHistory.map(\.revision), originalHistory.map(\.revision))
         let finalFlushResult = await viewModel.flushPendingWrites()
@@ -887,6 +892,82 @@ final class EditPersistenceIntegrationTests: TempDirectoryTestCase {
         XCTAssertEqual(viewModel.durableCurrentEditRevision, revision)
         XCTAssertEqual(viewModel.durableEditHistory.map(\.revision), history.map(\.revision))
         XCTAssertEqual(viewModel.undoDepth, undoDepth)
+        await viewModel.shutdown()
+    }
+
+    func testDurableRestoreUndoKeepsLinkWhenSwitchingPhotos() async throws {
+        let (viewModel, _, first, second) = try await makeTwoPhotoLibrary(
+            prefix: "restore-switch"
+        )
+        for exposure in [0.1, 0.2, 0.3, 0.4] {
+            viewModel.updateDocument { $0.adjustments = [.exposure(ev: exposure)] }
+            let flush = await viewModel.flushPendingWrites()
+            XCTAssertEqual(flush, .success)
+            await viewModel.editHistory.refresh()?.value
+        }
+        let originalRevisions = viewModel.durableEditHistory.map(\.revision)
+        let oldest = try XCTUnwrap(originalRevisions.first)
+        viewModel.restoreEditRevision(oldest)
+        try await waitUntil("restoring before switching photos") {
+            viewModel.durableCurrentEditRevision == oldest
+        }
+
+        viewModel.openLibraryImageForEditing(assetID: second.id)
+        try await waitUntil("opening the second photo") {
+            viewModel.activeEditedThumbnailAssetID == second.id && viewModel.sourceImage != nil
+        }
+        viewModel.openLibraryImageForEditing(assetID: first.id)
+        try await waitUntil("returning to the restored photo") {
+            viewModel.activeEditedThumbnailAssetID == first.id && viewModel.sourceImage != nil
+        }
+        await viewModel.editHistory.refresh()?.value
+        XCTAssertTrue(viewModel.canUndo)
+        viewModel.undo()
+        try await waitUntil("undo after returning to the restored photo") {
+            viewModel.durableCurrentEditRevision == originalRevisions.last
+        }
+        XCTAssertEqual(viewModel.document.adjustments, [.exposure(ev: 0.4)])
+        XCTAssertEqual(viewModel.durableEditHistory.map(\.revision), originalRevisions)
+        await viewModel.shutdown()
+    }
+
+    func testTwoDurableRestoresKeepEarlierUndoEntries() async throws {
+        let imageURL = try Fixtures.writeGradientPNG(
+            width: 32, height: 24, named: "two-durable-restores.png", in: tempDirectory
+        )
+        let container = makeEditPackageFixture()
+        try container.register(imageURL)
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine(), editStore: container.store())
+        viewModel.openImage(url: imageURL)
+        try await waitUntil("the two-restore image") { viewModel.sourceImage != nil }
+        try registerLoadedPhotos(in: viewModel, url: imageURL, with: container)
+        var revisions: [UInt64] = []
+        for exposure in [0.1, 0.2, 0.3, 0.4] {
+            viewModel.updateDocument { $0.adjustments = [.exposure(ev: exposure)] }
+            let flush = await viewModel.flushPendingWrites()
+            XCTAssertEqual(flush, .success)
+            await viewModel.editHistory.refresh()?.value
+            revisions.append(viewModel.durableCurrentEditRevision)
+        }
+
+        viewModel.restoreEditRevision(revisions[0])
+        try await waitUntil("the first restore") {
+            viewModel.durableCurrentEditRevision == revisions[0]
+        }
+        viewModel.restoreEditRevision(revisions[2])
+        try await waitUntil("the second restore") {
+            viewModel.durableCurrentEditRevision == revisions[2]
+        }
+        viewModel.undo()
+        try await waitUntil("undoing the second restore") {
+            viewModel.durableCurrentEditRevision == revisions[0]
+        }
+        viewModel.undo()
+        try await waitUntil("undoing the first restore") {
+            viewModel.durableCurrentEditRevision == revisions[3]
+        }
+        XCTAssertEqual(viewModel.document.adjustments, [.exposure(ev: 0.4)])
+        XCTAssertEqual(viewModel.durableEditHistory.map(\.revision), revisions)
         await viewModel.shutdown()
     }
 }

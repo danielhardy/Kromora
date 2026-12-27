@@ -100,9 +100,15 @@ final class CoordinatorBoundaryTests: TempDirectoryTestCase {
         var restored = EditDocument()
         restored.adjustments = [.exposure(ev: 0.1)]
         coordinator.adoptHistoryPosition(
-            restored, priorDocuments: [], currentDocument: beforeRestore,
+            restored, currentDocument: beforeRestore,
             previousRevision: 4, restoredRevision: 1, for: assetID
         )
+        XCTAssertNotNil(coordinator.durableNavigationTarget(.undo))
+
+        coordinator.beginGrouping(document: restored)
+        coordinator.recordChange(from: restored, to: beforeRestore)
+        coordinator.recordChange(from: beforeRestore, to: restored)
+        XCTAssertTrue(coordinator.endGrouping(document: restored))
         XCTAssertNotNil(coordinator.durableNavigationTarget(.undo))
 
         var branched = restored

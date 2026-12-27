@@ -93,6 +93,7 @@ final class EditHistoryCoordinatorTests: XCTestCase {
         func selectRevision(_ revision: UInt64, for source: EditSourceReference) async throws {
             calls.append("select")
             if failSelect { throw CocoaError(.fileWriteUnknown) }
+            await passGate()
             current = revision
         }
         func saveSnapshot(_ document: EditDocument, named name: String, for source: EditSourceReference) async throws {
@@ -128,8 +129,9 @@ final class EditHistoryCoordinatorTests: XCTestCase {
         var document = EditDocument()
         var flushResult = true
         var events: [String] = []
-        var adopted: [(EditDocument, [EditDocument], EditDocument)] = []
+        var adopted: [(EditDocument, EditDocument)] = []
         var statuses: [String] = []
+        var persistCurrentDocumentCount = 0
         private var flushContinuation: CheckedContinuation<Void, Never>?
         private var flushEntered: CheckedContinuation<Void, Never>?
         var gateFlush = false
@@ -179,8 +181,9 @@ final class EditHistoryCoordinatorTests: XCTestCase {
                 currentDocument: { host.document },
                 endUndoGrouping: { host.events.append("endGrouping") },
                 flushPersistence: { await host.flush() },
-                adoptRestoredRevision: { document, prior, current, _, _ in
-                    host.adopted.append((document, prior, current))
+                persistCurrentDocument: { host.persistCurrentDocumentCount += 1 },
+                adoptRestoredRevision: { document, current, _, _ in
+                    host.adopted.append((document, current))
                 },
                 adoptNavigatedRevision: { document, _ in host.document = document },
                 reportStatus: { host.statuses.append($0) }
@@ -228,6 +231,30 @@ final class EditHistoryCoordinatorTests: XCTestCase {
         XCTAssertTrue(host.adopted.isEmpty)
         XCTAssertTrue(
             coordinator.failureMessage?.contains("Could not navigate edit history") == true)
+    }
+
+    func testDurableNavigationDoesNotAdoptOverAnEditMadeDuringSelection() async throws {
+        let store = FakeStore()
+        let selected = revision(2, exposure: 0.8)
+        await store.set(revisions: [revision(1, exposure: 0.2), selected], current: 2)
+        let host = Host()
+        host.reference = referenceA
+        host.document = selected.document
+        let coordinator = makeCoordinator(store: store, host: host)
+        await coordinator.refresh()?.value
+        await store.armGate()
+
+        let navigation = coordinator.navigate(1, direction: .undo)
+        await store.waitUntilGateEntered()
+        var newerDocument = EditDocument()
+        newerDocument.light.exposure = 0.9
+        host.document = newerDocument
+        await store.releaseGate()
+        await navigation?.value
+
+        XCTAssertEqual(host.document, newerDocument)
+        XCTAssertTrue(host.adopted.isEmpty)
+        XCTAssertEqual(host.persistCurrentDocumentCount, 1)
     }
 
     func testRefreshIsIgnoredWhenActiveReferenceChangesDuringRead() async throws {
@@ -488,7 +515,7 @@ final class EditHistoryCoordinatorTests: XCTestCase {
         XCTAssertTrue(coordinator.history.isEmpty)
     }
 
-    func testRestoreFlushesBeforeSelectingThenAdoptsWithPriorNonSnapshotDocuments() async throws {
+    func testRestoreFlushesBeforeSelectingAndAdoptsThePreviousDocument() async throws {
         let store = FakeStore()
         await store.set(revisions: [
             revision(1, exposure: 0.1), revision(2, exposure: 0.2, snapshot: "keep"), revision(3, exposure: 0.3),
@@ -503,7 +530,7 @@ final class EditHistoryCoordinatorTests: XCTestCase {
         XCTAssertEqual(Array(host.events.prefix(2)), ["endGrouping", "flush"])
         XCTAssertEqual(host.adopted.count, 1)
         XCTAssertEqual(host.adopted[0].0.light.exposure, 0.1)
-        XCTAssertTrue(host.adopted[0].1.isEmpty)
+        XCTAssertEqual(host.adopted[0].1, EditDocument())
         let calls = await store.calls
         XCTAssertEqual(calls.filter { $0 == "select" }.count, 1)
     }
@@ -526,14 +553,7 @@ final class EditHistoryCoordinatorTests: XCTestCase {
 
         let restored = try XCTUnwrap(host.adopted.last)
         XCTAssertEqual(restored.0.light.exposure, 0.1)
-        XCTAssertEqual((restored.1 + [restored.2]).map(\.light.exposure), [0.1, 0.4])
-
-        var undo = EditHistory()
-        undo.adoptTimeline(before: restored.1 + [restored.2])
-        let undone = try XCTUnwrap(undo.undo(current: restored.0))
-        XCTAssertEqual(undone.light.exposure, 0.4)
-        let redone = try XCTUnwrap(undo.redo(current: undone))
-        XCTAssertEqual(redone.light.exposure, 0.1)
+        XCTAssertEqual(restored.1.light.exposure, 0.4)
     }
 
     func testRestoreAbortsWithoutSelectingWhenFlushFails() async throws {

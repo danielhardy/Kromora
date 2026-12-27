@@ -19,13 +19,6 @@ final class EditorDocumentCoordinator {
         let revision: UInt64
         let document: EditDocument
     }
-    private struct DurableRestoreNavigation {
-        let previousRevision: UInt64
-        let previousDocument: EditDocument
-        let restoredRevision: UInt64
-        let restoredDocument: EditDocument
-        var isAtRestoredRevision: Bool
-    }
     /// Named working-set defaults (docs/architecture/editor-sessions.md). Only clean, inactive,
     /// unpinned sessions are ever evicted, so the resident set may exceed these under pressure.
     static let defaultMaximumResidentSessions = 32
@@ -50,7 +43,6 @@ final class EditorDocumentCoordinator {
     @ObservationIgnored private var nextRevision: UInt64 = 0
     @ObservationIgnored private var nextTick: UInt64 = 0
     @ObservationIgnored private var activeAssetID: PhotoAssetID?
-    @ObservationIgnored private var durableRestoreNavigation: DurableRestoreNavigation?
 
     @ObservationIgnored private(set) var maximumResidentSessions: Int
     @ObservationIgnored private(set) var maximumResidentSessionBytes: Int
@@ -113,7 +105,6 @@ final class EditorDocumentCoordinator {
     /// Select the in-memory history that belongs to a source. The published document itself stays
     /// in `AppViewModel`; this method only changes the value-state companion for that document.
     func activate(session: PhotoEditSession?, for assetID: PhotoAssetID? = nil) {
-        if activeAssetID != assetID { durableRestoreNavigation = nil }
         activeHistory = session?.history ?? EditHistory()
         activeAssetID = assetID
         if let assetID { touch(assetID) }
@@ -122,7 +113,6 @@ final class EditorDocumentCoordinator {
     /// Adopt a durable document after a cold source load. Loading a persisted document starts a
     /// fresh in-memory undo stack, matching the historical AppViewModel behavior.
     func adoptStoredDocument(_ document: EditDocument, for assetID: PhotoAssetID) {
-        durableRestoreNavigation = nil
         activeHistory = EditHistory()
         store(
             PhotoEditSession(document: document, history: activeHistory),
@@ -131,23 +121,16 @@ final class EditorDocumentCoordinator {
 
     func adoptHistoryPosition(
         _ document: EditDocument,
-        priorDocuments: [EditDocument],
         currentDocument: EditDocument,
         previousRevision: UInt64,
         restoredRevision: UInt64,
         for assetID: PhotoAssetID
     ) {
         guard document != currentDocument || previousRevision != restoredRevision else { return }
-        activeHistory = EditHistory()
-        activeHistory.adoptTimeline(before: priorDocuments + [currentDocument])
+        activeHistory.adoptDurableRestore(
+            previousDocument: currentDocument, previousRevision: previousRevision,
+            restoredRevision: restoredRevision)
         activeAssetID = assetID
-        durableRestoreNavigation = DurableRestoreNavigation(
-            previousRevision: previousRevision,
-            previousDocument: currentDocument,
-            restoredRevision: restoredRevision,
-            restoredDocument: document,
-            isAtRestoredRevision: true
-        )
         nextRevision &+= 1
         store(
             PhotoEditSession(document: document, history: activeHistory),
@@ -157,7 +140,6 @@ final class EditorDocumentCoordinator {
     func clearActiveHistory() {
         activeHistory = EditHistory()
         activeAssetID = nil
-        durableRestoreNavigation = nil
     }
 
     /// Record the latest in-memory document for a photo and return its new session revision.
@@ -196,33 +178,37 @@ final class EditorDocumentCoordinator {
     }
 
     func recordChange(from old: EditDocument, to new: EditDocument) {
-        if old != new { durableRestoreNavigation = nil }
         activeHistory.recordChange(from: old, to: new)
     }
 
     func durableNavigationTarget(_ direction: DurableNavigationDirection)
         -> DurableNavigationTarget?
     {
-        guard let navigation = durableRestoreNavigation else { return nil }
-        switch direction {
-        case .undo where navigation.isAtRestoredRevision:
-            return DurableNavigationTarget(
-                revision: navigation.previousRevision, document: navigation.previousDocument)
-        case .redo where !navigation.isAtRestoredRevision:
-            return DurableNavigationTarget(
-                revision: navigation.restoredRevision, document: navigation.restoredDocument)
-        default:
+        guard let entry = activeHistory.durableTarget(for: direction), let link = entry.durableRestore else {
             return nil
+        }
+        switch direction {
+        case .undo:
+            return DurableNavigationTarget(revision: link.previousRevision, document: entry.document)
+        case .redo:
+            return DurableNavigationTarget(revision: link.restoredRevision, document: entry.document)
         }
     }
 
-    func completeDurableNavigation(_ direction: DurableNavigationDirection) {
-        guard var navigation = durableRestoreNavigation else { return }
-        switch direction {
-        case .undo: navigation.isAtRestoredRevision = false
-        case .redo: navigation.isAtRestoredRevision = true
+    func isDurableNavigationCurrent(
+        _ revision: UInt64, direction: DurableNavigationDirection
+    ) -> Bool {
+        durableNavigationTarget(direction)?.revision == revision
+    }
+
+    func completeDurableNavigation(_ direction: DurableNavigationDirection, current: EditDocument) {
+        activeHistory.completeDurableNavigation(direction, current: current)
+        if let activeAssetID {
+            nextRevision &+= 1
+            store(
+                PhotoEditSession(document: current, history: activeHistory),
+                revision: nextRevision, for: activeAssetID)
         }
-        durableRestoreNavigation = navigation
     }
 
     /// Apply a copied document to a destination that is not currently open. This keeps the
@@ -299,25 +285,17 @@ final class EditorDocumentCoordinator {
         evictIfNeeded()
     }
 
-    func undo(
-        current: EditDocument,
-        onDurableNavigation: (DurableNavigationTarget) -> Void = { _ in }
-    ) -> EditDocument? {
-        if let target = durableNavigationTarget(.undo) {
-            onDurableNavigation(target)
-            return nil
-        }
+    func undo(current: EditDocument) -> EditDocument? {
+        if durableNavigationTarget(.undo) != nil { return nil }
+        guard activeHistory.canUndo else { return nil }
+        activeHistory.discardDurableRestoreLinks()
         return activeHistory.undo(current: current)
     }
 
-    func redo(
-        current: EditDocument,
-        onDurableNavigation: (DurableNavigationTarget) -> Void = { _ in }
-    ) -> EditDocument? {
-        if let target = durableNavigationTarget(.redo) {
-            onDurableNavigation(target)
-            return nil
-        }
+    func redo(current: EditDocument) -> EditDocument? {
+        if durableNavigationTarget(.redo) != nil { return nil }
+        guard activeHistory.canRedo else { return nil }
+        activeHistory.discardDurableRestoreLinks()
         return activeHistory.redo(current: current)
     }
 }

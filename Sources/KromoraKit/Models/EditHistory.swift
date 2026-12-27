@@ -17,11 +17,20 @@ struct EditHistory: Sendable, Equatable {
         let document: EditDocument
         let actionName: String?
         let cost: Int
+        let durableRestore: DurableRestore?
 
-        init(document: EditDocument, actionName: String?) {
+        struct DurableRestore: Sendable, Equatable {
+            let previousRevision: UInt64
+            let restoredRevision: UInt64
+        }
+
+        init(
+            document: EditDocument, actionName: String?, durableRestore: DurableRestore? = nil
+        ) {
             self.document = document
             self.actionName = actionName
             self.cost = document.estimatedRetentionBytes
+            self.durableRestore = durableRestore
         }
     }
 
@@ -66,14 +75,79 @@ struct EditHistory: Sendable, Equatable {
         groupingStart = nil
         groupingStartCost = 0
         guard start != document else { return }
+        redoSnapshots.removeAll(keepingCapacity: true)
+        undoSnapshots = undoSnapshots.map {
+            Entry(document: $0.document, actionName: $0.actionName)
+        }
         appendUndo(start, producing: document)
     }
 
     mutating func recordChange(from old: EditDocument, to new: EditDocument) {
         guard old != new else { return }
-        redoSnapshots.removeAll(keepingCapacity: true)
         guard groupingStart == nil else { return }
+        redoSnapshots.removeAll(keepingCapacity: true)
+        undoSnapshots = undoSnapshots.map {
+            Entry(document: $0.document, actionName: $0.actionName)
+        }
         appendUndo(old, producing: new)
+    }
+
+    mutating func adoptDurableRestore(
+        previousDocument: EditDocument, previousRevision: UInt64, restoredRevision: UInt64
+    ) {
+        redoSnapshots.removeAll(keepingCapacity: true)
+        undoSnapshots.append(
+            Entry(
+                document: previousDocument, actionName: nil,
+                durableRestore: .init(
+                    previousRevision: previousRevision, restoredRevision: restoredRevision)
+            ))
+        trim(&undoSnapshots)
+        groupingStart = nil
+        groupingStartCost = 0
+    }
+
+    mutating func discardDurableRestoreLinks() {
+        undoSnapshots = undoSnapshots.map {
+            Entry(document: $0.document, actionName: $0.actionName)
+        }
+        redoSnapshots = redoSnapshots.map {
+            Entry(document: $0.document, actionName: $0.actionName)
+        }
+    }
+
+    func durableTarget(for direction: EditorDocumentCoordinator.DurableNavigationDirection) -> Entry? {
+        switch direction {
+        case .undo: undoSnapshots.last?.durableRestore == nil ? nil : undoSnapshots.last
+        case .redo: redoSnapshots.last?.durableRestore == nil ? nil : redoSnapshots.last
+        }
+    }
+
+    mutating func completeDurableNavigation(
+        _ direction: EditorDocumentCoordinator.DurableNavigationDirection, current: EditDocument
+    ) {
+        switch direction {
+        case .undo:
+            guard let entry = undoSnapshots.last, let link = entry.durableRestore else { return }
+            undoSnapshots.removeLast()
+            redoSnapshots.append(
+                Entry(
+                    document: current, actionName: nil,
+                    durableRestore: .init(
+                        previousRevision: link.previousRevision,
+                        restoredRevision: link.restoredRevision)))
+            trim(&redoSnapshots)
+        case .redo:
+            guard let entry = redoSnapshots.last, let link = entry.durableRestore else { return }
+            redoSnapshots.removeLast()
+            undoSnapshots.append(
+                Entry(
+                    document: current, actionName: nil,
+                    durableRestore: .init(
+                        previousRevision: link.previousRevision,
+                        restoredRevision: link.restoredRevision)))
+            trim(&undoSnapshots)
+        }
     }
 
     mutating func adoptTimeline(before documents: [EditDocument]) {

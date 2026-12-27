@@ -339,18 +339,23 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
                 guard let persistence = self?.persistence else { return false }
                 return await persistence.flush() == .success
             },
+            persistCurrentDocument: { [weak self] in self?.saveActiveDocument(force: true) },
+            isDurableNavigationCurrent: { [weak self] revision, direction in
+                self?.editorDocument.isDurableNavigationCurrent(revision, direction: direction) == true
+            },
             adoptRestoredRevision: {
                 [weak self]
-                restored, priorDocuments, currentDocument,
+                restored, currentDocument,
                 previousRevision, restoredRevision in
                 self?.adoptRestoredEditRevision(
-                    restored, priorDocuments: priorDocuments, currentDocument: currentDocument,
+                    restored, currentDocument: currentDocument,
                     previousRevision: previousRevision, restoredRevision: restoredRevision
                 )
             },
             adoptNavigatedRevision: { [weak self] document, direction in
                 self?.applyHistoryDocument(document, persist: false)
-                self?.editorDocument.completeDurableNavigation(direction)
+                guard let self else { return }
+                self.editorDocument.completeDurableNavigation(direction, current: self.document)
             },
             reportStatus: { [weak self] in self?.statusMessage = $0 }
         )
@@ -3888,26 +3893,22 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     func undo() {
         cancelAutoAdjustment()
         endUndoGrouping()
-        guard
-            let restored = editorDocument.undo(
-                current: document,
-                onDurableNavigation: {
-                    editHistory.navigate($0.revision, direction: .undo)
-                })
-        else { return }
+        if let target = editorDocument.durableNavigationTarget(.undo) {
+            editHistory.navigate(target.revision, direction: .undo)
+            return
+        }
+        guard let restored = editorDocument.undo(current: document) else { return }
         applyHistoryDocument(restored)
     }
 
     func redo() {
         cancelAutoAdjustment()
         endUndoGrouping()
-        guard
-            let restored = editorDocument.redo(
-                current: document,
-                onDurableNavigation: {
-                    editHistory.navigate($0.revision, direction: .redo)
-                })
-        else { return }
+        if let target = editorDocument.durableNavigationTarget(.redo) {
+            editHistory.navigate(target.revision, direction: .redo)
+            return
+        }
+        guard let restored = editorDocument.redo(current: document) else { return }
         applyHistoryDocument(restored)
     }
 

@@ -43,13 +43,17 @@ final class EditHistoryCoordinator {
         /// Wait for pending edits to reach the package. `false` aborts the operation silently; the
         /// persistence coordinator reports its own failure.
         var flushPersistence: @MainActor () async -> Bool
-        /// Move the in-memory session and document to a restored revision. `priorDocuments` are the
-        /// non-snapshot revisions before it, oldest first; the final two values identify the durable
-        /// revision the user left and the revision now selected.
+        /// Requeue the latest live document after a durable selection raced a newer edit.
+        var persistCurrentDocument: @MainActor () -> Void = {}
+        var isDurableNavigationCurrent:
+            @MainActor (UInt64, EditorDocumentCoordinator.DurableNavigationDirection) -> Bool = {
+                _, _ in true
+            }
+        /// Move the in-memory session and document to a restored revision. The revision pair records
+        /// the durable link carried by the resident undo entry.
         var adoptRestoredRevision:
             @MainActor (
-                _ document: EditDocument, _ priorDocuments: [EditDocument],
-                _ currentDocument: EditDocument,
+                _ document: EditDocument, _ currentDocument: EditDocument,
                 _ previousRevision: UInt64, _ restoredRevision: UInt64
             ) -> Void
         var adoptNavigatedRevision:
@@ -224,17 +228,20 @@ final class EditHistoryCoordinator {
             guard await flush(for: reference, abandoning: abandoned) else { return }
             guard revision != currentRevision else { return }
             let currentRevisionBeforeRestore = currentRevision
+            let documentBeforeSelection = environment.currentDocument()
             refreshGeneration &+= 1
             do {
                 try await store.selectRevision(revision, for: reference)
                 guard isCurrent(reference) else { return }
+                guard environment.currentDocument() == documentBeforeSelection else {
+                    environment.persistCurrentDocument()
+                    _ = await environment.flushPersistence()
+                    refresh()
+                    return
+                }
                 currentRevision = revision
-                let priorDocuments =
-                    history
-                    .filter { $0.revision < revision && $0.snapshotName == nil }
-                    .map(\.document)
                 environment.adoptRestoredRevision(
-                    value.document, priorDocuments, environment.currentDocument(),
+                    value.document, environment.currentDocument(),
                     currentRevisionBeforeRestore,
                     revision
                 )
@@ -257,9 +264,21 @@ final class EditHistoryCoordinator {
         guard !isShutDown, let value = history.first(where: { $0.revision == revision }),
               let reference = environment.activeSourceReference() else { return nil }
         return spawnWrite { [self, store, environment] in
+            guard environment.isDurableNavigationCurrent(revision, direction) else { return }
+            guard await flush(
+                for: reference, abandoning: "Could not navigate edit history: pending edits could not be saved"
+            ) else { return }
+            guard environment.isDurableNavigationCurrent(revision, direction) else { return }
+            let documentBeforeSelection = environment.currentDocument()
             do {
                 try await store.selectRevision(revision, for: reference)
                 guard isCurrent(reference) else { return }
+                guard environment.currentDocument() == documentBeforeSelection else {
+                    environment.persistCurrentDocument()
+                    _ = await environment.flushPersistence()
+                    refresh()
+                    return
+                }
                 currentRevision = revision
                 environment.adoptNavigatedRevision(value.document, direction)
                 refresh()
