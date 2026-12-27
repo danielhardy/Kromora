@@ -211,12 +211,14 @@ final class MaskingWorkflowCoordinatorTests: XCTestCase {
         destination.maskingAssetID = PhotoAssetID(rawValue: "asset-1")
 
         coordinator.createSmartMask(.subject)
-        coordinator.cancelInFlightSmartMask()
+        coordinator.cancelSmartMaskAnalysis()
         try? await Task.sleep(for: .milliseconds(150))
 
         XCTAssertTrue(destination.document.localAdjustments.isEmpty)
         XCTAssertNil(coordinator.smartMaskRetryContext)
         XCTAssertNil(coordinator.discoveryState.request)
+        XCTAssertEqual(coordinator.interactionState.resolutionState, .idle)
+        XCTAssertEqual(destination.statusMessages.last, "Mask analysis cancelled")
     }
 
     func testCreateSmartMaskFailurePreparesRetryContext() async {

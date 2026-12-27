@@ -235,7 +235,6 @@ final class PackageSettingsTests: XCTestCase {
             "KromoraSettingsView.swift": "Mac Settings window; mobile settings in P4-13",
             "LibraryCellClickSurface.swift": "NSView click/drag; iOS uses taps/selection mode",
             "MaskPointerSurface.swift": "NSEvent pointer surface; UIKit host is Platform/iOS/UIKitMaskPointerSurface.swift",
-            "MaskingPanel.swift": "Mac masking panel; mobile masks in P4",
             "MenuCommands.swift": "NSMenu commands; iPad commands in P4-10",
             "OnboardingViews.swift": "Mac welcome/tour windows; mobile in P4-13",
             "PreviewSurfaceView+AppKit.swift": "AppKit NSViewRepresentable host and pointer input; UIKit host is PreviewSurfaceView+UIKit.swift, presenter shared",

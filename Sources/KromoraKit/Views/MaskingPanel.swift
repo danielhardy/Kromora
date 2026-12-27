@@ -1,4 +1,3 @@
-#if os(macOS)
 import SwiftUI
 
 /// A reusable image-plus-mask preview. The image is presentation-only; the mask is drawn from the
@@ -182,4 +181,3 @@ struct MaskingPanel: View {
 
     @Environment(\.dismiss) private var dismiss
 }
-#endif

@@ -33,6 +33,7 @@ struct MaskingWorkspace: View {
                 } else {
                     toolPicker
                     creationPrompt
+                    semanticAnalysisStatus
                     renderStatus
                     maskList
                     selectedInspector
@@ -116,11 +117,7 @@ struct MaskingWorkspace: View {
     }
 
     private var availableSmartKinds: [MaskCreationKind] {
-        #if os(iOS)
-            []
-        #else
-            MaskCreationKind.smartKinds
-        #endif
+        MaskCreationKind.smartKinds
     }
 
     private var availableCanvasKinds: [MaskCreationKind] {
@@ -128,11 +125,7 @@ struct MaskingWorkspace: View {
     }
 
     private var availableRangeKinds: [MaskCreationKind] {
-        #if os(iOS)
-            []
-        #else
-            MaskCreationKind.rangeKinds
-        #endif
+        MaskCreationKind.rangeKinds
     }
 
     private var availableAddKinds: [MaskCreationKind] {
@@ -213,6 +206,30 @@ struct MaskingWorkspace: View {
             return selectedGradientKind == .radial
                 ? "Drag the handles to move, resize, or rotate. Drag elsewhere to redraw."
                 : "Drag on the photo to draw a new radial gradient mask."
+        }
+    }
+
+    @ViewBuilder
+    private var semanticAnalysisStatus: some View {
+        if let request = viewModel.maskingWorkflow.discoveryState.request,
+            request.phase == .waiting
+        {
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Creating \(request.title) mask…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                Button("Cancel") { viewModel.cancelMaskAnalysis() }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+                    .accessibilityLabel("Cancel mask analysis")
+            }
+            .padding(9)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Mask analysis in progress")
         }
     }
 
@@ -870,7 +887,7 @@ struct MaskingWorkspace: View {
                         }), range: 0...0.5)
             case .depth(let definition):
                 Text(
-                    "Depth data is unavailable for this photo. Depth range masks need an embedded depth map."
+                    "Depth range masks need embedded depth data. Without it, this mask cannot render."
                 )
                 .font(.caption).foregroundStyle(.secondary)
                 maskSlider(
@@ -909,16 +926,8 @@ struct MaskingWorkspace: View {
         }
     }
 
-    /// Semantic and range controls stay off iOS until those masks can be created there (P4-21).
     static func allowsComponentControls(_ component: MaskComponent) -> Bool {
-        #if os(iOS)
-            switch component.source {
-            case .brush, .linear, .radial: return true
-            case .semantic, .luminance, .color, .depth: return false
-            }
-        #else
-            true
-        #endif
+        true
     }
 
     private func brushSlider(

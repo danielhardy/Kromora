@@ -84,6 +84,30 @@ final class ExportSemanticMaskTests: TempDirectoryTestCase {
         XCTAssertEqual(outcome.failed, 0)
     }
 
+    func testBatchExportWithUnsupportedSemanticMaskLeavesNoFile() async throws {
+        let coordinator = makeCoordinator()
+        let destination = try folder("unsupported-mask")
+        let unavailable = EditDocument(localAdjustments: [
+            LocalAdjustmentLayer(
+                components: [
+                    MaskComponent(source: .semantic(SemanticMaskDefinition(target: .person)))
+                ],
+                adjustments: LocalAdjustments(exposure: 1)
+            )
+        ])
+
+        let outcome = await coordinator.performBatchExport(
+            [try makeItem(document: unavailable)], document: EditDocument(), lut: nil,
+            format: .png, to: destination
+        )
+
+        XCTAssertEqual(outcome.exported, 0)
+        XCTAssertEqual(outcome.failed, 1)
+        XCTAssertFalse(outcome.failures[0].reason.isEmpty)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: destination.path), [])
+        XCTAssertEqual(unavailable.localAdjustments.count, 1)
+    }
+
     func testBatchExportOfInMemorySourceRegeneratesTheSubjectMask() async throws {
         let url = try Fixtures.writeGradientPNG(
             width: width, height: height, named: "memory.png", in: tempDirectory

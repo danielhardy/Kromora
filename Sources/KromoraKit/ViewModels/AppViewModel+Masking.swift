@@ -58,6 +58,8 @@ extension AppViewModel {
 
     func retryMaskAnalysis() { maskingWorkflow.retryMaskAnalysis() }
 
+    func cancelMaskAnalysis() { maskingWorkflow.cancelSmartMaskAnalysis() }
+
     var selectedSemanticTarget: SemanticTarget? { maskingWorkflow.selectedSemanticTarget }
 
     func warmPersonSignals() async { await maskingWorkflow.warmPersonSignals() }

@@ -310,6 +310,7 @@ final class MaskInteractionState {
     func updateHoverPoint(_ point: CGPoint?) { hoverPoint = point }
 
     func beginMaskResolution() { resolutionState = .loading }
+    func resetMaskResolution() { resolutionState = .idle }
     func markMaskResolved() { resolutionState = .ready }
     /// Request a fresh overlay resolution pass, e.g. after Retry warmed the signals backing
     /// the selected semantic mask.

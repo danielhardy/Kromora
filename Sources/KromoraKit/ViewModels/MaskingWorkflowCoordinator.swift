@@ -196,6 +196,13 @@ final class MaskingWorkflowCoordinator {
         smartMaskRetryContext = nil
     }
 
+    func cancelSmartMaskAnalysis() {
+        guard smartMaskCreationTask != nil else { return }
+        cancelInFlightSmartMask()
+        interactionState.resetMaskResolution()
+        destination?.setMaskingStatusMessage("Mask analysis cancelled")
+    }
+
     /// Await completion of the current smart-mask request, if any. Widened to internal (rather
     /// than kept private) so tests can observe cancellation/supersession completion deterministically
     /// instead of polling — same precedent as `RecipeExtractor.buildCube`.
