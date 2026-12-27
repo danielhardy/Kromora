@@ -290,6 +290,8 @@ final class ExportCoordinatorTests: TempDirectoryTestCase {
             statuses.contains { $0.hasPrefix("Skipped broken:") },
             "the failed source should be reported while the batch continues"
         )
+        XCTAssertEqual(outcome.itemResults.map(\.state), [.exported, .failed, .exported])
+        XCTAssertEqual(outcome.itemResults.map(\.name), ["good1", "broken", "good2"])
     }
 
     /// HEIF depends on the host's Image I/O/HEVC encoder. A failure from that optional encoder is
@@ -410,6 +412,7 @@ final class ExportCoordinatorTests: TempDirectoryTestCase {
             FileManager.default.fileExists(
             atPath: folder.appendingPathComponent("third.png").path
         ))
+        XCTAssertEqual(outcome.itemResults.map(\.state), [.exported, .notStarted, .notStarted])
         XCTAssertFalse(
             try FileManager.default.contentsOfDirectory(atPath: folder.path)
                 .contains { $0.hasSuffix(".partial") },

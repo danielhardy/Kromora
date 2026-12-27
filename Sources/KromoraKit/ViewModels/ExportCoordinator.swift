@@ -269,6 +269,15 @@ final class ExportCoordinator {
         let reason: String
     }
 
+    /// The terminal state of one admitted batch item, in selection order.
+    struct BatchItemResult: Equatable, Sendable {
+        enum State: Equatable, Sendable { case exported, failed, notStarted }
+        let name: String
+        let state: State
+        let outputName: String?
+        let reason: String?
+    }
+
     /// Equality compares the counts and flags only; `failures` is diagnostic text, so two outcomes
     /// that failed the same items for different reasons are still the same outcome.
     struct BatchOutcome: Equatable {
@@ -281,12 +290,16 @@ final class ExportCoordinator {
         let editedExportCount: Int
         /// One entry per failed item, in batch order.
         let failures: [ItemFailure]
+        /// Per-item terminal results, including items skipped after cancellation.
+        let itemResults: [BatchItemResult]
 
         init(
             exported: Int, failed: Int, total: Int, cancelled: Bool = false,
-            photosFailed: Int = 0, editedExportCount: Int = 0, failures: [ItemFailure] = []
+            photosFailed: Int = 0, editedExportCount: Int = 0, failures: [ItemFailure] = [],
+            itemResults: [BatchItemResult] = []
         ) {
             self.failures = failures
+            self.itemResults = itemResults
             self.editedExportCount = editedExportCount
             self.exported = exported
             self.failed = failed
@@ -709,6 +722,8 @@ final class ExportCoordinator {
             return BatchOutcome(exported: 0, failed: items.count, total: items.count)
         }
         lastUsedFormat = options.format
+        lastUsedQuality = options.quality
+        if singleOutputName == nil { lastUsedFilenamePolicy = options.filenamePolicy }
         batchProgress = 0
         batchCompleted = 0
         batchTotal = items.count
@@ -726,6 +741,7 @@ final class ExportCoordinator {
         var editedExportCount = 0
         var failures: [ItemFailure] = []
         var cancelled = false
+        var itemResults: [BatchItemResult] = []
 
         // Reserve destinations in selection order before each render starts. The batch remains
         // serial to keep at most one full-resolution raster and encoded Data alive, while the
@@ -759,6 +775,10 @@ final class ExportCoordinator {
                 } catch {
                     failed += 1
                     failures.append(ItemFailure(name: item.name, reason: error.localizedDescription))
+                    itemResults.append(
+                        BatchItemResult(
+                            name: item.name, state: .failed, outputName: nil,
+                            reason: error.localizedDescription))
                     onStatus?("Skipped \(item.name): \(error.localizedDescription)")
                     let done = exported + failed
                     batchCompleted = done
@@ -805,6 +825,10 @@ final class ExportCoordinator {
                     try Task.checkCancellation()
                     guard !isCancellationRequested(jobID) else { throw CancellationError() }
                     exported += 1
+                    itemResults.append(
+                        BatchItemResult(
+                            name: item.name, state: .exported, outputName: dest.lastPathComponent,
+                            reason: nil))
                     if !itemDocument.isIdentity { editedExportCount += 1 }
                     if let photos = options.photos, let delivery = photosDelivery {
                         do {
@@ -824,16 +848,27 @@ final class ExportCoordinator {
                         }
                     }
                 } catch is CancellationError {
+                    // Cancellation can arrive after the atomic move but before the caller resumes.
+                    // That output was never reported as a completed item, so do not leave it behind.
+                    try? FileManager.default.removeItem(at: dest)
                     cancelled = true
                     break
                 } catch {
                     failed += 1
                     failures.append(ItemFailure(name: item.name, reason: error.localizedDescription))
+                    itemResults.append(
+                        BatchItemResult(
+                            name: item.name, state: .failed, outputName: nil,
+                            reason: error.localizedDescription))
                     onStatus?("Skipped \(item.name): \(error.localizedDescription)")
                 }
             } else {
                 failed += 1
                 failures.append(ItemFailure(name: item.name, reason: "source unavailable"))
+                itemResults.append(
+                    BatchItemResult(
+                        name: item.name, state: .failed, outputName: nil,
+                        reason: "source unavailable"))
                 onStatus?("Skipped \(item.name): source unavailable")
             }
 
@@ -844,6 +879,14 @@ final class ExportCoordinator {
         }
 
         cancelled = cancelled || Task.isCancelled || isCancellationRequested(jobID)
+        if cancelled {
+            for item in operationItems.dropFirst(itemResults.count) {
+                itemResults.append(
+                    BatchItemResult(
+                        name: item.name, state: .notStarted, outputName: nil,
+                        reason: "Cancelled before export started"))
+            }
+        }
         let outcome = BatchOutcome(
             exported: exported,
             failed: failed,
@@ -851,7 +894,8 @@ final class ExportCoordinator {
             cancelled: cancelled,
             photosFailed: photosFailed,
             editedExportCount: editedExportCount,
-            failures: failures
+            failures: failures,
+            itemResults: itemResults
         )
         batchProgress = 0
         batchCompleted = 0
