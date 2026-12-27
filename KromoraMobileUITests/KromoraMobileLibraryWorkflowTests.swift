@@ -86,14 +86,26 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         let firstAsset = try XCTUnwrap(value(after: "asset ", in: initialState))
 
         openPhotoInEditor()
-        chooseTool("Light")
-        let exposure = app.sliders["Exposure"].firstMatch
-        XCTAssertTrue(exposure.waitForExistence(timeout: 10))
         let initialEditorState = try XCTUnwrap(element("mobile-photo-editor").value as? String)
-        exposure.adjust(toNormalizedSliderPosition: 0.6)
+        XCTAssertFalse(app.buttons["mobile-edit-undo"].isEnabled)
+        XCTAssertFalse(app.buttons["mobile-edit-redo"].isEnabled)
+        attachEditorScreenshot(named: "KRMA-1463 Light stacked editor")
+        chooseTool("Color")
+        XCTAssertEqual(
+            element("mobile-photo-editor").value as? String, initialEditorState,
+            "Changing tools must preserve the photo and its edit state.")
+        attachEditorScreenshot(named: "KRMA-1463 Color stacked editor")
+        chooseTool("Light")
+        let exposure = app.buttons["Exposure"].firstMatch
+        XCTAssertTrue(exposure.waitForExistence(timeout: 10))
+        exposure.tap()
+        let exposureField = app.textFields["Exposure"].firstMatch
+        XCTAssertTrue(exposureField.waitForExistence(timeout: 5))
+        exposureField.typeText("1.25")
+        app.buttons["Done"].tap()
         wait(
-            for: NSPredicate(format: "value != %@", "+0.00 EV"), on: exposure,
-            "The real Exposure slider commits an edit.")
+            for: NSPredicate(format: "value == %@", "+1.25"), on: exposure,
+            "The dial's exact value entry commits an edit.")
         let canvas = element("mobile-photo-editor")
         wait(
             for: NSPredicate(format: "value != %@", initialEditorState), on: canvas,
@@ -130,12 +142,8 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(libraryButton.waitForExistence(timeout: 5))
         libraryButton.tap()
         openPhotoInEditor(firstGridItem)
-        let next = app.buttons["Next Photo"]
-        wait(
-            for: NSPredicate(format: "isEnabled == true"), on: next,
-            "The second fixture should import as a distinct asset.")
-        next.tap()
         let secondCanvas = element("mobile-photo-editor")
+        secondCanvas.swipeLeft()
         wait(
             for: NSPredicate(format: "value CONTAINS %@", "exposure 0.0,"), on: secondCanvas,
             "Switching assets loads its own edit document.")
@@ -145,7 +153,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             value(after: "revision ", in: secondState), "0",
             "The untouched asset starts at revision zero.")
         XCTAssertEqual(value(after: "saved edit ", in: secondState), "0")
-        app.buttons["Previous Photo"].tap()
+        secondCanvas.swipeRight()
         wait(
             for: NSPredicate(format: "value CONTAINS %@", firstAsset), on: secondCanvas,
             "Switching back restores the first asset.")
@@ -186,7 +194,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         wait(
             for: NSPredicate(format: "value CONTAINS %@", "Original"), on: reopenedReview,
             "Compare presents the original frame.")
-        app.buttons["Show Edited"].tap()
+        app.buttons["mobile-review-before-after"].tap()
         wait(
             for: NSPredicate(format: "value CONTAINS %@", "Edited"), on: reopenedReview,
             "Compare returns to the edited frame.")
@@ -199,7 +207,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertEqual(value(after: "asset ", in: comparedState), firstAsset)
         XCTAssertEqual(value(after: "revision ", in: comparedState), relaunchedRevision)
         XCTAssertEqual(value(after: "saved edit ", in: comparedState), savedEdit)
-        app.buttons["mobile-single-image-export"].tap()
+        chooseShareAction("Export Photo")
         let prepare = app.buttons["Prepare"]
         XCTAssertTrue(prepare.waitForExistence(timeout: 10))
         prepare.tap()
@@ -319,7 +327,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(app.buttons["Show Edited"].exists)
         openPhotoInEditor()
         XCTAssertTrue(
-            app.buttons["Inspect"].waitForExistence(timeout: 10),
+            app.buttons["mobile-tool-light"].waitForExistence(timeout: 10),
             "Review hands off to Edit without opening another document.")
         wait(
             for: NSPredicate(format: "value CONTAINS %@", ", Edited, "),
@@ -328,7 +336,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         if UIDevice.current.userInterfaceIdiom == .pad {
             attachScreenshot(named: "workspace-edit-landscape")
             XCUIDevice.shared.orientation = .portrait
-            XCTAssertTrue(app.buttons["Inspect"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["mobile-tool-light"].waitForExistence(timeout: 5))
             attachScreenshot(named: "workspace-edit-portrait")
         }
 
@@ -465,8 +473,10 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
 
         // Leaving the panel disarms, as choosing another inspector tab does on the Mac.
         chooseTool("Light")
-        app.buttons["Fit"].tap()
-        wait(for: NSPredicate(format: "value ENDSWITH %@", ", Fit"), on: canvas, "Fit resets zoom.")
+        canvas.doubleTap()
+        wait(
+            for: NSPredicate(format: "value ENDSWITH %@", ", Fit"), on: canvas,
+            "A double tap fits the zoomed photo.")
         canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
         wait(
             for: NSPredicate(format: "value CONTAINS %@", "of Fit"), on: canvas,
@@ -558,7 +568,9 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(gradientActions.waitForNonExistence(timeout: 10))
 
         let firstAsset = try XCTUnwrap(value(after: "asset ", in: canvas.value as? String ?? ""))
-        app.buttons["Next Photo"].tap()
+        chooseTool("Light")
+        canvas.swipeLeft()
+        chooseTool("Masks")
         wait(
             for: NSPredicate(format: "NOT value CONTAINS %@", firstAsset), on: canvas,
             "The editor switches to the next asset.")
@@ -604,7 +616,12 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             for: NSPredicate(format: "value CONTAINS %@", "mask strokes 0"), on: canvas,
             "Deleting the mask removes its stroke.")
 
-        app.buttons["Previous Photo"].tap()
+        chooseTool("Light")
+        // The canvas is still zoomed from above, where a drag pans.
+        canvas.doubleTap()
+        wait(for: NSPredicate(format: "value ENDSWITH %@", ", Fit"), on: canvas, "Fitted.")
+        canvas.swipeRight()
+        chooseTool("Masks")
         wait(
             for: NSPredicate(format: "value CONTAINS %@", firstAsset), on: canvas,
             "Switching back restores the first photo.")
@@ -634,9 +651,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         let photo = gridElement(containing: ["kromora-ui-test-import"])
         XCTAssertTrue(photo.waitForExistence(timeout: 30))
         openPhotoInEditor(photo)
-        let export = app.buttons["mobile-single-image-export"]
-        XCTAssertTrue(export.waitForExistence(timeout: 10))
-        export.tap()
+        chooseShareAction("Export Photo")
 
         let prepare = app.buttons["Prepare"]
         XCTAssertTrue(
@@ -676,7 +691,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             "Cancelling delivery keeps the staged export available.")
         XCTAssertTrue(deliver.exists)
         app.buttons["Done"].tap()
-        XCTAssertTrue(export.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["mobile-editor-share"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.alerts.firstMatch.exists)
     }
 
@@ -742,9 +757,9 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         openPhotoInEditor()
         let editor = element("mobile-photo-editor")
         wait(for: zoomed, on: editor, "The Edit transition keeps the photo and its zoom.")
-        app.buttons["Fit"].tap()
-        wait(for: fitted, on: editor, "Fit restores the whole photo.")
-        app.buttons["Inspect"].tap()
+        editor.doubleTap()
+        wait(for: fitted, on: editor, "A double tap fits the whole photo.")
+        editor.doubleTap()
         wait(for: zoomed, on: editor, "Inspect zooms the editor canvas.")
 
         app.buttons["Library"].tap()
@@ -795,11 +810,13 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertEqual(texture.value as? String, "+25")
         app.buttons["mobile-edit-undo"].tap()
         wait(
-            for: NSPredicate(format: "value == %@", "+0"), on: texture,
+            for: NSPredicate(format: "value == %@", "0"), on: texture,
             "One undo should remove the whole numeric entry.")
+        openDetail("effects")
         // The toggle trait changes the element type, so match on the label alone.
         app.descendants(matching: .any)["Advanced Sharpening controls"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Masking"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
 
         let light = app.buttons["Light"]
         chooseTool("Light")
@@ -811,13 +828,13 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         let field = app.textFields["Exposure"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.typeText("2")
-        app.buttons["Next Photo"].tap()
+        element("mobile-photo-editor").swipeLeft()
 
         XCTAssertTrue(
             field.waitForNonExistence(timeout: 10),
             "Changing photo closes the entry without committing it.")
         XCTAssertTrue(exposure.waitForExistence(timeout: 5))
-        XCTAssertEqual(exposure.value as? String, "+0.00 EV")
+        XCTAssertEqual(exposure.value as? String, "0.00")
     }
 
     /// Handles take double-taps only where they are drawn, so the last step also catches a handle
@@ -839,6 +856,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         openPhotoInEditor(photo)
         XCTAssertTrue(app.buttons["Light"].waitForExistence(timeout: 10))
         chooseTool("Light")
+        openDetail("light")
         // The toggle trait changes the element type, so match on the label alone.
         let tone = app.descendants(matching: .any)["Tone"].firstMatch
         XCTAssertTrue(tone.waitForExistence(timeout: 5))
@@ -848,21 +866,16 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(graph.waitForExistence(timeout: 5))
         let points = app.buttons.matching(NSPredicate(format: "label == %@", "Tone curve point"))
         XCTAssertEqual(points.count, 2)
-        // The inspector scrolls inside the mobile panel, and the graph takes its own touches:
-        // scroll the panel from beside Undo, then the inspector from its section title.
+        // The graph takes its own touches, so scroll the sheet from its section title.
         func scroll(from start: XCUICoordinate, by distance: CGFloat) {
             start.press(
                 forDuration: 0.05,
                 thenDragTo: start.withOffset(CGVector(dx: 0, dy: -distance)),
                 withVelocity: .slow, thenHoldForDuration: 0.3)
         }
-        let undo = app.buttons["mobile-edit-undo"]
-        XCTAssertTrue(undo.waitForExistence(timeout: 5))
-        let panelTop = undo.frame.minY - 60
-        scroll(
-            from: app.coordinate(withNormalizedOffset: .zero)
-                .withOffset(CGVector(dx: app.frame.maxX - 40, dy: undo.frame.midY)),
-            by: 160)
+        let done = app.buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        let panelTop = done.frame.maxY
         let toggle = app.descendants(matching: .any)["Tone Curve"].firstMatch
         scroll(
             from: toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)),
@@ -888,7 +901,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         let dragged = try XCTUnwrap(Double(output.value as? String ?? ""))
         XCTAssertEqual(dragged, 0.75, accuracy: 0.04, "A finished drag keeps the new output.")
         attachScreenshot(named: "tone-curve-dragged-point")
-        app.buttons["mobile-edit-undo"].tap()
+        app.buttons["mobile-detail-undo"].tap()
         wait(
             for: NSPredicate(format: "value == %@", "0.50"), on: output,
             "One undo removes the whole drag.")
@@ -919,11 +932,11 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         app.descendants(matching: .any)["Advanced Curve"].firstMatch.tap()
         let region = app.sliders["Highlights"]
         XCTAssertTrue(region.waitForExistence(timeout: 5))
-        if !region.isHittable { scrollFurther() }
+        if region.frame.maxY > app.frame.maxY - 40 { scrollFurther() }
         let neutral = try XCTUnwrap(region.value as? String)
         region.adjust(toNormalizedSliderPosition: 0.9)
         wait(for: NSPredicate(format: "value != %@", neutral), on: region, "The drag applies.")
-        app.buttons["mobile-edit-undo"].tap()
+        app.buttons["mobile-detail-undo"].tap()
         wait(
             for: NSPredicate(format: "value == %@", neutral), on: region,
             "One undo removes the whole parametric drag.")
@@ -1131,13 +1144,20 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         openPhotoInEditor(photo)
         XCTAssertTrue(app.buttons["Color"].waitForExistence(timeout: 10))
         chooseTool("Color")
-        XCTAssertTrue(app.buttons["mobile-edit-undo"].waitForExistence(timeout: 5))
+        openDetail("color")
+        // Half height draws the sheet slightly scaled down, so touch targets are measured at full.
+        let done = app.buttons["Done"]
+        done.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: -160, dy: done.frame.height / 2))
+            .press(
+                forDuration: 0.1,
+                thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)))
 
         // Scrolls from the right margin, clear of the sliders, wheels and arcs.
         func scroll(until element: XCUIElement, by distance: CGFloat) {
             for _ in 0..<12 where !element.isHittable {
                 let start = app.coordinate(withNormalizedOffset: .zero)
-                    .withOffset(CGVector(dx: app.frame.maxX - 6, dy: app.frame.maxY - 120))
+                    .withOffset(CGVector(dx: app.frame.maxX - 14, dy: app.frame.maxY - 120))
                 start.press(
                     forDuration: 0.05,
                     thenDragTo: start.withOffset(CGVector(dx: 0, dy: -distance)),
@@ -1178,13 +1198,13 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         scroll(until: wheel, by: 150)
         // Centred in the inspector, which is the whole width only when the layout is stacked.
         XCTAssertEqual(
-            wheel.frame.midX, element("mobile-edit-panel-picker").frame.midX, accuracy: 1,
+            wheel.frame.midX, app.frame.midX, accuracy: 1,
             "The wheel is centered.")
         let neutral = try XCTUnwrap(wheel.value as? String)
         let start = wheel.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.7))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -60)))
         XCTAssertNotEqual(wheel.value as? String, neutral, "A drag sets hue and saturation.")
-        app.buttons["mobile-edit-undo"].tap()
+        app.buttons["mobile-detail-undo"].tap()
         wait(
             for: NSPredicate(format: "value == %@", neutral), on: wheel,
             "One undo should remove the whole drag.")
@@ -1217,25 +1237,21 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         field.typeText("1\n")
         XCTAssertTrue(exposure.waitForExistence(timeout: 5))
 
-        let transfer = app.buttons["Edit Transfer"].firstMatch
-        transfer.tap()
-        app.buttons["Copy All Edits"].tap()
-        app.buttons["Next Photo"].tap()
+        chooseShareAction("Copy All Edits")
+        element("mobile-photo-editor").swipeLeft()
         wait(
-            for: NSPredicate(format: "value == %@", "+0.00 EV"), on: exposure,
+            for: NSPredicate(format: "value == %@", "0.00"), on: exposure,
             "The second photo starts unedited.")
-        transfer.tap()
-        app.buttons["Paste Edits"].tap()
+        chooseShareAction("Paste Edits")
         wait(
-            for: NSPredicate(format: "value == %@", "+1.00 EV"), on: exposure,
+            for: NSPredicate(format: "value == %@", "+1.00"), on: exposure,
             "Paste applies the copied exposure.")
         app.buttons["mobile-edit-undo"].tap()
         wait(
-            for: NSPredicate(format: "value == %@", "+0.00 EV"), on: exposure,
+            for: NSPredicate(format: "value == %@", "0.00"), on: exposure,
             "One undo removes the whole paste.")
 
-        transfer.tap()
-        app.buttons["Copy Selected Edits…"].tap()
+        chooseShareAction("Copy Selected Edits…")
         let cancel = app.buttons["Cancel"]
         XCTAssertTrue(cancel.waitForExistence(timeout: 5))
         XCUIDevice.shared.orientation = .landscapeLeft
@@ -1271,6 +1287,39 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         let tool = app.buttons[name].firstMatch
         XCTAssertTrue(tool.waitForExistence(timeout: 10), "Missing editor tool \(name).")
         tool.tap()
+    }
+
+    private func chooseShareAction(_ name: String) {
+        let share = app.buttons["mobile-editor-share"]
+        XCTAssertTrue(share.waitForExistence(timeout: 10), "The editor should offer Share.")
+        share.tap()
+        let action = app.buttons[name]
+        XCTAssertTrue(action.waitForExistence(timeout: 5), "Missing share action \(name).")
+        action.tap()
+    }
+
+    /// Opens a dial tool's full panel from the end of its item row.
+    private func openDetail(_ tool: String) {
+        let more = app.buttons["editor-more-\(tool)"]
+        XCTAssertTrue(more.waitForExistence(timeout: 10), "Missing the \(tool) panel.")
+        // It ends the item row, which scrolls sideways.
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        // Asking a scrolled-off chip whether it is hittable is itself a failure, so read its frame.
+        for _ in 0..<6 where !app.frame.contains(CGPoint(x: more.frame.midX, y: more.frame.midY)) {
+            let y = more.frame.midY
+            origin.withOffset(CGVector(dx: app.frame.maxX - 30, dy: y)).press(
+                forDuration: 0.05,
+                thenDragTo: origin.withOffset(CGVector(dx: 30, dy: y)))
+        }
+        more.tap()
+        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 5))
+    }
+
+    private func attachEditorScreenshot(named name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     private func element(_ identifier: String) -> XCUIElement {

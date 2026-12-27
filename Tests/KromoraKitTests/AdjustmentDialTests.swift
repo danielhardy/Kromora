@@ -39,6 +39,52 @@ final class AdjustmentDialTests: TempDirectoryTestCase {
         XCTAssertTrue(EffectsControl.allCases.allSatisfy { $0.range.contains($0.neutral) })
     }
 
+    #if os(macOS)
+    func testSharedEditorDialListsFollowTheExistingAdjustmentModels() {
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine())
+
+        XCTAssertEqual(AdjustmentValue.lightControls(in: viewModel).map(\.id), [
+            "light.exposure", "light.contrast", "light.highlights", "light.shadows",
+            "light.whites", "light.blacks",
+        ])
+        XCTAssertEqual(AdjustmentValue.colorControls(in: viewModel).map(\.title), [
+            "Temperature", "Tint", "Vibrance", "Saturation",
+        ])
+        XCTAssertEqual(AdjustmentValue.effectsControls(in: viewModel).map(\.title), [
+            "Texture", "Clarity", "Dehaze",
+        ])
+        XCTAssertTrue(AdjustmentValue.lightControls(in: viewModel).allSatisfy {
+            $0.range.contains($0.neutral) && $0.value == $0.neutral
+        })
+    }
+    #endif
+
+    #if os(macOS)
+    func testTemperatureDialUsesTheKelvinScaleAndCancelRestoresTheDocument() async throws {
+        let viewModel = try await openedViewModel("temperature.png")
+        let original = viewModel.document
+        let control = AdjustmentValue.whiteBalance(.temperature, in: viewModel)
+        let scale = try XCTUnwrap(control.temperatureScale)
+
+        XCTAssertEqual(control.neutral, 6500)
+        XCTAssertEqual(
+            control.value(atPosition: control.markerPosition(of: 6500, width: 400), width: 400),
+            6500)
+        XCTAssertEqual(
+            control.markerPosition(of: 4000, width: 400),
+            AdjustmentDialMapping.position(
+                of: scale.sliderPosition(for: 4000), width: 400,
+                in: TemperatureSliderMapping.sliderRange),
+            accuracy: 0.001)
+
+        var drag = AdjustmentDrag()
+        drag.move(control, to: 4000)
+        XCTAssertEqual(AdjustmentValue.whiteBalance(.temperature, in: viewModel).value, 4000)
+        drag.cancel()
+        XCTAssertEqual(viewModel.document, original)
+    }
+    #endif
+
     func testTypedEntryRejectsOutOfRangeAndLeavesUnchangedInputAlone() {
         let entry = SliderValueEntry(range: -5...5, fractionDigits: 2)
         XCTAssertEqual(entry.change(from: "5.1", startingText: "0", current: 0),

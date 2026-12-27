@@ -12,6 +12,11 @@ struct AdjustmentValue: Identifiable {
     /// The precision the control saves, matching what its readout shows.
     let step: Double
     let trackStyle: SliderTrackStyle
+    /// Set for a Kelvin control, whose scale is not linear.
+    let temperatureScale: TemperatureSliderMapping?
+    /// False while the photo cannot supply the value yet, such as a RAW whose white balance is
+    /// still being read.
+    let isEnabled: Bool
     @Binding var value: Double
     let reset: () -> Void
     let beginInteraction: () -> Void
@@ -21,8 +26,9 @@ struct AdjustmentValue: Identifiable {
 
     init(
         id: String, sourceKey: String = "", title: String, range: ClosedRange<Double>, neutral: Double,
-        step: Double = 1, trackStyle: SliderTrackStyle = .neutral, value: Binding<Double>,
-        reset: @escaping () -> Void, beginInteraction: @escaping () -> Void,
+        step: Double = 1, trackStyle: SliderTrackStyle = .neutral,
+        temperatureScale: TemperatureSliderMapping? = nil, isEnabled: Bool = true,
+        value: Binding<Double>, reset: @escaping () -> Void, beginInteraction: @escaping () -> Void,
         endInteraction: @escaping () -> Void, captureRestore: @escaping () -> () -> Void
     ) {
         self.id = id
@@ -32,6 +38,8 @@ struct AdjustmentValue: Identifiable {
         self.neutral = neutral
         self.step = step
         self.trackStyle = trackStyle
+        self.temperatureScale = temperatureScale
+        self.isEnabled = isEnabled
         self._value = value
         self.reset = reset
         self.beginInteraction = beginInteraction
@@ -60,6 +68,36 @@ struct AdjustmentValue: Identifiable {
              })
     }
 
+    /// Temperature or Tint. A RAW drives its decoder's neutral and starts from the as-shot value;
+    /// other images drive the post-render node.
+    static func whiteBalance(_ control: AdjustmentControl, in model: AppViewModel) -> Self {
+        precondition(control == .temperature || control == .tint)
+        let isRAW = model.sourceIsRAW
+        let isTemperature = control == .temperature
+        let range = !isRAW
+            ? control.range
+            : isTemperature ? DevelopControl.whiteBalance.range : DevelopControl.tintRange
+        let neutral = !isRAW
+            ? control.sliderMapped(control.neutral)
+            : isTemperature ? model.developNeutral(for: .whiteBalance) : model.developTintNeutral
+        return make(
+            id: "color.\(control == .temperature ? "temperature" : "tint")",
+            title: isTemperature ? "Temperature" : "Tint", range: range, neutral: neutral,
+            trackStyle: isTemperature ? .temperature : .tint,
+            temperatureScale: isTemperature ? TemperatureSliderMapping(kelvinRange: range) : nil,
+            isEnabled: !isRAW || model.capabilities.rawCapabilities != nil, in: model,
+            binding: { model.whiteBalanceBinding(for: control) },
+            reset: { model.resetWhiteBalance(control) },
+            restore: { original, document in
+                if isRAW {
+                    document.rawDevelop.neutralTemperature = original.rawDevelop.neutralTemperature
+                    document.rawDevelop.neutralTint = original.rawDevelop.neutralTint
+                } else {
+                    document.adjustments = original.adjustments
+                }
+            })
+    }
+
     static func effects(_ control: EffectsControl, in model: AppViewModel) -> Self {
         make(id: "effects.\(control.rawValue)", title: control.title, range: control.range,
              neutral: control.neutral, in: model,
@@ -75,7 +113,8 @@ struct AdjustmentValue: Identifiable {
     }
 
     static func colorControls(in model: AppViewModel) -> [Self] {
-        ColorGlobalControl.allCases.map { color($0, in: model) }
+        [whiteBalance(.temperature, in: model), whiteBalance(.tint, in: model)]
+            + ColorGlobalControl.allCases.map { color($0, in: model) }
     }
 
     static func effectsControls(in model: AppViewModel) -> [Self] {
@@ -84,7 +123,9 @@ struct AdjustmentValue: Identifiable {
 
     private static func make(
         id: String, title: String, range: ClosedRange<Double>, neutral: Double,
-        step: Double = 1, trackStyle: SliderTrackStyle = .neutral, in model: AppViewModel,
+        step: Double = 1, trackStyle: SliderTrackStyle = .neutral,
+        temperatureScale: TemperatureSliderMapping? = nil, isEnabled: Bool = true,
+        in model: AppViewModel,
         binding: () -> Binding<Double>, reset: @escaping () -> Void,
         restore: @escaping (EditDocument, inout EditDocument) -> Void
     ) -> Self {
@@ -106,6 +147,8 @@ struct AdjustmentValue: Identifiable {
             neutral: neutral,
             step: step,
             trackStyle: trackStyle,
+            temperatureScale: temperatureScale,
+            isEnabled: isEnabled,
             value: guarded,
             reset: { guard isCurrent() else { return }; reset() },
             beginInteraction: { guard isCurrent() else { return }; model.beginPreviewInteraction() },
@@ -139,12 +182,41 @@ struct AdjustmentValue: Identifiable {
     var isChanged: Bool { abs(value - neutral) > 1e-9 }
     var valueBinding: Binding<Double> { $value }
 
+    /// The value under `x` on a scale `width` wide, snapping to neutral.
+    func value(atPosition x: CGFloat, width: CGFloat) -> Double {
+        guard let temperatureScale else {
+            return AdjustmentDialMapping.value(
+                atPosition: x, width: width, in: range, neutral: neutral)
+        }
+        let neutralPosition = temperatureScale.sliderPosition(for: neutral)
+        let position = AdjustmentDialMapping.value(
+            atPosition: x, width: width, in: TemperatureSliderMapping.sliderRange,
+            neutral: neutralPosition)
+        return position == neutralPosition ? neutral : temperatureScale.kelvinValue(for: position)
+    }
+
+    /// Where the marker for `value` is drawn on a scale `width` wide.
+    func markerPosition(of value: Double, width: CGFloat) -> CGFloat {
+        guard let temperatureScale else {
+            return AdjustmentDialMapping.position(of: value, width: width, in: range)
+        }
+        return AdjustmentDialMapping.position(
+            of: temperatureScale.sliderPosition(for: value), width: width,
+            in: TemperatureSliderMapping.sliderRange)
+    }
+
     /// One VoiceOver adjust action: one hundredth of the range and one undo step. A step that would
     /// pass neutral stops on it.
     func adjust(increment: Bool) {
-        let amount = max((range.upperBound - range.lowerBound) / 100, step)
         let start = value
-        var next = entry.snapped(start + (increment ? amount : -amount))
+        var next: Double
+        if let temperatureScale {
+            let position = temperatureScale.sliderPosition(for: start) + (increment ? 0.01 : -0.01)
+            next = entry.snapped(temperatureScale.kelvinValue(for: position))
+        } else {
+            let amount = max((range.upperBound - range.lowerBound) / 100, step)
+            next = entry.snapped(start + (increment ? amount : -amount))
+        }
         if (start - neutral) * (next - neutral) < 0 { next = neutral }
         beginInteraction()
         value = next
@@ -168,7 +240,9 @@ struct AdjustmentDrag {
             control.beginInteraction()
         }
         guard let held, held.control.identity == control.identity else { return false }
-        let next = held.control.entry.snapped(proposed)
+        // A RAW's as-shot neutral is not a whole number, so snapping must not move off it.
+        let next = proposed == held.control.neutral
+            ? proposed : held.control.entry.snapped(proposed)
         let reachesNeutral = next == held.control.neutral && held.control.value != next
         held.control.value = next
         return reachesNeutral
@@ -278,21 +352,22 @@ private struct AdjustmentScale: View {
                 .padding(.horizontal, AdjustmentDialMapping.inset)
                 Capsule().fill(Color.primary)
                     .frame(width: 2, height: 28)
-                    .position(x: markerX(width: width, value: control.neutral), y: Self.height / 2)
+                    .position(
+                        x: control.markerPosition(of: control.neutral, width: width),
+                        y: Self.height / 2)
                 RoundedRectangle(cornerRadius: 2)
                     .fill(KromoraTheme.primaryAccent)
                     .frame(width: 4, height: 40)
-                    .position(x: markerX(width: width, value: control.value), y: Self.height / 2)
+                    .position(
+                        x: control.markerPosition(of: control.value, width: width),
+                        y: Self.height / 2)
             }
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 6)
                     .updating($isDragActive) { _, active, _ in active = true }
                     .onChanged { gesture in
-                        let next = AdjustmentDialMapping.value(
-                            atPosition: gesture.location.x, width: width,
-                            in: control.range, neutral: control.neutral
-                        )
+                        let next = control.value(atPosition: gesture.location.x, width: width)
                         if drag.move(control, to: next) { neutralSnaps += 1 }
                     }
                     .onEnded { _ in drag.end() }
@@ -315,7 +390,8 @@ private struct AdjustmentScale: View {
         .frame(height: Self.height)
         .overlay(alignment: .bottom) {
             if control.trackStyle != .neutral {
-                let neutralFraction = (control.neutral - control.range.lowerBound)
+                let neutralFraction = control.temperatureScale?.sliderPosition(for: control.neutral)
+                    ?? (control.neutral - control.range.lowerBound)
                     / (control.range.upperBound - control.range.lowerBound)
                 LinearGradient(
                     stops: control.trackStyle.dialStops(neutralFraction: neutralFraction),
@@ -332,10 +408,6 @@ private struct AdjustmentScale: View {
         }
         .onDisappear { drag.cancel() }
         .sensoryFeedback(.impact(weight: .light), trigger: neutralSnaps)
-    }
-
-    private func markerX(width: CGFloat, value: Double) -> CGFloat {
-        AdjustmentDialMapping.position(of: value, width: width, in: control.range)
     }
 }
 
@@ -400,13 +472,17 @@ struct AdjustmentReadout: View {
     }
 }
 
-struct AdjustmentItemRow: View {
+struct AdjustmentItemRow<Leading: View, Trailing: View>: View {
     let controls: [AdjustmentValue]
     @Binding var selection: String
+    /// Actions that belong to the row, before and after the values.
+    @ViewBuilder var leading: Leading
+    @ViewBuilder var trailing: Trailing
 
     var body: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
+                leading
                 ForEach(controls) { control in
                     let isSelected = selection == control.id
                     Button {
@@ -428,11 +504,20 @@ struct AdjustmentItemRow: View {
                     // Colour alone does not reach VoiceOver.
                     .accessibilityValue(control.isChanged ? control.readout : "")
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .accessibilityIdentifier("editor-control-\(control.id)")
                 }
+                trailing
             }
         }
         .scrollIndicators(.hidden)
         .frame(minHeight: 44)
+    }
+}
+
+extension AdjustmentItemRow where Leading == EmptyView, Trailing == EmptyView {
+    init(controls: [AdjustmentValue], selection: Binding<String>) {
+        self.init(controls: controls, selection: selection, leading: { EmptyView() },
+                  trailing: { EmptyView() })
     }
 }
 

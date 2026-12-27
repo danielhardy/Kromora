@@ -8,16 +8,39 @@
         case edit
     }
 
-    private enum MobileEditPanel: String, CaseIterable, Identifiable {
+    /// The tools along the bottom of the editor. Crop is a workspace over the current tool, so it is
+    /// never the selected one.
+    private enum MobileEditTool: String, CaseIterable, Identifiable {
         case light = "Light"
-        case develop = "Develop"
-        case effects = "Effects"
         case color = "Color"
-        case look = "Looks"
+        case effects = "Effects"
+        case looks = "Looks"
         case masks = "Masks"
+        case crop = "Crop"
         case retouch = "Retouch"
 
         var id: Self { self }
+
+        var symbol: String {
+            switch self {
+            case .light: "sun.max"
+            case .color: "drop"
+            case .effects: "sparkle"
+            case .looks: "camera.filters"
+            case .masks: "square.circle"
+            case .crop: "crop"
+            case .retouch: "eraser"
+            }
+        }
+
+        /// What the last chip in a dial tool's item row opens.
+        var detailTitle: String {
+            switch self {
+            case .light: "Curve"
+            case .color: "Mixer & Grading"
+            default: "More"
+            }
+        }
     }
 
     /// Review and Edit share the one active document and preview owned by AppViewModel. The stage only
@@ -36,7 +59,12 @@
         @State private var preferredInspectorWidth: CGFloat = 320
         @GestureState private var resizeStartWidth: CGFloat?
         @State private var isInfoPresented = false
-        @State private var editPanel: MobileEditPanel = .develop
+        @State private var tool: MobileEditTool = .light
+        @State private var selectedAdjustments: [MobileEditTool: String] = [:]
+        /// The tool whose full panel is open in a sheet.
+        @State private var detailTool: MobileEditTool?
+        /// The bottom tools, which grow with the text in them.
+        @ScaledMetric(relativeTo: .caption) private var toolRowHeight: CGFloat = 60
         @State private var exportPresentation: ExportPresentation?
         @State private var batchExportPresentation: BatchExportPresentation?
         @State private var comparison = ReviewComparison()
@@ -116,51 +144,21 @@
                 let roomy = workspace.isRegular
                 // The sheet and the docked pane both show the histogram.
                 let showsInformation = isInfoPresented || (roomy && stage == .review)
-                // The Look browser is a lazy list, which has no height of its own inside a scroll
-                // view. It gets a definite one, and the panel claims enough to show it whole.
-                let browsesLooks = editPanel == .look && !canvasState.isCropToolActive
-                let lookPanelHeight = min(560, geometry.size.height * 0.62)
-                // One stack for both widths, so the canvas keeps its identity across a resize or
-                // rotation and only the columns around it come and go.
-                HStack(spacing: 0) {
-                    if roomy {
-                        FilmstripView(
-                            collection: viewModel.collection, settings: viewModel.settings,
-                            viewModel: viewModel,
-                            onSelect: { index, modifiers in
-                                viewModel.selectCollectionImage(at: index, modifiers: modifiers)
-                            },
-                            axis: .vertical
-                        )
-                        .frame(width: ReviewWorkspaceLayout.filmstripWidth)
-                        .overlay(alignment: .trailing) { Divider() }
-                    }
-                    VStack(spacing: 0) {
-                        canvas
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        // Below the canvas, so the controls never cover pixels and a touch on them
-                        // never reaches the sampling drag.
-                        if viewModel.whiteBalance.isSampling {
-                            WhiteBalanceSampleBar(viewModel: viewModel)
-                        }
-                        if !roomy && stage == .edit {
-                            compactInspector(
-                                lookPanelHeight: lookPanelHeight, browsesLooks: browsesLooks)
-                        }
-                    }
-                    if roomy {
-                        inspectorResizeHandle(workspace)
-                            .zIndex(1)
-                        regularInspector(workspaceHeight: geometry.size.height)
-                            .frame(width: workspace.inspectorWidth)
+                Group {
+                    if stage == .edit {
+                        stackedEditor(size: geometry.size)
+                    } else {
+                        reviewWorkspace(workspace)
                     }
                 }
                 .onChange(of: showsInformation, initial: true) { _, shows in
                     viewModel.isInspectorPresented = shows
+                    // The flag also gates masking, so closing the sheet over Masks reopens it.
+                    if !shows { updateMaskingWorkspace() }
                 }
                 // The docked pane replaces the sheet when the window widens under it.
                 .onChange(of: roomy) { _, isRoomy in
-                    if isRoomy { isInfoPresented = false }
+                    if isRoomy && stage == .review { isInfoPresented = false }
                 }
                 .background(KromoraTheme.canvasBackground)
                 .sheet(
@@ -174,92 +172,6 @@
                         .presentationDetents([.large])
                 }
                 .modifier(SelectiveCopySheetModifier(viewModel: viewModel))
-                .overlay(alignment: .bottomTrailing) {
-                    if stage == .review && !roomy {
-                        Button("Photo information", systemImage: "info.circle") {
-                            isInfoPresented = true
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .padding(12)
-                    }
-                }
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button(action: onBack) {
-                            Label("Library", systemImage: "chevron.backward")
-                        }
-                        .accessibilityHint("Returns to the Library with your selection preserved")
-                    }
-                    ToolbarItem(placement: .principal) {
-                        Text(stage == .review ? "Review" : "Edit")
-                            .font(.headline)
-                    }
-                    ToolbarItemGroup(placement: .topBarTrailing) {
-                        Button("Previous Photo", systemImage: "chevron.left") {
-                            moveSelection(by: -1)
-                        }
-                        .disabled(!viewModel.collection.hasPreviousSelection)
-                        Button("Next Photo", systemImage: "chevron.right") {
-                            moveSelection(by: 1)
-                        }
-                        .disabled(!viewModel.collection.hasNextSelection)
-                        if stage == .review {
-                            Button {
-                                comparison.toggle(in: viewModel)
-                            } label: {
-                                Label(
-                                    showsOriginal ? "Show Edited" : "Show Original",
-                                    systemImage: "circle.lefthalf.filled"
-                                )
-                            }
-                            .accessibilityIdentifier("mobile-review-before-after")
-                            .accessibilityHint(
-                                "Shows the original photo without changing edits")
-                            Button {
-                                comparison.toggleSideBySide(in: viewModel)
-                            } label: {
-                                Label("Side by Side", systemImage: "rectangle.split.2x1")
-                            }
-                            .disabled(!workspace.allowsSideBySide)
-                            .accessibilityIdentifier("mobile-review-side-by-side")
-                            Button("Edit Photo", systemImage: "slider.horizontal.3") {
-                                stage = .edit
-                            }
-                        } else {
-                            Menu("Edit Transfer", systemImage: "doc.on.doc") {
-                                Button("Copy All Edits", systemImage: "doc.on.doc") {
-                                    viewModel.copyAllEdits()
-                                }
-                                Button("Copy Selected Edits…", systemImage: "slider.horizontal.3") {
-                                    viewModel.presentSelectiveCopyDialog()
-                                }
-                                Divider()
-                                Button("Paste Edits", systemImage: "doc.on.clipboard") {
-                                    viewModel.pasteEdits()
-                                }
-                                .disabled(!viewModel.canPasteEdits)
-                            }
-                            .accessibilityIdentifier("mobile-edit-transfer")
-                            Button("Export Selection", systemImage: "square.and.arrow.down") {
-                                let request = viewModel.exportTargetRequest
-                                batchExportPresentation = BatchExportPresentation(request: request)
-                            }
-                            .disabled(
-                                viewModel.isExporting
-                                    || viewModel.collection.selectedAssetIDs.count < 2
-                            )
-                            .accessibilityIdentifier("mobile-batch-export")
-                            Button("Export Photo", systemImage: "square.and.arrow.up") {
-                                // Capture before the sheet suspends this view. Later selection,
-                                // edits or Looks cannot alter the admitted render.
-                                exportPresentation = viewModel.exportSingleRequest.map(
-                                    ExportPresentation.init)
-                            }
-                            .disabled(viewModel.exportSingleRequest == nil || viewModel.isExporting)
-                            .accessibilityIdentifier("mobile-single-image-export")
-                        }
-                    }
-                }
                 .sheet(isPresented: $isInfoPresented) {
                     ReviewInformationView(viewModel: viewModel)
                         .presentationDetents([.medium, .large])
@@ -303,19 +215,30 @@
                     )
                     .presentationDetents([.medium, .large])
                 }
+                .sheet(item: $detailTool) { detail in
+                    detailSheet(detail)
+                }
                 .onChange(of: stage) {
+                    // The editor always opens on Light.
+                    tool = .light
+                    detailTool = nil
                     comparison.dismiss(in: viewModel)
                     viewModel.cancelWhiteBalanceSampling()
                     viewModel.retouchWorkflow.setArmed(false)
                     updateMaskingWorkspace()
                 }
                 // Leaving Retouch disarms its brush, as choosing another tab does on the Mac.
-                .onChange(of: editPanel) { previous, panel in
+                .onChange(of: tool) { previous, _ in
                     if previous == .retouch { viewModel.retouchWorkflow.setArmed(false) }
-                    if panel == .retouch { viewModel.cancelWhiteBalanceSampling() }
+                    viewModel.cancelWhiteBalanceSampling()
                     updateMaskingWorkspace()
                 }
+                // Sampling needs the photo, which the sheet covers.
+                .onChange(of: viewModel.whiteBalance.isSampling) { _, isSampling in
+                    if isSampling { detailTool = nil }
+                }
                 .onChange(of: viewModel.activeAssetID) { _, _ in
+                    detailTool = nil
                     viewModel.cancelMaskGesture()
                     updateMaskingWorkspace()
                 }
@@ -333,69 +256,357 @@
             }
         }
 
-        private func compactInspector(lookPanelHeight: CGFloat, browsesLooks: Bool) -> some View {
-            ScrollView {
-                VStack(spacing: 0) {
-                    if canvasState.isCropToolActive {
-                        cropWorkspace
-                    } else {
-                        editTools(roomy: false)
-                        editPanelPicker
-                        selectedEditPanel(lookPanelHeight: lookPanelHeight)
+        private func reviewWorkspace(_ workspace: ReviewWorkspaceLayout) -> some View {
+            let roomy = workspace.isRegular
+            return HStack(spacing: 0) {
+                if roomy {
+                    FilmstripView(
+                        collection: viewModel.collection, settings: viewModel.settings,
+                        viewModel: viewModel,
+                        onSelect: { index, modifiers in
+                            viewModel.selectCollectionImage(at: index, modifiers: modifiers)
+                        },
+                        axis: .vertical
+                    )
+                    .frame(width: ReviewWorkspaceLayout.filmstripWidth)
+                    .overlay(alignment: .trailing) { Divider() }
+                }
+                canvas
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if roomy {
+                    inspectorResizeHandle(workspace)
+                        .zIndex(1)
+                    ReviewInformationView(viewModel: viewModel)
+                        .frame(width: workspace.inspectorWidth)
+                        .frame(maxHeight: .infinity)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if !roomy {
+                    Button("Photo information", systemImage: "info.circle") {
+                        isInfoPresented = true
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .padding(12)
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(action: onBack) {
+                        Label("Library", systemImage: "chevron.backward")
+                    }
+                    .accessibilityHint("Returns to the Library with your selection preserved")
+                }
+                ToolbarItem(placement: .principal) {
+                    Text("Review").font(.headline)
+                }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button("Previous Photo", systemImage: "chevron.left") {
+                        moveSelection(by: -1)
+                    }
+                    .disabled(!viewModel.collection.hasPreviousSelection)
+                    Button("Next Photo", systemImage: "chevron.right") {
+                        moveSelection(by: 1)
+                    }
+                    .disabled(!viewModel.collection.hasNextSelection)
+                    Button {
+                        comparison.toggle(in: viewModel)
+                    } label: {
+                        Label(
+                            showsOriginal ? "Show Edited" : "Show Original",
+                            systemImage: "circle.lefthalf.filled"
+                        )
+                    }
+                    .accessibilityIdentifier("mobile-review-before-after")
+                    .accessibilityHint("Shows the original photo without changing edits")
+                    Button {
+                        comparison.toggleSideBySide(in: viewModel)
+                    } label: {
+                        Label("Side by Side", systemImage: "rectangle.split.2x1")
+                    }
+                    .disabled(!workspace.allowsSideBySide)
+                    .accessibilityIdentifier("mobile-review-side-by-side")
+                    Button("Edit Photo", systemImage: "slider.horizontal.3") {
+                        stage = .edit
                     }
                 }
             }
-            .frame(minHeight: browsesLooks ? lookPanelHeight : nil, maxHeight: 560)
-            .background(.regularMaterial)
         }
 
-        /// The docked column always runs the full height of the workspace.
-        private func regularInspector(workspaceHeight: CGFloat) -> some View {
+        // MARK: - Stacked editor
+
+        /// The photo takes what the fixed rows leave, so it holds still as the tools change.
+        private func stackedEditor(size: CGSize) -> some View {
+            let isCropping = canvasState.isCropToolActive
+            // The photo gives way first, so a keyboard does not squeeze the panel being typed in.
+            let controlsHeight = max(140, min(250, size.height - toolRowHeight - 144))
+            return VStack(spacing: 0) {
+                editorHeader
+                    .disabled(isCropping)
+                canvas
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                editorControls(height: controlsHeight + (isCropping ? toolRowHeight : 0))
+                    .frame(maxWidth: 700)
+                    .frame(maxWidth: .infinity)
+                if !isCropping { editorToolRow }
+            }
+            .toolbar(.hidden, for: .navigationBar)
+        }
+
+        private var editorHeader: some View {
+            HStack(spacing: 4) {
+                headerButton("Library", systemImage: "chevron.backward", action: onBack)
+                    .accessibilityHint("Returns to the Library with your selection preserved")
+                headerButton("Undo", systemImage: "arrow.uturn.backward") { viewModel.undo() }
+                    .disabled(!viewModel.canUndo)
+                    .accessibilityIdentifier("mobile-edit-undo")
+                headerButton("Redo", systemImage: "arrow.uturn.forward") { viewModel.redo() }
+                    .disabled(!viewModel.canRedo)
+                    .accessibilityIdentifier("mobile-edit-redo")
+                Spacer(minLength: 0)
+                // The histogram's place. It opens the same information the chart will.
+                headerButton("Photo information", systemImage: "chart.bar.xaxis") {
+                    isInfoPresented = true
+                }
+                Spacer(minLength: 0)
+                compareButton
+                shareMenu
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 8)
+        }
+
+        private func headerButton(
+            _ title: String, systemImage: String, action: @escaping () -> Void
+        ) -> some View {
+            Button(action: action) {
+                Label(title, systemImage: systemImage)
+                    .labelStyle(.iconOnly)
+                    .font(.system(size: 19))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+        }
+
+        /// Shows the original only while held. VoiceOver cannot hold, so activating it toggles.
+        private var compareButton: some View {
+            Button {
+            } label: {
+                Image(systemName: "circle.lefthalf.filled")
+                    .font(.system(size: 19))
+                    .foregroundStyle(showsOriginal ? KromoraTheme.primaryAccent : .primary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(
+                HoldButtonStyle { isHeld in
+                    if isHeld != showsOriginal { comparison.toggle(in: viewModel) }
+                }
+            )
+            .accessibilityLabel(showsOriginal ? "Show Edited" : "Compare with Original")
+            .accessibilityHint("Hold to see the original photo without changing edits")
+            .accessibilityAction { comparison.toggle(in: viewModel) }
+            .accessibilityIdentifier("mobile-editor-compare")
+        }
+
+        private var shareMenu: some View {
+            Menu {
+                Button("Export Photo", systemImage: "square.and.arrow.up") {
+                    // Capture before the sheet suspends this view. Later selection, edits or Looks
+                    // cannot alter the admitted render.
+                    exportPresentation = viewModel.exportSingleRequest.map(ExportPresentation.init)
+                }
+                .disabled(viewModel.exportSingleRequest == nil || viewModel.isExporting)
+                .accessibilityIdentifier("mobile-single-image-export")
+                Button("Export Selection", systemImage: "square.and.arrow.down") {
+                    let request = viewModel.exportTargetRequest
+                    batchExportPresentation = BatchExportPresentation(request: request)
+                }
+                .disabled(viewModel.isExporting || viewModel.collection.selectedAssetIDs.count < 2)
+                .accessibilityIdentifier("mobile-batch-export")
+                Divider()
+                Button("Copy All Edits", systemImage: "doc.on.doc") { viewModel.copyAllEdits() }
+                Button("Copy Selected Edits…", systemImage: "slider.horizontal.3") {
+                    viewModel.presentSelectiveCopyDialog()
+                }
+                Button("Paste Edits", systemImage: "doc.on.clipboard") { viewModel.pasteEdits() }
+                    .disabled(!viewModel.canPasteEdits)
+            } label: {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: 19))
+                    .foregroundStyle(KromoraTheme.primaryAccent)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Share")
+            .accessibilityIdentifier("mobile-editor-share")
+        }
+
+        /// Everything between the photo and the tools. Its height is fixed, and what arrives while
+        /// editing (sampling, Auto messages) shares it rather than pushing the photo.
+        @ViewBuilder
+        private func editorControls(height: CGFloat) -> some View {
             Group {
-                if stage == .review {
-                    ReviewInformationView(viewModel: viewModel)
+                if canvasState.isCropToolActive {
+                    ScrollView { cropWorkspace }
                 } else {
-                    ScrollView {
-                        VStack(spacing: 0) {
-                            if canvasState.isCropToolActive {
-                                cropWorkspace
-                            } else {
-                                editTools(roomy: true)
-                                editPanelPicker
-                                selectedEditPanel(lookPanelHeight: workspaceHeight)
-                            }
+                    switch tool {
+                    case .light, .color, .effects:
+                        // Scrolls only where a short window cannot hold the dial and its messages.
+                        ScrollView {
+                            dialControls
+                                .frame(minHeight: height, alignment: .bottom)
+                        }
+                        .scrollBounceBehavior(.basedOnSize)
+                    case .looks, .masks, .retouch, .crop:
+                        VStack(spacing: 4) {
+                            EditorAutoStatus(viewModel: viewModel, showsCancel: true)
+                            hostedPanel
                         }
                     }
-                    .background(.regularMaterial)
                 }
             }
-            .frame(maxHeight: .infinity)
+            .frame(height: height)
+            .clipped()
         }
 
+        private var dialControls: some View {
+            VStack(spacing: 4) {
+                // Sampling adds its bar above the dial, so the values stay readable while choosing.
+                if viewModel.whiteBalance.isSampling {
+                    Text("Touch a neutral area, then select Done to apply")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    WhiteBalanceSampleBar(viewModel: viewModel)
+                } else {
+                    EditorAutoStatus(viewModel: viewModel)
+                }
+                EditorAdjustmentControls(
+                    controls: adjustments,
+                    selection: Binding(
+                        get: { selectedAdjustments[tool] ?? "" },
+                        set: { selectedAdjustments[tool] = $0 })
+                ) {
+                    if tool == .light { EditorAutoAction(viewModel: viewModel) }
+                    if tool == .color { EditorWhiteBalanceActions(viewModel: viewModel) }
+                } trailing: {
+                    Button {
+                        detailTool = tool
+                    } label: {
+                        EditorItemChip(title: tool.detailTitle, systemImage: "ellipsis")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("editor-more-\(tool.rawValue.lowercased())")
+                }
+                // Another tool starts its row from the beginning.
+                .id(tool)
+            }
+        }
+
+        private var adjustments: [AdjustmentValue] {
+            switch tool {
+            case .light: AdjustmentValue.lightControls(in: viewModel)
+            case .color: AdjustmentValue.colorControls(in: viewModel)
+            case .effects: AdjustmentValue.effectsControls(in: viewModel)
+            case .looks, .masks, .crop, .retouch: []
+            }
+        }
+
+        /// Today's panels, for the tools the dial does not cover yet.
         @ViewBuilder
-        private func selectedEditPanel(lookPanelHeight: CGFloat) -> some View {
+        private var hostedPanel: some View {
             Group {
-                switch editPanel {
-                case .light:
-                    LightInspectorView(viewModel: viewModel)
-                case .develop:
-                    DevelopInspectorView(viewModel: viewModel)
-                case .effects:
-                    EffectsInspectorView(viewModel: viewModel)
-                case .color:
-                    ColorInspectorView(viewModel: viewModel)
-                case .look:
+                switch tool {
+                case .looks:
+                    // The lazy Look browser scrolls itself and needs a definite height.
                     LookInspectorView(viewModel: viewModel)
-                        .frame(height: max(320, lookPanelHeight - 150))
                 case .masks:
-                    MaskingWorkspace(viewModel: viewModel)
-                        .frame(minHeight: 440)
+                    ScrollView {
+                        MaskingWorkspace(viewModel: viewModel).frame(minHeight: 440)
+                    }
                 case .retouch:
-                    RetouchInspectorView(viewModel: viewModel)
+                    ScrollView { RetouchInspectorView(viewModel: viewModel) }
+                case .light, .color, .effects, .crop:
+                    EmptyView()
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .id(viewModel.activeAssetID)
+        }
+
+        /// A dial tool's full panel, for the curve, mixer, grading and detail rows.
+        private func detailSheet(_ detail: MobileEditTool) -> some View {
+            NavigationStack {
+                Group {
+                    switch detail {
+                    case .light: LightInspectorView(viewModel: viewModel)
+                    case .color: ColorInspectorView(viewModel: viewModel)
+                    default: EffectsInspectorView(viewModel: viewModel)
+                    }
+                }
+                .id(viewModel.activeAssetID)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    // At full height the sheet covers the editor's own Undo and Redo.
+                    ToolbarItemGroup(placement: .topBarLeading) {
+                        Button("Undo", systemImage: "arrow.uturn.backward") { viewModel.undo() }
+                            .disabled(!viewModel.canUndo)
+                            .accessibilityIdentifier("mobile-detail-undo")
+                        Button("Redo", systemImage: "arrow.uturn.forward") { viewModel.redo() }
+                            .disabled(!viewModel.canRedo)
+                            .accessibilityIdentifier("mobile-detail-redo")
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { detailTool = nil }
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+            // Half height keeps the photo in view, and scrolling stays in the panel.
+            .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+            .presentationContentInteraction(.scrolls)
+            .presentationDragIndicator(.visible)
+        }
+
+        private var editorToolRow: some View {
+            ScrollView(.horizontal) {
+                HStack(spacing: 2) {
+                    ForEach(MobileEditTool.allCases) { item in
+                        Button {
+                            if item == .crop {
+                                viewModel.cancelWhiteBalanceSampling()
+                                viewModel.beginCrop()
+                            } else {
+                                tool = item
+                            }
+                        } label: {
+                            VStack(spacing: 4) {
+                                Image(systemName: item.symbol)
+                                    .font(.system(size: 18))
+                                    .frame(height: 22)
+                                Text(item.rawValue)
+                                    .font(.caption.weight(tool == item ? .semibold : .regular))
+                                    .lineLimit(1)
+                                    .fixedSize()
+                            }
+                            .foregroundStyle(tool == item ? KromoraTheme.primaryAccent : .secondary)
+                            .frame(minWidth: 60, minHeight: 52)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(item.rawValue)
+                        .accessibilityAddTraits(tool == item ? .isSelected : [])
+                        .accessibilityIdentifier("mobile-tool-\(item.rawValue.lowercased())")
+                    }
+                }
+                .padding(.horizontal, 4)
+            }
+            .scrollIndicators(.hidden)
+            // Centered when every tool fits, as in a tall iPad window.
+            .defaultScrollAnchor(.center, for: .alignment)
+            .frame(maxWidth: 700)
+            .frame(height: toolRowHeight)
+            .frame(maxWidth: .infinity)
         }
 
         private func inspectorResizeHandle(_ workspace: ReviewWorkspaceLayout) -> some View {
@@ -537,16 +748,25 @@
             .accessibilityLabel(stage == .review ? "Photo review canvas" : "Photo editing canvas")
             .accessibilityValue(canvasAccessibilityValue)
             .accessibilityHint(
-                "Pinch to zoom, double tap to fit or inspect, and swipe between photos in Review")
+                "Pinch to zoom, double tap to fit or inspect, and swipe between photos")
+            .accessibilityAction(named: Text("Previous Photo")) { moveSelection(by: -1) }
+            .accessibilityAction(named: Text("Next Photo")) { moveSelection(by: 1) }
+            .accessibilityAction(named: Text("Fit Photo")) { viewModel.fitCanvas() }
+            .accessibilityAction(named: Text("Inspect Photo")) {
+                guard imageExtent.width > 0, imageExtent.height > 0 else { return }
+                viewModel.toggleCanvasZoom(
+                    at: CGPoint(x: viewportSize.width / 2, y: viewportSize.height / 2),
+                    viewportSize: viewportSize)
+            }
         }
 
         private func showsRetouchOverlay(in layout: ReviewPaneLayout) -> Bool {
-            stage == .edit && editPanel == .retouch && showsCanvas && !layout.isSplit
+            stage == .edit && tool == .retouch && showsCanvas && !layout.isSplit
                 && !canvasState.isCropToolActive
         }
 
         private func showsMaskOverlays(in layout: ReviewPaneLayout) -> Bool {
-            stage == .edit && editPanel == .masks && showsCanvas && !layout.isSplit
+            stage == .edit && tool == .masks && showsCanvas && !layout.isSplit
                 && !canvasState.isCropToolActive && !showsOriginal
         }
 
@@ -609,7 +829,7 @@
         }
 
         private func updateMaskingWorkspace() {
-            guard stage == .edit, editPanel == .masks else {
+            guard stage == .edit, tool == .masks else {
                 viewModel.cancelMaskGesture()
                 viewModel.closeMaskingWorkspace()
                 return
@@ -775,129 +995,9 @@
                     guard !viewModel.whiteBalance.isSampling else { return }
                     let step = arbiter.dragEnded(
                         translation: value.translation, zoom: canvasState.navigation.zoom,
-                        swipeAllowed: stage == .review)
+                        swipeAllowed: true)
                     if let step { moveSelection(by: step) }
                 }
-        }
-
-        @ViewBuilder
-        private func editTools(roomy: Bool) -> some View {
-            HStack(spacing: 12) {
-                // A phone has no room for four titles, and a wrapped title grows the row until
-                // the panel below it is off screen. Narrow rows keep the icons and their labels.
-                ViewThatFits(in: .horizontal) {
-                    toolButtons
-                    toolButtons.labelStyle(.iconOnly)
-                }
-                .layoutPriority(1)
-                Spacer(minLength: 0)
-                Text(photoName)
-                    .lineLimit(1)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.bordered)
-            .padding(.horizontal)
-            .padding(.vertical, 10)
-            .background(.bar)
-            HStack(spacing: 12) {
-                Button("Undo", systemImage: "arrow.uturn.backward") { viewModel.undo() }
-                    .disabled(!viewModel.canUndo)
-                    .accessibilityIdentifier("mobile-edit-undo")
-                Button("Redo", systemImage: "arrow.uturn.forward") { viewModel.redo() }
-                    .disabled(!viewModel.canRedo)
-                    .accessibilityIdentifier("mobile-edit-redo")
-                Spacer()
-            }
-            .buttonStyle(.bordered)
-            .padding(.horizontal)
-            .padding(.bottom, 8)
-            if viewModel.isAutoAdjustmentInProgress {
-                HStack(spacing: 10) {
-                    ProgressView(value: viewModel.autoLook.autoAdjustmentProgress)
-                        .accessibilityLabel("Auto adjustment progress")
-                    Text(viewModel.autoAdjustmentHelp)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                }
-                .padding(.horizontal)
-                .padding(.vertical, 8)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("mobile-auto-progress")
-            } else if let feedback = autoFeedback {
-                Label(feedback.message, systemImage: feedback.symbol)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal)
-                    .padding(.vertical, 8)
-                    .accessibilityIdentifier("mobile-auto-feedback")
-            }
-        }
-
-        private var toolButtons: some View {
-            HStack(spacing: 12) {
-                Button("Fit", systemImage: "arrow.down.right.and.arrow.up.left") {
-                    viewModel.fitCanvas()
-                }
-                .accessibilityHint("Fit the full photo in the canvas")
-                Button("Inspect", systemImage: "plus.magnifyingglass") {
-                    guard imageExtent.width > 0, imageExtent.height > 0 else { return }
-                    viewModel.toggleCanvasZoom(
-                        at: CGPoint(x: viewportSize.width / 2, y: viewportSize.height / 2),
-                        viewportSize: viewportSize)
-                }
-                .accessibilityHint("Toggle between fit and inspection zoom")
-                Button("Crop", systemImage: "crop.rotate") {
-                    viewModel.cancelWhiteBalanceSampling()
-                    viewModel.beginCrop()
-                }
-                .accessibilityHint("Open crop, rotate, and straighten controls")
-                AutoToolbarButton(isInProgress: viewModel.isAutoAdjustmentInProgress) {
-                    if viewModel.isAutoAdjustmentInProgress {
-                        viewModel.cancelAutoAdjustment()
-                    } else {
-                        viewModel.runAutoAdjustment()
-                    }
-                }
-                .buttonStyle(.bordered)
-                .disabled(
-                    !viewModel.canRunAutoAdjustment && !viewModel.isAutoAdjustmentInProgress
-                )
-                .accessibilityLabel(viewModel.autoLook.autoAdjustmentState.accessibilityLabel)
-                .accessibilityHint(
-                    viewModel.autoLook.autoAdjustmentState.accessibilityHint(
-                        isAvailable: viewModel.canRunAutoAdjustment
-                    )
-                )
-                .accessibilityIdentifier("mobile-auto-adjustment")
-            }
-        }
-
-        /// What the last Auto run has to say once it is no longer running.
-        private var autoFeedback: (message: String, symbol: String)? {
-            let state = viewModel.autoLook.autoAdjustmentState
-            switch state {
-            case .failed: return (state.message, "exclamationmark.triangle")
-            case .completed: return (state.message, "wand.and.stars")
-            case .cancelled: return (state.message, "xmark.circle")
-            case .unavailable where !viewModel.canRunAutoAdjustment:
-                return (state.message, "info.circle")
-            default: return nil
-            }
-        }
-
-        private var editPanelPicker: some View {
-            Picker("Edit controls", selection: $editPanel) {
-                ForEach(MobileEditPanel.allCases) { panel in
-                    Text(panel.rawValue).tag(panel)
-                }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal)
-            .padding(.top, 8)
-            .accessibilityIdentifier("mobile-edit-panel-picker")
         }
 
         /// Steps through the shared filtered ordering, which also faults in the next library page.
@@ -907,6 +1007,16 @@
             } else {
                 viewModel.selectPreviousImage()
             }
+        }
+    }
+
+    /// Reports how long a button is held. A drag off the button, or a cancelled touch, releases it.
+    private struct HoldButtonStyle: ButtonStyle {
+        let onHoldChange: (Bool) -> Void
+
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .onChange(of: configuration.isPressed) { _, isPressed in onHoldChange(isPressed) }
         }
     }
 
