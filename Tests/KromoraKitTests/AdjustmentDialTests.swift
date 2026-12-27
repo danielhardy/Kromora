@@ -1,7 +1,9 @@
+import SwiftUI
 import XCTest
 @testable import KromoraKit
 
-final class AdjustmentDialTests: XCTestCase {
+@MainActor
+final class AdjustmentDialTests: TempDirectoryTestCase {
     func testFixedRangePositionMappingAndNeutralSnap() {
         XCTAssertEqual(
             AdjustmentDialMapping.value(at: 0, width: 200, in: -5...5, neutral: 0), -5
@@ -44,4 +46,135 @@ final class AdjustmentDialTests: XCTestCase {
         XCTAssertEqual(entry.change(from: "0", startingText: "0", current: 0), .success(nil))
         XCTAssertEqual(entry.change(from: "2.5", startingText: "0", current: 0), .success(2.5))
     }
+
+    func testMarkerAndFingerShareOneMapping() {
+        for range in [-100.0...100.0, 0.0...100.0] {
+            for value in [range.lowerBound, 25, range.upperBound] {
+                let x = AdjustmentDialMapping.position(of: value, width: 358, in: range)
+                XCTAssertEqual(
+                    AdjustmentDialMapping.value(atPosition: x, width: 358, in: range, neutral: 0),
+                    value, accuracy: 1e-9)
+            }
+        }
+    }
+
+    // `makeAppViewModel` is a Mac fixture; `MobileDocumentOwnershipTests` drives a drag on iOS.
+    #if os(macOS)
+    func testOneDragIsOneUndoStepAndReportsReachingNeutralOnce() async throws {
+        let viewModel = try await openedViewModel("drag.png")
+        let control = AdjustmentValue.light(.contrast, in: viewModel)
+        var drag = AdjustmentDrag()
+
+        XCTAssertFalse(drag.move(control, to: 12.4))
+        XCTAssertTrue(viewModel.isPreviewInteractionActive)
+        XCTAssertEqual(viewModel.document.light.contrast, 12, "saved at the readout's precision")
+        XCTAssertEqual(control.readout, "+12")
+        XCTAssertTrue(drag.move(control, to: 0))
+        XCTAssertFalse(drag.move(control, to: 0))
+        drag.move(control, to: -30)
+        drag.end()
+
+        XCTAssertEqual(viewModel.document.light.contrast, -30)
+        XCTAssertFalse(viewModel.isPreviewInteractionActive)
+        XCTAssertEqual(viewModel.undoDepth, 1)
+    }
+
+    func testCancelledDragRestoresTheStartingValueWithoutAnUndoStep() async throws {
+        let viewModel = try await openedViewModel("cancel.png")
+        viewModel.updateDocument {
+            $0.light.exposure = 0.5
+            $0.color.saturation = 10
+            $0.effects.clarity = 20
+        }
+        let before = viewModel.document
+        let depth = viewModel.undoDepth
+
+        for control in [
+            AdjustmentValue.light(.exposure, in: viewModel),
+            AdjustmentValue.color(.saturation, in: viewModel),
+            AdjustmentValue.effects(.clarity, in: viewModel),
+        ] {
+            var drag = AdjustmentDrag()
+            drag.move(control, to: -2)
+            XCTAssertNotEqual(viewModel.document, before)
+            drag.cancel()
+            XCTAssertFalse(drag.isActive)
+            XCTAssertEqual(viewModel.document, before, control.title)
+        }
+        XCTAssertFalse(viewModel.isPreviewInteractionActive)
+        XCTAssertEqual(viewModel.undoDepth, depth)
+    }
+
+    func testResetAndVoiceOverAdjustmentsAreOneUndoStepEach() async throws {
+        let viewModel = try await openedViewModel("voiceover.png")
+        let control = AdjustmentValue.light(.contrast, in: viewModel)
+
+        control.adjust(increment: true)
+        XCTAssertEqual(viewModel.document.light.contrast, 2)
+        XCTAssertEqual(viewModel.undoDepth, 1)
+        control.reset()
+        XCTAssertEqual(viewModel.document.light.contrast, 0)
+        XCTAssertEqual(viewModel.undoDepth, 2)
+
+        viewModel.updateDocument { $0.light.contrast = 1 }
+        control.adjust(increment: false)
+        XCTAssertEqual(viewModel.document.light.contrast, 0, "a step stops on neutral")
+        XCTAssertFalse(viewModel.isPreviewInteractionActive)
+    }
+
+    func testDragHeldAcrossAPhotoSwitchWritesToNeitherPhoto() async throws {
+        let viewModel = try await openedViewModel("held-a.png")
+        let outgoing = AdjustmentValue.light(.exposure, in: viewModel)
+        var drag = AdjustmentDrag()
+        drag.move(outgoing, to: 0.5)
+        let sourceA = try XCTUnwrap(viewModel.activeAssetID)
+
+        try await open("held-b.png", in: viewModel)
+        let incoming = AdjustmentValue.light(.exposure, in: viewModel)
+        XCTAssertNotEqual(incoming.identity, outgoing.identity)
+        drag.move(outgoing, to: 1.5)
+        drag.move(incoming, to: 2)
+        drag.end()
+
+        XCTAssertEqual(viewModel.document, EditDocument())
+        XCTAssertEqual(viewModel.editedThumbnailDocument(for: sourceA)?.light.exposure, 0.5)
+        XCTAssertFalse(viewModel.isPreviewInteractionActive)
+
+        // The next drag belongs to the new photo and is one step of its own.
+        drag.move(incoming, to: 1)
+        drag.move(incoming, to: 1.25)
+        drag.end()
+        XCTAssertEqual(viewModel.document.light.exposure, 1.25)
+        XCTAssertEqual(viewModel.undoDepth, 1)
+    }
+
+    #endif
+
+    func testHueRampSpansTheChannelAndWrapsRed() {
+        let stops = SliderTrackStyle.localizedHue(center: 0, halfSpan: 0.1)
+            .dialStops(neutralFraction: 0.5)
+        XCTAssertEqual(stops.map(\.location), [0, 0.25, 0.5, 0.75, 1])
+        XCTAssertEqual(stops.first?.color, Color(hue: 0.9, saturation: 0.9, brightness: 0.92))
+        XCTAssertEqual(stops.last?.color, Color(hue: 0.1, saturation: 0.9, brightness: 0.92))
+    }
+
+    #if os(macOS)
+    private func openedViewModel(_ name: String) async throws -> AppViewModel {
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine())
+        addTeardownBlock { await viewModel.shutdown() }
+        try await open(name, in: viewModel)
+        return viewModel
+    }
+
+    private func open(_ name: String, in viewModel: AppViewModel) async throws {
+        let url = try Fixtures.writeGradientPNG(width: 32, height: 24, named: name, in: tempDirectory)
+        let previous = viewModel.activeAssetID
+        viewModel.openImage(url: url)
+        let deadline = Date().addingTimeInterval(20)
+        while viewModel.activeAssetID == previous || viewModel.sourceImage == nil {
+            guard Date() < deadline else { return XCTFail("\(name) did not open") }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+    #endif
 }

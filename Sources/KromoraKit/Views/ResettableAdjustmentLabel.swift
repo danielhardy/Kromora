@@ -11,6 +11,12 @@ struct ResettableAdjustmentLabel: View {
     var resetActionTitle: String = "Reset to neutral"
     @Environment(\.isEnabled) private var isEnabled
 
+    #if os(macOS)
+        private static let resetGesture = "Double-click"
+    #else
+        private static let resetGesture = "Double-tap"
+    #endif
+
     var body: some View {
         Text(title)
             .font(.caption)
@@ -19,7 +25,7 @@ struct ResettableAdjustmentLabel: View {
             .onTapGesture(count: 2, perform: reset)
             .accessibilityElement()
             .accessibilityLabel(title)
-            .accessibilityHint("Double-click to \(resetActionTitle.lowercased()).")
+            .accessibilityHint("\(Self.resetGesture) to \(resetActionTitle.lowercased()).")
             .accessibilityAction(named: Text(resetActionTitle), reset)
     }
 }

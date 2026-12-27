@@ -1,9 +1,5 @@
 import SwiftUI
 
-#if os(iOS)
-    import UIKit
-#endif
-
 /// A shared description of one editable value. The binding is tied to the photo that was active
 /// when the description was made, so a late event from a removed dial cannot reach a new photo.
 @MainActor
@@ -13,46 +9,65 @@ struct AdjustmentValue: Identifiable {
     let title: String
     let range: ClosedRange<Double>
     let neutral: Double
+    /// The precision the control saves, matching what its readout shows.
+    let step: Double
     let trackStyle: SliderTrackStyle
     @Binding var value: Double
     let reset: () -> Void
     let beginInteraction: () -> Void
     let endInteraction: () -> Void
+    /// Remembers the current value and returns the action that puts it back.
+    let captureRestore: () -> () -> Void
 
     init(
         id: String, sourceKey: String = "", title: String, range: ClosedRange<Double>, neutral: Double,
-        trackStyle: SliderTrackStyle = .neutral, value: Binding<Double>,
+        step: Double = 1, trackStyle: SliderTrackStyle = .neutral, value: Binding<Double>,
         reset: @escaping () -> Void, beginInteraction: @escaping () -> Void,
-        endInteraction: @escaping () -> Void
+        endInteraction: @escaping () -> Void, captureRestore: @escaping () -> () -> Void
     ) {
         self.id = id
         self.sourceKey = sourceKey
         self.title = title
         self.range = range
         self.neutral = neutral
+        self.step = step
         self.trackStyle = trackStyle
         self._value = value
         self.reset = reset
         self.beginInteraction = beginInteraction
         self.endInteraction = endInteraction
+        self.captureRestore = captureRestore
     }
 
     static func light(_ control: LightControl, in model: AppViewModel) -> Self {
         make(id: "light.\(control.rawValue)", title: control.title, range: control.range,
-             neutral: control.neutral, in: model,
-             binding: { model.lightBinding(for: control) }, reset: { model.resetLight(control) })
+             neutral: control.neutral, step: control == .exposure ? 0.01 : 1, in: model,
+             binding: { model.lightBinding(for: control) }, reset: { model.resetLight(control) },
+             restore: { original, document in
+                 control.setting(control.value(in: original.light), in: &document.light)
+             })
     }
 
     static func color(_ control: ColorGlobalControl, in model: AppViewModel) -> Self {
         make(id: "color.\(control.rawValue)", title: control.title, range: control.range,
              neutral: control.neutral, trackStyle: control.trackStyle, in: model,
-             binding: { model.colorBinding(for: control) }, reset: { model.resetColor(control) })
+             binding: { model.colorBinding(for: control) }, reset: { model.resetColor(control) },
+             restore: { original, document in
+                 switch control {
+                 case .vibrance: document.color.vibrance = original.color.vibrance
+                 case .saturation: document.color.saturation = original.color.saturation
+                 }
+             })
     }
 
     static func effects(_ control: EffectsControl, in model: AppViewModel) -> Self {
         make(id: "effects.\(control.rawValue)", title: control.title, range: control.range,
              neutral: control.neutral, in: model,
-             binding: { model.effectsBinding(for: control) }, reset: { model.resetEffects(control) })
+             binding: { model.effectsBinding(for: control) }, reset: { model.resetEffects(control) },
+             restore: { original, document in
+                 document.effects = control.setting(
+                     control.value(in: original.effects), in: document.effects)
+             })
     }
 
     static func lightControls(in model: AppViewModel) -> [Self] {
@@ -69,15 +84,17 @@ struct AdjustmentValue: Identifiable {
 
     private static func make(
         id: String, title: String, range: ClosedRange<Double>, neutral: Double,
-        trackStyle: SliderTrackStyle = .neutral, in model: AppViewModel,
-        binding: () -> Binding<Double>, reset: @escaping () -> Void
+        step: Double = 1, trackStyle: SliderTrackStyle = .neutral, in model: AppViewModel,
+        binding: () -> Binding<Double>, reset: @escaping () -> Void,
+        restore: @escaping (EditDocument, inout EditDocument) -> Void
     ) -> Self {
         let source = model.activeAssetID
+        let isCurrent = { source != nil && model.activeAssetID == source }
         let original = binding()
         let guarded = Binding(
             get: { original.wrappedValue },
             set: { newValue in
-                guard source != nil, model.activeAssetID == source else { return }
+                guard isCurrent() else { return }
                 original.wrappedValue = min(max(newValue, range.lowerBound), range.upperBound)
             }
         )
@@ -87,25 +104,93 @@ struct AdjustmentValue: Identifiable {
             title: title,
             range: range,
             neutral: neutral,
+            step: step,
             trackStyle: trackStyle,
             value: guarded,
-            reset: { guard source != nil, model.activeAssetID == source else { return }; reset() },
-            beginInteraction: { guard source != nil, model.activeAssetID == source else { return }; model.beginPreviewInteraction() },
-            endInteraction: { guard source != nil, model.activeAssetID == source else { return }; model.endPreviewInteraction() }
+            reset: { guard isCurrent() else { return }; reset() },
+            beginInteraction: { guard isCurrent() else { return }; model.beginPreviewInteraction() },
+            endInteraction: { guard isCurrent() else { return }; model.endPreviewInteraction() },
+            captureRestore: {
+                let start = model.document
+                return {
+                    guard isCurrent() else { return }
+                    model.restoreControlAfterCancelledDrag(from: start, copy: restore)
+                }
+            }
         )
     }
 
+    /// Distinguishes one control on one photo. Views key their transient state on it.
+    var identity: String { "\(sourceKey)/\(id)" }
+
+    private var fractionDigits: Int { step < 1 ? 2 : 0 }
+
     var entry: SliderValueEntry {
-        SliderValueEntry(range: range, fractionDigits: range.upperBound <= 10 && range.lowerBound >= -10 ? 2 : 0)
+        SliderValueEntry(range: range, step: step, fractionDigits: fractionDigits)
     }
 
-    var readout: String { entry.editingText(for: value) }
+    var readout: String {
+        let shown = entry.snapped(value)
+        return (shown == 0 ? 0 : shown).formatted(
+            .number.precision(.fractionLength(fractionDigits)).grouping(.never)
+                .sign(strategy: range.lowerBound < 0 ? .always(includingZero: false) : .automatic))
+    }
+
     var isChanged: Bool { abs(value - neutral) > 1e-9 }
     var valueBinding: Binding<Double> { $value }
+
+    /// One VoiceOver adjust action: one hundredth of the range and one undo step. A step that would
+    /// pass neutral stops on it.
+    func adjust(increment: Bool) {
+        let amount = max((range.upperBound - range.lowerBound) / 100, step)
+        let start = value
+        var next = entry.snapped(start + (increment ? amount : -amount))
+        if (start - neutral) * (next - neutral) < 0 { next = neutral }
+        beginInteraction()
+        value = next
+        endInteraction()
+    }
 }
 
-/// Converts a horizontal position into the fixed range shown by the dial.
+/// One drag on one control: one undo step, however many movements it makes. It keeps the control
+/// it started on, so later movement can never retarget another control or photo.
+@MainActor
+struct AdjustmentDrag {
+    private var held: (control: AdjustmentValue, restore: () -> Void)?
+
+    var isActive: Bool { held != nil }
+
+    /// Returns `true` when this movement brings the value onto neutral.
+    @discardableResult
+    mutating func move(_ control: AdjustmentValue, to proposed: Double) -> Bool {
+        if held == nil {
+            held = (control, control.captureRestore())
+            control.beginInteraction()
+        }
+        guard let held, held.control.identity == control.identity else { return false }
+        let next = held.control.entry.snapped(proposed)
+        let reachesNeutral = next == held.control.neutral && held.control.value != next
+        held.control.value = next
+        return reachesNeutral
+    }
+
+    mutating func end() {
+        held?.control.endInteraction()
+        held = nil
+    }
+
+    /// Restores the starting value, for a drag the system cancelled or a dial removed mid-drag.
+    mutating func cancel() {
+        held?.restore()
+        end()
+    }
+}
+
+/// Converts between a horizontal position and the fixed range shown by the dial.
 enum AdjustmentDialMapping {
+    /// Space left at each end of the scale so the marker is never clipped.
+    static let inset: CGFloat = 7
+
     static func value(
         at x: CGFloat, width: CGFloat, in range: ClosedRange<Double>, neutral: Double,
         snapRadius: CGFloat = 0.018
@@ -116,156 +201,202 @@ enum AdjustmentDialMapping {
         if abs(fraction - neutralFraction) <= snapRadius { return neutral }
         return range.lowerBound + Double(fraction) * (range.upperBound - range.lowerBound)
     }
+
+    /// Where the marker for `value` is drawn in a scale `width` wide, including both insets.
+    static func position(of value: Double, width: CGFloat, in range: ClosedRange<Double>) -> CGFloat {
+        let fraction = (value - range.lowerBound) / (range.upperBound - range.lowerBound)
+        return inset + CGFloat(fraction) * max(width - 2 * inset, 0)
+    }
+
+    /// The inverse of `position`, so the marker stays under the finger.
+    static func value(
+        atPosition x: CGFloat, width: CGFloat, in range: ClosedRange<Double>, neutral: Double
+    ) -> Double {
+        value(at: x - inset, width: width - 2 * inset, in: range, neutral: neutral)
+    }
 }
 
-/// Touch sized, fixed-range adjustment control. Compact density retains the familiar 40 pt slider
-/// form for the Mac; touch density draws the scale used by the mobile redesign.
+/// Fixed-range adjustment control. Touch density draws the scale used by the mobile redesign;
+/// compact density is the 40 pt slider row for the Mac.
 struct AdjustmentDial: View {
     enum Density { case touch, compact }
 
     let control: AdjustmentValue
     var density: Density = .touch
-    @State private var isDragging = false
-    @State private var dragStartValue: Double?
 
     var body: some View {
         VStack(spacing: density == .touch ? 4 : 2) {
             AdjustmentReadout(control: control, density: density)
-            if density == .touch { dial } else { compactSlider }
+            switch density {
+            case .touch: AdjustmentScale(control: control)
+            case .compact: compactSlider
+            }
         }
-        .id(control.sourceKey)
-        .onDisappear(perform: cancelInteraction)
+        // A photo or control change discards the drag and any typed text with the old views.
+        .id(control.identity)
+        .frame(minHeight: density == .touch ? nil : 40)
         .accessibilityElement(children: .contain)
     }
 
-    private var dial: some View {
+    private var compactSlider: some View {
+        NeutralOriginSlider(
+            value: control.valueBinding, in: control.range, neutral: control.neutral,
+            step: control.step, trackStyle: control.trackStyle,
+            accessibilityTitle: control.title, accessibilityReadout: control.readout,
+            onEditingChanged: { editing in
+                if editing { control.beginInteraction() } else { control.endInteraction() }
+            },
+            onReset: control.reset
+        )
+        .accessibilityLabel(control.title)
+        .accessibilityValue(control.readout)
+    }
+}
+
+/// The touch scale. It owns the drag, so it must be keyed on `AdjustmentValue.identity`.
+private struct AdjustmentScale: View {
+    let control: AdjustmentValue
+    @State private var drag = AdjustmentDrag()
+    @State private var neutralSnaps = 0
+    // Gesture state also resets when the system cancels a drag, which reports no end.
+    @GestureState private var isDragActive = false
+
+    private static let height: CGFloat = 52
+
+    var body: some View {
         GeometryReader { geometry in
             let width = geometry.size.width
+            let tickCount = max(Int((width - 2 * AdjustmentDialMapping.inset) / 8), 1) + 1
             ZStack {
                 HStack(spacing: 0) {
-                    ForEach(0..<61, id: \.self) { tick in
-                        Capsule().fill(tickColor(tick))
-                            .frame(width: 1, height: tick.isMultiple(of: 5) ? 16 : 8)
-                        if tick != 60 { Spacer(minLength: 0) }
+                    ForEach(0..<tickCount, id: \.self) { tick in
+                        Capsule().fill(Color.secondary.opacity(0.65))
+                            .frame(width: 1, height: 20)
+                        if tick != tickCount - 1 { Spacer(minLength: 0) }
                     }
                 }
-                .padding(.horizontal, 7)
-                Circle().fill(.white.opacity(0.7)).frame(width: 5, height: 5)
-                    .position(x: markerX(width: width, value: control.neutral), y: 26)
+                .padding(.horizontal, AdjustmentDialMapping.inset)
+                Capsule().fill(Color.primary)
+                    .frame(width: 2, height: 28)
+                    .position(x: markerX(width: width, value: control.neutral), y: Self.height / 2)
                 RoundedRectangle(cornerRadius: 2)
-                    .fill(Color.accentColor)
-                    .frame(width: 4, height: 34)
-                    .position(x: markerX(width: width, value: control.value), y: 26)
+                    .fill(KromoraTheme.primaryAccent)
+                    .frame(width: 4, height: 40)
+                    .position(x: markerX(width: width, value: control.value), y: Self.height / 2)
             }
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 6)
+                    .updating($isDragActive) { _, active, _ in active = true }
                     .onChanged { gesture in
-                        if !isDragging {
-                            isDragging = true
-                            dragStartValue = control.value
-                            control.beginInteraction()
-                        }
                         let next = AdjustmentDialMapping.value(
-                            at: gesture.location.x, width: width,
+                            atPosition: gesture.location.x, width: width,
                             in: control.range, neutral: control.neutral
                         )
-                        if next == control.neutral, control.value != control.neutral { neutralHaptic() }
-                        control.value = next
+                        if drag.move(control, to: next) { neutralSnaps += 1 }
                     }
-                    .onEnded { _ in finishInteraction() }
+                    .onEnded { _ in drag.end() }
             )
             .onTapGesture(count: 2, perform: control.reset)
+            // The shapes are not accessibility elements themselves, so the dial declares one.
+            .accessibilityElement()
             .accessibilityLabel(control.title)
             .accessibilityValue(control.readout)
-            .accessibilityHint("Swipe up or down to adjust. Double-tap to reset.")
+            .accessibilityHint("Swipe up or down to adjust.")
             .accessibilityAdjustableAction { direction in
-                control.beginInteraction()
-                let step = max((control.range.upperBound - control.range.lowerBound) / 100, 0.01)
                 switch direction {
-                case .increment: control.value = min(control.value + step, control.range.upperBound)
-                case .decrement: control.value = max(control.value - step, control.range.lowerBound)
+                case .increment: control.adjust(increment: true)
+                case .decrement: control.adjust(increment: false)
                 @unknown default: break
                 }
-                control.endInteraction()
             }
+            .accessibilityAction(named: Text("Reset to neutral"), control.reset)
         }
-        .frame(height: 52)
-        .frame(minHeight: 44)
+        .frame(height: Self.height)
         .overlay(alignment: .bottom) {
             if control.trackStyle != .neutral {
-                AdjustmentGradient(style: control.trackStyle)
-                    .frame(height: 5).padding(.horizontal, 2)
+                let neutralFraction = (control.neutral - control.range.lowerBound)
+                    / (control.range.upperBound - control.range.lowerBound)
+                LinearGradient(
+                    stops: control.trackStyle.dialStops(neutralFraction: neutralFraction),
+                    startPoint: .leading, endPoint: .trailing
+                )
+                .clipShape(Capsule())
+                .frame(height: 5).padding(.horizontal, 2)
+                .accessibilityHidden(true)
             }
         }
-    }
-
-    private var compactSlider: some View {
-        Slider(value: control.valueBinding, in: control.range, onEditingChanged: { editing in
-            if editing { control.beginInteraction() } else { control.endInteraction() }
-        })
-        .frame(minHeight: 44)
-        .accessibilityLabel(control.title)
-    }
-
-    private func tickColor(_ tick: Int) -> Color {
-        let value = control.range.lowerBound + Double(tick) / 60 * (control.range.upperBound - control.range.lowerBound)
-        let active = control.isChanged && ((value >= control.neutral && value <= control.value)
-            || (value <= control.neutral && value >= control.value))
-        return active ? Color.accentColor.opacity(0.9) : Color.secondary.opacity(0.65)
+        // A finished drag has already ended in `onEnded`.
+        .onChange(of: isDragActive) { _, active in
+            if !active { drag.cancel() }
+        }
+        .onDisappear { drag.cancel() }
+        .sensoryFeedback(.impact(weight: .light), trigger: neutralSnaps)
     }
 
     private func markerX(width: CGFloat, value: Double) -> CGFloat {
-        7 + CGFloat((value - control.range.lowerBound) / (control.range.upperBound - control.range.lowerBound)) * (width - 14)
-    }
-
-    private func finishInteraction() {
-        guard isDragging else { return }
-        isDragging = false
-        dragStartValue = nil
-        control.endInteraction()
-    }
-
-    private func cancelInteraction() {
-        guard isDragging else { return }
-        if let dragStartValue { control.value = dragStartValue }
-        finishInteraction()
-    }
-
-    private func neutralHaptic() {
-        #if os(iOS)
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        #endif
+        AdjustmentDialMapping.position(of: value, width: width, in: control.range)
     }
 }
 
+/// Name, value and reset. Tapping the value types an exact one.
 struct AdjustmentReadout: View {
     let control: AdjustmentValue
     var density: AdjustmentDial.Density = .touch
+    @ScaledMetric(relativeTo: .title2) private var touchValueWidth: CGFloat = 80
 
     var body: some View {
+        Group {
+            switch density {
+            case .touch: touchRow
+            case .compact: compactRow
+            }
+        }
+        .id(control.identity)
+    }
+
+    private var touchRow: some View {
         HStack(spacing: 8) {
             Text(control.title)
-                .font(.system(size: density == .touch ? 17 : 13, weight: .semibold))
+                .font(.headline)
                 .lineLimit(1)
+            valueField(
+                width: touchValueWidth, font: .title2.weight(.semibold).monospacedDigit(),
+                alignment: .leading, minHeight: 44)
             Spacer(minLength: 4)
-            SliderValueField(
-                title: control.title, value: control.valueBinding, entry: control.entry,
-                readout: control.readout, width: density == .touch ? 76 : 68,
-                font: .system(size: density == .touch ? 22 : 13, weight: .semibold, design: .monospaced),
-                onEditingChanged: { editing in
-                    if editing { control.beginInteraction() } else { control.endInteraction() }
-                }
-            )
-            .frame(minWidth: 44, minHeight: 44)
             Button(action: control.reset) {
                 Image(systemName: "arrow.counterclockwise")
                     .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Reset \(control.title)")
         }
         .frame(minHeight: 44)
+    }
+
+    private var compactRow: some View {
+        HStack(spacing: 6) {
+            ResettableAdjustmentLabel(title: control.title, reset: control.reset)
+            Spacer(minLength: 4)
+            valueField(
+                width: 68, font: .system(.caption, design: .monospaced),
+                alignment: .trailing, minHeight: nil)
+        }
+    }
+
+    private func valueField(
+        width: CGFloat, font: Font, alignment: Alignment, minHeight: CGFloat?
+    ) -> some View {
+        SliderValueField(
+            title: control.title, value: control.valueBinding, entry: control.entry,
+            readout: control.readout, width: width, font: font,
+            foreground: control.isChanged ? KromoraTheme.primaryAccent : nil,
+            alignment: alignment, minHeight: minHeight,
+            onEditingChanged: { editing in
+                if editing { control.beginInteraction() } else { control.endInteraction() }
+            }
+        )
     }
 }
 
@@ -277,19 +408,26 @@ struct AdjustmentItemRow: View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 ForEach(controls) { control in
+                    let isSelected = selection == control.id
                     Button {
                         selection = control.id
                     } label: {
                         Text(control.title)
-                            .font(.system(size: 14, weight: selection == control.id ? .semibold : .regular))
-                            .foregroundStyle(control.isChanged ? Color.accentColor : .primary)
+                            .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                            .foregroundStyle(
+                                isSelected
+                                    ? Color.primary
+                                    : control.isChanged ? KromoraTheme.primaryAccent : .secondary)
                             .padding(.horizontal, 14)
-                            .frame(minHeight: 44)
-                            .background(selection == control.id ? Color.secondary.opacity(0.22) : .clear,
+                            .frame(minWidth: 44, minHeight: 44)
+                            .background(isSelected ? Color.secondary.opacity(0.22) : .clear,
                                         in: Capsule())
+                            .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityAddTraits(selection == control.id ? .isSelected : [])
+                    // Colour alone does not reach VoiceOver.
+                    .accessibilityValue(control.isChanged ? control.readout : "")
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
         }
@@ -298,24 +436,60 @@ struct AdjustmentItemRow: View {
     }
 }
 
-private struct AdjustmentGradient: View {
-    let style: SliderTrackStyle
-
-    var body: some View {
-        LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing)
-            .clipShape(Capsule())
-    }
-
-    private var colors: [Color] {
-        switch style {
-        case .neutral: [.secondary, .secondary]
-        case .temperature: [.blue, .gray, .orange]
-        case .tint: [.green, .gray, .pink]
-        case .saturation: [.gray.opacity(0.35), .gray, .cyan, .orange]
-        case .vibrance: [.gray.opacity(0.35), .gray, .blue, .purple]
-        case .hue: [.red, .yellow, .green, .cyan, .blue, .purple, .red]
-        case .localizedHue(let center, _): [Color(hue: center - 0.08, saturation: 0.9, brightness: 0.9), .gray, Color(hue: center + 0.08, saturation: 0.9, brightness: 0.9)]
-        case .channelSaturation(let hue): [.gray, Color(hue: hue, saturation: 0.4, brightness: 0.75), Color(hue: hue, saturation: 1, brightness: 0.95)]
+extension SliderTrackStyle {
+    /// The ramps `NeutralOriginSlider` draws on the Mac, as SwiftUI stops.
+    func dialStops(neutralFraction: Double) -> [Gradient.Stop] {
+        func rgb(_ red: Double, _ green: Double, _ blue: Double) -> Color {
+            Color(red: red, green: green, blue: blue)
+        }
+        func hue(_ hue: Double, _ saturation: Double, _ brightness: Double) -> Color {
+            Color(hue: hue - floor(hue), saturation: saturation, brightness: brightness)
+        }
+        func stops(_ pairs: [(Color, Double)]) -> [Gradient.Stop] {
+            pairs.map { Gradient.Stop(color: $0.0, location: $0.1) }
+        }
+        let neutral = min(max(neutralFraction, 0), 1)
+        func threePart(_ lower: Color, _ middle: Color, _ upper: Color) -> [Gradient.Stop] {
+            if neutral <= 0 { return stops([(middle, 0), (upper, 1)]) }
+            if neutral >= 1 { return stops([(lower, 0), (middle, 1)]) }
+            return stops([(lower, 0), (middle, neutral), (upper, 1)])
+        }
+        func intensity(
+            _ reduced: Color, _ middle: Color, _ vividFirst: Color, _ vividLast: Color
+        ) -> [Gradient.Stop] {
+            if neutral <= 0 { return stops([(middle, 0), (vividFirst, 0.55), (vividLast, 1)]) }
+            if neutral >= 1 { return stops([(reduced, 0), (middle, 1)]) }
+            return stops([
+                (reduced, 0), (middle, neutral),
+                (vividFirst, neutral + (1 - neutral) * 0.55), (vividLast, 1),
+            ])
+        }
+        switch self {
+        case .neutral:
+            return []
+        case .temperature:
+            return threePart(rgb(0.08, 0.38, 0.88), rgb(0.56, 0.65, 0.74), rgb(1.00, 0.50, 0.08))
+        case .tint:
+            return threePart(rgb(0.10, 0.72, 0.30), rgb(0.62, 0.68, 0.64), rgb(0.94, 0.16, 0.62))
+        case .saturation:
+            return intensity(
+                rgb(0.28, 0.34, 0.40), rgb(0.55, 0.62, 0.66),
+                rgb(0.00, 0.84, 0.66), rgb(0.96, 0.38, 0.16))
+        case .vibrance:
+            return intensity(
+                rgb(0.30, 0.32, 0.40), rgb(0.55, 0.60, 0.68),
+                rgb(0.06, 0.62, 0.98), rgb(0.90, 0.14, 0.76))
+        case .hue:
+            let wheel: [Color] = [.red, .yellow, .green, .cyan, .blue, .purple, .red]
+            return stops(wheel.enumerated().map { ($0.element, Double($0.offset) / 6) })
+        case .localizedHue(let center, let halfSpan):
+            let span = max(halfSpan, 0.001)
+            return stops([-1, -0.5, 0, 0.5, 1].map {
+                (hue(center + span * $0, 0.9, 0.92), ($0 + 1) / 2)
+            })
+        case .channelSaturation(let channel):
+            return threePart(
+                rgb(0.40, 0.40, 0.42), hue(channel, 0.38, 0.78), hue(channel, 0.95, 0.92))
         }
     }
 }

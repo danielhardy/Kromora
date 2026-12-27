@@ -18,6 +18,10 @@ struct SliderValueField: View {
     let readout: String
     var width: CGFloat = 68
     var font: Font = .system(.caption, design: .monospaced)
+    var foreground: Color?
+    var alignment: Alignment = .trailing
+    /// Grows the tappable readout on touch surfaces; `nil` keeps the text's own height.
+    var minHeight: CGFloat?
     var onEditingChanged: (Bool) -> Void = { _ in }
 
     @State private var isEditing = false
@@ -40,8 +44,9 @@ struct SliderValueField: View {
                 Button(action: beginEditing) {
                     Text(readout)
                         .font(font)
-                        .foregroundStyle(.secondary)
-                        .frame(width: width, alignment: .trailing)
+                        .foregroundStyle(foreground.map(AnyShapeStyle.init) ?? AnyShapeStyle(.secondary))
+                        .frame(width: width, alignment: alignment)
+                        .frame(minHeight: minHeight)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -50,8 +55,10 @@ struct SliderValueField: View {
                 .accessibilityHint("Type an exact value")
             }
         }
-        .frame(width: width, alignment: .trailing)
+        .frame(width: width, alignment: alignment)
     }
+
+    private var textAlignment: TextAlignment { alignment == .leading ? .leading : .trailing }
 
     private var input: some View {
         #if os(macOS)
@@ -65,8 +72,8 @@ struct SliderValueField: View {
         input
             .textFieldStyle(.plain)
             .font(font)
-            .multilineTextAlignment(.trailing)
-            .frame(width: width, alignment: .trailing)
+            .multilineTextAlignment(textAlignment)
+            .frame(width: width, alignment: alignment)
             .focused($isFocused)
             .overlay {
                 RoundedRectangle(cornerRadius: 3)
@@ -75,7 +82,7 @@ struct SliderValueField: View {
                     )
                     .padding(-2)
             }
-            .overlay(alignment: .bottomTrailing) {
+            .overlay(alignment: alignment == .leading ? .bottomLeading : .bottomTrailing) {
                 if let errorMessage {
                     Text(errorMessage)
                         .font(.caption2)

@@ -65,11 +65,12 @@
             try await openPhoto(idA, in: viewModel)
 
             let outgoingControl = AdjustmentValue.light(.exposure, in: viewModel)
-            outgoingControl.beginInteraction()
-            outgoingControl.value = 0.5
+            var drag = AdjustmentDrag()
+            drag.move(outgoingControl, to: 0.5)
             try await openPhoto(idB, in: viewModel)
-            outgoingControl.value = 1.5
-            outgoingControl.endInteraction()
+            drag.move(outgoingControl, to: 1.5)
+            drag.move(AdjustmentValue.light(.exposure, in: viewModel), to: 2)
+            drag.end()
 
             XCTAssertEqual(viewModel.document.light.exposure, 0)
             XCTAssertFalse(viewModel.isPreviewInteractionActive)

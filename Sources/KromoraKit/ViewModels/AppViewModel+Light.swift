@@ -47,6 +47,19 @@ extension AppViewModel {
         }
     }
 
+    /// Put back one control's value after a drag the system cancelled. `copy` moves that value from
+    /// `original` into the current document. Call it inside the drag's undo group.
+    func restoreControlAfterCancelledDrag(
+        from original: EditDocument, copy: (EditDocument, inout EditDocument) -> Void
+    ) {
+        updateDocument(
+            debounced: true, invalidatesComparisonBaseline: false, preservingAutoResult: true
+        ) {
+            copy(original, &$0)
+            $0.lastAutoRunFingerprint = original.lastAutoRunFingerprint
+        }
+    }
+
     /// Replace a curve point while keeping its slot ordered between adjacent controls.
     func setToneCurvePoint(_ point: LightCurvePoint, input: Double? = nil, output: Double? = nil,
                            channel: ToneCurveChannel = .master) {
