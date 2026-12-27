@@ -763,6 +763,34 @@ final class MaskingWorkspaceTests: TempDirectoryTestCase {
                        viewModel.document.localAdjustments.last?.components.first?.id)
     }
 
+    /// The mounted canvas drops an in-flight gesture when the tool changes. Choosing Linear from the
+    /// menu changes the tool too, and must not take the pending gradient with it.
+    func testMountedCanvasKeepsAPendingLinearGradientCreatedFromAnotherTool() async throws {
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine())
+        viewModel.createMask(.brush)
+        viewModel.setMaskTool(.brush)
+        let hosting = NSHostingView(
+            rootView: MaskCanvasOverlay(
+                viewModel: viewModel, maskingState: viewModel.maskInteractionState,
+                sourceSize: CGSize(width: 400, height: 300), crop: .neutral,
+                navigation: CanvasNavigation(), backingScale: 1))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        defer { window.close() }
+        hosting.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(100))
+
+        viewModel.createMask(.linear)
+        hosting.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(100))
+
+        XCTAssertTrue(viewModel.maskInteractionState.hasDraft)
+        XCTAssertTrue(viewModel.maskInteractionState.linearCreationPending)
+    }
+
     func testClickWithoutAValidLinearDragLeavesDocumentAndHistoryUnchanged() {
         let viewModel = makeAppViewModel(engine: FakeRenderEngine())
         viewModel.createMask(.foreground)

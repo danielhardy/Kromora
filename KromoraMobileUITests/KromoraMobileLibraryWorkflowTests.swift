@@ -530,6 +530,23 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             for: NSPredicate(format: "value CONTAINS %@", "mask strokes 1"), on: canvas,
             "The mounted UIKit pointer surface commits a brush stroke.")
 
+        // A gradient chosen while the brush mask is selected stays pending until it is dragged out.
+        addMask.tap()
+        app.buttons["Linear Gradient"].firstMatch.tap()
+        let pendingGradient = app.buttons["Cancel linear gradient creation"]
+        XCTAssertTrue(pendingGradient.waitForExistence(timeout: 10))
+        maskCanvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).press(
+            forDuration: 0.05,
+            thenDragTo: maskCanvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)))
+        XCTAssertTrue(pendingGradient.waitForNonExistence(timeout: 10))
+        let gradientActions = app.buttons["Actions for Linear Gradient"]
+        XCTAssertTrue(gradientActions.waitForExistence(timeout: 10))
+        XCTAssertTrue(
+            app.descendants(matching: .any)["Angle"].firstMatch.waitForExistence(timeout: 10),
+            "The gradient's shape controls are available on iOS.")
+        app.buttons["mobile-edit-undo"].tap()
+        XCTAssertTrue(gradientActions.waitForNonExistence(timeout: 10))
+
         let firstAsset = try XCTUnwrap(value(after: "asset ", in: canvas.value as? String ?? ""))
         app.buttons["Next Photo"].tap()
         wait(

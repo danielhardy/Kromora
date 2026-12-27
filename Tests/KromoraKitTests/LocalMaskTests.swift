@@ -358,4 +358,15 @@ final class MaskInteractionStateTests: XCTestCase {
     func testCanvasToolsIncludeLinearAndRadialGradientsOnEveryPlatform() {
         XCTAssertEqual(MaskingWorkspace.availableTools, MaskInteractionState.Tool.allCases)
     }
+
+    func testBrushAndGradientShapeControlsAreAvailableOnEveryPlatform() {
+        for source: MaskSource in [
+            .brush(BrushMaskDefinition()), .linear(LinearGradientDefinition()),
+            .radial(RadialGradientDefinition()),
+        ] {
+            XCTAssertTrue(
+                MaskingWorkspace.allowsComponentControls(MaskComponent(source: source)),
+                "\(source)")
+        }
+    }
 }

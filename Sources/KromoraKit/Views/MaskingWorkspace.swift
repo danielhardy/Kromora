@@ -573,7 +573,7 @@ struct MaskingWorkspace: View {
     /// in its menu and only surfaces here when it is on, so it can be turned back off.
     @ViewBuilder
     private func componentControls(_ component: MaskComponent, layerID: UUID) -> some View {
-        if allowsComponentControls(component) {
+        if Self.allowsComponentControls(component) {
             if component.isInverted {
                 Toggle(
                     "Invert this part",
@@ -909,10 +909,13 @@ struct MaskingWorkspace: View {
         }
     }
 
-    private func allowsComponentControls(_ component: MaskComponent) -> Bool {
+    /// Semantic and range controls stay off iOS until those masks can be created there (P4-21).
+    static func allowsComponentControls(_ component: MaskComponent) -> Bool {
         #if os(iOS)
-            if case .brush = component.source { return true }
-            return false
+            switch component.source {
+            case .brush, .linear, .radial: return true
+            case .semantic, .luminance, .color, .depth: return false
+            }
         #else
             true
         #endif
@@ -1666,6 +1669,17 @@ private struct LiveBrushStroke: Equatable {
 /// remains responsible for mask pixels; these guides give gradient/brush authors immediate handles
 /// without putting pointer-frequency geometry into AppViewModel's published document.
 struct MaskCanvasOverlay: View {
+    /// How close a press must land to take hold of a handle: 44 pt across under a finger or
+    /// Pencil, pointer-sized on the Mac. Knobs are the rotation and radial center handles; guides
+    /// are the linear bars and the radial edge handles.
+    #if os(iOS)
+        private static let knobHitRadius: CGFloat = 22
+        private static let guideHitRadius: CGFloat = 22
+    #else
+        private static let knobHitRadius: CGFloat = 16
+        private static let guideHitRadius: CGFloat = 14
+    #endif
+
     let viewModel: AppViewModel
     let maskingState: MaskInteractionState
     let sourceSize: CGSize
@@ -1738,6 +1752,9 @@ struct MaskCanvasOverlay: View {
             .accessibilityLabel(canvasAccessibilityLabel)
             .accessibilityValue(canvasAccessibilityValue)
             .onChange(of: maskingState.activeTool) { _, _ in
+                // Choosing Linear from the menu changes the tool too. That pending gradient has
+                // no gesture to drop, and `setMaskTool` already cancels drafts it replaces.
+                guard !maskingState.linearCreationPending else { return }
                 cancelActiveGesture()
             }
             .onDisappear { cancelActiveGesture() }
@@ -2502,7 +2519,7 @@ struct MaskCanvasOverlay: View {
             (.fullStrength, full),
         ]
 
-        if distance(viewportPoint, rotation) <= 22 { return .rotation }
+        if distance(viewportPoint, rotation) <= Self.knobHitRadius { return .rotation }
         let hits = bars.compactMap {
             handle, bar -> (handle: MaskInteractionState.LinearHandle, distance: CGFloat)? in
             let first = CGPoint(
@@ -2512,7 +2529,7 @@ struct MaskCanvasOverlay: View {
                 x: bar.x + normal.x * halfBarLength,
                 y: bar.y + normal.y * halfBarLength)
             let distance = distanceToSegment(viewportPoint, first, second)
-            return distance <= 22 ? (handle, distance) : nil
+            return distance <= Self.guideHitRadius ? (handle, distance) : nil
         }
         return hits.min { $0.distance < $1.distance }?.handle
     }
@@ -2572,8 +2589,8 @@ struct MaskCanvasOverlay: View {
         let rotation = radialRotationHandle(
             definition: definition, center: center, transform: transform
         ).handle
-        if distance(viewportPoint, rotation) <= 22 { return .rotation }
-        if distance(viewportPoint, center) <= 22 { return .center }
+        if distance(viewportPoint, rotation) <= Self.knobHitRadius { return .rotation }
+        if distance(viewportPoint, center) <= Self.knobHitRadius { return .center }
 
         let cardinals: [(MaskInteractionState.RadialHandle, Double)] = [
             (.horizontalRadius, 0), (.verticalRadius, .pi / 2),
@@ -2582,7 +2599,7 @@ struct MaskCanvasOverlay: View {
         for (handle, parameter) in cardinals {
             if let candidate = radialGuidePoint(
                 definition: definition, parameter: parameter, scale: 1, transform: transform),
-                distance(viewportPoint, candidate) <= 22
+                distance(viewportPoint, candidate) <= Self.guideHitRadius
             {
                 return handle
             }
@@ -2594,7 +2611,7 @@ struct MaskCanvasOverlay: View {
         ] {
             if let candidate = radialGuidePoint(
                 definition: definition, parameter: parameter, scale: 1, transform: transform),
-                distance(viewportPoint, candidate) <= 22
+                distance(viewportPoint, candidate) <= Self.guideHitRadius
             {
                 return .corner
             }
@@ -2603,7 +2620,7 @@ struct MaskCanvasOverlay: View {
             let inner = radialGuidePoint(
                 definition: definition, parameter: 0,
                 scale: max(0, 1 - definition.feather), transform: transform),
-            distance(viewportPoint, inner) <= 22
+            distance(viewportPoint, inner) <= Self.guideHitRadius
         {
             return .innerBoundary
         }

@@ -541,6 +541,8 @@
             viewModel.isMaskingWorkspaceActive && viewModel.sourceSize != .zero
                 && (maskingState.showOverlay || maskingState.overlayPreviewTarget != nil)
                 && (maskingState.selectedLayerID != nil || maskingState.hasDraft
+                    // A gradient tool draws a new mask by dragging, so it needs no selection.
+                    || maskingState.activeTool == .linear || maskingState.activeTool == .radial
                     || maskingState.overlayPreviewTarget != nil)
         }
 
