@@ -106,9 +106,7 @@ final class CoordinatorBoundaryTests: TempDirectoryTestCase {
         XCTAssertNotNil(coordinator.durableNavigationTarget(.undo))
 
         coordinator.beginGrouping(document: restored)
-        coordinator.recordChange(from: restored, to: beforeRestore)
-        coordinator.recordChange(from: beforeRestore, to: restored)
-        XCTAssertTrue(coordinator.endGrouping(document: restored))
+        XCTAssertFalse(coordinator.endGrouping(document: restored))
         XCTAssertNotNil(coordinator.durableNavigationTarget(.undo))
 
         var branched = restored

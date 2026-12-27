@@ -27,6 +27,7 @@ final class EditHistoryCoordinatorTests: XCTestCase {
         private var gate: CheckedContinuation<Void, Never>?
         private var gateEntered: CheckedContinuation<Void, Never>?
         private var gating = false
+        private var gatingSelect = false
         private var holdReads = false
         private var heldTotal = 0
         private var heldReads: [Int: CheckedContinuation<Void, Never>] = [:]
@@ -44,6 +45,8 @@ final class EditHistoryCoordinatorTests: XCTestCase {
         }
 
         func armGate() { gating = true }
+        /// Gates the next selection only, letting the history reads before it through.
+        func armSelectGate() { gatingSelect = true }
         /// Suspends until the gated call (history read or snapshot write) has begun.
         func waitUntilGateEntered() async {
             if gate != nil { return }
@@ -90,9 +93,13 @@ final class EditHistoryCoordinatorTests: XCTestCase {
             if fails { throw CocoaError(.fileReadUnknown) }
             return snapshot
         }
+        func currentRevision(for source: EditSourceReference) async throws -> UInt64 {
+            current
+        }
         func selectRevision(_ revision: UInt64, for source: EditSourceReference) async throws {
             calls.append("select")
             if failSelect { throw CocoaError(.fileWriteUnknown) }
+            if gatingSelect { (gatingSelect, gating) = (false, true) }
             await passGate()
             current = revision
         }
@@ -132,6 +139,7 @@ final class EditHistoryCoordinatorTests: XCTestCase {
         var adopted: [(EditDocument, EditDocument)] = []
         var statuses: [String] = []
         var persistCurrentDocumentCount = 0
+        var abandonedNavigations: [EditorDocumentCoordinator.DurableNavigationDirection] = []
         private var flushContinuation: CheckedContinuation<Void, Never>?
         private var flushEntered: CheckedContinuation<Void, Never>?
         var gateFlush = false
@@ -186,6 +194,7 @@ final class EditHistoryCoordinatorTests: XCTestCase {
                     host.adopted.append((document, current))
                 },
                 adoptNavigatedRevision: { document, _ in host.document = document },
+                navigateWithoutRevision: { host.abandonedNavigations.append($0) },
                 reportStatus: { host.statuses.append($0) }
             )
         )
@@ -242,7 +251,7 @@ final class EditHistoryCoordinatorTests: XCTestCase {
         host.document = selected.document
         let coordinator = makeCoordinator(store: store, host: host)
         await coordinator.refresh()?.value
-        await store.armGate()
+        await store.armSelectGate()
 
         let navigation = coordinator.navigate(1, direction: .undo)
         await store.waitUntilGateEntered()
@@ -255,6 +264,55 @@ final class EditHistoryCoordinatorTests: XCTestCase {
         XCTAssertEqual(host.document, newerDocument)
         XCTAssertTrue(host.adopted.isEmpty)
         XCTAssertEqual(host.persistCurrentDocumentCount, 1)
+    }
+
+    func testDurableNavigationSelectsNothingAfterAnEditMadeBeforeSelection() async throws {
+        let store = FakeStore()
+        let current = revision(2, exposure: 0.8)
+        await store.set(revisions: [revision(1, exposure: 0.2), current], current: 2)
+        let host = Host()
+        host.reference = referenceA
+        host.document = current.document
+        let coordinator = makeCoordinator(store: store, host: host)
+        await store.armGate()
+
+        let navigation = coordinator.navigate(1, direction: .undo)
+        await store.waitUntilGateEntered()
+        host.document.light.exposure = 0.9
+        await store.releaseGate()
+        await navigation?.value
+
+        let calls = await store.calls
+        XCTAssertFalse(calls.contains("select"))
+        XCTAssertEqual(host.document.light.exposure, 0.9)
+    }
+
+    func testDurableNavigationReadsTheTargetFromTheStoreWhenTheCachedListIsStale() async throws {
+        let store = FakeStore()
+        let host = Host()
+        host.reference = referenceA
+        let coordinator = makeCoordinator(store: store, host: host)
+        await store.set(
+            revisions: [revision(1, exposure: 0.1), revision(2, exposure: 0.8)], current: 1)
+
+        await coordinator.navigate(2, direction: .redo)?.value
+
+        XCTAssertEqual(host.document.light.exposure, 0.8)
+        XCTAssertTrue(host.abandonedNavigations.isEmpty)
+    }
+
+    func testDurableNavigationToAMissingRevisionFallsBackInsteadOfDoingNothing() async throws {
+        let store = FakeStore()
+        await store.set(revisions: [revision(1, exposure: 0.1)], current: 1)
+        let host = Host()
+        host.reference = referenceA
+        let coordinator = makeCoordinator(store: store, host: host)
+
+        await coordinator.navigate(9, direction: .undo)?.value
+
+        XCTAssertEqual(host.abandonedNavigations, [.undo])
+        let calls = await store.calls
+        XCTAssertFalse(calls.contains("select"))
     }
 
     func testRefreshIsIgnoredWhenActiveReferenceChangesDuringRead() async throws {

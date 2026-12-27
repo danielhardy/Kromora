@@ -970,6 +970,92 @@ final class EditPersistenceIntegrationTests: TempDirectoryTestCase {
         XCTAssertEqual(viewModel.durableEditHistory.map(\.revision), revisions)
         await viewModel.shutdown()
     }
+
+    /// A photo with three flushed exposure revisions (0.1, 0.2, 0.3) and a refreshed history.
+    private func makeRestorableLibrary(prefix: String) async throws -> (AppViewModel, [UInt64]) {
+        let imageURL = try Fixtures.writeGradientPNG(
+            width: 32, height: 24, named: "\(prefix).png", in: tempDirectory
+        )
+        let container = makeEditPackageFixture()
+        try container.register(imageURL)
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine(), editStore: container.store())
+        viewModel.openImage(url: imageURL)
+        try await waitUntil("the restorable image") { viewModel.sourceImage != nil }
+        try registerLoadedPhotos(in: viewModel, url: imageURL, with: container)
+        var revisions: [UInt64] = []
+        for exposure in [0.1, 0.2, 0.3] {
+            viewModel.updateDocument { $0.adjustments = [.exposure(ev: exposure)] }
+            let flush = await viewModel.flushPendingWrites()
+            XCTAssertEqual(flush, .success)
+            await viewModel.editHistory.refresh()?.value
+            revisions.append(viewModel.durableCurrentEditRevision)
+        }
+        return (viewModel, revisions)
+    }
+
+    func testUndoOfRestoreReturnsAnEditThatWasStillUnsaved() async throws {
+        let (viewModel, revisions) = try await makeRestorableLibrary(prefix: "restore-unsaved")
+        viewModel.updateDocument { $0.adjustments = [.exposure(ev: 0.4)] }
+        viewModel.restoreEditRevision(revisions[0])
+        try await waitUntil("restoring over an unsaved edit") {
+            viewModel.durableCurrentEditRevision == revisions[0]
+        }
+        await viewModel.editHistory.refresh()?.value
+        let listed = viewModel.durableEditHistory.map(\.revision)
+        XCTAssertEqual(listed.count, 4)
+
+        viewModel.undo()
+        try await waitUntil("undo selecting the unsaved edit's revision") {
+            viewModel.durableCurrentEditRevision == listed.last
+        }
+        XCTAssertEqual(viewModel.document.adjustments, [.exposure(ev: 0.4)])
+        XCTAssertEqual(viewModel.durableEditHistory.map(\.revision), listed)
+        await viewModel.shutdown()
+    }
+
+    func testAnUntouchedGestureAfterRestoreWritesNothingAndKeepsTheDurableUndo() async throws {
+        let (viewModel, revisions) = try await makeRestorableLibrary(prefix: "restore-idle-gesture")
+        viewModel.restoreEditRevision(revisions[0])
+        try await waitUntil("restoring before an idle gesture") {
+            viewModel.durableCurrentEditRevision == revisions[0]
+        }
+        viewModel.beginUndoGrouping()
+        viewModel.endUndoGrouping()
+        let flush = await viewModel.flushPendingWrites()
+        XCTAssertEqual(flush, .success)
+        await viewModel.editHistory.refresh()?.value
+        XCTAssertEqual(viewModel.durableEditHistory.map(\.revision), revisions)
+
+        viewModel.undo()
+        try await waitUntil("undo after an idle gesture") {
+            viewModel.durableCurrentEditRevision == revisions[2]
+        }
+        XCTAssertEqual(viewModel.document.adjustments, [.exposure(ev: 0.3)])
+        await viewModel.shutdown()
+    }
+
+    func testUndoAfterAThereAndBackGestureStillReturnsThePreRestoreEdit() async throws {
+        let (viewModel, revisions) = try await makeRestorableLibrary(prefix: "restore-round-trip")
+        viewModel.restoreEditRevision(revisions[0])
+        try await waitUntil("restoring before a round-trip gesture") {
+            viewModel.durableCurrentEditRevision == revisions[0]
+        }
+        let restored = viewModel.document
+        viewModel.beginUndoGrouping()
+        viewModel.updateDocument { $0.adjustments = [.exposure(ev: 0.7)] }
+        viewModel.updateDocument { $0 = restored }
+        viewModel.endUndoGrouping()
+        let flush = await viewModel.flushPendingWrites()
+        XCTAssertEqual(flush, .success)
+        await viewModel.editHistory.refresh()?.value
+
+        XCTAssertTrue(viewModel.canUndo)
+        viewModel.undo()
+        try await waitUntil("undo after a round-trip gesture") {
+            viewModel.document.adjustments == [.exposure(ev: 0.3)]
+        }
+        await viewModel.shutdown()
+    }
 }
 
 /// Manually released stand-in for the persistence checkpoint interval. A cancelled waiter returns

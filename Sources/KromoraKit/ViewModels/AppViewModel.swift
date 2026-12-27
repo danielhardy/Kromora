@@ -357,6 +357,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
                 guard let self else { return }
                 self.editorDocument.completeDurableNavigation(direction, current: self.document)
             },
+            navigateWithoutRevision: { [weak self] in self?.navigateResidentHistory($0) },
             reportStatus: { [weak self] in self?.statusMessage = $0 }
         )
     )
@@ -3839,8 +3840,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
 
     /// Finish a continuous gesture. A gesture that did not change the document is not recorded.
     func endUndoGrouping() {
-        let wasGrouping = editorDocument.endGrouping(document: document)
-        if wasGrouping { saveActiveDocument(force: true) }
+        if editorDocument.endGrouping(document: document) { saveActiveDocument(force: true) }
     }
 
     var canUndo: Bool { editorDocument.canUndo }

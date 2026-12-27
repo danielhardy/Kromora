@@ -172,9 +172,7 @@ final class EditorDocumentCoordinator {
     /// application-level persistence boundary, so it can force a checkpoint at that exact point.
     @discardableResult
     func endGrouping(document: EditDocument) -> Bool {
-        let wasGrouping = activeHistory.isGrouping
         activeHistory.endGrouping(document: document)
-        return wasGrouping
     }
 
     func recordChange(from old: EditDocument, to new: EditDocument) {
@@ -199,6 +197,10 @@ final class EditorDocumentCoordinator {
         _ revision: UInt64, direction: DurableNavigationDirection
     ) -> Bool {
         durableNavigationTarget(direction)?.revision == revision
+    }
+
+    func discardDurableRestoreLinks() {
+        activeHistory.discardDurableRestoreLinks()
     }
 
     func completeDurableNavigation(_ direction: DurableNavigationDirection, current: EditDocument) {

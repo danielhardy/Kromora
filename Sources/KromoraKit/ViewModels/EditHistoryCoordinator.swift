@@ -6,6 +6,7 @@ import Observation
 protocol EditHistoryStore: Sendable {
     /// History and the selected revision from one read, so the pair describes a single moment.
     func historySnapshot(for source: EditSourceReference) async throws -> PortablePackageEditHistorySnapshot
+    func currentRevision(for source: EditSourceReference) async throws -> UInt64
     func selectRevision(_ revision: UInt64, for source: EditSourceReference) async throws
     func saveSnapshot(_ document: EditDocument, named name: String, for source: EditSourceReference) async throws
     func save(_ document: EditDocument, for source: EditSourceReference) async throws
@@ -61,6 +62,9 @@ final class EditHistoryCoordinator {
                 _ document: EditDocument,
                 _ direction: EditorDocumentCoordinator.DurableNavigationDirection
             ) -> Void
+        /// Undo or redo from the resident document because the linked revision no longer exists.
+        var navigateWithoutRevision:
+            @MainActor (EditorDocumentCoordinator.DurableNavigationDirection) -> Void = { _ in }
         var reportStatus: @MainActor (String) -> Void
     }
 
@@ -226,11 +230,20 @@ final class EditHistoryCoordinator {
             guard revision != currentRevision else { return }
             let abandoned = "Could not navigate edit history: pending edits could not be saved"
             guard await flush(for: reference, abandoning: abandoned) else { return }
-            guard revision != currentRevision else { return }
-            let currentRevisionBeforeRestore = currentRevision
             let documentBeforeSelection = environment.currentDocument()
             refreshGeneration &+= 1
             do {
+                // The cached history is refreshed asynchronously after each durable write, so it can
+                // lag the flush above. The undo link must name the revision the package holds now.
+                let previousRevision = try await store.currentRevision(for: reference)
+                // An edit or photo switch since the flush wins: select nothing, so nothing branches.
+                guard previousRevision != revision,
+                    environment.activeSourceReference() == reference,
+                    environment.currentDocument() == documentBeforeSelection
+                else {
+                    refresh()
+                    return
+                }
                 try await store.selectRevision(revision, for: reference)
                 guard isCurrent(reference) else { return }
                 guard environment.currentDocument() == documentBeforeSelection else {
@@ -241,9 +254,7 @@ final class EditHistoryCoordinator {
                 }
                 currentRevision = revision
                 environment.adoptRestoredRevision(
-                    value.document, environment.currentDocument(),
-                    currentRevisionBeforeRestore,
-                    revision
+                    value.document, environment.currentDocument(), previousRevision, revision
                 )
                 refresh()
             } catch {
@@ -261,8 +272,7 @@ final class EditHistoryCoordinator {
     func navigate(
         _ revision: UInt64, direction: EditorDocumentCoordinator.DurableNavigationDirection
     ) -> Task<Void, Never>? {
-        guard !isShutDown, let value = history.first(where: { $0.revision == revision }),
-              let reference = environment.activeSourceReference() else { return nil }
+        guard !isShutDown, let reference = environment.activeSourceReference() else { return nil }
         return spawnWrite { [self, store, environment] in
             guard environment.isDurableNavigationCurrent(revision, direction) else { return }
             guard await flush(
@@ -270,7 +280,23 @@ final class EditHistoryCoordinator {
             ) else { return }
             guard environment.isDurableNavigationCurrent(revision, direction) else { return }
             let documentBeforeSelection = environment.currentDocument()
+            refreshGeneration &+= 1
             do {
+                // Read the target from the package: right after a photo switch the cached list can
+                // still be empty or belong to the other photo.
+                let stored = try await store.historySnapshot(for: reference)
+                guard environment.activeSourceReference() == reference,
+                    environment.currentDocument() == documentBeforeSelection,
+                    environment.isDurableNavigationCurrent(revision, direction)
+                else {
+                    refresh()
+                    return
+                }
+                guard let value = stored.revisions.first(where: { $0.revision == revision }) else {
+                    environment.navigateWithoutRevision(direction)
+                    refresh()
+                    return
+                }
                 try await store.selectRevision(revision, for: reference)
                 guard isCurrent(reference) else { return }
                 guard environment.currentDocument() == documentBeforeSelection else {

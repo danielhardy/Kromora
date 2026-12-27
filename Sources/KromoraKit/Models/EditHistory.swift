@@ -17,7 +17,7 @@ struct EditHistory: Sendable, Equatable {
         let document: EditDocument
         let actionName: String?
         let cost: Int
-        let durableRestore: DurableRestore?
+        var durableRestore: DurableRestore?
 
         struct DurableRestore: Sendable, Equatable {
             let previousRevision: UInt64
@@ -38,6 +38,8 @@ struct EditHistory: Sendable, Equatable {
     private(set) var redoSnapshots: [Entry] = []
     private var groupingStart: EditDocument?
     private var groupingStartCost = 0
+    /// Whether the open group changed the document at any point, even if it later changed back.
+    private var groupingChanged = false
 
     /// Name of the edit Undo would revert.
     var undoActionName: String? { undoSnapshots.last?.actionName }
@@ -68,27 +70,32 @@ struct EditHistory: Sendable, Equatable {
         guard groupingStart == nil else { return }
         groupingStart = document
         groupingStartCost = document.estimatedRetentionBytes
+        groupingChanged = false
     }
 
-    mutating func endGrouping(document: EditDocument) {
-        guard let start = groupingStart else { return }
+    /// Close the gesture group and report whether the document changed during it, which means a
+    /// revision is written and can prune the ones that durable restore links point to.
+    @discardableResult
+    mutating func endGrouping(document: EditDocument) -> Bool {
+        guard let start = groupingStart else { return false }
         groupingStart = nil
         groupingStartCost = 0
-        guard start != document else { return }
+        let changed = groupingChanged || start != document
+        if changed { discardDurableRestoreLinks() }
+        guard start != document else { return changed }
         redoSnapshots.removeAll(keepingCapacity: true)
-        undoSnapshots = undoSnapshots.map {
-            Entry(document: $0.document, actionName: $0.actionName)
-        }
         appendUndo(start, producing: document)
+        return true
     }
 
     mutating func recordChange(from old: EditDocument, to new: EditDocument) {
         guard old != new else { return }
-        guard groupingStart == nil else { return }
-        redoSnapshots.removeAll(keepingCapacity: true)
-        undoSnapshots = undoSnapshots.map {
-            Entry(document: $0.document, actionName: $0.actionName)
+        guard groupingStart == nil else {
+            groupingChanged = true
+            return
         }
+        redoSnapshots.removeAll(keepingCapacity: true)
+        discardDurableRestoreLinks()
         appendUndo(old, producing: new)
     }
 
@@ -107,13 +114,11 @@ struct EditHistory: Sendable, Equatable {
         groupingStartCost = 0
     }
 
+    /// Turn durable restore steps into plain ones. Edits them in place so an ordinary edit does not
+    /// re-estimate the cost of every retained document.
     mutating func discardDurableRestoreLinks() {
-        undoSnapshots = undoSnapshots.map {
-            Entry(document: $0.document, actionName: $0.actionName)
-        }
-        redoSnapshots = redoSnapshots.map {
-            Entry(document: $0.document, actionName: $0.actionName)
-        }
+        for index in undoSnapshots.indices { undoSnapshots[index].durableRestore = nil }
+        for index in redoSnapshots.indices { redoSnapshots[index].durableRestore = nil }
     }
 
     func durableTarget(for direction: EditorDocumentCoordinator.DurableNavigationDirection) -> Entry? {
