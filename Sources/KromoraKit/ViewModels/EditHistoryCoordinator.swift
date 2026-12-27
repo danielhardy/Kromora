@@ -46,13 +46,17 @@ final class EditHistoryCoordinator {
         /// Move the in-memory session and document to a restored revision. `priorDocuments` are the
         /// non-snapshot revisions before it, oldest first; the final two values identify the durable
         /// revision the user left and the revision now selected.
-        var adoptRestoredRevision: @MainActor (
-            _ document: EditDocument, _ priorDocuments: [EditDocument], _ currentDocument: EditDocument,
-            _ previousRevision: UInt64, _ restoredRevision: UInt64
-        ) -> Void
-        var adoptNavigatedRevision: @MainActor (
-            _ document: EditDocument, _ direction: EditorDocumentCoordinator.DurableNavigationDirection
-        ) -> Void
+        var adoptRestoredRevision:
+            @MainActor (
+                _ document: EditDocument, _ priorDocuments: [EditDocument],
+                _ currentDocument: EditDocument,
+                _ previousRevision: UInt64, _ restoredRevision: UInt64
+            ) -> Void
+        var adoptNavigatedRevision:
+            @MainActor (
+                _ document: EditDocument,
+                _ direction: EditorDocumentCoordinator.DurableNavigationDirection
+            ) -> Void
         var reportStatus: @MainActor (String) -> Void
     }
 
@@ -208,7 +212,9 @@ final class EditHistoryCoordinator {
     /// Navigate to a durable edit state without creating a new revision.
     @discardableResult
     func restore(_ revision: UInt64) -> Task<Void, Never>? {
-        guard !isShutDown, let value = history.first(where: { $0.revision == revision }) else { return nil }
+        guard !isShutDown, let value = history.first(where: { $0.revision == revision }) else {
+            return nil
+        }
         guard revision != currentRevision else { return nil }
         environment.endUndoGrouping()
         guard let reference = environment.activeSourceReference() else { return nil }
@@ -223,17 +229,21 @@ final class EditHistoryCoordinator {
                 try await store.selectRevision(revision, for: reference)
                 guard isCurrent(reference) else { return }
                 currentRevision = revision
-                let priorDocuments = history
+                let priorDocuments =
+                    history
                     .filter { $0.revision < revision && $0.snapshotName == nil }
                     .map(\.document)
                 environment.adoptRestoredRevision(
-                    value.document, priorDocuments, environment.currentDocument(), currentRevisionBeforeRestore,
+                    value.document, priorDocuments, environment.currentDocument(),
+                    currentRevisionBeforeRestore,
                     revision
                 )
                 refresh()
             } catch {
                 guard isCurrent(reference) else { return }
-                report("Could not navigate edit history: \(error.localizedDescription)", for: reference)
+                report(
+                    "Could not navigate edit history: \(error.localizedDescription)", for: reference
+                )
             }
         }
     }

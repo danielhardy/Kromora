@@ -200,13 +200,17 @@ final class EditorDocumentCoordinator {
         activeHistory.recordChange(from: old, to: new)
     }
 
-    func durableNavigationTarget(_ direction: DurableNavigationDirection) -> DurableNavigationTarget? {
+    func durableNavigationTarget(_ direction: DurableNavigationDirection)
+        -> DurableNavigationTarget?
+    {
         guard let navigation = durableRestoreNavigation else { return nil }
         switch direction {
         case .undo where navigation.isAtRestoredRevision:
-            return DurableNavigationTarget(revision: navigation.previousRevision, document: navigation.previousDocument)
+            return DurableNavigationTarget(
+                revision: navigation.previousRevision, document: navigation.previousDocument)
         case .redo where !navigation.isAtRestoredRevision:
-            return DurableNavigationTarget(revision: navigation.restoredRevision, document: navigation.restoredDocument)
+            return DurableNavigationTarget(
+                revision: navigation.restoredRevision, document: navigation.restoredDocument)
         default:
             return nil
         }
@@ -229,7 +233,8 @@ final class EditorDocumentCoordinator {
     func apply(
         _ document: EditDocument, to assetID: PhotoAssetID, durableBase: EditDocument? = nil
     ) -> Bool {
-        var session = entries[assetID]?.session
+        var session =
+            entries[assetID]?.session
             ?? PhotoEditSession(document: durableBase ?? EditDocument(), history: EditHistory())
         session.history.endGrouping(document: session.document)
         guard session.document != document else { return false }

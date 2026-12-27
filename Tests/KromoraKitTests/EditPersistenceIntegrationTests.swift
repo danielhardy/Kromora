@@ -840,13 +840,15 @@ final class EditPersistenceIntegrationTests: TempDirectoryTestCase {
             viewModel.durableCurrentEditRevision == revisions[4]
         }
         XCTAssertEqual(viewModel.document, expectedCurrent)
-        XCTAssertEqual(viewModel.durableEditHistory.map(\.revision), originalHistory.map(\.revision))
+        XCTAssertEqual(
+            viewModel.durableEditHistory.map(\.revision), originalHistory.map(\.revision))
         viewModel.redo()
         try await waitUntil("redo selecting the restored revision") {
             viewModel.durableCurrentEditRevision == selectedRevision
         }
         XCTAssertEqual(viewModel.document, originalHistory.first!.document)
-        XCTAssertEqual(viewModel.durableEditHistory.map(\.revision), originalHistory.map(\.revision))
+        XCTAssertEqual(
+            viewModel.durableEditHistory.map(\.revision), originalHistory.map(\.revision))
         let finalFlushResult = await viewModel.flushPendingWrites()
         XCTAssertEqual(finalFlushResult, .success)
         await viewModel.shutdown()

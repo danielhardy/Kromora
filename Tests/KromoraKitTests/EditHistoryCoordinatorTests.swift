@@ -190,12 +190,17 @@ final class EditHistoryCoordinatorTests: XCTestCase {
 
     func testRefreshPublishesHistoryAndNotifies() async throws {
         let store = FakeStore()
-        await store.set(revisions: [revision(1, exposure: 0.1), revision(2, exposure: 0.2)], current: 2)
+        await store.set(
+            revisions: [revision(1, exposure: 0.1), revision(2, exposure: 0.2)], current: 2)
         let host = Host()
         host.reference = referenceA
         let coordinator = makeCoordinator(store: store, host: host)
         let changeCount = Counter()
-        withObservationTracking { _ = coordinator.history } onChange: { changeCount.increment() }
+        withObservationTracking {
+            _ = coordinator.history
+        } onChange: {
+            changeCount.increment()
+        }
 
         await coordinator.refresh()?.value
 
@@ -221,7 +226,8 @@ final class EditHistoryCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.currentRevision, selected.revision)
         XCTAssertEqual(host.document, selected.document)
         XCTAssertTrue(host.adopted.isEmpty)
-        XCTAssertTrue(coordinator.failureMessage?.contains("Could not navigate edit history") == true)
+        XCTAssertTrue(
+            coordinator.failureMessage?.contains("Could not navigate edit history") == true)
     }
 
     func testRefreshIsIgnoredWhenActiveReferenceChangesDuringRead() async throws {
@@ -505,10 +511,11 @@ final class EditHistoryCoordinatorTests: XCTestCase {
     func testRestoreUndoRedoTimelineIncludesThePreRestoreDocument() async throws {
         let store = FakeStore()
         let beforeRestore = revision(3, exposure: 0.4).document
-        await store.set(revisions: [
-            revision(1, exposure: 0.1), revision(2, exposure: 0.1, snapshot: "Keep"),
-            revision(3, exposure: 0.4),
-        ], current: 3)
+        await store.set(
+            revisions: [
+                revision(1, exposure: 0.1), revision(2, exposure: 0.1, snapshot: "Keep"),
+                revision(3, exposure: 0.4),
+            ], current: 3)
         let host = Host()
         host.reference = referenceA
         host.document = beforeRestore

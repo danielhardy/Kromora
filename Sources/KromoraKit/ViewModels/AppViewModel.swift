@@ -339,8 +339,10 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
                 guard let persistence = self?.persistence else { return false }
                 return await persistence.flush() == .success
             },
-            adoptRestoredRevision: { [weak self] restored, priorDocuments, currentDocument,
-                                     previousRevision, restoredRevision in
+            adoptRestoredRevision: {
+                [weak self]
+                restored, priorDocuments, currentDocument,
+                previousRevision, restoredRevision in
                 self?.adoptRestoredEditRevision(
                     restored, priorDocuments: priorDocuments, currentDocument: currentDocument,
                     previousRevision: previousRevision, restoredRevision: restoredRevision
@@ -3849,19 +3851,6 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
 
     func saveEditSnapshot(named name: String) { editHistory.saveSnapshot(named: name) }
 
-    private func adoptRestoredEditRevision(
-        _ restored: EditDocument, priorDocuments: [EditDocument], currentDocument: EditDocument,
-        previousRevision: UInt64, restoredRevision: UInt64
-    ) {
-        if let documentAssetID {
-            editorDocument.adoptHistoryPosition(
-                restored, priorDocuments: priorDocuments, currentDocument: currentDocument,
-                previousRevision: previousRevision, restoredRevision: restoredRevision, for: documentAssetID
-            )
-        }
-        applyHistoryDocument(restored, persist: false)
-    }
-
     var virtualCopySourceDescription: String? { virtualCopyMetadata?.sourceDescription }
 
     var canCreateVirtualCopy: Bool { virtualCopyMetadata?.canCreate ?? false }
@@ -3899,18 +3888,26 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     func undo() {
         cancelAutoAdjustment()
         endUndoGrouping()
-        guard let restored = editorDocument.undo(current: document, onDurableNavigation: {
-            editHistory.navigate($0.revision, direction: .undo)
-        }) else { return }
+        guard
+            let restored = editorDocument.undo(
+                current: document,
+                onDurableNavigation: {
+                    editHistory.navigate($0.revision, direction: .undo)
+                })
+        else { return }
         applyHistoryDocument(restored)
     }
 
     func redo() {
         cancelAutoAdjustment()
         endUndoGrouping()
-        guard let restored = editorDocument.redo(current: document, onDurableNavigation: {
-            editHistory.navigate($0.revision, direction: .redo)
-        }) else { return }
+        guard
+            let restored = editorDocument.redo(
+                current: document,
+                onDurableNavigation: {
+                    editHistory.navigate($0.revision, direction: .redo)
+                })
+        else { return }
         applyHistoryDocument(restored)
     }
 
@@ -3965,7 +3962,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         }
     }
 
-    private func applyHistoryDocument(_ restored: EditDocument, persist: Bool = true) {
+    func applyHistoryDocument(_ restored: EditDocument, persist: Bool = true) {
         let comparisonChanged = ComparisonFramePolicy.changesBaseline(
             from: document, to: restored
         )
