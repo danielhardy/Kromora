@@ -44,9 +44,14 @@ final class EditHistoryCoordinator {
         /// persistence coordinator reports its own failure.
         var flushPersistence: @MainActor () async -> Bool
         /// Move the in-memory session and document to a restored revision. `priorDocuments` are the
-        /// non-snapshot revisions before it, oldest first.
+        /// non-snapshot revisions before it, oldest first; the final two values identify the durable
+        /// revision the user left and the revision now selected.
         var adoptRestoredRevision: @MainActor (
-            _ document: EditDocument, _ priorDocuments: [EditDocument], _ currentDocument: EditDocument
+            _ document: EditDocument, _ priorDocuments: [EditDocument], _ currentDocument: EditDocument,
+            _ previousRevision: UInt64, _ restoredRevision: UInt64
+        ) -> Void
+        var adoptNavigatedRevision: @MainActor (
+            _ document: EditDocument, _ direction: EditorDocumentCoordinator.DurableNavigationDirection
         ) -> Void
         var reportStatus: @MainActor (String) -> Void
     }
@@ -204,11 +209,15 @@ final class EditHistoryCoordinator {
     @discardableResult
     func restore(_ revision: UInt64) -> Task<Void, Never>? {
         guard !isShutDown, let value = history.first(where: { $0.revision == revision }) else { return nil }
+        guard revision != currentRevision else { return nil }
         environment.endUndoGrouping()
         guard let reference = environment.activeSourceReference() else { return nil }
         return spawnWrite { [self, store, environment] in
+            guard revision != currentRevision else { return }
             let abandoned = "Could not navigate edit history: pending edits could not be saved"
             guard await flush(for: reference, abandoning: abandoned) else { return }
+            guard revision != currentRevision else { return }
+            let currentRevisionBeforeRestore = currentRevision
             refreshGeneration &+= 1
             do {
                 try await store.selectRevision(revision, for: reference)
@@ -217,7 +226,32 @@ final class EditHistoryCoordinator {
                 let priorDocuments = history
                     .filter { $0.revision < revision && $0.snapshotName == nil }
                     .map(\.document)
-                environment.adoptRestoredRevision(value.document, priorDocuments, environment.currentDocument())
+                environment.adoptRestoredRevision(
+                    value.document, priorDocuments, environment.currentDocument(), currentRevisionBeforeRestore,
+                    revision
+                )
+                refresh()
+            } catch {
+                guard isCurrent(reference) else { return }
+                report("Could not navigate edit history: \(error.localizedDescription)", for: reference)
+            }
+        }
+    }
+
+    /// Select a revision for the undo/redo step created by a durable restore. This operation never
+    /// writes a revision, and a failed selection leaves the resident timeline unchanged.
+    @discardableResult
+    func navigate(
+        _ revision: UInt64, direction: EditorDocumentCoordinator.DurableNavigationDirection
+    ) -> Task<Void, Never>? {
+        guard !isShutDown, let value = history.first(where: { $0.revision == revision }),
+              let reference = environment.activeSourceReference() else { return nil }
+        return spawnWrite { [self, store, environment] in
+            do {
+                try await store.selectRevision(revision, for: reference)
+                guard isCurrent(reference) else { return }
+                currentRevision = revision
+                environment.adoptNavigatedRevision(value.document, direction)
                 refresh()
             } catch {
                 guard isCurrent(reference) else { return }

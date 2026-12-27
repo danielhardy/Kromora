@@ -92,6 +92,27 @@ final class CoordinatorBoundaryTests: TempDirectoryTestCase {
         XCTAssertEqual(coordinator.redo(current: original), edited)
     }
 
+    func testEditAfterDurableRestoreBranchesBackToOrdinaryUndo() {
+        let coordinator = EditorDocumentCoordinator()
+        let assetID = PhotoAssetID(rawValue: "durable-navigation")
+        var beforeRestore = EditDocument()
+        beforeRestore.adjustments = [.exposure(ev: 0.8)]
+        var restored = EditDocument()
+        restored.adjustments = [.exposure(ev: 0.1)]
+        coordinator.adoptHistoryPosition(
+            restored, priorDocuments: [], currentDocument: beforeRestore,
+            previousRevision: 4, restoredRevision: 1, for: assetID
+        )
+        XCTAssertNotNil(coordinator.durableNavigationTarget(.undo))
+
+        var branched = restored
+        branched.adjustments = [.exposure(ev: 0.5)]
+        coordinator.recordChange(from: restored, to: branched)
+
+        XCTAssertNil(coordinator.durableNavigationTarget(.undo))
+        XCTAssertEqual(coordinator.undo(current: branched), restored)
+    }
+
     func testEditorDocumentCoordinatorKeepsPerPhotoSessionAndRevisionBoundaries() {
         let coordinator = EditorDocumentCoordinator()
         let assetID = PhotoAssetID.file(tempDirectory.appendingPathComponent("editor.png"))

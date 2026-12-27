@@ -794,6 +794,99 @@ final class EditPersistenceIntegrationTests: TempDirectoryTestCase {
         try await waitUntil("the prepared source") { viewModel.sourceImage != nil }
         XCTAssertEqual(viewModel.document.adjustments, [.exposure(ev: 0.9)])
     }
+
+    func testDurableRestoreUndoRedoPreservesSkippedRevisionsAndSurvivesReopen() async throws {
+        let imageURL = try Fixtures.writeGradientPNG(
+            width: 32, height: 24, named: "durable-restore.png", in: tempDirectory
+        )
+        let container = makeEditPackageFixture()
+        try container.register(imageURL)
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine(), editStore: container.store())
+        viewModel.openImage(url: imageURL)
+        try await waitUntil("the durable restore image") { viewModel.sourceImage != nil }
+        try registerLoadedPhotos(in: viewModel, url: imageURL, with: container)
+
+        var revisions: [UInt64] = []
+        for exposure in [0.1] {
+            viewModel.updateDocument { $0.adjustments = [.exposure(ev: exposure)] }
+            let flushResult = await viewModel.flushPendingWrites()
+            XCTAssertEqual(flushResult, .success)
+            await viewModel.editHistory.refresh()?.value
+            revisions.append(viewModel.durableCurrentEditRevision)
+        }
+        viewModel.saveEditSnapshot(named: "Checkpoint")
+        try await waitUntil("saving the named checkpoint") {
+            viewModel.durableEditHistory.contains { $0.snapshotName == "Checkpoint" }
+        }
+        revisions.append(viewModel.durableCurrentEditRevision)
+        for exposure in [0.2, 0.3, 0.4] {
+            viewModel.updateDocument { $0.adjustments = [.exposure(ev: exposure)] }
+            let flushResult = await viewModel.flushPendingWrites()
+            XCTAssertEqual(flushResult, .success)
+            await viewModel.editHistory.refresh()?.value
+            revisions.append(viewModel.durableCurrentEditRevision)
+        }
+        let originalHistory = viewModel.durableEditHistory
+        let selectedRevision = revisions[1]
+        let expectedCurrent = originalHistory.last!.document
+        viewModel.restoreEditRevision(selectedRevision)
+        try await waitUntil("restoring the named checkpoint") {
+            viewModel.durableCurrentEditRevision == selectedRevision
+        }
+        XCTAssertEqual(viewModel.document, originalHistory.first!.document)
+
+        viewModel.undo()
+        try await waitUntil("undo selecting the pre-restore revision") {
+            viewModel.durableCurrentEditRevision == revisions[4]
+        }
+        XCTAssertEqual(viewModel.document, expectedCurrent)
+        XCTAssertEqual(viewModel.durableEditHistory.map(\.revision), originalHistory.map(\.revision))
+        viewModel.redo()
+        try await waitUntil("redo selecting the restored revision") {
+            viewModel.durableCurrentEditRevision == selectedRevision
+        }
+        XCTAssertEqual(viewModel.document, originalHistory.first!.document)
+        XCTAssertEqual(viewModel.durableEditHistory.map(\.revision), originalHistory.map(\.revision))
+        let finalFlushResult = await viewModel.flushPendingWrites()
+        XCTAssertEqual(finalFlushResult, .success)
+        await viewModel.shutdown()
+
+        let reopened = makeAppViewModel(engine: FakeRenderEngine(), editStore: container.store())
+        reopened.openImage(url: imageURL)
+        try await waitUntil("reopening the restored durable revision") {
+            reopened.sourceImage != nil && reopened.document == originalHistory.first!.document
+        }
+        await reopened.editHistory.refresh()?.value
+        XCTAssertEqual(reopened.durableCurrentEditRevision, selectedRevision)
+        XCTAssertEqual(reopened.durableEditHistory.map(\.revision), originalHistory.map(\.revision))
+        XCTAssertEqual(reopened.durableEditHistory.map(\.document), originalHistory.map(\.document))
+    }
+
+    func testRestoringCurrentRevisionDoesNotCreateUndoStepOrRevision() async throws {
+        let imageURL = try Fixtures.writeGradientPNG(
+            width: 32, height: 24, named: "current-restore.png", in: tempDirectory
+        )
+        let container = makeEditPackageFixture()
+        try container.register(imageURL)
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine(), editStore: container.store())
+        viewModel.openImage(url: imageURL)
+        try await waitUntil("the current restore image") { viewModel.sourceImage != nil }
+        try registerLoadedPhotos(in: viewModel, url: imageURL, with: container)
+        viewModel.updateDocument { $0.adjustments = [.exposure(ev: 0.5)] }
+        let flushResult = await viewModel.flushPendingWrites()
+        XCTAssertEqual(flushResult, .success)
+        await viewModel.editHistory.refresh()?.value
+        let revision = viewModel.durableCurrentEditRevision
+        let history = viewModel.durableEditHistory
+        let undoDepth = viewModel.undoDepth
+
+        viewModel.restoreEditRevision(revision)
+        await Task.yield()
+        XCTAssertEqual(viewModel.durableCurrentEditRevision, revision)
+        XCTAssertEqual(viewModel.durableEditHistory.map(\.revision), history.map(\.revision))
+        XCTAssertEqual(viewModel.undoDepth, undoDepth)
+        await viewModel.shutdown()
+    }
 }
 
 /// Manually released stand-in for the persistence checkpoint interval. A cancelled waiter returns

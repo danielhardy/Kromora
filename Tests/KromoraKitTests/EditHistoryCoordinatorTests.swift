@@ -179,9 +179,10 @@ final class EditHistoryCoordinatorTests: XCTestCase {
                 currentDocument: { host.document },
                 endUndoGrouping: { host.events.append("endGrouping") },
                 flushPersistence: { await host.flush() },
-                adoptRestoredRevision: { document, prior, current in
+                adoptRestoredRevision: { document, prior, current, _, _ in
                     host.adopted.append((document, prior, current))
                 },
+                adoptNavigatedRevision: { document, _ in host.document = document },
                 reportStatus: { host.statuses.append($0) }
             )
         )
@@ -201,6 +202,26 @@ final class EditHistoryCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.history.map(\.revision), [1, 2])
         XCTAssertEqual(coordinator.currentRevision, 2)
         XCTAssertGreaterThan(changeCount.value, 0)
+    }
+
+    func testFailedDurableNavigationReportsFailureWithoutAdoptingDocument() async throws {
+        let store = FakeStore()
+        let old = revision(1, exposure: 0.2)
+        let selected = revision(2, exposure: 0.8)
+        await store.set(revisions: [old, selected], current: 2)
+        let host = Host()
+        host.reference = referenceA
+        host.document = selected.document
+        let coordinator = makeCoordinator(store: store, host: host)
+        await coordinator.refresh()?.value
+        await store.setFailSelect(true)
+
+        await coordinator.navigate(old.revision, direction: .undo)?.value
+
+        XCTAssertEqual(coordinator.currentRevision, selected.revision)
+        XCTAssertEqual(host.document, selected.document)
+        XCTAssertTrue(host.adopted.isEmpty)
+        XCTAssertTrue(coordinator.failureMessage?.contains("Could not navigate edit history") == true)
     }
 
     func testRefreshIsIgnoredWhenActiveReferenceChangesDuringRead() async throws {
@@ -471,12 +492,12 @@ final class EditHistoryCoordinatorTests: XCTestCase {
         let coordinator = makeCoordinator(store: store, host: host)
         await coordinator.refresh()?.value
 
-        await coordinator.restore(3)?.value
+        await coordinator.restore(1)?.value
 
         XCTAssertEqual(Array(host.events.prefix(2)), ["endGrouping", "flush"])
         XCTAssertEqual(host.adopted.count, 1)
-        XCTAssertEqual(host.adopted[0].0.light.exposure, 0.3)
-        XCTAssertEqual(host.adopted[0].1.map(\.light.exposure), [0.1])
+        XCTAssertEqual(host.adopted[0].0.light.exposure, 0.1)
+        XCTAssertTrue(host.adopted[0].1.isEmpty)
         let calls = await store.calls
         XCTAssertEqual(calls.filter { $0 == "select" }.count, 1)
     }

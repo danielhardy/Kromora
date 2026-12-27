@@ -339,15 +339,20 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
                 guard let persistence = self?.persistence else { return false }
                 return await persistence.flush() == .success
             },
-            adoptRestoredRevision: { [weak self] restored, priorDocuments, currentDocument in
+            adoptRestoredRevision: { [weak self] restored, priorDocuments, currentDocument,
+                                     previousRevision, restoredRevision in
                 self?.adoptRestoredEditRevision(
-                    restored, priorDocuments: priorDocuments, currentDocument: currentDocument
+                    restored, priorDocuments: priorDocuments, currentDocument: currentDocument,
+                    previousRevision: previousRevision, restoredRevision: restoredRevision
                 )
+            },
+            adoptNavigatedRevision: { [weak self] document, direction in
+                self?.applyHistoryDocument(document, persist: false)
+                self?.editorDocument.completeDurableNavigation(direction)
             },
             reportStatus: { [weak self] in self?.statusMessage = $0 }
         )
     )
-
     /// The selected Look resolved from the active photo's persisted `LUTID`. Resolution is
     /// deliberately fresh: a library rescan may replace the in-memory `CubeLUT`, but it must not
     /// change the document's reference (§4.3).
@@ -3845,14 +3850,14 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     func saveEditSnapshot(named name: String) { editHistory.saveSnapshot(named: name) }
 
     private func adoptRestoredEditRevision(
-        _ restored: EditDocument, priorDocuments: [EditDocument], currentDocument: EditDocument
+        _ restored: EditDocument, priorDocuments: [EditDocument], currentDocument: EditDocument,
+        previousRevision: UInt64, restoredRevision: UInt64
     ) {
         if let documentAssetID {
             editorDocument.adoptHistoryPosition(
                 restored, priorDocuments: priorDocuments, currentDocument: currentDocument,
-                for: documentAssetID
+                previousRevision: previousRevision, restoredRevision: restoredRevision, for: documentAssetID
             )
-            editorDocument.activate(session: editorDocument.session(for: documentAssetID), for: documentAssetID)
         }
         applyHistoryDocument(restored, persist: false)
     }
@@ -3894,14 +3899,18 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     func undo() {
         cancelAutoAdjustment()
         endUndoGrouping()
-        guard let restored = editorDocument.undo(current: document) else { return }
+        guard let restored = editorDocument.undo(current: document, onDurableNavigation: {
+            editHistory.navigate($0.revision, direction: .undo)
+        }) else { return }
         applyHistoryDocument(restored)
     }
 
     func redo() {
         cancelAutoAdjustment()
         endUndoGrouping()
-        guard let restored = editorDocument.redo(current: document) else { return }
+        guard let restored = editorDocument.redo(current: document, onDurableNavigation: {
+            editHistory.navigate($0.revision, direction: .redo)
+        }) else { return }
         applyHistoryDocument(restored)
     }
 
