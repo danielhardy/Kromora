@@ -410,16 +410,41 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(element("mobile-crop-workspace").waitForExistence(timeout: 10))
         XCTAssertTrue(element("mobile-crop-overlay").exists)
         attachScreenshot(named: "crop-entry")
-        app.buttons["Rotate 90 degrees clockwise"].tap()
+        let frame = element("mobile-crop-overlay")
+        XCTAssertEqual(frame.label, "Crop frame")
+        let fullFrame = try XCTUnwrap(frame.value as? String)
+        for button in ["crop-cancel", "crop-reset", "crop-done"] {
+            XCTAssertTrue(app.buttons[button].isHittable, "\(button) stays on screen.")
+            XCTAssertGreaterThanOrEqual(app.buttons[button].frame.height, 44)
+        }
+
+        // Ratios, rotate, flip and perspective share the screen with the straighten dial.
+        app.buttons["crop-ratio-1:1"].tap()
+        wait(
+            for: NSPredicate(format: "value != %@", fullFrame), on: frame,
+            "A square ratio reframes the photo.")
+        let rotate = app.buttons["Rotate 90 degrees clockwise"]
+        XCTAssertGreaterThanOrEqual(rotate.frame.width, 44)
+        rotate.tap()
+        app.buttons["Flip horizontal"].tap()
+        app.buttons["crop-item-vertical"].tap()
+        XCTAssertTrue(element("editor-value-crop.vertical").waitForExistence(timeout: 5))
         attachScreenshot(named: "crop-rotated")
-        app.buttons["Cancel"].tap()
+        app.buttons["crop-cancel"].tap()
         XCTAssertTrue(app.buttons["Crop"].waitForExistence(timeout: 10))
+        let undo = app.buttons["mobile-edit-undo"]
+        XCTAssertFalse(undo.isEnabled, "Cancel leaves nothing to undo.")
 
         chooseTool("Crop")
         XCTAssertTrue(element("mobile-crop-workspace").waitForExistence(timeout: 10))
-        app.buttons["Done"].tap()
+        XCTAssertEqual(frame.value as? String, fullFrame, "Cancel restored the starting crop.")
+        app.buttons["crop-ratio-1:1"].tap()
+        app.buttons["crop-done"].tap()
         XCTAssertTrue(app.buttons["Crop"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.alerts.firstMatch.exists)
+        wait(for: NSPredicate(format: "isEnabled == true"), on: undo, "Done applies the crop.")
+        undo.tap()
+        wait(for: NSPredicate(format: "isEnabled == false"), on: undo, "Done was one undo step.")
     }
 
     func testAutoActionExposesAccessibleRunningAndCancelStates() throws {
@@ -1142,48 +1167,48 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         openPhotoInEditor(gridElement(containing: ["kromora-ui-test-import"]))
         chooseTool("Looks")
 
-        let none = app.buttons["None"].firstMatch
-        XCTAssertTrue(none.waitForExistence(timeout: 10))
-        XCTAssertEqual(none.value as? String, "Selected")
+        let original = app.buttons["look-tile-original"]
+        XCTAssertTrue(original.waitForExistence(timeout: 10))
+        XCTAssertEqual(original.value as? String, "Selected")
         let starter = app.buttons
             .matching(NSPredicate(format: "label ENDSWITH %@", ", Starter Look, read-only"))
             .firstMatch
-        // The list is lazy, so a phone creates the first starter row only once it scrolls.
-        // A short drag, so the first starter row is not flung past.
-        let list = app.collectionViews["look-list"]
-        for _ in 0..<3 where !starter.isHittable {
-            list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).press(
-                forDuration: 0.05,
-                thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)),
-                withVelocity: .slow, thenHoldForDuration: 0.2)
-        }
-        XCTAssertTrue(starter.isHittable, "Bundled Looks are listed.")
+        XCTAssertTrue(starter.waitForExistence(timeout: 10))
+        XCTAssertTrue(starter.isHittable, "A starter Look shows without scrolling.")
         starter.tap()
         let selected = NSPredicate(format: "value == %@", "Selected")
         wait(for: selected, on: starter, "The tapped Look is applied.")
-        let intensity = app.buttons["Look intensity"].firstMatch
+        let intensity = app.buttons["editor-value-look.intensity"]
         XCTAssertTrue(intensity.waitForExistence(timeout: 5))
-        XCTAssertTrue(intensity.isHittable, "Intensity stays on screen beside the list.")
+        XCTAssertTrue(intensity.isHittable, "Intensity stays on screen beside the strip.")
         XCTAssertEqual(intensity.value as? String, "100%")
-
-        // Filtering the applied row out of the list must not clear the applied Look.
-        let search = app.textFields["Search looks"]
-        search.tap()
-        search.typeText("zzzz")
-        XCTAssertTrue(starter.waitForNonExistence(timeout: 5))
-        app.buttons["Clear search"].tap()
-        app.typeText("\n")
-        XCTAssertTrue(intensity.isEnabled, "Searching keeps the applied Look.")
-        app.sliders["Look intensity"].firstMatch.adjust(toNormalizedSliderPosition: 0.3)
+        // The dial is the adjustable element named after the applied Look.
+        let name = String(starter.label.prefix { $0 != "," })
+        let dial = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@ AND value == %@", name, "100%"))
+            .firstMatch
+        XCTAssertTrue(dial.waitForExistence(timeout: 5))
+        dial.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).press(
+            forDuration: 0.05,
+            thenDragTo: dial.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)))
         wait(
             for: NSPredicate(format: "value != %@", "100%"), on: intensity,
-            "Dragging the slider changes the intensity.")
+            "Dragging the dial changes the intensity.")
         attachScreenshot(named: "mobile-look-panel")
 
-        app.buttons["Reset the Look stage"].tap()
+        original.tap()
+        wait(for: selected, on: original, "Original removes the Look.")
         wait(
             for: NSPredicate(format: "isEnabled == false"), on: intensity,
-            "Reset removes the Look.")
+            "Intensity needs a Look.")
+
+        // More opens the full browser, which keeps import, save and search.
+        app.buttons["look-more"].tap()
+        XCTAssertTrue(app.textFields["Search looks"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Import Look"].exists)
+        XCTAssertTrue(app.buttons["Save current edit as Look"].exists)
+        app.buttons["Done"].tap()
+        XCTAssertTrue(original.waitForExistence(timeout: 5))
     }
 
     func testSavedLookAppearsInMyLooksAndCanBeRemoved() throws {
@@ -1202,6 +1227,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         app.launch()
         openPhotoInEditor(gridElement(containing: ["kromora-ui-test-import"]))
         chooseTool("Looks")
+        app.buttons["look-more"].tap()
 
         let save = app.buttons["Save current edit as Look"]
         XCTAssertTrue(save.waitForExistence(timeout: 10))
@@ -1238,13 +1264,29 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         saved.tap()
         wait(for: NSPredicate(format: "value == %@", "Selected"), on: saved, "It applies.")
 
+        app.buttons["Done"].tap()
+        // The strip holds the saved Look too, after the starter Looks.
+        XCTAssertTrue(app.buttons["look-tile-original"].waitForExistence(timeout: 10))
+        let strip = app.buttons["look-tile-original"].frame.midY
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        // Asking a scrolled-off tile whether it is hittable is itself a failure, so read its frame.
+        for _ in 0..<8
+        where !(saved.exists
+            && app.frame.contains(CGPoint(x: saved.frame.midX, y: saved.frame.midY)))
+        {
+            origin.withOffset(CGVector(dx: app.frame.maxX - 90, dy: strip)).press(
+                forDuration: 0.05,
+                thenDragTo: origin.withOffset(CGVector(dx: 20, dy: strip)),
+                withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        XCTAssertTrue(saved.isHittable, "The saved Look is in the strip.")
         saved.press(forDuration: 1)
         let remove = app.buttons["Remove from My Looks"]
         XCTAssertTrue(remove.waitForExistence(timeout: 5))
         remove.tap()
         XCTAssertTrue(saved.waitForNonExistence(timeout: 10), "Removal unlists the Look.")
         XCTAssertTrue(
-            app.buttons["Look intensity"].firstMatch.isEnabled,
+            app.buttons["editor-value-look.intensity"].isEnabled,
             "The photo keeps the removed Look from its embedded content.")
         attachScreenshot(named: "mobile-look-removed")
     }

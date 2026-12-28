@@ -140,6 +140,20 @@ enum CropAspectRatioOrientation: String, Codable, CaseIterable, Hashable, Sendab
     case portrait
 }
 
+extension CropAspectRatioOrientation {
+    /// Legacy documents can use automatic orientation. Resolve that state for a control from the
+    /// same normalized geometry the crop overlay uses, so the control matches the frame.
+    func resolved(for aspectRatio: CropAspectRatio, imageSize: CGSize) -> Self {
+        guard self == .automatic else { return self }
+        guard imageSize.width > 0, imageSize.height > 0,
+            let normalized = aspectRatio.normalizedRatio(for: imageSize),
+            normalized.isFinite
+        else { return .landscape }
+        let pixelRatio = normalized * imageSize.width / imageSize.height
+        return pixelRatio >= 1 ? .landscape : .portrait
+    }
+}
+
 /// The committed, non-destructive crop framing.
 ///
 /// The rectangle is expressed in the post-geometry image's normalized coordinate space. Its origin

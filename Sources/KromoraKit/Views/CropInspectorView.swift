@@ -172,16 +172,8 @@ struct CropInspectorView: View {
         .zero
     }
 
-    /// Legacy documents can use automatic orientation. Resolve that state for the control from
-    /// the same normalized geometry used by the crop overlay so the icon matches the frame.
     private var effectiveOrientation: CropAspectRatioOrientation {
-        guard orientation == .automatic else { return orientation }
-        guard imageSize.width > 0, imageSize.height > 0,
-            let normalized = aspectRatio.normalizedRatio(for: imageSize),
-            normalized.isFinite
-        else { return .landscape }
-        let pixelRatio = normalized * imageSize.width / imageSize.height
-        return pixelRatio >= 1 ? .landscape : .portrait
+        orientation.resolved(for: aspectRatio, imageSize: imageSize)
     }
 
     private var rotationAndFlipSection: some View {

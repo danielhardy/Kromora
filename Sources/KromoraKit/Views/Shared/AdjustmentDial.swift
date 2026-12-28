@@ -16,6 +16,9 @@ struct AdjustmentValue: Identifiable {
     /// The precision the control saves, matching what its readout shows.
     let step: Double
     let trackStyle: SliderTrackStyle
+    /// How close to neutral, as a fraction of the scale, a drag snaps onto it. A control that needs
+    /// small values near neutral, such as Straighten, narrows it.
+    var snapRadius: CGFloat = AdjustmentDialMapping.defaultSnapRadius
     /// Set for a Kelvin control, whose scale is not linear.
     let temperatureScale: TemperatureSliderMapping?
     /// False while the photo cannot supply the value yet, such as a RAW whose white balance is
@@ -172,7 +175,7 @@ struct AdjustmentValue: Identifiable {
     /// Distinguishes one control on one photo. Views key their transient state on it.
     var identity: String { "\(sourceKey)/\(id)" }
 
-    private var fractionDigits: Int { step < 1 ? 2 : 0 }
+    private var fractionDigits: Int { step >= 1 ? 0 : step >= 0.1 ? 1 : 2 }
 
     var entry: SliderValueEntry {
         SliderValueEntry(range: range, step: step, fractionDigits: fractionDigits)
@@ -193,7 +196,7 @@ struct AdjustmentValue: Identifiable {
     func value(atPosition x: CGFloat, width: CGFloat) -> Double {
         guard let temperatureScale else {
             return AdjustmentDialMapping.value(
-                atPosition: x, width: width, in: range, neutral: neutral)
+                atPosition: x, width: width, in: range, neutral: neutral, snapRadius: snapRadius)
         }
         let neutralPosition = temperatureScale.sliderPosition(for: neutral)
         let position = AdjustmentDialMapping.value(
@@ -271,10 +274,11 @@ struct AdjustmentDrag {
 enum AdjustmentDialMapping {
     /// Space left at each end of the scale so the marker is never clipped.
     static let inset: CGFloat = 7
+    static let defaultSnapRadius: CGFloat = 0.018
 
     static func value(
         at x: CGFloat, width: CGFloat, in range: ClosedRange<Double>, neutral: Double,
-        snapRadius: CGFloat = 0.018
+        snapRadius: CGFloat = defaultSnapRadius
     ) -> Double {
         guard width > 0 else { return neutral }
         let fraction = min(max(x / width, 0), 1)
@@ -291,9 +295,12 @@ enum AdjustmentDialMapping {
 
     /// The inverse of `position`, so the marker stays under the finger.
     static func value(
-        atPosition x: CGFloat, width: CGFloat, in range: ClosedRange<Double>, neutral: Double
+        atPosition x: CGFloat, width: CGFloat, in range: ClosedRange<Double>, neutral: Double,
+        snapRadius: CGFloat = defaultSnapRadius
     ) -> Double {
-        value(at: x - inset, width: width - 2 * inset, in: range, neutral: neutral)
+        value(
+            at: x - inset, width: width - 2 * inset, in: range, neutral: neutral,
+            snapRadius: snapRadius)
     }
 }
 

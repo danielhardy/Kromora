@@ -153,13 +153,12 @@
                 .background(KromoraTheme.canvasBackground)
                 .sheet(
                     isPresented: Binding(
-                        get: { viewModel.lookSave.isSheetPresented },
-                        set: { if !$0 { viewModel.dismissSaveLook() } }
+                        // The Look browser is itself a sheet, and presents this from there.
+                        get: { viewModel.lookSave.isSheetPresented && detailTool != .looks },
+                        set: { if !$0 && detailTool != .looks { viewModel.dismissSaveLook() } }
                     )
                 ) {
-                    // Full height: a medium detent truncates the omitted-edits warning.
-                    LookSaveSheet(coordinator: viewModel.lookSave)
-                        .presentationDetents([.large])
+                    lookSaveSheet
                 }
                 .modifier(SelectiveCopySheetModifier(viewModel: viewModel))
                 // Rotating into a docked layout dismisses the sheet without closing information.
@@ -201,8 +200,8 @@
                     )
                     .presentationDetents([.medium, .large])
                 }
-                .sheet(item: $detailTool) { _ in
-                    detailSheet()
+                .sheet(item: $detailTool) { item in
+                    detailSheet(item)
                 }
                 .onChange(of: stage) {
                     // The editor always opens on Light.
@@ -248,6 +247,12 @@
             // The keyboard must not change the window arrangement while a value field is active:
             // replacing the controls would discard the field and its uncommitted entry.
             .ignoresSafeArea(.keyboard)
+        }
+
+        private var lookSaveSheet: some View {
+            // Full height: a medium detent truncates the omitted-edits warning.
+            LookSaveSheet(coordinator: viewModel.lookSave)
+                .presentationDetents([.large])
         }
 
         private func reviewWorkspace(_ workspace: EditorWindowLayout) -> some View {
@@ -343,8 +348,11 @@
                     size.height - toolRowHeight - 144))
             return HStack(spacing: 0) {
                 VStack(spacing: 0) {
-                    editorHeader(showsHistogram: !wide)
-                        .disabled(cropping)
+                    if !cropping {
+                        editorHeader(showsHistogram: !wide)
+                    } else if !side {
+                        CropActionBar(viewModel: viewModel)
+                    }
                     canvas.frame(maxWidth: .infinity, maxHeight: .infinity)
                         // Outside the canvas and its gestures, so curve touches never pan or zoom.
                         .overlay(alignment: .bottom) {
@@ -366,7 +374,15 @@
                 }
                 if side {
                     VStack(spacing: 0) {
-                        if isInfoPresented {
+                        if cropping {
+                            CropActionBar(viewModel: viewModel)
+                            ScrollView {
+                                CropControls(viewModel: viewModel, wraps: true)
+                                    .padding(.horizontal, 12)
+                            }
+                            .scrollBounceBehavior(.basedOnSize)
+                            .accessibilityIdentifier("mobile-crop-workspace")
+                        } else if isInfoPresented {
                             photoInformation(onClose: { isInfoPresented = false })
                         } else if wide {
                             sidePanel
@@ -388,11 +404,8 @@
         private var sidePanel: some View {
             EditorSidePanel(histogram: viewModel.info.histogram,
                             isHistogramLoading: viewModel.info.isHistogramLoading,
-                            showsHistogram: !canvasState.isCropToolActive,
                             showInformation: { isInfoPresented = true }) {
-                    if canvasState.isCropToolActive {
-                        cropWorkspace
-                    } else if tool == .light && curveState.tab == .curve {
+                    if tool == .light && curveState.tab == .curve {
                         lightTabs(showsVisibility: false)
                         panelCurve
                     } else if tool == .color && colorState.tab != .basic {
@@ -421,6 +434,11 @@
                                 WhiteBalanceSampleBar(viewModel: viewModel)
                             }
                         }
+                    } else if tool == .looks {
+                        EditorAutoStatus(viewModel: viewModel, showsCancel: true)
+                        LookEditorControls(
+                            viewModel: viewModel, layout: .grid(columns: 3),
+                            showMore: { detailTool = .looks })
                     } else {
                         hostedPanel.frame(minHeight: 440)
                     }
@@ -481,7 +499,7 @@
                     .disabled(!viewModel.canRedo)
                     .accessibilityIdentifier("mobile-edit-redo")
                 Spacer(minLength: 0)
-                if showsHistogram && !canvasState.isCropToolActive {
+                if showsHistogram {
                     EditorHistogram(histogram: viewModel.info.histogram,
                                     isLoading: viewModel.info.isHistogramLoading,
                                     height: 34,
@@ -569,7 +587,12 @@
         private func editorControls(height: CGFloat, alignment: Alignment = .bottom) -> some View {
             Group {
                 if canvasState.isCropToolActive {
-                    ScrollView { cropWorkspace }
+                    // The side column holds its own crop controls, under the action bar.
+                    ScrollView {
+                        CropControls(viewModel: viewModel)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .accessibilityIdentifier("mobile-crop-workspace")
                 } else {
                     switch tool {
                     case .light:
@@ -616,7 +639,19 @@
                                 .frame(minHeight: height, alignment: alignment)
                         }
                         .scrollBounceBehavior(.basedOnSize)
-                    case .looks, .masks, .retouch, .crop:
+                    case .looks:
+                        // Scrolls only where a short window cannot hold the dial and the strip.
+                        ScrollView {
+                            VStack(spacing: 4) {
+                                EditorAutoStatus(viewModel: viewModel, showsCancel: true)
+                                LookEditorControls(
+                                    viewModel: viewModel, showMore: { detailTool = .looks })
+                                    .id(viewModel.activeAssetID)
+                            }
+                            .frame(minHeight: height, alignment: alignment)
+                        }
+                        .scrollBounceBehavior(.basedOnSize)
+                    case .masks, .retouch, .crop:
                         VStack(spacing: 4) {
                             EditorAutoStatus(viewModel: viewModel, showsCancel: true)
                             hostedPanel
@@ -732,16 +767,13 @@
         private var hostedPanel: some View {
             Group {
                 switch tool {
-                case .looks:
-                    // The lazy Look browser scrolls itself and needs a definite height.
-                    LookInspectorView(viewModel: viewModel)
                 case .masks:
                     ScrollView {
                         MaskingWorkspace(viewModel: viewModel).frame(minHeight: 440)
                     }
                 case .retouch:
                     ScrollView { RetouchInspectorView(viewModel: viewModel) }
-                case .light, .color, .effects, .crop:
+                case .light, .color, .effects, .looks, .crop:
                     EmptyView()
                 }
             }
@@ -749,10 +781,23 @@
             .id(viewModel.activeAssetID)
         }
 
-        /// The Effects detail rows, which the dial does not cover.
-        private func detailSheet() -> some View {
+        /// What the dial does not cover: the Effects detail rows and the Look browser.
+        private func detailSheet(_ item: MobileEditTool) -> some View {
             NavigationStack {
-                EffectsInspectorView(viewModel: viewModel)
+                Group {
+                    if item == .looks {
+                        LookInspectorView(viewModel: viewModel)
+                            .sheet(
+                                isPresented: Binding(
+                                    get: { viewModel.lookSave.isSheetPresented },
+                                    set: { if !$0 { viewModel.dismissSaveLook() } })
+                            ) {
+                                lookSaveSheet
+                            }
+                    } else {
+                        EffectsInspectorView(viewModel: viewModel)
+                    }
+                }
                 .id(viewModel.activeAssetID)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -926,22 +971,34 @@
             }
             .onDisappear { finishCanvasInteraction() }
             .navigationBarBackButtonHidden(true)
-            .accessibilityElement(children: .ignore)
+            // In Crop the canvas is only a container, so VoiceOver reaches the crop frame.
+            .accessibilityElement(children: canvasState.isCropToolActive ? .contain : .ignore)
             .accessibilityIdentifier(
                 stage == .review ? "mobile-photo-review" : "mobile-photo-editor"
             )
-            .accessibilityLabel(stage == .review ? "Photo review canvas" : "Photo editing canvas")
+            .accessibilityLabel(
+                canvasState.isCropToolActive
+                    ? "Crop canvas"
+                    : stage == .review ? "Photo review canvas" : "Photo editing canvas"
+            )
             .accessibilityValue(canvasAccessibilityValue)
+            // Crop turns zooming and swiping off.
             .accessibilityHint(
-                "Pinch to zoom, double tap to fit or inspect, and swipe between photos")
-            .accessibilityAction(named: Text("Previous Photo")) { moveSelection(by: -1) }
-            .accessibilityAction(named: Text("Next Photo")) { moveSelection(by: 1) }
-            .accessibilityAction(named: Text("Fit Photo")) { viewModel.fitCanvas() }
-            .accessibilityAction(named: Text("Inspect Photo")) {
-                guard imageExtent.width > 0, imageExtent.height > 0 else { return }
-                viewModel.toggleCanvasZoom(
-                    at: CGPoint(x: viewportSize.width / 2, y: viewportSize.height / 2),
-                    viewportSize: viewportSize)
+                canvasState.isCropToolActive
+                    ? "" : "Pinch to zoom, double tap to fit or inspect, and swipe between photos"
+            )
+            .accessibilityActions {
+                if !canvasState.isCropToolActive {
+                    Button("Previous Photo") { moveSelection(by: -1) }
+                    Button("Next Photo") { moveSelection(by: 1) }
+                    Button("Fit Photo") { viewModel.fitCanvas() }
+                    Button("Inspect Photo") {
+                        guard imageExtent.width > 0, imageExtent.height > 0 else { return }
+                        viewModel.toggleCanvasZoom(
+                            at: CGPoint(x: viewportSize.width / 2, y: viewportSize.height / 2),
+                            viewportSize: viewportSize)
+                    }
+                }
             }
         }
 
@@ -1069,47 +1126,6 @@
             }
         }
 
-        private var cropWorkspace: some View {
-            VStack(spacing: 12) {
-                HStack {
-                    Button("Cancel", systemImage: "xmark") { viewModel.cancelCrop() }
-                        .accessibilityHint("Discard crop changes and return to Edit")
-                    Spacer()
-                    Button("Done", systemImage: "checkmark") { viewModel.commitCrop() }
-                        .buttonStyle(.borderedProminent)
-                        .accessibilityHint("Apply crop changes as one undoable edit")
-                }
-                .padding(.horizontal)
-                CropInspectorView(
-                    aspectRatio: canvasState.cropAspectRatio,
-                    orientation: canvasState.cropOrientation,
-                    imageSize: viewModel.cropSourceSize,
-                    straightenAngle: canvasState.cropStraightenAngle,
-                    flipHorizontal: canvasState.cropFlipHorizontal,
-                    flipVertical: canvasState.cropFlipVertical,
-                    verticalPerspective: canvasState.cropVerticalPerspective,
-                    horizontalPerspective: canvasState.cropHorizontalPerspective,
-                    onRotateCounterClockwise: viewModel.rotateCounterClockwise,
-                    onRotateClockwise: viewModel.rotateClockwise,
-                    onBeginInteraction: viewModel.beginPreviewInteraction,
-                    onEndInteraction: viewModel.endPreviewInteraction,
-                    onStraightenChange: viewModel.setCropStraightenAngle,
-                    onFlipHorizontal: { viewModel.toggleCropFlip(horizontal: true) },
-                    onFlipVertical: { viewModel.toggleCropFlip(horizontal: false) },
-                    onVerticalPerspectiveChange: viewModel.setCropVerticalPerspective,
-                    onHorizontalPerspectiveChange: viewModel.setCropHorizontalPerspective,
-                    onResetStraighten: { viewModel.setCropStraightenAngle(0) },
-                    onResetVerticalPerspective: { viewModel.setCropVerticalPerspective(0) },
-                    onResetHorizontalPerspective: { viewModel.setCropHorizontalPerspective(0) },
-                    onAspectRatioChange: viewModel.selectCropAspectRatio,
-                    onReset: viewModel.resetCrop,
-                    onCancel: viewModel.cancelCrop
-                )
-            }
-            .padding(.vertical, 12)
-            .accessibilityIdentifier("mobile-crop-workspace")
-        }
-
         private var cropOverlay: some View {
             CropOverlayView(
                 normalizedRect: canvasState.cropDraft ?? CropAdjustments.unitRect,
@@ -1123,12 +1139,8 @@
             )
             .padding(Self.cropHandleMargin)
             .contentShape(Rectangle())
+            .modifier(CropFrameAccessibility(viewModel: viewModel))
             .accessibilityIdentifier("mobile-crop-overlay")
-            .accessibilityLabel("Crop frame")
-            .accessibilityHint(
-                "Drag inside to move or drag a corner to resize. "
-                    + "Use crop controls below for precise adjustments."
-            )
         }
 
         private func beginCanvasInteraction() {
