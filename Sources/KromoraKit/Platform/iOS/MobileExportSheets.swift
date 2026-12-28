@@ -19,6 +19,10 @@
         var format: ExportFormat
         var quality: Double
         var colorSpace: WorkingSpace = .current
+        var bitDepth: ExportBitDepth
+        var alpha: ExportAlpha
+        var sharpeningMedium: OutputSharpeningMedium = .none
+        var sharpeningStrength: OutputSharpeningStrength = .standard
         var preserveMetadata = true
         var includeLocation = false
         var limitSize = false
@@ -30,6 +34,8 @@
         init(format: ExportFormat, quality: Double, filenamePolicy: ExportFilenamePolicy) {
             self.format = format
             self.quality = quality
+            bitDepth = format.defaultBitDepth
+            alpha = format.defaultAlpha
             appendsLook = filenamePolicy.appendsLook
             filenamePrefix = filenamePolicy.prefix
             filenameSuffix = filenamePolicy.suffix
@@ -46,10 +52,13 @@
                 quality: quality,
                 sizing: limitSize ? .longEdge(longEdge) : .fullSize,
                 colorSpace: colorSpace,
+                bitDepth: bitDepth,
+                alpha: alpha,
                 filenamePolicy: filenamePolicy,
                 metadata: preserveMetadata ? .preserve : .strip,
                 // Location travels inside the metadata, so stripping it excludes location too.
-                location: preserveMetadata && includeLocation ? .include : .exclude
+                location: preserveMetadata && includeLocation ? .include : .exclude,
+                outputSharpening: OutputSharpening(medium: sharpeningMedium, strength: sharpeningStrength)
             )
         }
 
@@ -72,11 +81,25 @@
                         Text(value.rawValue).tag(value)
                     }
                 }
+                .onChange(of: fields.format) { _, format in
+                    fields.bitDepth = format.defaultBitDepth
+                    fields.alpha = format.defaultAlpha
+                }
                 if fields.format.supportsQuality {
                     VStack(alignment: .leading) {
                         LabeledContent("Quality", value: "\(Int(fields.quality * 100))%")
                         Slider(value: $fields.quality, in: 0.5...1, step: 0.01)
                             .accessibilityLabel("Export quality")
+                    }
+                }
+                Picker("Bit Depth", selection: $fields.bitDepth) {
+                    ForEach(fields.format.capabilities.bitDepths, id: \.self) { value in
+                        Text("\(value.rawValue)-bit").tag(value)
+                    }
+                }
+                Picker("Alpha", selection: $fields.alpha) {
+                    ForEach(fields.format.capabilities.alphaModes, id: \.self) { value in
+                        Text(value == .opaque ? "Opaque" : "Preserve").tag(value)
                     }
                 }
                 Picker("Color Space", selection: $fields.colorSpace) {
@@ -105,6 +128,21 @@
                     .textInputAutocapitalization(.never)
                 LabeledContent(nameLabel, value: exampleName)
                     .lineLimit(1)
+            }
+
+            Section("Output Sharpening") {
+                Picker("Medium", selection: $fields.sharpeningMedium) {
+                    ForEach(OutputSharpeningMedium.allCases, id: \.self) { value in
+                        Text(value.rawValue.capitalized).tag(value)
+                    }
+                }
+                if fields.sharpeningMedium != .none {
+                    Picker("Strength", selection: $fields.sharpeningStrength) {
+                        ForEach(OutputSharpeningStrength.allCases, id: \.self) { value in
+                            Text(value.rawValue.capitalized).tag(value)
+                        }
+                    }
+                }
             }
 
             Section("Metadata") {
