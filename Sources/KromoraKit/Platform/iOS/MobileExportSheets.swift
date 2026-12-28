@@ -74,11 +74,17 @@
         let nameLabel: String
         let exampleName: String
 
+        private func encoderAvailable(_ format: ExportFormat) -> Bool {
+            (try? RenderCapabilityContract.validateOutput(.encoded(format: format, quality: 1))) != nil
+        }
+
         var body: some View {
             Section("File") {
                 Picker("Format", selection: $fields.format) {
                     ForEach(ExportFormat.allCases) { value in
-                        Text(value.rawValue).tag(value)
+                        Text(encoderAvailable(value) ? value.rawValue : "\(value.rawValue) (Unavailable)")
+                            .tag(value)
+                            .disabled(!encoderAvailable(value))
                     }
                 }
                 .onChange(of: fields.format) { _, format in
