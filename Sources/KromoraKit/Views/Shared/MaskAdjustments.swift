@@ -57,8 +57,9 @@ extension AdjustmentValue {
     }
 
     /// Tied to the photo and mask it was made for, so a late event cannot reach another.
-    private static func maskValue(
-        id: String, maskID: UUID, title: String, range: ClosedRange<Double>, neutral: Double,
+    static func maskValue(
+        id: String, maskID: UUID, scope: String = "", title: String, range: ClosedRange<Double>,
+        neutral: Double,
         step: Double = 1, trackStyle: SliderTrackStyle = .neutral,
         temperatureScale: TemperatureSliderMapping? = nil, in model: AppViewModel,
         value: Binding<Double>, reset: @escaping () -> Void,
@@ -71,7 +72,7 @@ extension AdjustmentValue {
         }
         return Self(
             id: id,
-            sourceKey: "\(source.map(String.init(describing:)) ?? "")/\(maskID)",
+            sourceKey: "\(source.map(String.init(describing:)) ?? "")/\(maskID)\(scope)",
             title: title, range: range, neutral: neutral, step: step, trackStyle: trackStyle,
             temperatureScale: temperatureScale,
             value: Binding(

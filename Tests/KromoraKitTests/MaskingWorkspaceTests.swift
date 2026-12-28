@@ -1359,6 +1359,210 @@ final class MaskingWorkspaceTests: TempDirectoryTestCase {
         XCTAssertFalse(viewModel.inspectorState.isMaskingWorkspacePresented)
     }
 
+    func testEveryKindBecomesANewMaskAnAddedPartAndASubtractedPartOrSaysWhy() async throws {
+        let viewModel = try await makeViewModelWithPhoto()
+        let state = MaskEditorState()
+        state.photoChanged(in: viewModel)
+        let kinds = MaskChooser.sections.flatMap(\.kinds)
+        XCTAssertEqual(kinds.count, 11)
+        XCTAssertEqual(
+            kinds.filter { MaskEditorState.unavailableReason(for: $0) != nil }, [.depth])
+
+        // Smart kinds need the analysis provider; their preflight has its own tests.
+        for kind in kinds where !kind.isSmart {
+            viewModel.updateDocument { $0.localAdjustments = [] }
+            viewModel.createMask(.luminance)
+            let baseID = try onlyMaskID(viewModel)
+            for mode in [MaskCombineMode.add, .subtract] {
+                state.add(kind, to: .part(maskID: baseID, mode: mode), in: viewModel)
+                state.adoptNewParts(in: viewModel)
+                if kind == .brush {
+                    XCTAssertEqual(
+                        viewModel.maskInteractionState.activeTool,
+                        mode == .subtract ? .erase : .brush)
+                    viewModel.beginMaskGesture(at: CGPoint(x: 0.3, y: 0.3))
+                    viewModel.updateMaskGesture(to: CGPoint(x: 0.6, y: 0.6))
+                    viewModel.endMaskGesture()
+                }
+                let parts = viewModel.document.localAdjustments[0].components
+                if kind == .depth {
+                    XCTAssertEqual(parts.count, 1, "An unavailable kind adds nothing.")
+                } else {
+                    XCTAssertEqual(parts.last?.mode, mode, "\(kind) \(mode)")
+                }
+            }
+
+            viewModel.updateDocument { $0.localAdjustments = [] }
+            state.add(kind, to: .newMask, in: viewModel)
+            switch kind {
+            case .depth:
+                XCTAssertTrue(viewModel.visibleMaskLayers.isEmpty)
+            case .linear:
+                XCTAssertTrue(viewModel.maskInteractionState.linearCreationPending)
+                XCTAssertTrue(viewModel.document.localAdjustments.isEmpty)
+                viewModel.cancelMaskGesture()
+                XCTAssertTrue(viewModel.visibleMaskLayers.isEmpty)
+            default:
+                XCTAssertEqual(viewModel.document.localAdjustments.count, 1, "\(kind)")
+            }
+        }
+    }
+
+    func testEveryPartValueSavesTheMacRangeAndOneDragIsOneUndoStep() async throws {
+        let viewModel = try await makeViewModelWithPhoto()
+        let sources: [(MaskSource, [String])] = [
+            (.semantic(SemanticMaskDefinition(target: .subject)), ["softenEdges", "strength"]),
+            (.linear(LinearGradientDefinition()), ["angle", "feather", "strength"]),
+            (.radial(RadialGradientDefinition()), ["angle", "feather", "strength"]),
+            (.luminance(LuminanceRangeDefinition()), ["shadows", "highlights", "smoothness"]),
+            (.color(ColorRangeDefinition()), ["falloff", "refine"]),
+            (.depth(DepthRangeDefinition()), ["near", "far"]),
+        ]
+        for (source, names) in sources {
+            let component = MaskComponent(source: source)
+            let layer = LocalAdjustmentLayer(name: "Part", components: [component])
+            viewModel.updateDocument { $0.localAdjustments = [layer] }
+            viewModel.endUndoGrouping()
+            let controls = AdjustmentValue.partControls(
+                maskID: layer.id, part: component, in: viewModel)
+            XCTAssertEqual(controls.map(\.id), names.map { "mask.part.\($0)" })
+            XCTAssertFalse(controls.contains(where: \.isChanged))
+            for control in controls {
+                let target = control.neutral > control.range.lowerBound + 10
+                    ? control.neutral - 5 : control.neutral + 5
+                var drag = AdjustmentDrag()
+                drag.move(control, to: target - 2)
+                drag.move(control, to: target)
+                drag.end()
+                XCTAssertTrue(control.isChanged, control.id)
+                viewModel.undo()
+                XCTAssertFalse(control.isChanged, "One drag is one undo step: \(control.id)")
+                drag.move(control, to: target)
+                drag.cancel()
+                XCTAssertEqual(control.value, control.neutral, accuracy: 0.001, control.id)
+                control.value = target
+                control.reset()
+                XCTAssertFalse(control.isChanged, control.id)
+            }
+        }
+
+        // The percentages are positions in the stored range, as the Mac rows show them.
+        let linear = MaskComponent(source: .linear(LinearGradientDefinition()))
+        let layer = LocalAdjustmentLayer(name: "Sky", components: [linear])
+        viewModel.updateDocument { $0.localAdjustments = [layer] }
+        let feather = AdjustmentValue.partControls(maskID: layer.id, part: linear, in: viewModel)[1]
+        feather.value = 50
+        guard
+            case .linear(let saved) =
+                viewModel.document.localAdjustments[0].components[0].source
+        else { return XCTFail("Expected a linear part") }
+        XCTAssertEqual(saved.falloff, sqrt(2.0) / 2, accuracy: 0.000_001)
+    }
+
+    func testCancellingAnAnalysisAddsNothingAndSaysSo() async throws {
+        let imageURL = try Fixtures.writeGradientPNG(
+            width: 16, height: 12, named: "cancel-find.png", in: tempDirectory)
+        let viewModel = makeAppViewModel(
+            engine: FakeRenderEngine(),
+            photoAnalysisCoordinator: PhotoAnalysisCoordinator(
+                maskStore: MaskStore(directory: tempDirectory.appendingPathComponent("masks")),
+                maskProvider: NeverFinishingMaskProvider(), stages: [:]))
+        viewModel.openImage(url: imageURL)
+        try await waitUntil("the photo to load") { viewModel.maskingSource != nil }
+        let state = MaskEditorState()
+        state.photoChanged(in: viewModel)
+
+        state.add(.subject, to: .newMask, in: viewModel)
+        XCTAssertNotNil(viewModel.maskingWorkflow.discoveryState.request)
+        state.cancelFinding(in: viewModel)
+
+        XCTAssertNil(viewModel.maskingWorkflow.discoveryState.request)
+        XCTAssertTrue(viewModel.visibleMaskLayers.isEmpty)
+        XCTAssertEqual(state.notice, "Finding the subject was cancelled. Nothing was added.")
+    }
+
+    func testBrushValuesShapeTheNextStrokeWithoutAnEdit() async throws {
+        let viewModel = try await makeViewModelWithPhoto()
+        let undoDepth = viewModel.undoDepth
+        let controls = AdjustmentValue.brushControls(in: viewModel)
+        XCTAssertEqual(controls.map(\.title), ["Size", "Feather", "Flow", "Density"])
+
+        var drag = AdjustmentDrag()
+        drag.move(controls[0], to: 20)
+        drag.end()
+        XCTAssertEqual(viewModel.maskInteractionState.brushRadius, 0.2, accuracy: 0.000_001)
+        drag.move(controls[0], to: 40)
+        drag.cancel()
+        XCTAssertEqual(viewModel.maskInteractionState.brushRadius, 0.2, accuracy: 0.000_001)
+        XCTAssertEqual(viewModel.undoDepth, undoDepth)
+    }
+
+    func testCancelledBrushAndGradientTouchesRestoreTheEarlierShape() async throws {
+        let viewModel = try await makeViewModelWithPhoto()
+        for kind in [MaskCreationKind.brush, .radial] {
+            viewModel.updateDocument { $0.localAdjustments = [] }
+            viewModel.createMask(kind)
+            viewModel.beginMaskGesture(at: CGPoint(x: 0.2, y: 0.2))
+            viewModel.updateMaskGesture(to: CGPoint(x: 0.6, y: 0.6))
+            viewModel.endMaskGesture()
+            let before = viewModel.document
+            viewModel.beginMaskGesture(at: CGPoint(x: 0.7, y: 0.2))
+            viewModel.updateMaskGesture(to: CGPoint(x: 0.9, y: 0.8))
+            viewModel.cancelMaskGesture()
+            XCTAssertEqual(viewModel.document, before, "\(kind)")
+        }
+    }
+
+    func testColorSamplesAreTakenFromThePhotoAndCappedAtEight() async throws {
+        let viewModel = try await makeViewModelWithPhoto()
+        let state = MaskEditorState()
+        state.photoChanged(in: viewModel)
+        viewModel.createMask(.color)
+        state.adoptNewParts(in: viewModel)
+        let target = try XCTUnwrap(state.colorSamplingPart(in: viewModel))
+        func samples() -> [ColorRangeSample] {
+            guard
+                case .color(let definition) =
+                    viewModel.document.localAdjustments[0].components[0].source
+            else { return [] }
+            return definition.samples
+        }
+
+        for number in 1...9 {
+            state.addColorSample(
+                ColorRangeSample(red: Double(number) / 10, green: 0, blue: 0),
+                maskID: target.maskID, partID: target.partID, in: viewModel)
+        }
+        XCTAssertEqual(samples().count, 8, "The placeholder gives way to the first sample.")
+        XCTAssertEqual(samples().first?.red, 0.1)
+        XCTAssertNil(state.colorSamplingPart(in: viewModel), "Eight is the most.")
+
+        for sample in samples() {
+            state.removeColorSample(
+                sample.id, maskID: target.maskID, partID: target.partID, in: viewModel)
+        }
+        XCTAssertEqual(samples().count, 1, "A color part keeps one sample.")
+    }
+
+    func testColorSamplerReadsTheSourcePixelUnderAnUpperLeftPoint() async throws {
+        let viewModel = try await makeViewModelWithPhoto()
+        let source = try XCTUnwrap(viewModel.maskingSource)
+        let left = await MaskColorSampler.sample(source: source, at: CGPoint(x: 0.1, y: 0.5))
+        let right = await MaskColorSampler.sample(source: source, at: CGPoint(x: 0.9, y: 0.5))
+        XCTAssertNotNil(left)
+        XCTAssertNotNil(right)
+        XCTAssertNotEqual(left?.red, right?.red, "The fixture is a gradient.")
+        let outside = await MaskColorSampler.sample(source: source, at: CGPoint(x: 1.2, y: 0.5))
+        XCTAssertNil(outside)
+    }
+
+    func testRangeHistogramDragMovesTheNearerEnd() {
+        XCTAssertFalse(MaskRangeHistogram.movesUpper(at: 10, lower: 25, upper: 75))
+        XCTAssertTrue(MaskRangeHistogram.movesUpper(at: 90, lower: 25, upper: 75))
+        XCTAssertTrue(MaskRangeHistogram.movesUpper(at: 60, lower: 50, upper: 50))
+        XCTAssertFalse(MaskRangeHistogram.movesUpper(at: 40, lower: 50, upper: 50))
+    }
+
     // MARK: - Shared mask editor
 
     private func makeViewModelWithPhoto() async throws -> AppViewModel {
@@ -1549,6 +1753,15 @@ private actor ProductionSmartMaskProvider: SemanticMaskProviding {
             confidence: 1,
             coverage: pixels.coverage
         )
+    }
+}
+
+private actor NeverFinishingMaskProvider: SemanticMaskProviding {
+    func mask(for kind: SemanticMaskKind, image: AnalysisImage, quality: MaskQuality)
+        async throws -> RegionMask
+    {
+        try await Task.sleep(for: .seconds(60))
+        throw CancellationError()
     }
 }
 

@@ -569,8 +569,10 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         openPhotoInEditor(photo)
 
         chooseTool("Masks")
-        let subject = app.buttons["Add Subject mask"]
+        let subject = app.buttons["mask-kind-subject"]
         XCTAssertTrue(subject.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["mask-kind-depth"].isEnabled, "This photo has no depth data.")
+        attachScreenshot(named: "mask-chooser-empty")
         subject.tap()
 
         let retry = app.buttons["Retry mask analysis"]
@@ -598,11 +600,11 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         chooseTool("Masks")
         let addMask = app.buttons["Add Mask"]
         XCTAssertTrue(addMask.waitForExistence(timeout: 10))
-        addMask.tap()
-        let brushMask = app.buttons["Brush"].firstMatch
+        // With no masks yet the chooser is already showing.
+        let brushMask = app.buttons["mask-kind-brush"]
         XCTAssertTrue(brushMask.waitForExistence(timeout: 10))
         brushMask.tap()
-        let brushTool = app.buttons["Mask tool Brush"]
+        let brushTool = app.buttons["mask-tool-brush"]
         XCTAssertTrue(brushTool.waitForExistence(timeout: 10))
         brushTool.tap()
 
@@ -630,7 +632,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
 
         // A gradient chosen while the brush mask is selected stays pending until it is dragged out.
         addMask.tap()
-        app.buttons["Linear Gradient"].firstMatch.tap()
+        app.buttons["mask-kind-linear"].tap()
         let pendingGradient = app.buttons["Cancel linear gradient creation"]
         XCTAssertTrue(pendingGradient.waitForExistence(timeout: 10))
         maskCanvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).press(
@@ -655,7 +657,6 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         wait(
             for: NSPredicate(format: "value CONTAINS %@", "mask strokes 0"), on: canvas,
             "The second photo starts without the first photo's mask stroke.")
-        addMask.tap()
         brushMask.tap()
         brushTool.tap()
         let secondMaskCanvas = app.otherElements["mobile-mask-canvas"]
@@ -730,12 +731,15 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         chooseTool("Masks")
         let addMask = app.buttons["Add Mask"]
         XCTAssertTrue(addMask.waitForExistence(timeout: 10))
-        addMask.tap()
-        app.buttons["Brush"].firstMatch.tap()
+        app.buttons["mask-kind-brush"].tap()
+        XCTAssertTrue(app.buttons["mask-tool-brush"].waitForExistence(timeout: 10))
+        attachScreenshot(named: "mask-brush")
         let subtract = app.buttons["Subtract from mask"]
         XCTAssertTrue(subtract.waitForExistence(timeout: 10))
         subtract.tap()
-        app.buttons["Luminance Range"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["mask-kind-luminance"].waitForExistence(timeout: 10))
+        attachScreenshot(named: "mask-chooser-subtract")
+        app.buttons["mask-kind-luminance"].tap()
 
         let subtracted = app.buttons["Part Luminance Range, Subtract, of Brush"]
         XCTAssertTrue(subtracted.waitForExistence(timeout: 10))
@@ -775,6 +779,36 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         app.buttons["mask-list-button"].tap()
         XCTAssertTrue(app.buttons["Close masks"].waitForExistence(timeout: 10))
         attachScreenshot(named: "mask-list")
+    }
+
+    func testColorMaskTakesSamplesFromThePhoto() throws {
+        let jpeg = try fixtureJPEG(color: UIColor(red: 0.2, green: 0.3, blue: 0.4, alpha: 1))
+        app.launchArguments = [
+            "-kromora-ui-test-library", UUID().uuidString,
+            "-kromora-ui-test-import-jpeg", jpeg.base64EncodedString(),
+        ]
+        app.launch()
+        let photo = gridElement(containing: ["kromora-ui-test-import-1"])
+        XCTAssertTrue(photo.waitForExistence(timeout: 30))
+        openPhotoInEditor(photo)
+
+        chooseTool("Masks")
+        let color = app.buttons["mask-kind-color"]
+        XCTAssertTrue(color.waitForExistence(timeout: 10))
+        color.tap()
+        let first = app.buttons["Color sample 1"]
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        let second = app.buttons["Color sample 2"]
+        let canvas = element("mobile-photo-editor")
+
+        // The first tap replaces the placeholder, and the next adds to it.
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5)).tap()
+        XCTAssertFalse(second.waitForExistence(timeout: 2))
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5)).tap()
+        XCTAssertTrue(second.waitForExistence(timeout: 10))
+        attachScreenshot(named: "mask-color")
+        second.tap()
+        XCTAssertTrue(second.waitForNonExistence(timeout: 10), "Tapping a swatch removes it.")
     }
 
     /// The sheet must show its form on the first presentation and stage a real render.

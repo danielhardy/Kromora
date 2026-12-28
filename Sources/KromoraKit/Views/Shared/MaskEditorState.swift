@@ -14,13 +14,31 @@ enum MaskTarget: Hashable {
     }
 }
 
+/// What a chosen kind of mask becomes.
+enum MaskChooserTarget: Hashable {
+    case newMask
+    case part(maskID: UUID, mode: MaskCombineMode)
+}
+
 /// What the mask editor has open over, or in place of, its controls.
 enum MaskPresentation: Hashable, Identifiable {
     case list
+    case chooser(MaskChooserTarget)
     /// Closing returns to the list when the options were opened from it.
     case options(MaskTarget, fromList: Bool)
 
     var id: Self { self }
+}
+
+extension ColorRangeDefinition {
+    /// True while the part still holds only the sample it was created with.
+    var hasPlaceholderSample: Bool {
+        let initial = ColorRangeDefinition().samples
+        guard samples.count == 1, let sample = samples.first, let first = initial.first else {
+            return false
+        }
+        return sample.red == first.red && sample.green == first.green && sample.blue == first.blue
+    }
 }
 
 /// The editor's view of the mask selection. Which mask and part are selected belongs to
@@ -34,6 +52,12 @@ final class MaskEditorState {
     /// The value on the dial in each group.
     var selections: [MaskAdjustmentGroup: String] = [:]
     private(set) var focusedPartID: UUID?
+    /// The value on the dial for the selected part or brush.
+    var partSelection = ""
+    /// What a cancelled analysis left to say, which no other state remembers.
+    private(set) var notice: String?
+    /// The color sample whose color well is showing.
+    var editingSampleID: UUID?
 
     @ObservationIgnored private var knownPartIDs: Set<UUID> = []
     @ObservationIgnored private var knownAssetID: PhotoAssetID?
@@ -65,6 +89,7 @@ final class MaskEditorState {
             return
         }
         focusedPartID = nil
+        notice = nil
         // A mask still being drawn is not in the document yet, so it cannot be selected again.
         if model.maskInteractionState.draftLayer?.id != id { model.selectMaskLayer(id) }
         if model.maskInteractionState.activeTool != .selection { model.setMaskTool(.selection) }
@@ -79,18 +104,125 @@ final class MaskEditorState {
         }
         model.selectMaskComponent(id, in: maskID)
         focusedPartID = id
-        if let part = focusedPart(in: model) { disarmTool(notFitting: part.component, in: model) }
+        notice = nil
+        editingSampleID = nil
+        if let part = focusedPart(in: model) { armTool(for: part.component, in: model) }
     }
 
-    /// A brush left armed over a part of another kind would paint a new part on the next drag.
-    private func disarmTool(notFitting component: MaskComponent, in model: AppViewModel) {
-        let fits = switch model.maskInteractionState.activeTool {
-        case .selection: true
-        case .brush, .erase: component.source.brushDefinition != nil
-        case .linear: if case .linear = component.source { true } else { false }
-        case .radial: if case .radial = component.source { true } else { false }
+    /// The tool that shapes the part, so the next drag on the photo edits what is selected. A
+    /// subtracting brush part is continued by erasing; other kinds leave the canvas to navigation.
+    private func armTool(for component: MaskComponent, in model: AppViewModel) {
+        let tool: MaskInteractionState.Tool = switch component.source {
+        case .brush: component.mode == .subtract ? .erase : .brush
+        case .linear: .linear
+        case .radial: .radial
+        case .semantic, .luminance, .color, .depth: .selection
         }
-        if !fits { model.setMaskTool(.selection) }
+        if model.maskInteractionState.activeTool != tool { model.setMaskTool(tool) }
+    }
+
+    // MARK: - Adding
+
+    /// Why a kind cannot be added to the open photo, or `nil` when it can. Kromora reads no depth
+    /// maps yet (`DefaultLocalMaskResolver` rejects every depth part), so no photo has depth data.
+    static func unavailableReason(for kind: MaskCreationKind) -> String? {
+        kind == .depth ? "Depth needs depth data, which this photo does not have." : nil
+    }
+
+    func showChooser(_ target: MaskChooserTarget) {
+        notice = nil
+        presentation = .chooser(target)
+    }
+
+    /// Adds a mask, or a part to one, and closes the chooser.
+    func add(_ kind: MaskCreationKind, to target: MaskChooserTarget, in model: AppViewModel) {
+        guard Self.unavailableReason(for: kind) == nil else { return }
+        presentation = nil
+        notice = nil
+        focusedPartID = nil
+        editingSampleID = nil
+        switch target {
+        case .newMask:
+            model.setMaskTool(.selection)
+            model.createMaskOfKind(kind)
+        case .part(let maskID, let mode):
+            model.selectMaskLayer(maskID)
+            if kind == .brush {
+                // The stroke creates the part, as pressing B or E does on the Mac.
+                model.setMaskTool(mode == .subtract ? .erase : .brush)
+                return
+            }
+            model.setMaskTool(.selection)
+            if kind.isSmart {
+                model.addSmartMaskComponent(to: maskID, kind: kind, mode: mode)
+            } else {
+                model.addMaskComponent(to: maskID, kind: kind, mode: mode)
+            }
+        }
+    }
+
+    func cancelFinding(in model: AppViewModel) {
+        guard let request = model.maskingWorkflow.discoveryState.request else { return }
+        model.cancelMaskAnalysis()
+        notice = "Finding the \(request.title.lowercased()) was cancelled. Nothing was added."
+    }
+
+    // MARK: - Color samples
+
+    /// The color part that a tap on the photo adds a sample to.
+    func colorSamplingPart(in model: AppViewModel) -> (maskID: UUID, partID: UUID)? {
+        guard model.maskInteractionState.activeTool == .selection,
+            !model.maskInteractionState.hasDraft,
+            let part = focusedPart(in: model), part.component.isEnabled,
+            case .color(let definition) = part.component.source, definition.samples.count < 8
+        else { return nil }
+        return (part.layer.id, part.component.id)
+    }
+
+    /// Reads the photo's own color under a canvas point and adds it to the selected color part.
+    func sampleColor(
+        at point: CGPoint, viewportSize: CGSize, backingScale: CGFloat, in model: AppViewModel
+    ) async {
+        guard let target = colorSamplingPart(in: model), let source = model.maskingSource,
+            let sourcePoint = GeometryPointMapping(
+                sourceSize: source.nativeExtent, rotation: model.document.rotation,
+                crop: model.document.crop
+            ).retouchPoint(
+                forViewport: point, navigation: model.canvasNavigation,
+                viewportSize: viewportSize, backingScale: backingScale)
+        else { return }
+        let asset = model.activeAssetID
+        guard let sample = await MaskColorSampler.sample(source: source, at: sourcePoint),
+            model.activeAssetID == asset
+        else { return }
+        addColorSample(sample, maskID: target.maskID, partID: target.partID, in: model)
+    }
+
+    /// The first sample takes the place of the placeholder a new color part starts with.
+    func addColorSample(
+        _ sample: ColorRangeSample, maskID: UUID, partID: UUID, in model: AppViewModel
+    ) {
+        model.endUndoGrouping()
+        model.updateMaskComponent(partID, in: maskID) { component in
+            guard case .color(var value) = component.source else { return }
+            if value.hasPlaceholderSample { value.samples = [] }
+            guard value.samples.count < 8 else { return }
+            value.samples.append(sample)
+            component.source = .color(value)
+        }
+    }
+
+    /// A color part keeps at least one sample.
+    func removeColorSample(
+        _ sampleID: UUID, maskID: UUID, partID: UUID, in model: AppViewModel
+    ) {
+        model.endUndoGrouping()
+        model.updateMaskComponent(partID, in: maskID) { component in
+            guard case .color(var value) = component.source, value.samples.count > 1 else { return }
+            value.samples.removeAll { $0.id == sampleID }
+            component.source = .color(value)
+        }
+        if editingSampleID == sampleID { editingSampleID = nil }
     }
 
     func showOptions(_ target: MaskTarget, fromList: Bool) {
@@ -118,7 +250,7 @@ final class MaskEditorState {
         else { return }
         if case .semantic = added.source { return }
         focusedPartID = added.id
-        disarmTool(notFitting: added, in: model)
+        armTool(for: added, in: model)
     }
 
     func duplicate(_ id: UUID, in model: AppViewModel) {
@@ -131,6 +263,8 @@ final class MaskEditorState {
     func photoChanged(in model: AppViewModel) {
         presentation = nil
         focusedPartID = nil
+        notice = nil
+        editingSampleID = nil
         knownAssetID = model.activeAssetID
         knownPartIDs = Set(model.document.localAdjustments.flatMap(\.components).map(\.id))
     }

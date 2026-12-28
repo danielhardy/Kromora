@@ -444,7 +444,7 @@ private enum RangeMaskRasterizer {
         return try NormalizedMask(size: size, values: values)
     }
 
-    private static func imageSource(_ source: ImageSource) -> CGImageSource? {
+    static func imageSource(_ source: ImageSource) -> CGImageSource? {
         switch source.backing {
         case .url(let url): return CGImageSourceCreateWithURL(url as CFURL, nil)
         case .data(let data): return CGImageSourceCreateWithData(data as CFData, nil)
@@ -460,6 +460,47 @@ private enum RangeMaskRasterizer {
         guard softness > 0 else { return value >= lower && value <= upper ? 1 : 0 }
         return smooth(lower - softness, lower + softness, value)
             * (1 - smooth(upper - softness, upper + softness, value))
+    }
+}
+
+/// Reads one color the way color range parts are matched: from the unedited, EXIF-oriented source,
+/// encoded as the rasterizer compares it.
+enum MaskColorSampler {
+    /// The average of a small patch around an upper-left normalized source point.
+    @concurrent static func sample(source: ImageSource, at point: CGPoint) async
+        -> ColorRangeSample?
+    {
+        guard (0...1).contains(point.x), (0...1).contains(point.y),
+            let cgSource = RangeMaskRasterizer.imageSource(source),
+            let image = CGImageSourceCreateThumbnailAtIndex(
+                cgSource, 0,
+                [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 1024,
+                ] as CFDictionary)
+        else { return nil }
+        let patch = CGRect(
+            x: (point.x * CGFloat(image.width)).rounded(.down) - 2,
+            y: (point.y * CGFloat(image.height)).rounded(.down) - 2, width: 5, height: 5
+        ).intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        guard let cropped = image.cropping(to: patch) else { return nil }
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let drawn = pixel.withUnsafeMutableBytes { bytes -> Bool in
+            guard let context = CGContext(
+                data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return false }
+            context.interpolationQuality = .medium
+            context.draw(cropped, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return true
+        }
+        guard drawn, pixel[3] > 0 else { return nil }
+        let alpha = Double(pixel[3])
+        return ColorRangeSample(
+            red: Double(pixel[0]) / alpha, green: Double(pixel[1]) / alpha,
+            blue: Double(pixel[2]) / alpha)
     }
 }
 

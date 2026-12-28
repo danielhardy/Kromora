@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The mask controls that the Mac panel and the mobile editor both use as they are: creating masks
-/// and parts, the canvas tool and brush, the status messages, and each part's own controls.
+/// The Mac mask panel's controls: creating masks and parts, the canvas tool and brush, the status
+/// messages, and each part's own controls. The mobile editor has its own in `Views/Shared`.
 
 extension AppViewModel {
     /// Smart masks are preflighted by the analysis provider before they enter the document; the
@@ -212,17 +212,6 @@ struct MaskCanvasToolSection: View {
 
             if maskingState.activeTool == .brush || maskingState.activeTool == .erase {
                 brushControls
-                #if os(iOS)
-                    Toggle(
-                        "Draw with Apple Pencil only",
-                        isOn: Binding(
-                            get: { viewModel.settings.pencilOnlyDrawing },
-                            set: { viewModel.settings.pencilOnlyDrawing = $0 }
-                        )
-                    )
-                    .font(.caption)
-                    .accessibilityHint("When enabled, fingers pan and zoom the photo")
-                #endif
             }
         }
     }
@@ -319,34 +308,7 @@ struct MaskStatusSection: View {
     @ViewBuilder
     var body: some View {
         creationPrompt
-        #if os(iOS)
-            semanticAnalysisStatus
-        #endif
         renderStatus
-    }
-
-    @ViewBuilder
-    private var semanticAnalysisStatus: some View {
-        if let request = viewModel.maskingWorkflow.discoveryState.request,
-            request.phase == .waiting
-        {
-            HStack(spacing: 8) {
-                ProgressView()
-                    .controlSize(.small)
-                Text("Creating \(request.title) mask…")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 4)
-                Button("Cancel") { viewModel.cancelMaskAnalysis() }
-                    .buttonStyle(.borderless)
-                    .font(.caption)
-                    .accessibilityLabel("Cancel mask analysis")
-            }
-            .padding(9)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Mask analysis in progress")
-        }
     }
 
     private var selectedGradientKind: MaskInteractionState.Tool? {
@@ -393,6 +355,8 @@ struct MaskStatusSection: View {
 
     @ViewBuilder
     private var renderStatus: some View {
+        // The Mac shows analysis progress and failures in its status bar, so the panel never
+        // reflows under the pointer.
         switch maskingState.resolutionState {
         case .empty:
             Label(
@@ -402,18 +366,7 @@ struct MaskStatusSection: View {
             .font(.caption)
             .foregroundStyle(.secondary)
             .accessibilityLabel("Selected mask is empty")
-        case .unavailable(let message), .failed(let message):
-            // The Mac shows analysis progress and failures in its status bar, so the panel never
-            // reflows under the pointer. iOS has no status bar, so the reason belongs here.
-            #if os(iOS)
-                statusBanner(
-                    title: "Mask analysis unavailable", message: message,
-                    retryTitle: "Retry mask analysis", retry: viewModel.retryMaskAnalysis
-                )
-            #else
-                EmptyView()
-            #endif
-        case .idle, .loading, .ready:
+        case .idle, .loading, .ready, .unavailable, .failed:
             EmptyView()
         }
 

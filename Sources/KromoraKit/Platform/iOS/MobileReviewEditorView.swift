@@ -463,7 +463,9 @@
                             showMore: { detailTool = .looks })
                     } else if tool == .masks {
                         EditorAutoStatus(viewModel: viewModel, showsCancel: true)
-                        MaskEditorControls(viewModel: viewModel, state: maskState, layout: .panel)
+                        MaskEditorControls(
+                            viewModel: viewModel, state: maskState, layout: .panel,
+                            offersPencilOnly: true)
                             .id(viewModel.activeAssetID)
                     } else {
                         hostedPanel.frame(minHeight: 440)
@@ -682,7 +684,8 @@
                             EditorAutoStatus(viewModel: viewModel, showsCancel: true)
                             MaskEditorControls(
                                 viewModel: viewModel, state: maskState,
-                                layout: alignment == .top ? .column : .stacked)
+                                layout: alignment == .top ? .column : .stacked,
+                                offersPencilOnly: true)
                                 .id(viewModel.activeAssetID)
                         }
                     case .retouch, .crop:
@@ -972,16 +975,20 @@
                 )
                 .simultaneousGesture(
                     SpatialTapGesture(count: 2)
+                        .onEnded { value in zoomCanvas(at: value.location, in: layout) },
+                    isEnabled: !samplesMaskColor && canvasGesturesEnabled(in: layout)
+                )
+                // A double tap still zooms, so it must be ruled out before a tap adds a color.
+                .simultaneousGesture(
+                    SpatialTapGesture(count: 2)
+                        .exclusively(before: SpatialTapGesture())
                         .onEnded { value in
-                            guard !canvasState.isCropToolActive,
-                                !viewModel.whiteBalance.isSampling,
-                                imageExtent.width > 0, imageExtent.height > 0
-                            else { return }
-                            viewModel.toggleCanvasZoom(
-                                at: layout.panePoint(for: value.location),
-                                viewportSize: layout.paneSize)
+                            switch value {
+                            case .first(let tap): zoomCanvas(at: tap.location, in: layout)
+                            case .second(let tap): sampleMaskColor(at: tap.location, in: layout)
+                            }
                         },
-                    isEnabled: canvasGesturesEnabled(in: layout)
+                    isEnabled: samplesMaskColor && canvasGesturesEnabled(in: layout)
                 )
                 .onAppear {
                     viewportSize = size
@@ -1029,6 +1036,30 @@
                             viewportSize: viewportSize)
                     }
                 }
+            }
+        }
+
+        private func zoomCanvas(at location: CGPoint, in layout: ReviewPaneLayout) {
+            guard !canvasState.isCropToolActive, !viewModel.whiteBalance.isSampling,
+                imageExtent.width > 0, imageExtent.height > 0
+            else { return }
+            viewModel.toggleCanvasZoom(
+                at: layout.panePoint(for: location), viewportSize: layout.paneSize)
+        }
+
+        /// A selected color part takes taps on the photo as samples.
+        private var samplesMaskColor: Bool {
+            stage == .edit && tool == .masks && !canvasState.isCropToolActive && !showsOriginal
+                && maskState.colorSamplingPart(in: viewModel) != nil
+        }
+
+        private func sampleMaskColor(at location: CGPoint, in layout: ReviewPaneLayout) {
+            let point = layout.panePoint(for: location)
+            let size = layout.paneSize
+            let scale = displayScale
+            Task {
+                await maskState.sampleColor(
+                    at: point, viewportSize: size, backingScale: scale, in: viewModel)
             }
         }
 

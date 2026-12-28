@@ -14,6 +14,8 @@ struct MaskEditorControls: View {
     let viewModel: AppViewModel
     let state: MaskEditorState
     var layout = Layout.stacked
+    /// True where a finger and an Apple Pencil can both draw.
+    var offersPencilOnly = false
 
     private var interaction: MaskInteractionState { viewModel.maskInteractionState }
 
@@ -41,19 +43,31 @@ struct MaskEditorControls: View {
         }
     }
 
+    private var finding: MaskDiscoveryState.Request? {
+        let request = viewModel.maskingWorkflow.discoveryState.request
+        return request?.phase == .waiting ? request : nil
+    }
+
+    @ViewBuilder
     private var stacked: some View {
-        VStack(spacing: 0) {
-            MaskStrip(viewModel: viewModel, state: state)
-            if let layer = state.selectedLayer(in: viewModel) {
-                MaskPartStrip(viewModel: viewModel, state: state, layer: layer)
-            }
-            ScrollView {
-                VStack(spacing: 6) {
-                    status
-                    detail
+        if let finding {
+            MaskFindingView(viewModel: viewModel, state: state, request: finding)
+                .padding(.horizontal, 24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            VStack(spacing: 0) {
+                MaskStrip(viewModel: viewModel, state: state)
+                if let layer = state.selectedLayer(in: viewModel) {
+                    MaskPartStrip(viewModel: viewModel, state: state, layer: layer)
                 }
+                ScrollView {
+                    VStack(spacing: 6) {
+                        status
+                        detail
+                    }
+                }
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .scrollBounceBehavior(.basedOnSize)
         }
     }
 
@@ -61,7 +75,10 @@ struct MaskEditorControls: View {
     private var side: some View {
         if case .options(let target, _) = state.presentation {
             MaskOptionsView(
-                viewModel: viewModel, state: state, target: target, actionColumns: 3)
+                viewModel: viewModel, state: state, target: target, actionColumns: 3,
+                showsPencilOnly: offersPencilOnly)
+        } else if case .chooser(let target) = state.presentation {
+            MaskChooser(viewModel: viewModel, state: state, target: target, columns: 3)
         } else {
             VStack(spacing: 6) {
                 HStack {
@@ -70,12 +87,18 @@ struct MaskEditorControls: View {
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
                     MaskOverlayToggle(viewModel: viewModel)
-                    MaskAddMenu(viewModel: viewModel) {
+                    Button {
+                        state.showChooser(.newMask)
+                    } label: {
                         Image(systemName: "plus")
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Add Mask")
+                }
+                if let finding {
+                    MaskFindingView(viewModel: viewModel, state: state, request: finding)
                 }
                 status
                 MaskList(viewModel: viewModel, state: state)
@@ -96,43 +119,31 @@ struct MaskEditorControls: View {
         return part.index == 0 ? name : "\(name), \(part.component.mode.pastWord)"
     }
 
-    /// Creation, analysis, empty and failure messages, above whatever is being edited.
+    /// Gradient prompts, and why an analysis, a mask or the preview has nothing to show.
     private var status: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            MaskStatusSection(viewModel: viewModel)
-        }
-        .padding(.horizontal, layout == .stacked ? 14 : 0)
+        MaskStatusMessages(viewModel: viewModel, state: state)
+            .padding(.horizontal, layout == .stacked ? 14 : 0)
     }
 
     @ViewBuilder
     private var detail: some View {
         if viewModel.visibleMaskLayers.isEmpty {
-            MaskCreationChooser(viewModel: viewModel)
+            // With no masks yet, the choice of mask is the next step.
+            if finding == nil {
+                MaskChooser(
+                    viewModel: viewModel, state: state, target: .newMask,
+                    columns: layout == .stacked ? 5 : 3, showsHeader: false
+                )
                 .padding(.horizontal, layout == .stacked ? 14 : 0)
+            }
         } else if state.isShaping(in: viewModel) {
-            shaping
-                .padding(.horizontal, layout == .stacked ? 14 : 0)
+            MaskPartControls(
+                viewModel: viewModel, state: state, showsValueList: layout == .panel,
+                offersPencilOnly: offersPencilOnly)
         } else if let id = interaction.selectedLayerID {
             MaskAdjustmentPanel(
                 viewModel: viewModel, state: state, maskID: id, showsValueList: layout == .panel)
         }
-    }
-
-    private var shaping: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            let part = state.focusedPart(in: viewModel)
-            if let part, part.index > 0 {
-                MaskCombineControl(
-                    viewModel: viewModel, partID: part.component.id, maskID: part.layer.id,
-                    mode: part.component.mode)
-            }
-            MaskCanvasToolSection(viewModel: viewModel)
-            if let part {
-                MaskPartShapeControls(
-                    viewModel: viewModel, layerID: part.layer.id, component: part.component)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

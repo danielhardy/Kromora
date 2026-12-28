@@ -14,6 +14,8 @@ extension LocalAdjustmentLayer {
 extension MaskCombineMode {
     /// The mark that leads a part's name.
     var partSymbolName: String { self == .intersect ? "circle.circle" : symbolName }
+
+    var refineTitle: String { self == .subtract ? "Subtract from mask" : "Add to mask" }
 }
 
 extension View {
@@ -96,8 +98,8 @@ struct MaskList: View {
                 }
                 if isSelected {
                     HStack(spacing: 18) {
-                        refineMenu(layer, mode: .add, title: "Add", symbol: "plus")
-                        refineMenu(layer, mode: .subtract, title: "Subtract", symbol: "minus")
+                        refineButton(layer, mode: .add, title: "Add", symbol: "plus")
+                        refineButton(layer, mode: .subtract, title: "Subtract", symbol: "minus")
                         Spacer()
                     }
                     .padding(.leading, 30)
@@ -107,16 +109,20 @@ struct MaskList: View {
         }
     }
 
-    private func refineMenu(
+    private func refineButton(
         _ layer: LocalAdjustmentLayer, mode: MaskCombineMode, title: String, symbol: String
     ) -> some View {
-        MaskRefineMenu(viewModel: viewModel, layerID: layer.id, mode: mode) {
+        Button {
+            state.showChooser(.part(maskID: layer.id, mode: mode))
+        } label: {
             Label(title, systemImage: symbol)
                 .font(.subheadline)
                 .foregroundStyle(KromoraTheme.primaryAccent)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(mode.refineTitle)
     }
 
     private func maskRow(_ layer: LocalAdjustmentLayer, isSelected: Bool) -> some View {
@@ -273,8 +279,13 @@ struct MaskStrip: View {
                 }
             }
             .scrollIndicators(.hidden)
-            MaskAddMenu(viewModel: viewModel) { circle("plus") }
-                .buttonStyle(.plain)
+            Button {
+                state.showChooser(.newMask)
+            } label: {
+                circle("plus")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Add Mask")
         }
         .frame(height: 50)
         .padding(.horizontal, 12)
@@ -331,13 +342,15 @@ struct MaskPartStrip: View {
     }
 
     private func refine(_ mode: MaskCombineMode, symbol: String) -> some View {
-        MaskRefineMenu(viewModel: viewModel, layerID: layer.id, mode: mode) {
+        Button {
+            state.showChooser(.part(maskID: layer.id, mode: mode))
+        } label: {
             Image(systemName: symbol)
-                .foregroundStyle(.primary)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(mode.refineTitle)
     }
 }
 

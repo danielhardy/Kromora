@@ -16,6 +16,7 @@ struct MaskOptions {
     let showsReset: Bool
     /// How the part combines with those above it. The first part and masks have no choice.
     let combineMode: MaskCombineMode?
+    let isBrushPart: Bool
 
     /// `nil` once the mask or part is gone.
     init?(_ target: MaskTarget, in model: AppViewModel) {
@@ -39,6 +40,7 @@ struct MaskOptions {
             canDuplicate = !isTransient
             showsReset = true
             combineMode = nil
+            isBrushPart = false
         case .part(let id, _):
             guard let index = layer.components.firstIndex(where: { $0.id == id }) else {
                 return nil
@@ -53,6 +55,7 @@ struct MaskOptions {
             canMoveDown = index < layer.components.count - 1
             canDuplicate = false
             showsReset = component.source.brushDefinition == nil
+            isBrushPart = component.source.brushDefinition != nil
             combineMode = index == 0 ? nil : component.mode
         }
     }
@@ -159,6 +162,8 @@ struct MaskOptionsView: View {
     let state: MaskEditorState
     let target: MaskTarget
     var actionColumns = 5
+    /// Offered on a brush part where there is a touch screen that a Pencil also draws on.
+    var showsPencilOnly = false
 
     var body: some View {
         if let options = MaskOptions(target, in: viewModel) {
@@ -195,6 +200,12 @@ struct MaskOptionsView: View {
             toggle("Invert", isOn: options.isInverted) { options.setInverted($0, in: viewModel) }
             toggle("Show only this in the overlay", isOn: options.isSolo) { _ in
                 options.toggleSolo(in: viewModel)
+            }
+            if showsPencilOnly && options.isBrushPart {
+                toggle(
+                    "Draw with Apple Pencil only", isOn: viewModel.settings.pencilOnlyDrawing
+                ) { viewModel.settings.pencilOnlyDrawing = $0 }
+                .accessibilityHint("When enabled, fingers pan and zoom the photo")
             }
             LazyVGrid(
                 columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: actionColumns),

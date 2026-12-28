@@ -26,7 +26,14 @@
             switch state.presentation {
             case .options(let target, _):
                 ScrollView {
-                    MaskOptionsView(viewModel: viewModel, state: state, target: target)
+                    MaskOptionsView(
+                        viewModel: viewModel, state: state, target: target, showsPencilOnly: true
+                    )
+                    .padding(16)
+                }
+            case .chooser(let target):
+                ScrollView {
+                    MaskChooser(viewModel: viewModel, state: state, target: target)
                         .padding(16)
                 }
             case .list:
@@ -59,12 +66,14 @@
                         viewModel: viewModel, state: state, showsAllParts: true, fromSheet: true,
                         didSelect: { state.presentation = nil })
                 }
-                MaskAddMenu(viewModel: viewModel) {
+                Button {
+                    state.showChooser(.newMask)
+                } label: {
                     Text("Add Mask")
                         .font(.body.weight(.semibold))
-                        .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, minHeight: 48)
                         .background(.primary.opacity(0.09), in: Capsule())
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
             }
