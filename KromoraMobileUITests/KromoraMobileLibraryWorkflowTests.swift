@@ -1031,6 +1031,20 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(graph.waitForNonExistence(timeout: 5), "The eye hides the curve.")
         app.buttons["editor-tab-basic"].tap()
         XCTAssertEqual(canvas.frame, photoFrame)
+
+        // The side panel puts the graph inside a vertical scroll view. A swipe in the blank
+        // upper-left plot area must scroll the panel instead of starting a curve edit.
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        app.buttons["editor-tab-curve"].tap()
+        XCTAssertTrue(graph.waitForExistence(timeout: 5))
+        let graphTop = graph.frame.minY
+        graph.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.4)).press(
+            forDuration: 0.05,
+            thenDragTo: graph.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.08)))
+        XCTAssertLessThan(
+            graph.frame.minY, graphTop - 20,
+            "A swipe off the curve scrolls the side panel past its graph.")
     }
 
     func testBundledLookAppliesAtAnIntensityAndResets() throws {
