@@ -315,6 +315,21 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             "Leaving Review dismisses the comparison, so Edit shows the edited photo.")
         attachScreenshot(named: "workspace-edit-landscape-light")
         if UIDevice.current.userInterfaceIdiom == .pad {
+            let compare = app.buttons["mobile-editor-compare"]
+            compare.press(forDuration: 1.2)
+            let split = app.buttons["Side by Side"]
+            XCTAssertTrue(split.waitForExistence(timeout: 5), "A wide editor offers Side by Side.")
+            split.tap()
+            wait(
+                for: NSPredicate(format: "value CONTAINS %@", "side by side"),
+                on: element("mobile-photo-editor"),
+                "The editor presents Original and Edited together.")
+            attachScreenshot(named: "workspace-edit-side-by-side")
+            compare.tap()
+            wait(
+                for: NSPredicate(format: "value CONTAINS %@", ", Edited, "),
+                on: element("mobile-photo-editor"),
+                "A tap on compare returns to the single edited photo.")
             app.buttons["mobile-tool-color"].tap()
             attachScreenshot(named: "workspace-edit-landscape-color")
             app.buttons["mobile-tool-light"].tap()

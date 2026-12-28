@@ -91,9 +91,13 @@
         private func paneLayout(_ size: CGSize) -> ReviewPaneLayout {
             let minimumWidth = ReviewPaneLayout.minimumSideBySideWidth(
                 isRegularSizeClass: horizontalSizeClass == .regular)
+            // Crop, mask and retouch overlays work on one photo, so those tools show one.
+            let editsOnCanvas = canvasState.isCropToolActive
+                || (stage == .edit && (tool == .masks || tool == .retouch))
             return ReviewPaneLayout(
                 canvasSize: size,
-                isSplit: viewModel.isSideBySideVisible && size.width >= minimumWidth)
+                isSplit: viewModel.isSideBySideVisible && !editsOnCanvas
+                    && size.width >= minimumWidth)
         }
         private var canvasAccessibilityValue: String {
             if !showsCanvas {
@@ -378,7 +382,7 @@
                 viewModel: viewModel,
                 onSelect: { index, modifiers in
                     viewModel.selectCollectionImage(at: index, modifiers: modifiers)
-                }, thumbnailSize: 64
+                }, thumbnailSize: 64, centersShortContent: true
             )
             .frame(height: 96)
         }

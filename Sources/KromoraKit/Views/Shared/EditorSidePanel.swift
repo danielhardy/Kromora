@@ -35,6 +35,7 @@ struct EditorAdjustmentPanel<Sampling: View>: View {
         } trailing: {
             Button(detailTitle, action: showDetails)
                 .frame(minHeight: 44)
+                .tint(KromoraTheme.primaryAccent)
                 .accessibilityIdentifier("editor-more-\(group.rawValue)")
         }
     }

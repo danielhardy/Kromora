@@ -644,7 +644,7 @@ final class PreviewAdmissionCoordinator {
             id: comparisonPreviewJobID, lane: .editor, priority: .comparison,
             pinned: destination.admissionIsSideBySideVisible && !destination.admissionHasOriginalPreview,
             onTerminal: { [weak self, weak destination] outcome in
-                guard outcome != .completed, let self, let destination,
+                guard let self, let destination,
                     assetID == destination.admissionActiveAssetID,
                     sourceReference == destination.admissionActiveSourceReference,
                     sourceRevision == destination.admissionSourceRevision,
@@ -652,6 +652,19 @@ final class PreviewAdmissionCoordinator {
                     self.comparisonPreviewScheduledRevision == comparisonRevision,
                     self.comparisonPreviewScheduledPlan == plan
                 else { return }
+                if outcome == .completed {
+                    // The render discards itself when the canvas moves under it, as it does when
+                    // the split panes first report their size. A small photo keeps the same plan,
+                    // so nothing else would queue it again and the Original pane would stay blank.
+                    guard !destination.admissionHasOriginalPreview,
+                        destination.admissionIsSideBySideVisible,
+                        navigation != destination.admissionCanvasNavigation
+                    else { return }
+                    self.comparisonPreviewScheduledRevision = nil
+                    self.comparisonPreviewScheduledPlan = nil
+                    self.scheduleOriginalPreview(allowBeforePresentationConfirmation: true)
+                    return
+                }
                 // An already displayed baseline remains correct when a redundant request is
                 // evicted. Keep this revision admitted so a later Adjusted publication cannot
                 // enqueue the same Original render again.

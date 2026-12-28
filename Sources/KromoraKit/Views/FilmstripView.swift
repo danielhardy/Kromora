@@ -13,6 +13,8 @@ struct FilmstripView: View {
     let onSelect: (Int, LibrarySelectionModel.Modifiers) -> Void
     var axis: Axis = .horizontal
     var thumbnailSize: CGFloat = FilmstripLayout.thumbnailSize
+    /// Centers a strip too short to fill its width.
+    var centersShortContent = false
 
     var body: some View {
         let entries = collection.thumbnailEntries
@@ -31,6 +33,7 @@ struct FilmstripView: View {
                 // content inset is the complete end gutter at the rightmost scroll position.
                 .padding(.vertical, FilmstripLayout.stripVerticalPadding)
             }
+            .defaultScrollAnchor(centersShortContent ? .center : nil, for: .alignment)
             .background(KromoraTheme.canvasBackground)
             // The strip owns its settings observation so a caption toggle resizes it without
             // invalidating the root view model.

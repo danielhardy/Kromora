@@ -231,6 +231,21 @@ final class ComparisonModeTests: TempDirectoryTestCase {
         try await assertIdentityComparison(viewModel, fake: fake, image: image)
     }
 
+    /// The two panes report their size only after split view turns on, which moves the canvas
+    /// navigation under the queued Original render. A small photo has the same plan either way, so
+    /// that render has to be queued again or the Original pane stays blank.
+    func testOriginalPaneFillsWhenThePanesResizeTheCanvasAfterSplitting() async throws {
+        let viewModel = makeViewModel(defaults: makeDefaults())
+        try await openPhoto(viewModel, named: "split-resize.png")
+        viewModel.updateCanvasBackingSize(CGSize(width: 800, height: 600))
+        try await waitUntil("the edited pane") { viewModel.previewSurface.image != nil }
+
+        XCTAssertTrue(viewModel.toggleSideBySide())
+        viewModel.updateCanvasBackingSize(CGSize(width: 400, height: 600))
+
+        try await waitUntil("the original pane") { viewModel.originalPreviewSurface.image != nil }
+    }
+
     func testLocalMaskEditKeepsTheDisplayedComparisonBaseline() async throws {
         let fake = FakeRenderEngine()
         let viewModel = makeAppViewModel(

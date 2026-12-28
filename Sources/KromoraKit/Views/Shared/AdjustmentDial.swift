@@ -432,6 +432,8 @@ struct AdjustmentReadout: View {
             Text(control.title)
                 .font(.headline)
                 .lineLimit(1)
+                // A long name shrinks a little in the narrow panel rather than truncating.
+                .minimumScaleFactor(0.75)
             valueField(
                 width: touchValueWidth, font: .title2.weight(.semibold).monospacedDigit(),
                 alignment: .leading, minHeight: 44)

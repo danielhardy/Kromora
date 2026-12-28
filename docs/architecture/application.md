@@ -126,6 +126,13 @@ unnecessary, and presents an exact hit instead of rendering. `PreviewCoordinator
 value-only document/source/navigation inputs and retains the `PreviewSurface` instances, so there
 is no second document store or surface reference in these collaborators.
 
+The Mac `PreviewView` and the mobile editor canvas are separate views over the same parts:
+`PreviewSurface` and `PreviewSurfaceView` draw, `PreviewSurface.showsCanvas(isLoading:)` decides when
+a departing frame stays up, and `ComparisonPanel` labels the side-by-side panes. The chrome stays
+apart because the mobile canvas keeps its view mounted across loading, rotation and resizing, and
+carries touch gestures and overlays that pointer input and the Mac window do not have. The filmstrip
+is one `FilmstripView` for both.
+
 ## Source-presentation state ownership
 
 `SourcePresentationState` (`ViewModels/SourcePresentationState.swift`) is the single owner of the
