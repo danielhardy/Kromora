@@ -1184,7 +1184,8 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertEqual(intensity.value as? String, "100%")
         // The dial is the adjustable element named after the applied Look.
         let name = String(starter.label.prefix { $0 != "," })
-        let dial = app.descendants(matching: .any)
+        // The value beside it shares its name and value, but is a button.
+        let dial = app.otherElements
             .matching(NSPredicate(format: "label == %@ AND value == %@", name, "100%"))
             .firstMatch
         XCTAssertTrue(dial.waitForExistence(timeout: 5))
@@ -1194,6 +1195,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         wait(
             for: NSPredicate(format: "value != %@", "100%"), on: intensity,
             "Dragging the dial changes the intensity.")
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "The drag moved the dial, not the value.")
         attachScreenshot(named: "mobile-look-panel")
 
         original.tap()
