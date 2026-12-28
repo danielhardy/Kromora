@@ -101,6 +101,10 @@ final class ExportColorTaggingTests: XCTestCase {
                 XCTAssertEqual(
                     try profileName(of: url), space.cgColorSpace.name, "\(format) in \(space)"
                 )
+                let reopened = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
+                let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(reopened, 0, nil))
+                XCTAssertEqual(image.width, 16, "\(format) in \(space)")
+                XCTAssertEqual(image.height, 16, "\(format) in \(space)")
             }
         }
     }

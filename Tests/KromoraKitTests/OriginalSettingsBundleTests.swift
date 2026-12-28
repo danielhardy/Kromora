@@ -126,27 +126,31 @@ final class OriginalSettingsBundleTests: XCTestCase {
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let original = Data("original image bytes".utf8)
+        let document = EditDocument(
+            adjustments: [.exposure(ev: 0.75)],
+            lut: LUTSettings(lutID: LUTID(raw: "example-look"), intensity: 0.42))
         let destination = root.appendingPathComponent("Photo.\(OriginalSettingsBundle.fileExtension)")
 
         try await OriginalSettingsBundle.create(
             source: ImageSource(data: original, nativeExtent: .zero),
             sourceName: "Photo.raw",
-            document: EditDocument(),
+            document: document,
             destination: destination,
             locationMetadataIncluded: false
         )
 
         let manifest = try OriginalSettingsBundle.verify(at: destination)
         XCTAssertEqual(manifest.originalFilename, "Photo.raw")
+        XCTAssertEqual(manifest.originalSHA256, SHA256.hash(data: original).hexString)
         XCTAssertTrue(manifest.originalsAreReadOnly)
         XCTAssertFalse(manifest.locationMetadataIncluded)
         XCTAssertEqual(
             try Data(contentsOf: destination.appendingPathComponent("Photo.raw")), original
         )
-        XCTAssertNoThrow(try JSONDecoder().decode(
+        XCTAssertEqual(try JSONDecoder().decode(
             EditDocument.self,
             from: Data(contentsOf: destination.appendingPathComponent(OriginalSettingsBundle.settingsFilename))
-        ))
+        ), document)
     }
 
     func testVerificationRejectsChangedOriginal() async throws {
