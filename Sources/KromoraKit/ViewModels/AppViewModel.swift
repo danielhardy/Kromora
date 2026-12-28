@@ -68,7 +68,9 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         var isPresented = false {
             didSet { onPresentationChange?() }
         }
-        var isHistogramVisible = false {
+        /// A shell with its own histogram surfaces sets this and owns the gate outright. `nil`, as
+        /// on the Mac, follows the inspector.
+        var isHistogramVisible: Bool? {
             didSet { onPresentationChange?() }
         }
         var tab: InspectorTab = .light
@@ -4700,7 +4702,9 @@ extension AppViewModel: PreviewAdmissionDestination {
     var admissionLastPresentedImage: CIImage? {
         previewPublicationCoordinator.lastPresentedVisibleImage
     }
-    var admissionInspectorPresented: Bool { isInspectorPresented || inspectorState.isHistogramVisible }
+    var admissionInspectorPresented: Bool {
+        inspectorState.isHistogramVisible.map { $0 && !isCropToolActive } ?? isInspectorPresented
+    }
     var admissionHistogramLoading: Bool { info.isHistogramLoading }
     var admissionHistogram: HistogramData? { info.histogram }
     var admissionPresentationHistogramSample: HistogramData.PresentationSample? {

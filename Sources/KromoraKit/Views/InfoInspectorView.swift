@@ -1,78 +1,4 @@
-import SwiftUI
-
-/// Shared photo facts and render histogram used while reviewing the active asset. The histogram is
-/// only computed while `isInspectorPresented` is set, which the presenting view owns: a sheet and a
-/// docked pane can overlap, and neither one going away may stop the other's histogram.
-struct ReviewInformationView: View {
-    let viewModel: AppViewModel
-    @State private var editHistoryExpanded = false
-    @State private var snapshotName = ""
-
-    var body: some View {
-        // The open document's metadata, as the Mac Info panel reads it. The collection's copy is
-        // filled lazily for thumbnails and may not have arrived for the photo on screen.
-        let metadata = viewModel.info.metadata
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Text(viewModel.collection.selectedItem?.displayName ?? "Photo")
-                    .font(.headline)
-                    .lineLimit(2)
-                Group {
-                    if let histogram = viewModel.info.histogram {
-                        HistogramChart(data: histogram, channel: .rgb)
-                            .frame(height: 112)
-                            .accessibilityElement()
-                            .accessibilityLabel("Current photo color histogram")
-                    } else if viewModel.info.isHistogramLoading {
-                        ProgressView()
-                            .frame(maxWidth: .infinity, minHeight: 112)
-                    } else {
-                        ContentUnavailableView(
-                            "Histogram Unavailable", systemImage: "chart.bar.xaxis"
-                        )
-                        .frame(height: 112)
-                    }
-                }
-                if !metadata.sections.isEmpty {
-                    ForEach(metadata.sections) { section in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(section.title).font(.subheadline.weight(.semibold))
-                            ForEach(section.rows) { row in
-                                LabeledContent(row.label, value: row.value)
-                                    .font(.caption)
-                            }
-                        }
-                    }
-                } else {
-                    Text("Photo information unavailable")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                EditHistorySection(
-                    viewModel: viewModel, isExpanded: $editHistoryExpanded,
-                    snapshotName: $snapshotName, includesVirtualCopies: true)
-            }
-            .padding()
-        }
-        .accessibilityIdentifier("review-photo-information")
-        // There is no status bar here, and the root alert cannot present over this sheet.
-        .alert(
-            "Something went wrong",
-            isPresented: Binding(
-                get: { viewModel.editHistory.failureMessage != nil },
-                set: { if !$0 { viewModel.editHistory.dismissFailure() } }
-            ),
-            presenting: viewModel.editHistory.failureMessage
-        ) { _ in
-            Button("OK", role: .cancel) {}
-        } message: { message in
-            Text(message)
-        }
-    }
-}
-
 #if os(macOS)
-import MapKit
 import SwiftUI
 
 /// Docked inspector pane: a pinned histogram above the selected editor surface.
@@ -389,9 +315,7 @@ struct InfoInspectorView: View {
     }
 
     nonisolated static func clippingPercentText(_ fraction: Double) -> String {
-        let clamped = min(1, max(0, fraction))
-        if clamped > 0, clamped < 0.0001 { return "<0.01%" }
-        return clamped.formatted(.percent.precision(.fractionLength(0...2)))
+        HistogramPanel.clippingPercentText(fraction)
     }
 
     @ViewBuilder
@@ -597,43 +521,6 @@ private struct HistogramSourceBadge: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(Color.primary.opacity(0.08), in: Capsule())
-    }
-}
-
-/// Compact map preview pinned at the photo's embedded GPS position, with selectable monospaced
-/// latitude/longitude beneath. It never requests the user's location or reverse-geocodes; the
-/// pin and values render even when map imagery cannot load.
-struct InfoLocationCard: View {
-    let coordinate: GPSCoordinate
-
-    private var position: CLLocationCoordinate2D {
-        CLLocationCoordinate2D(latitude: coordinate.latitude, longitude: coordinate.longitude)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Map(
-                initialPosition: .region(
-                    MKCoordinateRegion(
-                        center: position,
-                        latitudinalMeters: 2_000, longitudinalMeters: 2_000)),
-                interactionModes: []
-            ) {
-                Marker("", coordinate: position)
-            }
-            .mapControlVisibility(.hidden)
-            .id(coordinate)
-            .frame(height: 120)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            .accessibilityLabel("Map of photo location")
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(coordinate.latitudeLabel)
-                Text(coordinate.longitudeLabel)
-            }
-            .font(InspectorStyle.fieldValue.monospaced())
-            .textSelection(.enabled)
-        }
     }
 }
 

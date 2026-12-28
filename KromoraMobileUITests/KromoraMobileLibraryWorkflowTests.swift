@@ -274,7 +274,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(
             element("Current photo color histogram").waitForExistence(timeout: 10),
             "Opening Information computes the histogram of the current photo.")
-        app.swipeDown(velocity: .fast)
+        app.buttons["info-close"].tap()
         defer { XCUIDevice.shared.orientation = .portrait }
         XCUIDevice.shared.orientation = .landscapeLeft
         let sideBySide = app.buttons["mobile-review-side-by-side"]
@@ -344,6 +344,50 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(
             photo.waitForExistence(timeout: 10),
             "Returning from Edit restores the selected photo in the Library.")
+    }
+
+    func testEditorHistogramOpensInformationWithHistoryAndVirtualCopies() throws {
+        let jpeg = try fixtureJPEG(color: .systemTeal)
+        app.launchArguments = [
+            "-kromora-ui-test-library", UUID().uuidString,
+            "-kromora-ui-test-import-jpeg", jpeg.base64EncodedString(),
+        ]
+        app.launch()
+        let photo = gridElement(containing: ["kromora-ui-test-import"])
+        XCTAssertTrue(photo.waitForExistence(timeout: 30))
+        photo.tap()
+        openPhotoInEditor()
+
+        let histogram = app.buttons["editor-histogram"]
+        XCTAssertTrue(histogram.waitForExistence(timeout: 10), "The top bar holds the histogram.")
+        attachScreenshot(named: "info-editor-header")
+        histogram.tap()
+        let information = app.descendants(matching: .any)["review-photo-information"]
+        XCTAssertTrue(information.waitForExistence(timeout: 5))
+        XCTAssertTrue(element("Current photo color histogram").waitForExistence(timeout: 10))
+        attachScreenshot(named: "info-sheet")
+
+        app.buttons["info-edit-history"].tap()
+        XCTAssertTrue(app.textFields["Snapshot name"].waitForExistence(timeout: 5))
+        app.buttons["info-edit-history"].tap()
+        app.buttons["info-virtual-copies"].tap()
+        XCTAssertTrue(app.buttons["Create Virtual Copy"].waitForExistence(timeout: 5))
+        app.buttons["info-close"].tap()
+        XCTAssertTrue(histogram.waitForExistence(timeout: 5))
+
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(histogram.waitForExistence(timeout: 10))
+        histogram.tap()
+        XCTAssertTrue(information.waitForExistence(timeout: 5))
+        XCTAssertTrue(
+            app.buttons["mobile-tool-light"].isHittable,
+            "Side by side, information takes the panel and leaves the tools.")
+        attachScreenshot(named: "info-panel-sideways")
+        app.buttons["info-close"].tap()
+
+        chooseTool("Crop")
+        XCTAssertFalse(histogram.exists, "Crop has no histogram.")
     }
 
     func testCropDoneAndCancelUseExplicitWorkspaceActions() throws {

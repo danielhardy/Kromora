@@ -340,10 +340,13 @@ final class GPSCoordinateTests: XCTestCase {
 
             let packageRoot = URL(fileURLWithPath: #filePath)
                 .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            let views = packageRoot.appendingPathComponent("Sources/KromoraKit/Views")
             let source = try String(
-                contentsOf: packageRoot.appendingPathComponent(
-                    "Sources/KromoraKit/Views/InfoInspectorView.swift"
-                ),
+                contentsOf: views.appendingPathComponent("Shared/PhotoInfoView.swift"),
+                encoding: .utf8
+            )
+            let inspector = try String(
+                contentsOf: views.appendingPathComponent("InfoInspectorView.swift"),
                 encoding: .utf8
             )
             let cardStart = try XCTUnwrap(source.range(of: "struct InfoLocationCard: View {"))
@@ -358,7 +361,7 @@ final class GPSCoordinateTests: XCTestCase {
             XCTAssertTrue(cardSource.contains("Text(coordinate.longitudeLabel)"))
             XCTAssertTrue(cardSource.contains(".monospaced()"))
             XCTAssertTrue(cardSource.contains(".textSelection(.enabled)"))
-            XCTAssertTrue(source.contains("let coordinate = viewModel.info.metadata.gpsCoordinate"))
+            XCTAssertTrue(inspector.contains("let coordinate = viewModel.info.metadata.gpsCoordinate"))
         }
     #endif
 }

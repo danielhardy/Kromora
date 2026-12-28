@@ -45,6 +45,7 @@
         @State private var curveState = ToneCurvePanelState()
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @Environment(\.displayScale) private var displayScale
+        @Environment(\.scenePhase) private var scenePhase
         @Environment(\.horizontalSizeClass) private var horizontalSizeClass
         @State private var arbiter = CanvasTouchArbiter()
         @State private var isCanvasInteracting = false
@@ -132,8 +133,13 @@
         var body: some View {
             GeometryReader { geometry in
                 let layout = EditorWindowLayout(size: geometry.size)
-                let showsInformation = isInfoPresented || stage == .edit
-                    || (stage == .review && layout.arrangement == .sideBySide)
+                // Where the window has a column for it, information takes that instead of a sheet.
+                let docksInformation = stage == .edit
+                    ? layout.arrangement != .stacked : layout.arrangement == .sideBySide
+                let histogramDemand = HistogramDemand(
+                    showsEditor: stage == .edit,
+                    showsInformation: isInfoPresented || (stage == .review && docksInformation),
+                    isInBackground: scenePhase == .background)
                 Group {
                     if stage == .edit {
                         editor(size: geometry.size, layout: layout)
@@ -141,8 +147,8 @@
                         reviewWorkspace(layout)
                     }
                 }
-                .onChange(of: showsInformation, initial: true) { _, shows in
-                    viewModel.inspectorState.isHistogramVisible = shows
+                .onChange(of: histogramDemand.isVisible, initial: true) { _, isVisible in
+                    viewModel.inspectorState.isHistogramVisible = isVisible
                 }
                 .background(KromoraTheme.canvasBackground)
                 .sheet(
@@ -156,8 +162,14 @@
                         .presentationDetents([.large])
                 }
                 .modifier(SelectiveCopySheetModifier(viewModel: viewModel))
-                .sheet(isPresented: $isInfoPresented) {
-                    ReviewInformationView(viewModel: viewModel)
+                // Rotating into a docked layout dismisses the sheet without closing information.
+                .sheet(
+                    isPresented: Binding(
+                        get: { isInfoPresented && !docksInformation },
+                        set: { if !$0 && !docksInformation { isInfoPresented = false } }
+                    )
+                ) {
+                    photoInformation(onClose: { isInfoPresented = false })
                         .presentationDetents([.medium, .large])
                 }
                 // The item form hands the captured request to the sheet itself. A separate optional
@@ -194,6 +206,7 @@
                 }
                 .onChange(of: stage) {
                     // The editor always opens on Light.
+                    isInfoPresented = false
                     tool = .light
                     curveState.tab = .basic
                     colorState.tab = .basic
@@ -245,7 +258,7 @@
                     if roomy { filmstrip }
                 }
                 if roomy {
-                    ReviewInformationView(viewModel: viewModel)
+                    photoInformation(onClose: nil)
                         .frame(width: 300)
                         .frame(maxHeight: .infinity)
                 }
@@ -353,7 +366,9 @@
                 }
                 if side {
                     VStack(spacing: 0) {
-                        if wide {
+                        if isInfoPresented {
+                            photoInformation(onClose: { isInfoPresented = false })
+                        } else if wide {
                             sidePanel
                         } else {
                             editorControls(height: max(140, size.height), alignment: .top)
@@ -366,9 +381,14 @@
             .toolbar(.hidden, for: .navigationBar)
         }
 
+        private func photoInformation(onClose: (() -> Void)?) -> some View {
+            PhotoInfoView(viewModel: viewModel, histogramHeight: 118, onClose: onClose)
+        }
+
         private var sidePanel: some View {
             EditorSidePanel(histogram: viewModel.info.histogram,
                             isHistogramLoading: viewModel.info.isHistogramLoading,
+                            showsHistogram: !canvasState.isCropToolActive,
                             showInformation: { isInfoPresented = true }) {
                     if canvasState.isCropToolActive {
                         cropWorkspace
@@ -423,6 +443,7 @@
                 VStack(spacing: 2) {
                     ForEach(MobileEditTool.allCases) { item in
                         Button {
+                            isInfoPresented = false
                             if item == .crop {
                                 viewModel.cancelWhiteBalanceSampling()
                                 viewModel.beginCrop()
@@ -460,11 +481,12 @@
                     .disabled(!viewModel.canRedo)
                     .accessibilityIdentifier("mobile-edit-redo")
                 Spacer(minLength: 0)
-                if showsHistogram {
+                if showsHistogram && !canvasState.isCropToolActive {
                     EditorHistogram(histogram: viewModel.info.histogram,
                                     isLoading: viewModel.info.isHistogramLoading,
+                                    height: 34,
                                     showInformation: { isInfoPresented = true })
-                        .frame(width: 128, height: 34)
+                        .frame(width: 128)
                 }
                 Spacer(minLength: 0)
                 compareButton
@@ -760,6 +782,7 @@
                 HStack(spacing: 2) {
                     ForEach(MobileEditTool.allCases) { item in
                         Button {
+                            isInfoPresented = false
                             if item == .crop {
                                 viewModel.cancelWhiteBalanceSampling()
                                 viewModel.beginCrop()

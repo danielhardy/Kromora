@@ -44,15 +44,17 @@ struct EditorAdjustmentPanel<Sampling: View>: View {
 struct EditorSidePanel<Content: View>: View {
     let histogram: HistogramData?
     let isHistogramLoading: Bool
+    var showsHistogram = true
     let showInformation: () -> Void
     @ViewBuilder var content: Content
 
     var body: some View {
         ScrollView {
             VStack(spacing: 8) {
-                EditorHistogram(histogram: histogram, isLoading: isHistogramLoading,
-                                showInformation: showInformation)
-                    .frame(height: 84)
+                if showsHistogram {
+                    EditorHistogram(histogram: histogram, isLoading: isHistogramLoading,
+                                    height: 84, showInformation: showInformation)
+                }
                 content
             }
             .padding(.horizontal, 12)
@@ -64,24 +66,16 @@ struct EditorSidePanel<Content: View>: View {
 struct EditorHistogram: View {
     let histogram: HistogramData?
     let isLoading: Bool
+    let height: CGFloat
     let showInformation: () -> Void
 
     var body: some View {
         Button(action: showInformation) {
-            Group {
-                if let histogram {
-                    HistogramChart(data: histogram, channel: .rgb)
-                } else if isLoading {
-                    ProgressView()
-                } else {
-                    Image(systemName: "chart.bar.xaxis")
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
-            .contentShape(Rectangle())
+            HistogramPanel(data: histogram, isLoading: isLoading, height: height)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Photo information")
+        .accessibilityIdentifier("editor-histogram")
     }
 }
