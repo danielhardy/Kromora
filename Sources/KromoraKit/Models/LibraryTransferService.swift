@@ -105,7 +105,7 @@ final class LibraryTransferService {
             kind: .export, accessURL: destination.deletingLastPathComponent(),
             fileName: destination.lastPathComponent)
         job.libraryID = package.manifest.libraryID
-        record(&job)
+        try record(&job)
         let jobID = job.id
         defer {
             isBusy = false
@@ -149,7 +149,7 @@ final class LibraryTransferService {
         let destinationRegistry = registry
         let spaceProvider = availableSpace
         var job = LedgerTransferJob(kind: .prepareImport, accessURL: archive)
-        record(&job)
+        try record(&job)
         let stagingRoot = ledger?.stagingDirectory(for: job)
         defer { refreshInterrupted() }
         do {
@@ -189,8 +189,9 @@ final class LibraryTransferService {
         defer {
             isBusy = false
             // A recorded restore keeps its verified snapshot so it can be retried.
-            if job == nil || succeeded || !FileManager.default.fileExists(
-                atPath: prepared.snapshotURL.path)
+            if job == nil || succeeded
+                || !FileManager.default.fileExists(
+                    atPath: prepared.snapshotURL.path)
             {
                 prepared.discard()
             }
@@ -252,7 +253,8 @@ final class LibraryTransferService {
                 defer { access.release() }
                 let destination = access.url.appendingPathComponent(job.fileName ?? "")
                 // Publication is one atomic rename, so an existing archive is a complete one.
-                let published = job.fileName != nil
+                let published =
+                    job.fileName != nil
                     && FileManager.default.fileExists(atPath: destination.path)
                 for partial in PortableLibraryTransferArchive.partialURLs(
                     for: job.id, destination: destination)
@@ -273,9 +275,10 @@ final class LibraryTransferService {
                     try? ledger.save(job)
                 }
             case .restore:
-                let registered = (try? registry.loadSnapshot())?.entries.contains {
-                    $0.instanceID == job.instanceID
-                } ?? false
+                let registered =
+                    (try? registry.loadSnapshot())?.entries.contains {
+                        $0.instanceID == job.instanceID
+                    } ?? false
                 if registered {
                     try? FileManager.default.removeItem(at: ledger.stagingDirectory(for: job))
                     ledger.removeTransfer(job.id)
@@ -298,7 +301,9 @@ final class LibraryTransferService {
         isCancelled: @escaping @Sendable () -> Bool = { false }
     ) async throws -> PreparedImport? {
         guard !isBusy else { throw PortableLibraryTransferError.busy }
-        guard let ledger, var job = ledger.transfers.first(where: { $0.id == id }) else { return nil }
+        guard let ledger, var job = ledger.transfers.first(where: { $0.id == id }) else {
+            return nil
+        }
         switch job.kind {
         case .export:
             guard let package, let lease, package.manifest.libraryID == job.libraryID else {
@@ -366,10 +371,10 @@ final class LibraryTransferService {
         interrupted = ledger?.transfers.filter { $0.failure != nil } ?? []
     }
 
-    private func record(_ job: inout LedgerTransferJob) {
+    private func record(_ job: inout LedgerTransferJob) throws {
         guard let ledger else { return }
         job.accessBookmark = try? SecurityScopedBookmark.create(for: job.accessURL)
-        try? ledger.save(job)
+        try ledger.save(job)
     }
 
     private func access(to job: LedgerTransferJob) -> SecurityScopedResourceAccess? {

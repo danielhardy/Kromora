@@ -135,6 +135,45 @@ final class LibraryTransferServiceTests: TempDirectoryTestCase {
         XCTAssertEqual(try Data(contentsOf: destination), published)
     }
 
+    func testTransferDoesNotStartWhenItsLedgerAdmissionCannotBePersisted() async throws {
+        let archive = try transferArchive(of: try makeLibrary(named: "remote"), named: "remote")
+        let package = try makeLibrary(named: "local")
+        let jobs = ledgerDirectory()
+        try FileManager.default.createDirectory(at: jobs, withIntermediateDirectories: true)
+        // A directory at the ledger filename makes the atomic ledger write fail deterministically.
+        try FileManager.default.createDirectory(
+            at: jobs.appendingPathComponent("ExportJobLedger.json"),
+            withIntermediateDirectories: false)
+        let ledger = ExportJobLedger(directory: jobs)
+        let registry = LocalLibraryRegistry(
+            rootURL: tempDirectory.appendingPathComponent("registry"))
+        let service = LibraryTransferService(registry: registry, ledger: ledger)
+
+        do {
+            _ = try await service.prepareImport(archive: archive)
+            XCTFail("An import without a durable job record must not start")
+        } catch {}
+
+        XCTAssertTrue(ledger.transfers.isEmpty)
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: ledger.stagingRoot.path), [])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: archive.path))
+
+        let destinationFolder = tempDirectory.appendingPathComponent(
+            "destination", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: destinationFolder, withIntermediateDirectories: true)
+        let destination = destinationFolder.appendingPathComponent("out.kromoratransfer")
+        let lease = try PortablePackageLease.acquire(at: package.rootURL)
+        defer { try? lease.release() }
+        do {
+            _ = try await service.exportLibrary(package: package, lease: lease, to: destination)
+            XCTFail("An export without a durable job record must not start")
+        } catch {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        XCTAssertTrue(ledger.transfers.isEmpty)
+    }
+
     private func makeLibrary(named name: String, payload: UInt8 = 0x34) throws
         -> PortableLibraryPackage
     {

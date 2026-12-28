@@ -132,6 +132,14 @@ final class ExportJobLedger {
         guard !isUnsupported else { return }
         if let data, let stored = try? JSONDecoder().decode(Contents.self, from: data) {
             contents = stored
+            // The ledger is app-local, but a damaged or edited record must never turn recovery
+            // cleanup into a filesystem operation outside the staging root.
+            contents.exports.removeAll { job in
+                !Self.isSafeComponent(job.directoryName)
+                    || job.items.contains {
+                        $0.outputName.map { !Self.isSafeComponent($0) } ?? false
+                    }
+            }
         }
         removeOrphanedStaging()
     }
@@ -152,6 +160,9 @@ final class ExportJobLedger {
     func export(_ id: UUID) -> LedgerExportJob? { contents.exports.first { $0.id == id } }
 
     func save(_ job: LedgerExportJob) throws {
+        guard Self.isSafeComponent(job.directoryName),
+            job.items.allSatisfy({ $0.outputName.map(Self.isSafeComponent) ?? true })
+        else { throw CocoaError(.fileReadInvalidFileName) }
         var updated = contents
         if let index = updated.exports.firstIndex(where: { $0.id == job.id }) {
             updated.exports[index] = job
@@ -212,5 +223,9 @@ final class ExportJobLedger {
         for name in names where !owned.contains(name) {
             try? FileManager.default.removeItem(at: stagingRoot.appendingPathComponent(name))
         }
+    }
+
+    private nonisolated static func isSafeComponent(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && name != ".." && !name.contains("/")
     }
 }

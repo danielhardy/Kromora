@@ -324,4 +324,44 @@ final class ExportJobLedgerTests: TempDirectoryTestCase {
         XCTAssertTrue(ExportJobLedger(directory: ledgerDirectory).exports.isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: staging.path))
     }
+
+    func testUnsafeStagingAndOutputNamesAreRejectedWithoutEscapingStagingRoot() throws {
+        struct Stored: Encodable {
+            let version: Int
+            let exports: [LedgerExportJob]
+            let transfers: [LedgerTransferJob]
+        }
+
+        let outside = ledgerDirectory.appendingPathComponent("keep.txt")
+        try FileManager.default.createDirectory(
+            at: ledgerDirectory, withIntermediateDirectories: true)
+        try Data("keep".utf8).write(to: outside)
+        let safeDirectory = ExportJobLedger(directory: ledgerDirectory).stagingRoot
+            .appendingPathComponent("recorded", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: safeDirectory, withIntermediateDirectories: true)
+        let malicious = LedgerExportJob(
+            options: ExportOptions(), directoryName: "..", items: [])
+        let badOutput = LedgerExportJob(
+            options: ExportOptions(), directoryName: "recorded",
+            items: [
+                LedgerExportItem(
+                    name: "photo", document: EditDocument(), outputName: "../keep.txt",
+                    state: .staged)
+            ])
+        let data = try JSONEncoder().encode(
+            Stored(
+                version: ExportJobLedger.currentVersion, exports: [malicious, badOutput],
+                transfers: []))
+        try data.write(to: ledgerDirectory.appendingPathComponent("ExportJobLedger.json"))
+
+        let loaded = ExportJobLedger(directory: ledgerDirectory)
+
+        XCTAssertTrue(loaded.exports.isEmpty)
+        XCTAssertEqual(try String(contentsOf: outside, encoding: .utf8), "keep")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: safeDirectory.path))
+        XCTAssertThrowsError(
+            try loaded.save(
+                LedgerExportJob(options: ExportOptions(), directoryName: "../keep.txt", items: [])))
+    }
 }
