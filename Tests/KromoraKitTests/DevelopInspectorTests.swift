@@ -27,6 +27,17 @@ final class DevelopInspectorTests: TempDirectoryTestCase {
         try await waitUntil("the image to load") { viewModel.sourceImage != nil }
     }
 
+    func testHistogramVisibilityDoesNotPresentInspectorOrMaskingWorkspace() {
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine())
+        viewModel.isInspectorPresented = false
+        viewModel.inspectorState.isHistogramVisible = true
+        XCTAssertTrue(viewModel.admissionInspectorPresented)
+        XCTAssertFalse(viewModel.isInspectorPresented)
+        XCTAssertFalse(viewModel.isMaskingWorkspaceActive)
+        viewModel.inspectorState.isHistogramVisible = false
+        XCTAssertFalse(viewModel.admissionInspectorPresented)
+    }
+
     // MARK: - Probing
 
     func testCapabilitiesArePublishedAfterOpeningAnImage() async throws {

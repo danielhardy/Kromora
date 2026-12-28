@@ -123,6 +123,16 @@ final class LibraryWindowedBrowsingTests: TempDirectoryTestCase {
 
         collection.setFilter(LibraryFilter(flag: .picks))
         let visible = collection.filteredIndices
+        XCTAssertEqual(visible.count, 2)
+        let filmstripIndices = collection.thumbnailEntries.compactMap {
+            collection.resolvedItem(for: $0)?.index
+        }
+        XCTAssertEqual(filmstripIndices, visible, "The filmstrip uses the filtered page order")
+        collection.select(at: try XCTUnwrap(filmstripIndices.first))
+        collection.selectNext()
+        XCTAssertEqual(collection.selectedIndex, filmstripIndices.last)
+        collection.selectPrevious()
+        XCTAssertEqual(collection.selectedIndex, filmstripIndices.first)
         let last = try XCTUnwrap(visible.last)
         collection.select(at: last)
         XCTAssertFalse(collection.hasNextSelection, "filtered-out photos are not neighbours")

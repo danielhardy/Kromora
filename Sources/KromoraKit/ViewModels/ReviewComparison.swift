@@ -38,46 +38,6 @@ struct ReviewComparison {
     }
 }
 
-/// The column geometry of the mobile Review and Edit workspace. Regular width docks a filmstrip
-/// and a resizable inspector beside the canvas; everything else stacks them.
-struct ReviewWorkspaceLayout: Equatable {
-    static let minimumRegularWidth: CGFloat = 600
-    static let filmstripWidth: CGFloat = 112
-    static let resizeHandleWidth: CGFloat = 8
-    static let inspectorWidthRange: ClosedRange<CGFloat> = 260...480
-    /// The widest the inspector goes while it would leave the canvas less than this.
-    static let minimumCanvasWidth: CGFloat = 240
-
-    let width: CGFloat
-    let isRegularSizeClass: Bool
-    let preferredInspectorWidth: CGFloat
-
-    var isRegular: Bool { isRegularSizeClass && width >= Self.minimumRegularWidth }
-
-    /// The preferred width, limited by the space this window has. The preference itself is kept,
-    /// so widening the window restores it.
-    var inspectorWidth: CGFloat { clampedInspectorWidth(preferredInspectorWidth) }
-
-    var canvasWidth: CGFloat {
-        guard isRegular else { return width }
-        return width - Self.filmstripWidth - Self.resizeHandleWidth - inspectorWidth
-    }
-
-    var allowsSideBySide: Bool {
-        canvasWidth
-            >= ReviewPaneLayout.minimumSideBySideWidth(isRegularSizeClass: isRegularSizeClass)
-    }
-
-    func clampedInspectorWidth(_ proposed: CGFloat) -> CGFloat {
-        let available =
-            width - Self.filmstripWidth - Self.resizeHandleWidth - Self.minimumCanvasWidth
-        let upper = max(
-            Self.inspectorWidthRange.lowerBound,
-            min(Self.inspectorWidthRange.upperBound, available))
-        return min(upper, max(Self.inspectorWidthRange.lowerBound, proposed))
-    }
-}
-
 /// The pane geometry of Review's canvas. Gestures arrive in canvas coordinates, while the shared
 /// navigation is expressed in one pane's viewport.
 struct ReviewPaneLayout: Equatable {

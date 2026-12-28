@@ -469,6 +469,7 @@ struct AdjustmentReadout: View {
                 if editing { control.beginInteraction() } else { control.endInteraction() }
             }
         )
+        .accessibilityIdentifier("editor-value-\(control.id)")
     }
 }
 

@@ -68,6 +68,9 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         var isPresented = false {
             didSet { onPresentationChange?() }
         }
+        var isHistogramVisible = false {
+            didSet { onPresentationChange?() }
+        }
         var tab: InspectorTab = .light
 
         /// Masking is an inspector tab, not a second presentation mode. Keep the previous tab so
@@ -3329,7 +3332,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
                 if previewSurface.image == nil {
                     presentation.markPreviewLoading()
                     schedulePreview()
-                } else if inspectorState.isPresented, !isCropToolActive {
+                } else if admissionInspectorPresented, !isCropToolActive {
                     // Library selection can settle and present this frame while the inspector
                     // is hidden. Re-admit that retained frame after the explicit Library → Edit
                     // transition, since its original presentation callback correctly skipped
@@ -4093,7 +4096,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     /// broad AppViewModel publisher is never involved.
     private func refreshHistogramGate() {
         guard !isShuttingDown else { return }
-        if inspectorState.isPresented, !isCropToolActive {
+        if admissionInspectorPresented, !isCropToolActive {
             updateHistogram()
         } else {
             cancelHistogram(clear: true)
@@ -4695,7 +4698,7 @@ extension AppViewModel: PreviewAdmissionDestination {
     var admissionLastPresentedImage: CIImage? {
         previewPublicationCoordinator.lastPresentedVisibleImage
     }
-    var admissionInspectorPresented: Bool { isInspectorPresented }
+    var admissionInspectorPresented: Bool { isInspectorPresented || inspectorState.isHistogramVisible }
     var admissionHistogramLoading: Bool { info.isHistogramLoading }
     var admissionHistogram: HistogramData? { info.histogram }
     var admissionPresentationHistogramSample: HistogramData.PresentationSample? {

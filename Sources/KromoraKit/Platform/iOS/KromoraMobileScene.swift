@@ -15,6 +15,7 @@
         public var body: some Scene {
             WindowGroup {
                 MobileLibraryShellView(launch: delegate.launch)
+                    .preferredColorScheme(.dark)
             }
         }
     }
@@ -39,6 +40,8 @@
         @State private var isManagingLibraries = false
         @State private var isChoosingFiles = false
         @State private var mobileStage: MobileStage = .library
+        @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
+        @State private var libraryColumnVisibility: NavigationSplitViewVisibility = .automatic
         @State private var batchExportPresentation: BatchExportPresentation?
         #if DEBUG
             @State private var didRunUITestImport = false
@@ -46,12 +49,15 @@
 
         var body: some View {
             @Bindable var state = state
-            NavigationSplitView(preferredCompactColumn: $state.compactColumn) {
+            NavigationSplitView(
+                columnVisibility: $columnVisibility, preferredCompactColumn: $state.compactColumn
+            ) {
                 List(LibraryShellState.Collection.allCases, selection: $state.selection) {
                     collection in
                     NavigationLink(value: collection) {
                         Label(collection.title, systemImage: collection.symbol)
                     }
+                    .accessibilityIdentifier("mobile-library-collection-\(collection.rawValue)")
                 }
                 .navigationTitle("Library")
             } detail: {
@@ -99,6 +105,14 @@
                     } label: {
                         Label("Manage Libraries", systemImage: "books.vertical")
                     }
+                }
+            }
+            .onChange(of: mobileStage) { previous, current in
+                if previous == .library && current != .library {
+                    libraryColumnVisibility = columnVisibility
+                    columnVisibility = .detailOnly
+                } else if current == .library && previous != .library {
+                    columnVisibility = libraryColumnVisibility
                 }
             }
             // Another library has its own composition and selection; it opens on its grid.
@@ -234,7 +248,9 @@
                         }
                     }
                 case .review, .edit:
-                    MobileReviewEditorView(viewModel: viewModel, stage: $mobileStage) {
+                    MobileReviewEditorView(viewModel: viewModel, stage: $mobileStage, toggleSidebar: {
+                        columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
+                    }) {
                         returnToLibrary(viewModel: viewModel)
                     }
                 }

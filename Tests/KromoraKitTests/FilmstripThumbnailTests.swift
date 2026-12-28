@@ -64,6 +64,27 @@ final class FilmstripThumbnailTests: TempDirectoryTestCase {
         }
     }
 
+    func testCompactThumbnailUsesRequestedSize() throws {
+        let settings = KromoraSettings(
+            preferences: makeTestUserDefaults(),
+            userLookFolderURL: tempDirectory.appendingPathComponent("looks", isDirectory: true)
+        )
+        settings.showPhotoNames = false
+        let item = ImageCollection.Item(
+            asset: PhotoAsset(data: Data([1]), filename: "test.png"),
+            thumbnail: try makeRedThumbnail(size: CGSize(width: 160, height: 80))
+        )
+        let renderer = ImageRenderer(content: FilmstripThumbnail(
+            item: item, settings: settings, isSelected: false, thumbnailSize: 64
+        ))
+        renderer.scale = 1
+        let image = try XCTUnwrap(renderer.cgImage)
+        XCTAssertEqual(image.width, 64)
+        XCTAssertEqual(image.height, 64)
+        XCTAssertEqual(FilmstripLayout.stripHeight(showPhotoNames: false, thumbnailSize: 64), 71)
+        XCTAssertEqual(FilmstripLayout.stripHeight(showPhotoNames: false), 103)
+    }
+
     private func makeRedThumbnail(size: CGSize) throws -> CGImage {
         let context = try XCTUnwrap(CGContext(
             data: nil, width: Int(size.width), height: Int(size.height),

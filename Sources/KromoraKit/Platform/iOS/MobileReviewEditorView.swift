@@ -49,6 +49,7 @@
     struct MobileReviewEditorView: View {
         let viewModel: AppViewModel
         @Binding var stage: MobileStage
+        let toggleSidebar: () -> Void
         let onBack: () -> Void
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @Environment(\.displayScale) private var displayScale
@@ -56,8 +57,6 @@
         @State private var arbiter = CanvasTouchArbiter()
         @State private var isCanvasInteracting = false
         @State private var viewportSize = CGSize.zero
-        @State private var preferredInspectorWidth: CGFloat = 320
-        @GestureState private var resizeStartWidth: CGFloat?
         @State private var isInfoPresented = false
         @State private var tool: MobileEditTool = .light
         @State private var selectedAdjustments: [MobileEditTool: String] = [:]
@@ -94,8 +93,7 @@
                 isRegularSizeClass: horizontalSizeClass == .regular)
             return ReviewPaneLayout(
                 canvasSize: size,
-                isSplit: viewModel.isSideBySideVisible && stage == .review
-                    && size.width >= minimumWidth)
+                isSplit: viewModel.isSideBySideVisible && size.width >= minimumWidth)
         }
         private var canvasAccessibilityValue: String {
             if !showsCanvas {
@@ -136,28 +134,18 @@
 
         var body: some View {
             GeometryReader { geometry in
-                let workspace = ReviewWorkspaceLayout(
-                    width: geometry.size.width,
-                    isRegularSizeClass: horizontalSizeClass == .regular,
-                    preferredInspectorWidth: preferredInspectorWidth)
-                let roomy = workspace.isRegular
-                // The sheet and the docked pane both show the histogram.
-                let showsInformation = isInfoPresented || (roomy && stage == .review)
+                let layout = EditorWindowLayout(size: geometry.size)
+                let showsInformation = isInfoPresented || stage == .edit
+                    || (stage == .review && layout.arrangement == .sideBySide)
                 Group {
                     if stage == .edit {
-                        stackedEditor(size: geometry.size)
+                        editor(size: geometry.size, layout: layout)
                     } else {
-                        reviewWorkspace(workspace)
+                        reviewWorkspace(layout)
                     }
                 }
                 .onChange(of: showsInformation, initial: true) { _, shows in
-                    viewModel.isInspectorPresented = shows
-                    // The flag also gates masking, so closing the sheet over Masks reopens it.
-                    if !shows { updateMaskingWorkspace() }
-                }
-                // The docked pane replaces the sheet when the window widens under it.
-                .onChange(of: roomy) { _, isRoomy in
-                    if isRoomy && stage == .review { isInfoPresented = false }
+                    viewModel.inspectorState.isHistogramVisible = shows
                 }
                 .background(KromoraTheme.canvasBackground)
                 .sheet(
@@ -240,33 +228,24 @@
                     viewModel.closeMaskingWorkspace()
                     comparison.dismiss(in: viewModel)
                     viewModel.cancelWhiteBalanceSampling()
-                    viewModel.isInspectorPresented = false
+                    viewModel.inspectorState.isHistogramVisible = false
                 }
             }
+            // The keyboard must not change the window arrangement while a value field is active:
+            // replacing the controls would discard the field and its uncommitted entry.
+            .ignoresSafeArea(.keyboard)
         }
 
-        private func reviewWorkspace(_ workspace: ReviewWorkspaceLayout) -> some View {
-            let roomy = workspace.isRegular
+        private func reviewWorkspace(_ workspace: EditorWindowLayout) -> some View {
+            let roomy = workspace.arrangement == .sideBySide
             return HStack(spacing: 0) {
-                if roomy {
-                    FilmstripView(
-                        collection: viewModel.collection, settings: viewModel.settings,
-                        viewModel: viewModel,
-                        onSelect: { index, modifiers in
-                            viewModel.selectCollectionImage(at: index, modifiers: modifiers)
-                        },
-                        axis: .vertical
-                    )
-                    .frame(width: ReviewWorkspaceLayout.filmstripWidth)
-                    .overlay(alignment: .trailing) { Divider() }
+                VStack(spacing: 0) {
+                    canvas.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if roomy { filmstrip }
                 }
-                canvas
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if roomy {
-                    inspectorResizeHandle(workspace)
-                        .zIndex(1)
                     ReviewInformationView(viewModel: viewModel)
-                        .frame(width: workspace.inspectorWidth)
+                        .frame(width: 300)
                         .frame(maxHeight: .infinity)
                 }
             }
@@ -285,6 +264,12 @@
                         Label("Library", systemImage: "chevron.backward")
                     }
                     .accessibilityHint("Returns to the Library with your selection preserved")
+                }
+                if horizontalSizeClass == .regular {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Toggle Library Sidebar", systemImage: "sidebar.left", action: toggleSidebar)
+                            .accessibilityIdentifier("mobile-toggle-sidebar")
+                    }
                 }
                 ToolbarItem(placement: .principal) {
                     Text("Review").font(.headline)
@@ -313,7 +298,7 @@
                     } label: {
                         Label("Side by Side", systemImage: "rectangle.split.2x1")
                     }
-                    .disabled(!workspace.allowsSideBySide)
+                    .disabled(viewportSize.width < ReviewPaneLayout.minimumSideBySideWidth(isRegularSizeClass: horizontalSizeClass == .regular))
                     .accessibilityIdentifier("mobile-review-side-by-side")
                     Button("Edit Photo", systemImage: "slider.horizontal.3") {
                         stage = .edit
@@ -325,27 +310,114 @@
         // MARK: - Stacked editor
 
         /// The photo takes what the fixed rows leave, so it holds still as the tools change.
-        private func stackedEditor(size: CGSize) -> some View {
-            let isCropping = canvasState.isCropToolActive
-            // The photo gives way first, so a keyboard does not squeeze the panel being typed in.
-            let controlsHeight = max(140, min(250, size.height - toolRowHeight - 144))
-            return VStack(spacing: 0) {
-                editorHeader
-                    .disabled(isCropping)
-                canvas
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                editorControls(height: controlsHeight + (isCropping ? toolRowHeight : 0))
-                    .frame(maxWidth: 700)
-                    .frame(maxWidth: .infinity)
-                if !isCropping { editorToolRow }
+        private func editor(size: CGSize, layout: EditorWindowLayout) -> some View {
+            let side = layout.arrangement != .stacked
+            let wide = layout.arrangement == .sideBySide
+            let cropping = canvasState.isCropToolActive
+            // One height for every tool, so the photo holds still as they change.
+            let controlsHeight = max(
+                140, min(layout.stackedControlsHeightLimit, size.height - toolRowHeight - 144))
+            return HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    editorHeader(showsHistogram: !wide)
+                        .disabled(cropping)
+                    canvas.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if wide && !cropping {
+                        filmstrip
+                    }
+                    if !side {
+                        editorControls(height: controlsHeight + (cropping ? toolRowHeight : 0))
+                            .frame(maxWidth: 700)
+                            .frame(maxWidth: .infinity)
+                        if !cropping { editorToolRow }
+                    }
+                }
+                if side {
+                    VStack(spacing: 0) {
+                        if wide {
+                            sidePanel
+                        } else {
+                            editorControls(height: max(140, size.height), alignment: .top)
+                        }
+                    }
+                    .frame(width: wide ? 300 : min(300, size.width * 0.36))
+                    if !cropping { editorToolColumn(width: wide ? 72 : 68) }
+                }
             }
             .toolbar(.hidden, for: .navigationBar)
         }
 
-        private var editorHeader: some View {
+        private var sidePanel: some View {
+            EditorSidePanel(histogram: viewModel.info.histogram,
+                            isHistogramLoading: viewModel.info.isHistogramLoading,
+                            showInformation: { isInfoPresented = true }) {
+                    if canvasState.isCropToolActive {
+                        cropWorkspace
+                    } else if tool == .light || tool == .color || tool == .effects {
+                        EditorAdjustmentPanel(
+                            viewModel: viewModel,
+                            group: tool == .light ? .light : tool == .color ? .color : .effects,
+                            selection: Binding(
+                                get: { selectedAdjustments[tool] ?? "" },
+                                set: { selectedAdjustments[tool] = $0 }),
+                            showDetails: { detailTool = tool }
+                        ) {
+                            if viewModel.whiteBalance.isSampling {
+                                WhiteBalanceSampleBar(viewModel: viewModel)
+                            }
+                        }
+                    } else {
+                        hostedPanel.frame(minHeight: 440)
+                    }
+            }
+        }
+
+        private var filmstrip: some View {
+            FilmstripView(
+                collection: viewModel.collection, settings: viewModel.settings,
+                viewModel: viewModel,
+                onSelect: { index, modifiers in
+                    viewModel.selectCollectionImage(at: index, modifiers: modifiers)
+                }, thumbnailSize: 64
+            )
+            .frame(height: 96)
+        }
+
+        private func editorToolColumn(width: CGFloat) -> some View {
+            ScrollView {
+                VStack(spacing: 2) {
+                    ForEach(MobileEditTool.allCases) { item in
+                        Button {
+                            if item == .crop {
+                                viewModel.cancelWhiteBalanceSampling()
+                                viewModel.beginCrop()
+                            } else { tool = item }
+                        } label: {
+                            VStack(spacing: 4) {
+                                Image(systemName: item.symbol).font(.system(size: 18))
+                                Text(item.rawValue).font(.caption)
+                            }
+                            .foregroundStyle(tool == item ? KromoraTheme.primaryAccent : .secondary)
+                            .frame(width: width).frame(minHeight: 52)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(item.rawValue)
+                        .accessibilityAddTraits(tool == item ? .isSelected : [])
+                        .accessibilityIdentifier("mobile-tool-\(item.rawValue.lowercased())")
+                    }
+                }
+            }.frame(width: width)
+        }
+
+        private func editorHeader(showsHistogram: Bool) -> some View {
             HStack(spacing: 4) {
                 headerButton("Library", systemImage: "chevron.backward", action: onBack)
                     .accessibilityHint("Returns to the Library with your selection preserved")
+                if horizontalSizeClass == .regular {
+                    headerButton("Toggle Library Sidebar", systemImage: "sidebar.left", action: toggleSidebar)
+                        .accessibilityIdentifier("mobile-toggle-sidebar")
+                }
                 headerButton("Undo", systemImage: "arrow.uturn.backward") { viewModel.undo() }
                     .disabled(!viewModel.canUndo)
                     .accessibilityIdentifier("mobile-edit-undo")
@@ -353,12 +425,21 @@
                     .disabled(!viewModel.canRedo)
                     .accessibilityIdentifier("mobile-edit-redo")
                 Spacer(minLength: 0)
-                // The histogram's place. It opens the same information the chart will.
-                headerButton("Photo information", systemImage: "chart.bar.xaxis") {
-                    isInfoPresented = true
+                if showsHistogram {
+                    EditorHistogram(histogram: viewModel.info.histogram,
+                                    isLoading: viewModel.info.isHistogramLoading,
+                                    showInformation: { isInfoPresented = true })
+                        .frame(width: 128, height: 34)
                 }
                 Spacer(minLength: 0)
                 compareButton
+                    .contextMenu {
+                        if !showsHistogram {
+                            Button("Side by Side", systemImage: "rectangle.split.2x1") {
+                                comparison.toggleSideBySide(in: viewModel)
+                            }
+                        }
+                    }
                 shareMenu
             }
             .buttonStyle(.plain)
@@ -428,7 +509,7 @@
         /// Everything between the photo and the tools. Its height is fixed, and what arrives while
         /// editing (sampling, Auto messages) shares it rather than pushing the photo.
         @ViewBuilder
-        private func editorControls(height: CGFloat) -> some View {
+        private func editorControls(height: CGFloat, alignment: Alignment = .bottom) -> some View {
             Group {
                 if canvasState.isCropToolActive {
                     ScrollView { cropWorkspace }
@@ -438,7 +519,7 @@
                         // Scrolls only where a short window cannot hold the dial and its messages.
                         ScrollView {
                             dialControls
-                                .frame(minHeight: height, alignment: .bottom)
+                                .frame(minHeight: height, alignment: alignment)
                         }
                         .scrollBounceBehavior(.basedOnSize)
                     case .looks, .masks, .retouch, .crop:
@@ -590,42 +671,6 @@
             .frame(maxWidth: 700)
             .frame(height: toolRowHeight)
             .frame(maxWidth: .infinity)
-        }
-
-        private func inspectorResizeHandle(_ workspace: ReviewWorkspaceLayout) -> some View {
-            let width = workspace.inspectorWidth
-            let resize = { (proposed: CGFloat) in
-                preferredInspectorWidth = workspace.clampedInspectorWidth(proposed)
-            }
-            return Rectangle()
-                .fill(.primary.opacity(0.12))
-                .frame(width: ReviewWorkspaceLayout.resizeHandleWidth)
-                .overlay {
-                    Rectangle().fill(.clear).frame(width: 28)
-                        .contentShape(Rectangle())
-                        .gesture(
-                            // Global space: the handle moves with the width it is changing, and
-                            // gesture state also resets when the system cancels the drag.
-                            DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                                .updating($resizeStartWidth) { _, start, _ in
-                                    if start == nil { start = width }
-                                }
-                                .onChanged { value in
-                                    resize((resizeStartWidth ?? width) - value.translation.width)
-                                }
-                        )
-                        .accessibilityElement()
-                        .accessibilityLabel("Inspector width")
-                        .accessibilityValue("\(Int(width)) points")
-                        .accessibilityIdentifier("mobile-inspector-resize")
-                        .accessibilityAdjustableAction { direction in
-                            switch direction {
-                            case .increment: resize(width + 24)
-                            case .decrement: resize(width - 24)
-                            @unknown default: break
-                            }
-                        }
-                }
         }
 
         private var canvas: some View {

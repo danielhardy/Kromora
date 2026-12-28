@@ -96,7 +96,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             "Changing tools must preserve the photo and its edit state.")
         attachEditorScreenshot(named: "KRMA-1463 Color stacked editor")
         chooseTool("Light")
-        let exposure = app.buttons["Exposure"].firstMatch
+        let exposure = app.buttons["editor-value-light.exposure"]
         XCTAssertTrue(exposure.waitForExistence(timeout: 10))
         exposure.tap()
         let exposureField = app.textFields["Exposure"].firstMatch
@@ -264,15 +264,9 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(
             edit.waitForExistence(timeout: 10),
             "Opening a photo enters Review and exposes the Edit action.")
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            XCTAssertTrue(
-                app.buttons["mobile-filmstrip-0"].waitForExistence(timeout: 5),
-                "The regular-width workspace keeps the selected photo in its filmstrip.")
-        } else {
-            let information = app.buttons["Photo information"]
-            XCTAssertTrue(information.exists, "Review exposes current-photo information.")
-            information.tap()
-        }
+        let information = app.buttons["Photo information"]
+        XCTAssertTrue(information.exists, "Review exposes current-photo information.")
+        information.tap()
         XCTAssertTrue(
             app.descendants(matching: .any)["review-photo-information"]
                 .waitForExistence(timeout: 5),
@@ -280,21 +274,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(
             element("Current photo color histogram").waitForExistence(timeout: 10),
             "Opening Information computes the histogram of the current photo.")
-        if UIDevice.current.userInterfaceIdiom != .pad {
-            app.swipeDown(velocity: .fast)
-        } else {
-            let resize = element("mobile-inspector-resize")
-            XCTAssertTrue(resize.waitForExistence(timeout: 5))
-            let grip = resize.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            // Narrower, so no window width limits the result.
-            grip.press(
-                forDuration: 0.1, thenDragTo: grip.withOffset(CGVector(dx: 40, dy: 0)),
-                withVelocity: .slow, thenHoldForDuration: 0.3)
-            wait(
-                for: NSPredicate(format: "value == %@", "280 points"), on: resize,
-                "Dragging the divider resizes the inspector by the distance dragged.")
-            attachScreenshot(named: "workspace-review-portrait")
-        }
+        app.swipeDown(velocity: .fast)
         defer { XCUIDevice.shared.orientation = .portrait }
         XCUIDevice.shared.orientation = .landscapeLeft
         let sideBySide = app.buttons["mobile-review-side-by-side"]
@@ -333,8 +313,11 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             for: NSPredicate(format: "value CONTAINS %@", ", Edited, "),
             on: element("mobile-photo-editor"),
             "Leaving Review dismisses the comparison, so Edit shows the edited photo.")
+        attachScreenshot(named: "workspace-edit-landscape-light")
         if UIDevice.current.userInterfaceIdiom == .pad {
-            attachScreenshot(named: "workspace-edit-landscape")
+            app.buttons["mobile-tool-color"].tap()
+            attachScreenshot(named: "workspace-edit-landscape-color")
+            app.buttons["mobile-tool-light"].tap()
             XCUIDevice.shared.orientation = .portrait
             XCTAssertTrue(app.buttons["mobile-tool-light"].waitForExistence(timeout: 5))
             attachScreenshot(named: "workspace-edit-portrait")
@@ -550,6 +533,17 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             for: NSPredicate(format: "value CONTAINS %@", "mask strokes 1"), on: canvas,
             "The mounted UIKit pointer surface commits a brush stroke.")
 
+        // Changing arrangement must not discard the selected mask or its editing surface.
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(brushTool.waitForExistence(timeout: 10))
+        XCTAssertTrue(maskCanvas.waitForExistence(timeout: 10))
+        wait(
+            for: NSPredicate(format: "value CONTAINS %@", "mask strokes 1"), on: canvas,
+            "Rotation preserves the selected photo and its open mask.")
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(addMask.waitForExistence(timeout: 10))
+
         // A gradient chosen while the brush mask is selected stays pending until it is dragged out.
         addMask.tap()
         app.buttons["Linear Gradient"].firstMatch.tap()
@@ -655,6 +649,8 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
 
         let batch = app.buttons["mobile-batch-export"]
         XCTAssertTrue(batch.waitForExistence(timeout: 10), "Selection mode offers batch export.")
+        // The button exists before the selection enables it, and a tap then does nothing.
+        wait(for: NSPredicate(format: "isEnabled == true"), on: batch, "The selection enables it.")
         batch.tap()
         XCTAssertTrue(
             app.navigationBars["Export 2 Photos"].waitForExistence(timeout: 10),
@@ -664,6 +660,14 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         let summary = element("mobile-batch-summary")
         XCTAssertTrue(summary.waitForExistence(timeout: 60), "The batch should finish.")
         XCTAssertEqual(summary.label, "2 exported, 0 failed")
+        // An iPad's half-height card ends inside the first row, and the lazy list has not built
+        // the second one until the card is pulled up.
+        if !element("mobile-batch-item-1").waitForExistence(timeout: 2) {
+            // A swipe on the one-line summary is too short to move the card.
+            let start = summary.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(
+                forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -350)))
+        }
         for index in 0..<2 {
             XCTAssertTrue(
                 element("mobile-batch-item-\(index)").waitForExistence(timeout: 5),
@@ -739,7 +743,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
     private func attachScreenshot(named name: String) {
         // The draft preview renders after the control reports idle.
         Thread.sleep(forTimeInterval: 1.5)
-        let attachment = XCTAttachment(screenshot: app.screenshot())
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
@@ -768,6 +772,12 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         }
         defer { XCUIDevice.shared.orientation = .portrait }
 
+        let librarySidebar = app.descendants(matching: .any)["mobile-library-collection-allPhotos"]
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            let showSidebar = app.buttons["Show Sidebar"]
+            if showSidebar.exists { showSidebar.tap() }
+            XCTAssertTrue(librarySidebar.waitForExistence(timeout: 5))
+        }
         gridElement(containing: ["kromora-ui-test-import"]).tap()
         let canvas = element("mobile-photo-review")
         XCTAssertTrue(canvas.waitForExistence(timeout: 10))
@@ -803,9 +813,24 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         editor.doubleTap()
         wait(for: zoomed, on: editor, "Inspect zooms the editor canvas.")
 
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            chooseTool("Color")
+            let sidebar = app.buttons["mobile-toggle-sidebar"]
+            XCTAssertTrue(sidebar.waitForExistence(timeout: 5))
+            sidebar.tap()
+            wait(for: zoomed, on: editor, "Showing the sidebar keeps zoom and selection.")
+            XCTAssertTrue(app.buttons["Color"].isSelected)
+            sidebar.tap()
+            wait(for: zoomed, on: editor, "Hiding the sidebar keeps zoom and selection.")
+            XCTAssertTrue(app.buttons["Color"].isSelected)
+        }
+
         app.buttons["Library"].tap()
         XCTAssertTrue(
             gridElement(containing: ["kromora-ui-test-import"]).waitForExistence(timeout: 10))
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            XCTAssertTrue(librarySidebar.waitForExistence(timeout: 5), "Returning restores the Library sidebar.")
+        }
         XCTAssertFalse(app.alerts.firstMatch.exists, "Navigation must not present an error.")
     }
 
@@ -841,7 +866,10 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         let effects = app.buttons["Effects"]
         chooseTool("Effects")
         wait(for: selected, on: effects, "Effects should be selectable.")
-        let texture = app.buttons["Texture"].firstMatch
+        let textureItem = app.buttons["editor-control-effects.texture"]
+        XCTAssertTrue(textureItem.waitForExistence(timeout: 5))
+        textureItem.tap()
+        let texture = app.buttons["editor-value-effects.texture"]
         XCTAssertTrue(texture.waitForExistence(timeout: 5))
         texture.tap()
         let textureField = app.textFields["Texture"].firstMatch
@@ -863,7 +891,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         chooseTool("Light")
         wait(for: selected, on: light, "Light should be selectable.")
 
-        let exposure = app.buttons["Exposure"].firstMatch
+        let exposure = app.buttons["editor-value-light.exposure"]
         XCTAssertTrue(exposure.waitForExistence(timeout: 5))
         exposure.tap()
         let field = app.textFields["Exposure"].firstMatch
@@ -973,7 +1001,10 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         app.descendants(matching: .any)["Advanced Curve"].firstMatch.tap()
         let region = app.sliders["Highlights"]
         XCTAssertTrue(region.waitForExistence(timeout: 5))
-        if region.frame.maxY > app.frame.maxY - 40 { scrollFurther() }
+        // An iPad sheet is a centred card, so the slider can be clipped well above the screen edge.
+        for _ in 0..<3 where !region.isHittable || region.frame.maxY > app.frame.maxY - 40 {
+            scrollFurther()
+        }
         let neutral = try XCTUnwrap(region.value as? String)
         region.adjust(toNormalizedSliderPosition: 0.9)
         wait(for: NSPredicate(format: "value != %@", neutral), on: region, "The drag applies.")
@@ -1006,7 +1037,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             .firstMatch
         // The list is lazy, so a phone creates the first starter row only once it scrolls.
         // A short drag, so the first starter row is not flung past.
-        let list = app.collectionViews.firstMatch
+        let list = app.collectionViews["look-list"]
         for _ in 0..<3 where !starter.isHittable {
             list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).press(
                 forDuration: 0.05,
@@ -1197,8 +1228,10 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         // Scrolls from the right margin, clear of the sliders, wheels and arcs.
         func scroll(until element: XCUIElement, by distance: CGFloat) {
             for _ in 0..<12 where !element.isHittable {
+                // Done marks the sheet's edge. A phone's sheet is as wide as the screen, but an
+                // iPad's is a centred card that a drag from the screen edge misses.
                 let start = app.coordinate(withNormalizedOffset: .zero)
-                    .withOffset(CGVector(dx: app.frame.maxX - 14, dy: app.frame.maxY - 120))
+                    .withOffset(CGVector(dx: done.frame.maxX + 4, dy: done.frame.maxY + 450))
                 start.press(
                     forDuration: 0.05,
                     thenDragTo: start.withOffset(CGVector(dx: 0, dy: -distance)),
@@ -1237,13 +1270,26 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         let wheel = app.descendants(matching: .any)["Highlights color grading wheel"].firstMatch
         XCTAssertTrue(wheel.waitForExistence(timeout: 5))
         scroll(until: wheel, by: 150)
+        // Hittable only needs its middle. The drag below starts low on the wheel, so all of it
+        // has to be inside the card.
+        for _ in 0..<4 where wheel.frame.maxY > done.frame.maxY + 540 {
+            let start = app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: done.frame.maxX + 4, dy: done.frame.maxY + 450))
+            start.press(
+                forDuration: 0.05,
+                thenDragTo: start.withOffset(CGVector(dx: 0, dy: -100)),
+                withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
         // Centred in the inspector, which is the whole width only when the layout is stacked.
         XCTAssertEqual(
             wheel.frame.midX, app.frame.midX, accuracy: 1,
             "The wheel is centered.")
         let neutral = try XCTUnwrap(wheel.value as? String)
         let start = wheel.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.7))
-        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -60)))
+        // A very short press inside a scrolling sheet can be lost before the wheel claims it.
+        start.press(
+            forDuration: 0.3, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -60)),
+            withVelocity: .slow, thenHoldForDuration: 0.2)
         XCTAssertNotEqual(wheel.value as? String, neutral, "A drag sets hue and saturation.")
         app.buttons["mobile-detail-undo"].tap()
         wait(
@@ -1270,7 +1316,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         }
         openPhotoInEditor(gridElement(containing: ["kromora-ui-test-import"]))
         chooseTool("Light")
-        let exposure = app.buttons["Exposure"].firstMatch
+        let exposure = app.buttons["editor-value-light.exposure"]
         XCTAssertTrue(exposure.waitForExistence(timeout: 5))
         exposure.tap()
         let field = app.textFields["Exposure"].firstMatch

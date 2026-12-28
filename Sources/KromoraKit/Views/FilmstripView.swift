@@ -12,6 +12,7 @@ struct FilmstripView: View {
     let viewModel: AppViewModel
     let onSelect: (Int, LibrarySelectionModel.Modifiers) -> Void
     var axis: Axis = .horizontal
+    var thumbnailSize: CGFloat = FilmstripLayout.thumbnailSize
 
     var body: some View {
         let entries = collection.thumbnailEntries
@@ -35,7 +36,8 @@ struct FilmstripView: View {
             // invalidating the root view model.
             .frame(
                 height: axis == .horizontal
-                    ? FilmstripLayout.stripHeight(showPhotoNames: settings.showPhotoNames) : nil
+                    ? FilmstripLayout.stripHeight(
+                        showPhotoNames: settings.showPhotoNames, thumbnailSize: thumbnailSize) : nil
             )
             .onAppear {
                 collection.beginThumbnailDemand()
@@ -79,7 +81,8 @@ struct FilmstripView: View {
             FilmstripThumbnail(
                 item: item,
                 settings: settings,
-                isSelected: collection.selection.selectedIDs.contains(item.id)
+                isSelected: collection.selection.selectedIDs.contains(item.id),
+                thumbnailSize: thumbnailSize
             )
         }
         .buttonStyle(.plain)
@@ -127,7 +130,9 @@ enum FilmstripLayout {
     static let captionSpacing: CGFloat = 3
     static let captionHeight: CGFloat = 12
 
-    static func stripHeight(showPhotoNames: Bool) -> CGFloat {
+    static func stripHeight(
+        showPhotoNames: Bool, thumbnailSize: CGFloat = FilmstripLayout.thumbnailSize
+    ) -> CGFloat {
         thumbnailSize
             + (showPhotoNames ? captionSpacing + captionHeight : 0)
             + (stripVerticalPadding * 2)
@@ -139,6 +144,7 @@ struct FilmstripThumbnail: View {
     @Bindable var item: ImageCollection.Item
     let settings: KromoraSettings
     let isSelected: Bool
+    var thumbnailSize: CGFloat = FilmstripLayout.thumbnailSize
 
     var body: some View {
         VStack(spacing: FilmstripLayout.captionSpacing) {
@@ -149,16 +155,16 @@ struct FilmstripThumbnail: View {
                         // The filmstrip is always square, regardless of which raster has arrived.
                         .aspectRatio(contentMode: .fill)
                         .frame(
-                            width: FilmstripLayout.thumbnailSize,
-                            height: FilmstripLayout.thumbnailSize
+                            width: thumbnailSize,
+                            height: thumbnailSize
                         )
                         .clipped()
                 } else {
                     Rectangle()
                         .fill(Color.secondary.opacity(0.15))
                         .frame(
-                            width: FilmstripLayout.thumbnailSize,
-                            height: FilmstripLayout.thumbnailSize
+                            width: thumbnailSize,
+                            height: thumbnailSize
                         )
                         .overlay {
                             ProgressView()
@@ -197,7 +203,7 @@ struct FilmstripThumbnail: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .frame(
-                        width: FilmstripLayout.thumbnailSize,
+                        width: thumbnailSize,
                         height: FilmstripLayout.captionHeight
                     )
                     .accessibilityLabel(item.displayName)

@@ -389,6 +389,7 @@ struct LookInspectorView: View {
         }
         .listStyle(.sidebar)
         .scrollContentBackground(.hidden)
+        .accessibilityIdentifier("look-list")
     }
 
     @ViewBuilder

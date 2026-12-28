@@ -59,7 +59,9 @@ final class KromoraMobileShellSmokeTests: XCTestCase {
         XCTAssertFalse(app.alerts.firstMatch.exists, "A launch error alert must not cover the library.")
 
         if isPad {
-            // A regular width lists the collections beside the detail.
+            // The system may initially collapse the split-view sidebar.
+            let showSidebar = app.buttons["Show Sidebar"]
+            if showSidebar.exists { showSidebar.tap() }
             for title in Shell.collections {
                 XCTAssertTrue(
                     app.staticTexts[title].waitForExistence(timeout: 5),
