@@ -32,14 +32,6 @@
             case .retouch: "eraser"
             }
         }
-
-        /// What the last chip in a dial tool's item row opens. Light has tabs instead.
-        var detailTitle: String {
-            switch self {
-            case .color: "Mixer & Grading"
-            default: "More"
-            }
-        }
     }
 
     /// Review and Edit share the one active document and preview owned by AppViewModel. The stage only
@@ -60,6 +52,7 @@
         @State private var isInfoPresented = false
         @State private var tool: MobileEditTool = .light
         @State private var selectedAdjustments: [MobileEditTool: String] = [:]
+        @State private var colorState = ColorToolState()
         /// The tool whose full panel is open in a sheet.
         @State private var detailTool: MobileEditTool?
         /// The bottom tools, which grow with the text in them.
@@ -196,13 +189,14 @@
                     )
                     .presentationDetents([.medium, .large])
                 }
-                .sheet(item: $detailTool) { detail in
-                    detailSheet(detail)
+                .sheet(item: $detailTool) { _ in
+                    detailSheet()
                 }
                 .onChange(of: stage) {
                     // The editor always opens on Light.
                     tool = .light
                     curveState.tab = .basic
+                    colorState.tab = .basic
                     detailTool = nil
                     comparison.dismiss(in: viewModel)
                     viewModel.cancelWhiteBalanceSampling()
@@ -215,6 +209,7 @@
                     viewModel.cancelWhiteBalanceSampling()
                     updateMaskingWorkspace()
                 }
+                .onChange(of: colorState.tab) { viewModel.cancelWhiteBalanceSampling() }
                 // Sampling needs the photo, which the sheet covers.
                 .onChange(of: viewModel.whiteBalance.isSampling) { _, isSampling in
                     if isSampling { detailTool = nil }
@@ -320,9 +315,19 @@
             let side = layout.arrangement != .stacked
             let wide = layout.arrangement == .sideBySide
             let cropping = canvasState.isCropToolActive
-            // One height for every tool, so the photo holds still as they change.
+            // One height for every tool, so the photo holds still as they change. The mixer's
+            // swatches and the grading wheels are the exception, and take more where it is short.
+            let needed: CGFloat =
+                switch (tool, colorState.tab) {
+                case (.color, .mixer): 296
+                case (.color, .grading): 352
+                default: 0
+                }
             let controlsHeight = max(
-                140, min(layout.stackedControlsHeightLimit, size.height - toolRowHeight - 144))
+                140,
+                min(
+                    max(layout.stackedControlsHeightLimit, needed),
+                    size.height - toolRowHeight - 144))
             return HStack(spacing: 0) {
                 VStack(spacing: 0) {
                     editorHeader(showsHistogram: !wide)
@@ -370,8 +375,20 @@
                     } else if tool == .light && curveState.tab == .curve {
                         lightTabs(showsVisibility: false)
                         panelCurve
+                    } else if tool == .color && colorState.tab != .basic {
+                        colorTabs
+                        EditorAutoStatus(viewModel: viewModel, showsCancel: true)
+                        if colorState.tab == .mixer {
+                            ColorMixerEditor(viewModel: viewModel, state: colorState, wraps: true)
+                            ColorMixerHint()
+                        } else {
+                            ColorGradingEditor(
+                                viewModel: viewModel, state: colorState, wheelDiameter: 84,
+                                isNarrow: true)
+                        }
                     } else if tool == .light || tool == .color || tool == .effects {
                         if tool == .light { lightTabs(showsVisibility: false) }
+                        if tool == .color { colorTabs }
                         EditorAdjustmentPanel(
                             viewModel: viewModel,
                             group: tool == .light ? .light : tool == .color ? .color : .effects,
@@ -555,7 +572,22 @@
                             }
                             .scrollBounceBehavior(.basedOnSize)
                         }
-                    case .color, .effects:
+                    case .color:
+                        let isSide = alignment == .top
+                        VStack(spacing: 0) {
+                            if colorState.tab == .mixer && !isSide { ColorMixerHint() }
+                            colorTabs
+                            ScrollView {
+                                colorControls(isSide: isSide)
+                                    .frame(
+                                        minHeight: max(
+                                            0,
+                                            height - (colorState.tab == .mixer && !isSide ? 66 : 48)),
+                                        alignment: alignment)
+                            }
+                            .scrollBounceBehavior(.basedOnSize)
+                        }
+                    case .effects:
                         // Scrolls only where a short window cannot hold the dial and its messages.
                         ScrollView {
                             dialControls
@@ -596,11 +628,13 @@
                 } trailing: {
                     if tool == .light {
                         EditorResetLightAction(viewModel: viewModel)
+                    } else if tool == .color {
+                        EditorResetColorAction(viewModel: viewModel)
                     } else {
                         Button {
                             detailTool = tool
                         } label: {
-                            EditorItemChip(title: tool.detailTitle, systemImage: "ellipsis")
+                            EditorItemChip(title: "More", systemImage: "ellipsis")
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("editor-more-\(tool.rawValue.lowercased())")
@@ -616,8 +650,35 @@
                 && !canvasState.isCropToolActive
         }
 
+        private var colorTabs: some View {
+            EditorSubtabRow(selection: Bindable(colorState).tab) {
+                ColorToolResetAction(viewModel: viewModel, tab: colorState.tab)
+            }
+        }
+
+        @ViewBuilder
+        private func colorControls(isSide: Bool) -> some View {
+            switch colorState.tab {
+            case .basic:
+                dialControls
+            case .mixer:
+                VStack(spacing: 4) {
+                    EditorAutoStatus(viewModel: viewModel, showsCancel: true)
+                    ColorMixerEditor(viewModel: viewModel, state: colorState, wraps: isSide)
+                    if isSide { ColorMixerHint() }
+                }
+            case .grading:
+                VStack(spacing: 4) {
+                    EditorAutoStatus(viewModel: viewModel, showsCancel: true)
+                    ColorGradingEditor(
+                        viewModel: viewModel, state: colorState,
+                        wheelDiameter: isSide ? 84 : 108, isNarrow: isSide)
+                }
+            }
+        }
+
         private func lightTabs(showsVisibility: Bool) -> some View {
-            EditorSubtabRow(state: curveState) {
+            EditorSubtabRow(selection: Bindable(curveState).tab) {
                 if curveState.tab == .curve {
                     ToneCurveTabActions(
                         viewModel: viewModel, state: curveState, showsVisibility: showsVisibility)
@@ -666,15 +727,10 @@
             .id(viewModel.activeAssetID)
         }
 
-        /// A dial tool's full panel, for the mixer, grading and detail rows.
-        private func detailSheet(_ detail: MobileEditTool) -> some View {
+        /// The Effects detail rows, which the dial does not cover.
+        private func detailSheet() -> some View {
             NavigationStack {
-                Group {
-                    switch detail {
-                    case .color: ColorInspectorView(viewModel: viewModel)
-                    default: EffectsInspectorView(viewModel: viewModel)
-                    }
-                }
+                EffectsInspectorView(viewModel: viewModel)
                 .id(viewModel.activeAssetID)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -806,6 +862,17 @@
                     dragGesture(in: layout), isEnabled: canvasGesturesEnabled(in: layout)
                 )
                 .simultaneousGesture(
+                    SpatialTapGesture()
+                        .onEnded { value in
+                            if let channel = viewModel.mixerChannel(
+                                at: layout.panePoint(for: value.location),
+                                viewportSize: layout.paneSize) {
+                                colorState.channel = channel
+                            }
+                        },
+                    isEnabled: picksMixerColor && canvasGesturesEnabled(in: layout)
+                )
+                .simultaneousGesture(
                     SpatialTapGesture(count: 2)
                         .onEnded { value in
                             guard !canvasState.isCropToolActive,
@@ -853,6 +920,12 @@
                     at: CGPoint(x: viewportSize.width / 2, y: viewportSize.height / 2),
                     viewportSize: viewportSize)
             }
+        }
+
+        private var picksMixerColor: Bool {
+            stage == .edit && tool == .color && colorState.tab == .mixer
+                && !canvasState.isCropToolActive && !viewModel.whiteBalance.isSampling
+                && !showsOriginal
         }
 
         private func showsRetouchOverlay(in layout: ReviewPaneLayout) -> Bool {

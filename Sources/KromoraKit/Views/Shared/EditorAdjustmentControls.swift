@@ -101,6 +101,20 @@ struct EditorResetLightAction: View {
     }
 }
 
+/// Resets Vibrance and Saturation as one undo step.
+struct EditorResetColorAction: View {
+    let viewModel: AppViewModel
+
+    var body: some View {
+        Button(action: viewModel.resetAllColor) {
+            EditorItemChip(title: "Reset Color", systemImage: "arrow.counterclockwise")
+        }
+        .buttonStyle(.plain)
+        .disabled(!viewModel.hasColorAdjustments)
+        .accessibilityIdentifier("editor-reset-color")
+    }
+}
+
 /// Runs Auto, or cancels the run in progress.
 struct EditorAutoAction: View {
     let viewModel: AppViewModel

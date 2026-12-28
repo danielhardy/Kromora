@@ -103,6 +103,27 @@ enum ColorMixerChannelName: String, CaseIterable, Hashable, Sendable {
         }
     }
 
+    /// The channel whose hue center is closest to an encoded RGB color; `nil` for near-gray.
+    static func nearest(red: Double, green: Double, blue: Double) -> Self? {
+        let high = max(red, green, blue)
+        let spread = high - min(red, green, blue)
+        guard high > 0.04, spread / high >= 0.08 else { return nil }
+        let sector: Double
+        if high == red {
+            sector = (green - blue) / spread
+        } else if high == green {
+            sector = (blue - red) / spread + 2
+        } else {
+            sector = (red - green) / spread + 4
+        }
+        let hue = (sector / 6).truncatingRemainder(dividingBy: 1)
+        func distance(_ channel: Self) -> Double {
+            let apart = abs(channel.hueCenter - (hue < 0 ? hue + 1 : hue))
+            return min(apart, 1 - apart)
+        }
+        return allCases.min { distance($0) < distance($1) }
+    }
+
     /// Saturated chip fill for the mixer channel strip.
     var swatchColor: Color {
         Color(hue: hueCenter, saturation: 0.88, brightness: 0.92)
@@ -211,11 +232,39 @@ extension AppViewModel {
     /// The sampler's fixed 11 × 11 display-pixel square is averaged on the currently rendered
     /// preview. That makes the visible loupe and the committed correction refer to the same edit.
     func updateWhiteBalanceSample(at point: CGPoint, viewportSize: CGSize, commit: Bool) {
-        guard whiteBalance.isSampling,
-              let image = previewSurface.image,
+        guard whiteBalance.isSampling else { return }
+        guard let area = previewSampleArea(at: point, viewportSize: viewportSize) else {
+            whiteBalance.clearSample()
+            return
+        }
+        guard let values = whiteBalanceSampleValues(
+            from: area.rect, image: area.image, loupeSide: area.side * 3
+        ) else { return }
+        whiteBalance.sample = values.sample
+        whiteBalance.samplerPoint = point
+        whiteBalance.loupeImage = values.loupe
+        if commit { commitWhiteBalanceSampling() }
+    }
+
+    /// The mixer channel nearest the color under a canvas point. `nil` outside the photo, or where
+    /// it is too close to gray to have a color.
+    func mixerChannel(at point: CGPoint, viewportSize: CGSize) -> ColorMixerChannelName? {
+        guard let area = previewSampleArea(at: point, viewportSize: viewportSize),
+              let sample = whiteBalanceSampleValues(
+                  from: area.rect, image: area.image, loupeSide: 0)?.sample
+        else { return nil }
+        return ColorMixerChannelName.nearest(
+            red: sample.red, green: sample.green, blue: sample.blue)
+    }
+
+    /// The preview pixels under an 11 × 11 display-pixel square centered on a canvas point.
+    private func previewSampleArea(
+        at point: CGPoint, viewportSize: CGSize
+    ) -> (rect: CGRect, image: CIImage, side: CGFloat)? {
+        guard let image = previewSurface.image,
               let virtualExtent = previewSurface.presentationImageExtent,
               viewportSize.width > 0, viewportSize.height > 0
-        else { return }
+        else { return nil }
         let layoutExtent = previewSurface.layoutImageExtent ?? virtualExtent
         guard let samplePoint = WhiteBalanceSampleMapping.normalizedPoint(
             at: point,
@@ -223,10 +272,7 @@ extension AppViewModel {
             layoutExtent: layoutExtent,
             viewportSize: viewportSize,
             navigation: canvasNavigation
-        ) else {
-            whiteBalance.clearSample()
-            return
-        }
+        ) else { return nil }
         let center = CGPoint(
             x: image.extent.minX + samplePoint.x * image.extent.width,
             y: image.extent.maxY - samplePoint.y * image.extent.height
@@ -240,13 +286,7 @@ extension AppViewModel {
             x: center.x - sampleSide / 2, y: center.y - sampleSide / 2,
             width: sampleSide, height: sampleSide
         ).intersection(image.extent)
-        guard let values = whiteBalanceSampleValues(
-            from: sampleRect, image: image, loupeSide: sampleSide * 3
-        ) else { return }
-        whiteBalance.sample = values.sample
-        whiteBalance.samplerPoint = point
-        whiteBalance.loupeImage = values.loupe
-        if commit { commitWhiteBalanceSampling() }
+        return (sampleRect, image, sampleSide)
     }
 
     /// Applies the sample the loupe is showing as one edit. Without a sample nothing changes.

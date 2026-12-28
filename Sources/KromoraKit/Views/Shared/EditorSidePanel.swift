@@ -27,8 +27,10 @@ struct EditorAdjustmentPanel<Sampling: View>: View {
         } trailing: {
             if group == .light {
                 EditorResetLightAction(viewModel: viewModel)
+            } else if group == .color {
+                EditorResetColorAction(viewModel: viewModel)
             } else {
-                Button(group == .color ? "Mixer & Grading" : "More", action: showDetails)
+                Button("More", action: showDetails)
                     .frame(minHeight: 44)
                     .tint(KromoraTheme.primaryAccent)
                     .accessibilityIdentifier("editor-more-\(group.rawValue)")

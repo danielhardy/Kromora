@@ -1230,13 +1230,17 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertNotEqual(temperature.value as? String, original, "Done applies the sample.")
     }
 
-    /// Touch behaviour the host suites cannot see: chip targets, an open entry across a channel
-    /// change, and one wheel drag being one undo step.
+    /// Touch behaviour the host suites cannot see: a tap in the photo choosing a swatch, an open
+    /// entry across a channel change, and one wheel or dial drag being one undo step.
     func testColorMixerChannelSwitchAndGradingWheelDrag() throws {
         let size = CGSize(width: 640, height: 480)
         let image = UIGraphicsImageRenderer(size: size).image { context in
-            UIColor.systemTeal.setFill()
-            context.fill(CGRect(origin: .zero, size: size))
+            // Orange on the left and blue on the right, so a tap names which half it read.
+            UIColor(red: 0.85, green: 0.52, blue: 0.16, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: 0, width: size.width / 2, height: size.height))
+            UIColor(red: 0.16, green: 0.32, blue: 0.85, alpha: 1).setFill()
+            context.fill(
+                CGRect(x: size.width / 2, y: 0, width: size.width / 2, height: size.height))
         }
         let jpeg = try XCTUnwrap(image.jpegData(compressionQuality: 0.9))
         app.launchArguments = [
@@ -1244,90 +1248,65 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             "-kromora-ui-test-import-jpeg", jpeg.base64EncodedString(),
         ]
         app.launch()
-        let photo = gridElement(containing: ["kromora-ui-test-import"])
-        XCTAssertTrue(photo.waitForExistence(timeout: 30))
-        openPhotoInEditor(photo)
-        XCTAssertTrue(app.buttons["Color"].waitForExistence(timeout: 10))
+        openPhotoInEditor(gridElement(containing: ["kromora-ui-test-import"]))
         chooseTool("Color")
-        openDetail("color")
-        // Half height draws the sheet slightly scaled down, so touch targets are measured at full.
-        let done = app.buttons["Done"]
-        done.coordinate(withNormalizedOffset: .zero)
-            .withOffset(CGVector(dx: -160, dy: done.frame.height / 2))
-            .press(
-                forDuration: 0.1,
-                thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)))
+        let selected = NSPredicate(format: "isSelected == true")
+        let undo = app.buttons["mobile-edit-undo"]
 
-        // Scrolls from the right margin, clear of the sliders, wheels and arcs.
-        func scroll(until element: XCUIElement, by distance: CGFloat) {
-            for _ in 0..<12 where !element.isHittable {
-                // Done marks the sheet's edge. A phone's sheet is as wide as the screen, but an
-                // iPad's is a centred card that a drag from the screen edge misses.
-                let start = app.coordinate(withNormalizedOffset: .zero)
-                    .withOffset(CGVector(dx: done.frame.maxX + 4, dy: done.frame.maxY + 450))
-                start.press(
-                    forDuration: 0.05,
-                    thenDragTo: start.withOffset(CGVector(dx: 0, dy: -distance)),
-                    withVelocity: .slow, thenHoldForDuration: 0.3)
-            }
-            XCTAssertTrue(element.isHittable, "\(element) should scroll into reach.")
-        }
+        app.buttons["editor-tab-mixer"].tap()
+        let red = app.buttons["mixer-channel-red"]
+        let orange = app.buttons["mixer-channel-orange"]
+        XCTAssertTrue(red.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(red.frame.height, 44, "A swatch is a full-height touch target.")
+        wait(for: selected, on: red, "Red is chosen first.")
+        let canvas = element("mobile-photo-editor")
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+        wait(for: selected, on: orange, "A tap in the photo chooses its color.")
 
-        let mixer = app.descendants(matching: .any)["Color Mixer / HSL"].firstMatch
-        scroll(until: mixer, by: 220)
-        mixer.tap()
-        let red = app.buttons["Red mixer channel"]
-        let orange = app.buttons["Orange mixer channel"]
-        scroll(until: red, by: 150)
-        XCTAssertGreaterThanOrEqual(red.frame.height, 44, "A chip is a full-height touch target.")
+        app.buttons["editor-control-mixer.orange.saturation"].tap()
+        let saturation = app.buttons["editor-value-mixer.orange.saturation"]
+        XCTAssertTrue(saturation.waitForExistence(timeout: 5))
+        // The scale sits just under the readout row.
+        let middle = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: app.frame.midX, dy: saturation.frame.maxY + 30))
+        middle.press(forDuration: 0.1, thenDragTo: middle.withOffset(CGVector(dx: -80, dy: 0)))
+        wait(for: NSPredicate(format: "value != %@", "0"), on: saturation, "A drag sets the value.")
+        attachEditorScreenshot(named: "mixer")
+        undo.tap()
+        wait(for: NSPredicate(format: "value == %@", "0"), on: saturation, "One undo per drag.")
 
-        // A lower row, so the chips stay above the keyboard while its field is open.
-        let redLuminance = app.buttons["Red Luminance"].firstMatch
-        scroll(until: redLuminance, by: 120)
-        redLuminance.tap()
-        let redField = app.textFields["Red Luminance"].firstMatch
-        XCTAssertTrue(redField.waitForExistence(timeout: 5))
-        redField.typeText("25")
-        wait(for: NSPredicate(format: "isHittable == true"), on: orange, "Orange stays in reach.")
-        orange.tap()
-        let orangeLuminance = app.buttons["Orange Luminance"].firstMatch
-        XCTAssertTrue(
-            orangeLuminance.waitForExistence(timeout: 5),
-            "Changing channel closes the entry without retargeting it.")
-        XCTAssertFalse(app.textFields["Orange Luminance"].exists)
-        XCTAssertEqual(orangeLuminance.value as? String, "+0")
+        // An entry left open on one color closes without reaching the next.
+        saturation.tap()
+        let field = app.textFields["Orange Saturation"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("25")
+        // The keyboard covers the swatches, so the photo chooses the next color.
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).tap()
+        let blueSaturation = app.buttons["editor-value-mixer.blue.saturation"]
+        XCTAssertTrue(blueSaturation.waitForExistence(timeout: 5))
+        XCTAssertEqual(blueSaturation.value as? String, "0")
+        red.tap()
+        wait(for: selected, on: red, "A swatch chooses its color.")
 
-        let grading = app.descendants(matching: .any)["Color Grading"].firstMatch
-        scroll(until: grading, by: 220)
-        grading.tap()
+        app.buttons["editor-tab-grading"].tap()
         let wheel = app.descendants(matching: .any)["Highlights color grading wheel"].firstMatch
         XCTAssertTrue(wheel.waitForExistence(timeout: 5))
-        scroll(until: wheel, by: 150)
-        // Hittable only needs its middle. The drag below starts low on the wheel, so all of it
-        // has to be inside the card.
-        for _ in 0..<4 where wheel.frame.maxY > done.frame.maxY + 540 {
-            let start = app.coordinate(withNormalizedOffset: .zero)
-                .withOffset(CGVector(dx: done.frame.maxX + 4, dy: done.frame.maxY + 450))
-            start.press(
-                forDuration: 0.05,
-                thenDragTo: start.withOffset(CGVector(dx: 0, dy: -100)),
-                withVelocity: .slow, thenHoldForDuration: 0.3)
-        }
-        // Centred in the inspector, which is the whole width only when the layout is stacked.
-        XCTAssertEqual(
-            wheel.frame.midX, app.frame.midX, accuracy: 1,
-            "The wheel is centered.")
         let neutral = try XCTUnwrap(wheel.value as? String)
+        wheel.tap()
+        let hue = app.buttons["editor-value-grading.highlights.hue"]
+        XCTAssertTrue(hue.waitForExistence(timeout: 5), "A tap chooses the wheel.")
+        XCTAssertEqual(wheel.value as? String, neutral, "A tap writes nothing.")
         let start = wheel.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.7))
-        // A very short press inside a scrolling sheet can be lost before the wheel claims it.
-        start.press(
-            forDuration: 0.3, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -60)),
-            withVelocity: .slow, thenHoldForDuration: 0.2)
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -50)))
         XCTAssertNotEqual(wheel.value as? String, neutral, "A drag sets hue and saturation.")
-        app.buttons["mobile-detail-undo"].tap()
+        attachEditorScreenshot(named: "grading")
+        let reset = app.buttons["editor-reset-grading"]
+        XCTAssertTrue(reset.isEnabled)
+        undo.tap()
         wait(
             for: NSPredicate(format: "value == %@", neutral), on: wheel,
             "One undo should remove the whole drag.")
+        XCTAssertFalse(reset.isEnabled)
     }
 
     /// Copy, paste onto another photo and undo through the toolbar menu. The selective sheet must

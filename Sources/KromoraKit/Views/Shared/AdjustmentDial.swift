@@ -7,6 +7,10 @@ struct AdjustmentValue: Identifiable {
     let id: String
     let sourceKey: String
     let title: String
+    /// What the value belongs to, such as the mixer color. The item row leaves it out.
+    var subject: String?
+    /// Follows the readout, such as a degree sign.
+    var unit = ""
     let range: ClosedRange<Double>
     let neutral: Double
     /// The precision the control saves, matching what its readout shows.
@@ -163,6 +167,8 @@ struct AdjustmentValue: Identifiable {
         )
     }
 
+    var fullTitle: String { subject.map { "\($0) \(title)" } ?? title }
+
     /// Distinguishes one control on one photo. Views key their transient state on it.
     var identity: String { "\(sourceKey)/\(id)" }
 
@@ -177,6 +183,7 @@ struct AdjustmentValue: Identifiable {
         return (shown == 0 ? 0 : shown).formatted(
             .number.precision(.fractionLength(fractionDigits)).grouping(.never)
                 .sign(strategy: range.lowerBound < 0 ? .always(includingZero: false) : .automatic))
+            + unit
     }
 
     var isChanged: Bool { abs(value - neutral) > 1e-9 }
@@ -316,13 +323,13 @@ struct AdjustmentDial: View {
         NeutralOriginSlider(
             value: control.valueBinding, in: control.range, neutral: control.neutral,
             step: control.step, trackStyle: control.trackStyle,
-            accessibilityTitle: control.title, accessibilityReadout: control.readout,
+            accessibilityTitle: control.fullTitle, accessibilityReadout: control.readout,
             onEditingChanged: { editing in
                 if editing { control.beginInteraction() } else { control.endInteraction() }
             },
             onReset: control.reset
         )
-        .accessibilityLabel(control.title)
+        .accessibilityLabel(control.fullTitle)
         .accessibilityValue(control.readout)
     }
 }
@@ -375,7 +382,7 @@ struct AdjustmentScale: View {
             .onTapGesture(count: 2, perform: control.reset)
             // The shapes are not accessibility elements themselves, so the dial declares one.
             .accessibilityElement()
-            .accessibilityLabel(control.title)
+            .accessibilityLabel(control.fullTitle)
             .accessibilityValue(control.readout)
             .accessibilityHint("Swipe up or down to adjust.")
             .accessibilityAdjustableAction { direction in
@@ -429,11 +436,16 @@ struct AdjustmentReadout: View {
 
     private var touchRow: some View {
         HStack(spacing: 8) {
-            Text(control.title)
-                .font(.headline)
-                .lineLimit(1)
-                // A long name shrinks a little in the narrow panel rather than truncating.
-                .minimumScaleFactor(0.75)
+            Group {
+                if let subject = control.subject {
+                    Text("\(Text(subject).font(.headline)) \(Text(control.title).font(.body).foregroundStyle(.secondary))")
+                } else {
+                    Text(control.title).font(.headline)
+                }
+            }
+            .lineLimit(1)
+            // A long name shrinks a little in the narrow panel rather than truncating.
+            .minimumScaleFactor(0.75)
             valueField(
                 width: touchValueWidth, font: .title2.weight(.semibold).monospacedDigit(),
                 alignment: .leading, minHeight: 44)
@@ -444,14 +456,14 @@ struct AdjustmentReadout: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Reset \(control.title)")
+            .accessibilityLabel("Reset \(control.fullTitle)")
         }
         .frame(minHeight: 44)
     }
 
     private var compactRow: some View {
         HStack(spacing: 6) {
-            ResettableAdjustmentLabel(title: control.title, reset: control.reset)
+            ResettableAdjustmentLabel(title: control.fullTitle, reset: control.reset)
             Spacer(minLength: 4)
             valueField(
                 width: 68, font: .system(.caption, design: .monospaced),
@@ -463,7 +475,7 @@ struct AdjustmentReadout: View {
         width: CGFloat, font: Font, alignment: Alignment, minHeight: CGFloat?
     ) -> some View {
         SliderValueField(
-            title: control.title, value: control.valueBinding, entry: control.entry,
+            title: control.fullTitle, value: control.valueBinding, entry: control.entry,
             readout: control.readout, width: width, font: font,
             foreground: control.isChanged ? KromoraTheme.primaryAccent : nil,
             alignment: alignment, minHeight: minHeight,
@@ -478,13 +490,15 @@ struct AdjustmentReadout: View {
 struct AdjustmentItemRow<Leading: View, Trailing: View>: View {
     let controls: [AdjustmentValue]
     @Binding var selection: String
+    var itemPadding: CGFloat = 14
+    var spacing: CGFloat = 8
     /// Actions that belong to the row, before and after the values.
     @ViewBuilder var leading: Leading
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 8) {
+            HStack(spacing: spacing) {
                 leading
                 ForEach(controls) { control in
                     let isSelected = selection == control.id
@@ -497,7 +511,7 @@ struct AdjustmentItemRow<Leading: View, Trailing: View>: View {
                                 isSelected
                                     ? Color.primary
                                     : control.isChanged ? KromoraTheme.primaryAccent : .secondary)
-                            .padding(.horizontal, 14)
+                            .padding(.horizontal, itemPadding)
                             .frame(minWidth: 44, minHeight: 44)
                             .background(isSelected ? Color.secondary.opacity(0.22) : .clear,
                                         in: Capsule())
@@ -518,9 +532,12 @@ struct AdjustmentItemRow<Leading: View, Trailing: View>: View {
 }
 
 extension AdjustmentItemRow where Leading == EmptyView, Trailing == EmptyView {
-    init(controls: [AdjustmentValue], selection: Binding<String>) {
-        self.init(controls: controls, selection: selection, leading: { EmptyView() },
-                  trailing: { EmptyView() })
+    init(
+        controls: [AdjustmentValue], selection: Binding<String>, itemPadding: CGFloat = 14,
+        spacing: CGFloat = 8
+    ) {
+        self.init(controls: controls, selection: selection, itemPadding: itemPadding,
+                  spacing: spacing, leading: { EmptyView() }, trailing: { EmptyView() })
     }
 }
 
