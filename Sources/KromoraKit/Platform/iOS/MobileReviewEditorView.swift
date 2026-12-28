@@ -52,6 +52,8 @@
         @State private var viewportSize = CGSize.zero
         @State private var isInfoPresented = false
         @State private var tool: MobileEditTool = .light
+        /// The open mask, its selected part and its sheet, which rotation and resizing keep.
+        @State private var maskState = MaskEditorState()
         @State private var selectedAdjustments: [MobileEditTool: String] = [:]
         @State private var colorState = ColorToolState()
         /// The tool whose full panel is open in a sheet.
@@ -161,6 +163,13 @@
                     lookSaveSheet
                 }
                 .modifier(SelectiveCopySheetModifier(viewModel: viewModel))
+                .modifier(MobileMaskSheet(
+                    viewModel: viewModel, state: maskState,
+                    isShown: stage == .edit && tool == .masks
+                        && layout.arrangement == .stacked && !canvasState.isCropToolActive))
+                .onChange(of: viewModel.document.localAdjustments.flatMap(\.components).map(\.id)) {
+                    maskState.adoptNewParts(in: viewModel)
+                }
                 // Rotating into a docked layout dismisses the sheet without closing information.
                 .sheet(
                     isPresented: Binding(
@@ -227,6 +236,7 @@
                     if isSampling { detailTool = nil }
                 }
                 .onChange(of: viewModel.activeAssetID) { _, _ in
+                    maskState.photoChanged(in: viewModel)
                     detailTool = nil
                     curveState.pointIndex = nil
                     viewModel.cancelMaskGesture()
@@ -235,7 +245,10 @@
                 .onChange(of: viewModel.isLoading) { wasLoading, isLoading in
                     if wasLoading, !isLoading { updateMaskingWorkspace() }
                 }
-                .onAppear { updateMaskingWorkspace() }
+                .onAppear {
+                    maskState.photoChanged(in: viewModel)
+                    updateMaskingWorkspace()
+                }
                 .onDisappear {
                     viewModel.retouchWorkflow.setArmed(false)
                     viewModel.closeMaskingWorkspace()
@@ -339,6 +352,8 @@
                 switch (tool, colorState.tab) {
                 case (.color, .mixer): 296
                 case (.color, .grading): 352
+                // The mask and part rows sit over the same dial as the other tools.
+                case (.masks, _): 340
                 default: 0
                 }
             let controlsHeight = max(
@@ -360,6 +375,13 @@
                                 ToneCurveGraph(
                                     viewModel: viewModel, state: curveState, drawsScrim: true)
                                     .frame(maxHeight: 250)
+                            }
+                        }
+                        .overlay(alignment: .bottomTrailing) {
+                            if !side && !cropping && tool == .masks
+                                && !viewModel.visibleMaskLayers.isEmpty {
+                                MaskOverlayToggle(viewModel: viewModel, showsTitle: true)
+                                    .padding(8)
                             }
                         }
                     if wide && !cropping {
@@ -439,6 +461,10 @@
                         LookEditorControls(
                             viewModel: viewModel, layout: .grid(columns: 3),
                             showMore: { detailTool = .looks })
+                    } else if tool == .masks {
+                        EditorAutoStatus(viewModel: viewModel, showsCancel: true)
+                        MaskEditorControls(viewModel: viewModel, state: maskState, layout: .panel)
+                            .id(viewModel.activeAssetID)
                     } else {
                         hostedPanel.frame(minHeight: 440)
                     }
@@ -651,7 +677,15 @@
                             .frame(minHeight: height, alignment: alignment)
                         }
                         .scrollBounceBehavior(.basedOnSize)
-                    case .masks, .retouch, .crop:
+                    case .masks:
+                        VStack(spacing: 4) {
+                            EditorAutoStatus(viewModel: viewModel, showsCancel: true)
+                            MaskEditorControls(
+                                viewModel: viewModel, state: maskState,
+                                layout: alignment == .top ? .column : .stacked)
+                                .id(viewModel.activeAssetID)
+                        }
+                    case .retouch, .crop:
                         VStack(spacing: 4) {
                             EditorAutoStatus(viewModel: viewModel, showsCancel: true)
                             hostedPanel
@@ -767,13 +801,9 @@
         private var hostedPanel: some View {
             Group {
                 switch tool {
-                case .masks:
-                    ScrollView {
-                        MaskingWorkspace(viewModel: viewModel).frame(minHeight: 440)
-                    }
                 case .retouch:
                     ScrollView { RetouchInspectorView(viewModel: viewModel) }
-                case .light, .color, .effects, .looks, .crop:
+                case .light, .color, .effects, .looks, .masks, .crop:
                     EmptyView()
                 }
             }

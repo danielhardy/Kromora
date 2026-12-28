@@ -578,7 +578,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         let reported = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in retry.exists || empty.exists }, object: nil)
         XCTAssertEqual(XCTWaiter().wait(for: [reported], timeout: 60), .completed)
-        XCTAssertFalse(app.buttons["Actions for Subject"].exists, "No approximate mask is added.")
+        XCTAssertFalse(app.buttons["Mask Subject"].exists, "No approximate mask is added.")
         attachScreenshot(named: "smart-mask-unavailable")
     }
 
@@ -637,13 +637,13 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             forDuration: 0.05,
             thenDragTo: maskCanvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)))
         XCTAssertTrue(pendingGradient.waitForNonExistence(timeout: 10))
-        let gradientActions = app.buttons["Actions for Linear Gradient"]
-        XCTAssertTrue(gradientActions.waitForExistence(timeout: 10))
+        let gradientMask = app.buttons["Mask Linear Gradient"]
+        XCTAssertTrue(gradientMask.waitForExistence(timeout: 10))
         XCTAssertTrue(
             app.descendants(matching: .any)["Angle"].firstMatch.waitForExistence(timeout: 10),
             "The gradient's shape controls are available on iOS.")
         app.buttons["mobile-edit-undo"].tap()
-        XCTAssertTrue(gradientActions.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(gradientMask.waitForNonExistence(timeout: 10))
 
         let firstAsset = try XCTUnwrap(value(after: "asset ", in: canvas.value as? String ?? ""))
         chooseTool("Light")
@@ -683,13 +683,16 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         overlay.tap()
         XCTAssertTrue(secondMaskCanvas.waitForExistence(timeout: 10))
 
-        let enable = app.buttons["Enable Brush"]
+        app.buttons["mask-list-button"].tap()
+        // The mask's row comes ahead of its part's.
+        let enable = app.buttons["Enable Brush"].firstMatch
         XCTAssertTrue(enable.waitForExistence(timeout: 10))
         XCTAssertEqual(enable.value as? String, "On")
         enable.tap()
         wait(for: NSPredicate(format: "value == %@", "Off"), on: enable, "The mask turns off.")
-        app.buttons["Actions for Brush"].tap()
+        app.buttons["Actions for Brush"].firstMatch.tap()
         app.buttons["Delete"].tap()
+        app.buttons["Close masks"].tap()
         wait(
             for: NSPredicate(format: "value CONTAINS %@", "mask strokes 0"), on: canvas,
             "Deleting the mask removes its stroke.")
@@ -711,6 +714,67 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             for: NSPredicate(format: "value CONTAINS %@", "mask strokes 0"), on: canvas,
             "Undo removes the first photo's painted stroke.")
         XCTAssertFalse(app.alerts.firstMatch.exists)
+    }
+
+    func testMaskPartSelectionChangesHowItCombines() throws {
+        let jpeg = try fixtureJPEG(color: UIColor(red: 0.2, green: 0.3, blue: 0.4, alpha: 1))
+        app.launchArguments = [
+            "-kromora-ui-test-library", UUID().uuidString,
+            "-kromora-ui-test-import-jpeg", jpeg.base64EncodedString(),
+        ]
+        app.launch()
+        let photo = gridElement(containing: ["kromora-ui-test-import-1"])
+        XCTAssertTrue(photo.waitForExistence(timeout: 30))
+        openPhotoInEditor(photo)
+
+        chooseTool("Masks")
+        let addMask = app.buttons["Add Mask"]
+        XCTAssertTrue(addMask.waitForExistence(timeout: 10))
+        addMask.tap()
+        app.buttons["Brush"].firstMatch.tap()
+        let subtract = app.buttons["Subtract from mask"]
+        XCTAssertTrue(subtract.waitForExistence(timeout: 10))
+        subtract.tap()
+        app.buttons["Luminance Range"].firstMatch.tap()
+
+        let subtracted = app.buttons["Part Luminance Range, Subtract, of Brush"]
+        XCTAssertTrue(subtracted.waitForExistence(timeout: 10))
+        XCTAssertEqual(subtracted.value as? String, "Selected")
+        let intersect = app.buttons["mask-combine-intersect"]
+        XCTAssertTrue(intersect.waitForExistence(timeout: 10))
+        attachScreenshot(named: "mask-part")
+        intersect.tap()
+        let intersected = app.buttons["Part Luminance Range, Intersect, of Brush"]
+        XCTAssertTrue(intersected.waitForExistence(timeout: 10))
+
+        // Rotating keeps the selected part and the overlay.
+        let overlay = app.buttons["Show overlay"]
+        XCTAssertEqual(overlay.value as? String, "On")
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(intersect.waitForExistence(timeout: 10))
+        XCTAssertEqual(overlay.value as? String, "On")
+        attachScreenshot(named: "mask-part-sideways")
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(intersected.waitForExistence(timeout: 10))
+        XCTAssertEqual(intersected.value as? String, "Selected")
+
+        // The first part has nothing to combine with.
+        app.buttons["Part Brush of Brush"].tap()
+        XCTAssertTrue(intersect.waitForNonExistence(timeout: 10))
+
+        // The mask shows its adjustments, and a second tap opens its options.
+        let mask = app.buttons["Mask Brush"]
+        mask.tap()
+        XCTAssertTrue(app.buttons["editor-control-mask.exposure"].waitForExistence(timeout: 10))
+        attachScreenshot(named: "mask-adjustments")
+        mask.tap()
+        XCTAssertTrue(app.buttons["mask-options-close"].waitForExistence(timeout: 10))
+        attachScreenshot(named: "mask-options")
+        app.buttons["mask-options-close"].tap()
+        app.buttons["mask-list-button"].tap()
+        XCTAssertTrue(app.buttons["Close masks"].waitForExistence(timeout: 10))
+        attachScreenshot(named: "mask-list")
     }
 
     /// The sheet must show its form on the first presentation and stage a real render.

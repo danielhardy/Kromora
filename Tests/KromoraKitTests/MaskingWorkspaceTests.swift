@@ -1358,6 +1358,168 @@ final class MaskingWorkspaceTests: TempDirectoryTestCase {
         )
         XCTAssertFalse(viewModel.inspectorState.isMaskingWorkspacePresented)
     }
+
+    // MARK: - Shared mask editor
+
+    private func makeViewModelWithPhoto() async throws -> AppViewModel {
+        let imageURL = try Fixtures.writeGradientPNG(
+            width: 16, height: 12, named: "mask-editor-\(UUID().uuidString).png",
+            in: tempDirectory)
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine())
+        viewModel.openImage(url: imageURL)
+        try await waitUntil("the photo to load") { viewModel.maskingSource != nil }
+        return viewModel
+    }
+
+    private func onlyMaskID(_ viewModel: AppViewModel) throws -> UUID {
+        try XCTUnwrap(viewModel.document.localAdjustments.first?.id)
+    }
+
+    func testEveryMaskSettingAndAmountChangesOnlyItsMaskAndResetsAlone() async throws {
+        let viewModel = try await makeViewModelWithPhoto()
+        viewModel.createMask(.brush)
+        viewModel.createMask(.radial)
+        let first = viewModel.document.localAdjustments[0]
+        let second = viewModel.document.localAdjustments[1]
+
+        let groups: [MaskAdjustmentGroup] = [.light, .color, .effects, .amount]
+        let controls = groups.flatMap { $0.values(maskID: second.id, in: viewModel) }
+        XCTAssertEqual(controls.count, LocalAdjustmentControl.allCases.count + 1)
+        XCTAssertEqual(LocalAdjustmentControl.allCases.count, 16)
+        XCTAssertEqual(
+            AdjustmentValue.mask(.temperature, maskID: second.id, in: viewModel).neutral,
+            AdjustmentControl.temperature.neutral)
+        XCTAssertFalse(controls.contains(where: \.isChanged))
+
+        for control in controls {
+            var drag = AdjustmentDrag()
+            drag.move(control, to: control.range.lowerBound + 1)
+            drag.move(control, to: control.range.lowerBound + 2)
+            drag.end()
+            XCTAssertTrue(control.isChanged, control.id)
+            XCTAssertEqual(viewModel.document.localAdjustments[0], first, control.id)
+
+            viewModel.undo()
+            XCTAssertFalse(control.isChanged, "One drag is one undo step: \(control.id)")
+            XCTAssertEqual(viewModel.document.localAdjustments.count, 2, control.id)
+
+            viewModel.redo()
+            control.reset()
+            XCTAssertFalse(control.isChanged, "Reset returns to neutral: \(control.id)")
+        }
+    }
+
+    func testCancelledMaskDragRestoresTheStartingValue() async throws {
+        let viewModel = try await makeViewModelWithPhoto()
+        viewModel.createMask(.brush)
+        let id = try onlyMaskID(viewModel)
+        viewModel.updateMask(id) { $0.adjustments.contrast = 10 }
+        let control = AdjustmentValue.mask(.contrast, maskID: id, in: viewModel)
+
+        var drag = AdjustmentDrag()
+        drag.move(control, to: 60)
+        drag.cancel()
+
+        XCTAssertEqual(viewModel.document.localAdjustments[0].adjustments.contrast, 10)
+    }
+
+    func testSelectingAPartLeavesTheOverlayWholeUntilSolo() async throws {
+        let viewModel = try await makeViewModelWithPhoto()
+        let state = MaskEditorState()
+        state.photoChanged(in: viewModel)
+        viewModel.createMask(.brush)
+        state.adoptNewParts(in: viewModel)
+        let maskID = try onlyMaskID(viewModel)
+        viewModel.addMaskComponent(to: maskID, kind: .luminance, mode: .subtract)
+        state.adoptNewParts(in: viewModel)
+        let part = try XCTUnwrap(viewModel.document.localAdjustments[0].components.last)
+
+        XCTAssertEqual(state.focusedPart(in: viewModel)?.component.id, part.id)
+        XCTAssertEqual(
+            viewModel.maskInteractionState.activeTool, .selection,
+            "The brush does not stay armed over a range part.")
+        XCTAssertNil(MaskOverlayRenderSelection(state: viewModel.maskInteractionState).componentID)
+        XCTAssertNil(
+            MaskOverlayRenderSelection(state: viewModel.maskInteractionState).soloComponentID)
+
+        let options = try XCTUnwrap(MaskOptions(.part(part.id, maskID: maskID), in: viewModel))
+        options.toggleSolo(in: viewModel)
+        XCTAssertEqual(
+            MaskOverlayRenderSelection(state: viewModel.maskInteractionState).soloComponentID,
+            part.id)
+    }
+
+    func testMaskAndPartTapsSelectThenOpenOptions() async throws {
+        let viewModel = try await makeViewModelWithPhoto()
+        let state = MaskEditorState()
+        state.photoChanged(in: viewModel)
+        viewModel.createMask(.brush)
+        state.adoptNewParts(in: viewModel)
+        let maskID = try onlyMaskID(viewModel)
+        let partID = try XCTUnwrap(viewModel.document.localAdjustments[0].components.first?.id)
+
+        XCTAssertTrue(state.isShaping(in: viewModel), "A new brush part shows its controls.")
+        state.tapMask(maskID, in: viewModel)
+        XCTAssertFalse(state.isShaping(in: viewModel))
+        XCTAssertEqual(viewModel.maskInteractionState.activeTool, .selection)
+        XCTAssertNil(state.presentation)
+        state.tapMask(maskID, in: viewModel)
+        XCTAssertEqual(state.presentation, .options(.mask(maskID), fromList: false))
+        state.closeOptions()
+        XCTAssertNil(state.presentation)
+
+        state.tapPart(partID, maskID: maskID, in: viewModel, fromList: true)
+        XCTAssertNil(state.presentation)
+        state.tapPart(partID, maskID: maskID, in: viewModel, fromList: true)
+        XCTAssertEqual(
+            state.presentation, .options(.part(partID, maskID: maskID), fromList: true))
+        state.closeOptions()
+        XCTAssertEqual(state.presentation, .list)
+
+        state.photoChanged(in: viewModel)
+        XCTAssertNil(state.presentation)
+        XCTAssertNil(state.focusedPartID)
+    }
+
+    func testMaskOptionsOfferCombineDuplicateAndResetOnlyWhereTheyApply() async throws {
+        let viewModel = try await makeViewModelWithPhoto()
+        viewModel.createMask(.brush)
+        viewModel.createMask(.radial)
+        viewModel.createMask(.luminance)
+        let masks = viewModel.document.localAdjustments
+        viewModel.addMaskComponent(to: masks[0].id, kind: .brush, mode: .subtract)
+        viewModel.addMaskComponent(to: masks[2].id, kind: .radial, mode: .intersect)
+        let brushMask = viewModel.document.localAdjustments[0]
+        let rangeMask = viewModel.document.localAdjustments[2]
+
+        let mask = try XCTUnwrap(MaskOptions(.mask(brushMask.id), in: viewModel))
+        XCTAssertTrue(mask.canDuplicate)
+        XCTAssertTrue(mask.showsReset)
+        XCTAssertNil(mask.combineMode)
+        XCTAssertFalse(mask.canMoveUp)
+        XCTAssertTrue(mask.canMoveDown)
+
+        let first = try XCTUnwrap(MaskOptions(
+            .part(brushMask.components[0].id, maskID: brushMask.id), in: viewModel))
+        XCTAssertNil(first.combineMode, "The first part has nothing to combine with.")
+        XCTAssertFalse(first.canDuplicate)
+        XCTAssertFalse(first.showsReset, "A brush part has no reset.")
+        let subtracted = try XCTUnwrap(MaskOptions(
+            .part(brushMask.components[1].id, maskID: brushMask.id), in: viewModel))
+        XCTAssertEqual(subtracted.combineMode, .subtract)
+        let intersected = try XCTUnwrap(MaskOptions(
+            .part(rangeMask.components[1].id, maskID: rangeMask.id), in: viewModel))
+        XCTAssertEqual(intersected.combineMode, .intersect)
+        XCTAssertTrue(intersected.showsReset)
+        XCTAssertEqual(rangeMask.partAccessibilityLabel(at: 0).contains("Intersect"), false)
+        XCTAssertTrue(rangeMask.partAccessibilityLabel(at: 1).contains("Intersect"))
+
+        try XCTUnwrap(MaskOptions(.mask(rangeMask.id), in: viewModel)).move(by: -1, in: viewModel)
+        XCTAssertEqual(viewModel.document.localAdjustments[1].id, rangeMask.id)
+        mask.delete(in: viewModel)
+        XCTAssertNil(MaskOptions(.mask(brushMask.id), in: viewModel))
+        XCTAssertEqual(viewModel.document.localAdjustments.count, 2)
+    }
 }
 
 private actor ProductionSmartMaskProvider: SemanticMaskProviding {

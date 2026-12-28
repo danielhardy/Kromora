@@ -5,6 +5,8 @@ struct EditorSubtabRow<Tab, Trailing: View>: View
 where Tab: Hashable & CaseIterable & RawRepresentable, Tab.RawValue == String,
     Tab.AllCases: RandomAccessCollection {
     @Binding var selection: Tab
+    /// Marks a tab whose values have been changed.
+    var isHighlighted: (Tab) -> Bool = { _ in false }
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
@@ -16,7 +18,9 @@ where Tab: Hashable & CaseIterable & RawRepresentable, Tab.RawValue == String,
                 } label: {
                     Text(tab.rawValue)
                         .font(.body.weight(isSelected ? .semibold : .regular))
-                        .foregroundStyle(isSelected ? Color.primary : .secondary)
+                        .foregroundStyle(
+                            isHighlighted(tab)
+                                ? KromoraTheme.primaryAccent : isSelected ? Color.primary : .secondary)
                         .padding(.horizontal, 10)
                         .frame(minWidth: 56, minHeight: 44)
                         .overlay(alignment: .bottom) {
@@ -28,6 +32,7 @@ where Tab: Hashable & CaseIterable & RawRepresentable, Tab.RawValue == String,
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .accessibilityValue(isHighlighted(tab) ? "Changed" : "")
                 .accessibilityIdentifier("editor-tab-\(tab.rawValue.lowercased())")
             }
             Spacer(minLength: 0)
