@@ -33,10 +33,9 @@
             }
         }
 
-        /// What the last chip in a dial tool's item row opens.
+        /// What the last chip in a dial tool's item row opens. Light has tabs instead.
         var detailTitle: String {
             switch self {
-            case .light: "Curve"
             case .color: "Mixer & Grading"
             default: "More"
             }
@@ -51,6 +50,7 @@
         @Binding var stage: MobileStage
         let toggleSidebar: () -> Void
         let onBack: () -> Void
+        @State private var curveState = ToneCurvePanelState()
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @Environment(\.displayScale) private var displayScale
         @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -202,6 +202,7 @@
                 .onChange(of: stage) {
                     // The editor always opens on Light.
                     tool = .light
+                    curveState.tab = .basic
                     detailTool = nil
                     comparison.dismiss(in: viewModel)
                     viewModel.cancelWhiteBalanceSampling()
@@ -220,6 +221,7 @@
                 }
                 .onChange(of: viewModel.activeAssetID) { _, _ in
                     detailTool = nil
+                    curveState.pointIndex = nil
                     viewModel.cancelMaskGesture()
                     updateMaskingWorkspace()
                 }
@@ -326,6 +328,14 @@
                     editorHeader(showsHistogram: !wide)
                         .disabled(cropping)
                     canvas.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        // Outside the canvas and its gestures, so curve touches never pan or zoom.
+                        .overlay(alignment: .bottom) {
+                            if !side && showsCurveOverlay {
+                                ToneCurveGraph(
+                                    viewModel: viewModel, state: curveState, drawsScrim: true)
+                                    .frame(maxHeight: 250)
+                            }
+                        }
                     if wide && !cropping {
                         filmstrip
                     }
@@ -357,7 +367,11 @@
                             showInformation: { isInfoPresented = true }) {
                     if canvasState.isCropToolActive {
                         cropWorkspace
+                    } else if tool == .light && curveState.tab == .curve {
+                        lightTabs(showsVisibility: false)
+                        panelCurve
                     } else if tool == .light || tool == .color || tool == .effects {
+                        if tool == .light { lightTabs(showsVisibility: false) }
                         EditorAdjustmentPanel(
                             viewModel: viewModel,
                             group: tool == .light ? .light : tool == .color ? .color : .effects,
@@ -519,7 +533,29 @@
                     ScrollView { cropWorkspace }
                 } else {
                     switch tool {
-                    case .light, .color, .effects:
+                    case .light:
+                        // A stacked window draws the curve over the photo; a side column holds it.
+                        let isSide = alignment == .top
+                        VStack(spacing: 0) {
+                            lightTabs(showsVisibility: !isSide)
+                            ScrollView {
+                                Group {
+                                    if curveState.tab == .basic {
+                                        dialControls
+                                    } else if isSide {
+                                        panelCurve
+                                    } else {
+                                        VStack(spacing: 4) {
+                                            EditorAutoStatus(viewModel: viewModel, showsCancel: true)
+                                            ToneCurveControls(viewModel: viewModel, state: curveState)
+                                        }
+                                    }
+                                }
+                                .frame(minHeight: max(0, height - 48), alignment: alignment)
+                            }
+                            .scrollBounceBehavior(.basedOnSize)
+                        }
+                    case .color, .effects:
                         // Scrolls only where a short window cannot hold the dial and its messages.
                         ScrollView {
                             dialControls
@@ -558,16 +594,44 @@
                     if tool == .light { EditorAutoAction(viewModel: viewModel) }
                     if tool == .color { EditorWhiteBalanceActions(viewModel: viewModel) }
                 } trailing: {
-                    Button {
-                        detailTool = tool
-                    } label: {
-                        EditorItemChip(title: tool.detailTitle, systemImage: "ellipsis")
+                    if tool == .light {
+                        EditorResetLightAction(viewModel: viewModel)
+                    } else {
+                        Button {
+                            detailTool = tool
+                        } label: {
+                            EditorItemChip(title: tool.detailTitle, systemImage: "ellipsis")
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("editor-more-\(tool.rawValue.lowercased())")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("editor-more-\(tool.rawValue.lowercased())")
                 }
                 // Another tool starts its row from the beginning.
                 .id(tool)
+            }
+        }
+
+        private var showsCurveOverlay: Bool {
+            tool == .light && curveState.tab == .curve && curveState.isCurveVisible
+                && !canvasState.isCropToolActive
+        }
+
+        private func lightTabs(showsVisibility: Bool) -> some View {
+            EditorSubtabRow(state: curveState) {
+                if curveState.tab == .curve {
+                    ToneCurveTabActions(
+                        viewModel: viewModel, state: curveState, showsVisibility: showsVisibility)
+                }
+            }
+        }
+
+        /// The curve in a side column, above its controls.
+        private var panelCurve: some View {
+            VStack(spacing: 4) {
+                EditorAutoStatus(viewModel: viewModel, showsCancel: true)
+                ToneCurveGraph(viewModel: viewModel, state: curveState)
+                    .frame(height: 220)
+                ToneCurveControls(viewModel: viewModel, state: curveState, wraps: true)
             }
         }
 
@@ -602,12 +666,11 @@
             .id(viewModel.activeAssetID)
         }
 
-        /// A dial tool's full panel, for the curve, mixer, grading and detail rows.
+        /// A dial tool's full panel, for the mixer, grading and detail rows.
         private func detailSheet(_ detail: MobileEditTool) -> some View {
             NavigationStack {
                 Group {
                     switch detail {
-                    case .light: LightInspectorView(viewModel: viewModel)
                     case .color: ColorInspectorView(viewModel: viewModel)
                     default: EffectsInspectorView(viewModel: viewModel)
                     }

@@ -121,7 +121,7 @@ struct AdjustmentValue: Identifiable {
         EffectsControl.allCases.map { effects($0, in: model) }
     }
 
-    private static func make(
+    static func make(
         id: String, title: String, range: ClosedRange<Double>, neutral: Double,
         step: Double = 1, trackStyle: SliderTrackStyle = .neutral,
         temperatureScale: TemperatureSliderMapping? = nil, isEnabled: Bool = true,
@@ -328,7 +328,7 @@ struct AdjustmentDial: View {
 }
 
 /// The touch scale. It owns the drag, so it must be keyed on `AdjustmentValue.identity`.
-private struct AdjustmentScale: View {
+struct AdjustmentScale: View {
     let control: AdjustmentValue
     @State private var drag = AdjustmentDrag()
     @State private var neutralSnaps = 0

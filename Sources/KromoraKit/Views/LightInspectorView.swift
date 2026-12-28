@@ -132,24 +132,8 @@ struct LightInspectorView: View {
 /// the keyboard/VoiceOver adjustable action.
 private struct ToneCurveEditor: View {
     let viewModel: AppViewModel
-    @State private var curveDrag: CurveDragState?
-    @State private var selectedPointInput: Double?
-#if os(iOS)
-    // Gesture state also resets when the system cancels a drag, which reports no end.
-    @GestureState private var isCurveDragActive = false
-    @State private var documentBeforeDrag: EditDocument?
-#endif
+    @State private var curveDrag = ToneCurveDrag()
     @Binding var channel: ToneCurveChannel
-
-    private enum CurveDragState: Equatable {
-        case ignored
-        case point(input: Double, moved: Bool)
-
-        var isPoint: Bool {
-            if case .point = self { return true }
-            return false
-        }
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -176,12 +160,6 @@ private struct ToneCurveEditor: View {
                     // drag operation. Handle views only provide their double-click removal gesture;
                     // selecting and moving every point therefore uses one graph coordinate space.
                     .gesture(curveDragGesture(size: size))
-#if os(iOS)
-                    // A finished drag has already cleared its state in `onEnded`.
-                    .onChange(of: isCurveDragActive) { _, active in
-                        if !active { cancelCurveDrag() }
-                    }
-#endif
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel("\(channel.rawValue) tone curve")
                 }
@@ -202,9 +180,6 @@ private struct ToneCurveEditor: View {
                 .onDisappear {
                     finishCurveDrag()
                 }
-                .onChange(of: channel) {
-                    selectedPointInput = nil
-                }
 
                 // Plain SwiftUI tabs, not an AppKit segmented control: `NSSegmentedControl` carries its
                 // own intrinsic width and re-measures on selection, which pushed the whole section
@@ -212,10 +187,6 @@ private struct ToneCurveEditor: View {
                 // exactly the width offered.
                 channelTabs
             }
-
-#if os(iOS)
-            selectedPointControls
-#endif
 
             HStack {
                 Text("Shadows")
@@ -281,13 +252,7 @@ private struct ToneCurveEditor: View {
         .accessibilityLabel("Tone curve channel")
     }
 
-    private var channelTabHeight: CGFloat {
-#if os(iOS)
-        44
-#else
-        26
-#endif
-    }
+    private var channelTabHeight: CGFloat { 26 }
 
     /// Space between the graph edge and the 0...1 plot area; at least the handle radius so the
     /// corner handles never overhang the draggable graph into the channel tabs.
@@ -300,94 +265,6 @@ private struct ToneCurveEditor: View {
     private var editablePoints: [LightCurvePoint] {
         viewModel.document.light.toneCurve(for: channel).points
     }
-
-#if os(iOS)
-    private var selectedPoint: LightCurvePoint? {
-        guard let selectedPointInput else { return nil }
-        return editablePoints.min { abs($0.input - selectedPointInput) < abs($1.input - selectedPointInput) }
-    }
-
-    private var selectedPointControls: some View {
-        Group {
-            if let point = selectedPoint {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 8) {
-                        pointValueField("Input", point: point, input: true)
-                        pointValueField("Output", point: point, input: false)
-                    }
-                    Button(role: .destructive) {
-                        guard editablePoints.first != point, editablePoints.last != point else { return }
-                        viewModel.beginPreviewInteraction()
-                        viewModel.removeToneCurvePoint(atInput: point.input, channel: channel)
-                        viewModel.endPreviewInteraction()
-                        selectedPointInput = nil
-                    } label: {
-                        Label("Delete point", systemImage: "trash")
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                    }
-                    .disabled(editablePoints.first == point || editablePoints.last == point)
-                    .accessibilityHint("Curve endpoints cannot be deleted")
-                }
-                // Selecting another point closes an open entry rather than retargeting it.
-                .id(editablePoints.firstIndex(of: point))
-            }
-        }
-        .padding(.top, 4)
-    }
-
-    private func pointValueField(_ title: String, point: LightCurvePoint, input: Bool) -> some View {
-        let value = input ? point.input : point.output
-        let points = editablePoints
-        let index = points.firstIndex(of: point) ?? 0
-        let range: ClosedRange<Double>
-        if input {
-            let lower = index == 0 ? 0 : points[index - 1].input + 0.001
-            let upper = index == points.count - 1 ? 1 : points[index + 1].input - 0.001
-            range = lower...max(lower, upper)
-        } else if viewModel.document.light.toneCurve(for: channel).isMonotonic {
-            let lower = index == 0 ? 0 : points[index - 1].output
-            let upper = index == points.count - 1 ? 1 : points[index + 1].output
-            range = lower...max(lower, upper)
-        } else {
-            range = 0...1
-        }
-        let binding = Binding<Double>(
-            get: {
-                guard let current = selectedPoint else { return value }
-                return input ? current.input : current.output
-            },
-            set: { next in
-                guard let current = selectedPoint else { return }
-                viewModel.setToneCurvePoint(
-                    current,
-                    input: input ? next : nil,
-                    output: input ? nil : next,
-                    channel: channel
-                )
-                selectedPointInput = viewModel.document.light.toneCurve(for: channel)
-                    .points.min { abs($0.input - next) < abs($1.input - next) }?.input
-            }
-        )
-        return HStack(spacing: 4) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            Spacer(minLength: 4)
-            SliderValueField(
-                title: "Tone curve point \(title.lowercased())",
-                value: binding,
-                entry: SliderValueEntry(range: range, fractionDigits: 2),
-                readout: String(format: "%.2f", value),
-                width: 58,
-                onEditingChanged: { editing in
-                    if editing { viewModel.beginPreviewInteraction() }
-                    else { viewModel.endPreviewInteraction() }
-                }
-            )
-        }
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Tone curve point \(title.lowercased())")
-    }
-#endif
 
     private func curveGraph(size: CGSize) -> some View {
         Canvas { context, canvasSize in
@@ -440,15 +317,10 @@ private struct ToneCurveEditor: View {
             .frame(width: 2 * LightToneCurve.handleRadius, height: 2 * LightToneCurve.handleRadius)
             .shadow(radius: 1)
             .contentShape(Circle())
-#if os(iOS)
-            // Size the touch target before positioning: a frame applied afterwards moves the handle.
-            .frame(width: 44, height: 44)
-            .contentShape(Circle())
-#endif
             .position(position(for: point, in: size))
         .simultaneousGesture(
             SpatialTapGesture(count: 2)
-                .onEnded { _ in doubleClickPoint(point) }
+                .onEnded { _ in viewModel.resetOrDeleteToneCurvePoint(point, channel: channel) }
         )
         .focusable()
         .accessibilityAddTraits(.isButton)
@@ -465,105 +337,25 @@ private struct ToneCurveEditor: View {
             }
             viewModel.setToneCurvePoint(point, output: output, channel: channel)
         }
-#if os(iOS)
-        // VoiceOver activation selects the point, which reveals its numeric fields and Delete.
-        .accessibilityAction { selectedPointInput = point.input }
-#endif
     }
 
     private func curveDragGesture(size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 0)
-#if os(iOS)
-            .updating($isCurveDragActive) { _, active, _ in active = true }
-#endif
             .onChanged { value in
-                updateCurveDrag(at: value.location, translation: value.translation, in: size)
+                curveDrag.update(
+                    at: CGPoint(x: value.location.x - Self.plotInset,
+                                y: value.location.y - Self.plotInset),
+                    translation: value.translation, plotSize: plotSize(size), channel: channel,
+                    hitRadius: 12, in: viewModel)
             }
             .onEnded { _ in
                 finishCurveDrag()
             }
     }
 
-    private func updateCurveDrag(at location: CGPoint, translation: CGSize, in size: CGSize) {
-        guard curveDrag == nil || curveDrag?.isPoint == true else { return }
-        let size = plotSize(size)
-        let location = CGPoint(x: location.x - Self.plotInset, y: location.y - Self.plotInset)
-        let coordinate = coordinate(for: location, in: size)
-        let hasMoved = translation.width != 0 || translation.height != 0
-
-        if curveDrag == nil {
-#if os(iOS)
-            documentBeforeDrag = viewModel.document
-#endif
-            let curve = viewModel.document.light.toneCurve(for: channel)
-            if let existing = curve.nearestHandle(to: location, in: size, hitRadius: pointHitRadius) {
-                viewModel.beginPreviewInteraction()
-                selectedPointInput = existing.input
-                curveDrag = .point(input: existing.input, moved: false)
-            } else {
-                // Match click-to-add: the press must be on the drawn transfer function, and the
-                // new point initially samples that function. The first move below then applies
-                // the pointer's exact output, so a click and a drag share one gesture.
-                guard coordinate.input > 0.001, coordinate.input < 0.999,
-                      abs(coordinate.output - curve.value(at: coordinate.input)) <= 0.06 else {
-                    curveDrag = .ignored
-                    return
-                }
-                viewModel.beginPreviewInteraction()
-                viewModel.addToneCurvePoint(input: coordinate.input, channel: channel)
-                selectedPointInput = coordinate.input
-                curveDrag = .point(input: coordinate.input, moved: false)
-            }
-        }
-
-        guard case .point(let sourceInput, _) = curveDrag else { return }
-        // The first zero-distance update represents the press itself. Leave a click at the
-        // sampled curve value; only a subsequent pointer movement should reposition the point.
-        guard hasMoved else { return }
-        let movedInput = viewModel.moveToneCurvePoint(
-            fromInput: sourceInput,
-            input: coordinate.input,
-            output: coordinate.output,
-            channel: channel
-        )
-        if let movedInput {
-            selectedPointInput = movedInput
-            curveDrag = .point(input: movedInput, moved: true)
-        }
-    }
-
-    private var pointHitRadius: CGFloat {
-#if os(iOS)
-        22
-#else
-        12
-#endif
-    }
-
     private func finishCurveDrag() {
-        guard curveDrag != nil else { return }
-        curveDrag = nil
-        viewModel.endPreviewInteraction()
-    }
-
-#if os(iOS)
-    private func cancelCurveDrag() {
-        guard curveDrag != nil else { return }
-        if let documentBeforeDrag {
-            viewModel.restoreLightAfterCancelledDrag(from: documentBeforeDrag)
-        }
-        selectedPointInput = nil
-        finishCurveDrag()
-    }
-#endif
-
-    private func coordinate(for location: CGPoint, in size: CGSize) -> (input: Double, output: Double) {
-        let width = max(size.width, 1)
-        let height = max(size.height, 1)
-        return (
-            input: min(max(location.x / width, 0), 1),
-            output: min(max(1 - location.y / height, 0), 1)
-        )
+        guard curveDrag.isActive else { return }
+        curveDrag.end(in: viewModel)
     }
 
     private func position(for point: LightCurvePoint, in size: CGSize) -> CGPoint {
@@ -572,27 +364,6 @@ private struct ToneCurveEditor: View {
             x: Self.plotInset + point.input * plot.width,
             y: Self.plotInset + (1 - point.output) * plot.height
         )
-    }
-
-    private func removePoint(_ point: LightCurvePoint) {
-        viewModel.beginPreviewInteraction()
-        viewModel.removeToneCurvePoint(atInput: point.input, channel: channel)
-        viewModel.endPreviewInteraction()
-    }
-
-    private func doubleClickPoint(_ point: LightCurvePoint) {
-        guard let index = editablePoints.firstIndex(of: point) else { return }
-        if index == editablePoints.startIndex {
-            viewModel.beginPreviewInteraction()
-            viewModel.setToneCurvePoint(point, input: 0, output: 0, channel: channel)
-            viewModel.endPreviewInteraction()
-        } else if index == editablePoints.index(before: editablePoints.endIndex) {
-            viewModel.beginPreviewInteraction()
-            viewModel.setToneCurvePoint(point, input: 1, output: 1, channel: channel)
-            viewModel.endPreviewInteraction()
-        } else {
-            removePoint(point)
-        }
     }
 }
 
@@ -604,56 +375,23 @@ struct ParametricToneCurveControls: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Parametric regions").font(.caption).foregroundStyle(.secondary)
-            ForEach(["Highlights", "Lights", "Darks", "Shadows"], id: \.self) { name in
-                regionSlider(name, amount: true)
+            ForEach(ToneCurveRegion.allCases.reversed()) { region in
+                regionSlider(region, amount: true)
             }
             Text("Region splits").font(.caption).foregroundStyle(.secondary)
-            ForEach(["Shadow split", "Dark split", "Light split", "Highlight split"], id: \.self) { name in
-                regionSlider(name, amount: false)
+            ForEach(ToneCurveRegion.allCases) { region in
+                regionSlider(region, amount: false)
             }
         }
     }
 
-    /// One touch drag is one undo step. The Mac slider does not report editing for these rows.
-    private func sliderEditingChanged(_ editing: Bool) {
-#if os(iOS)
-        if editing { viewModel.beginPreviewInteraction() } else { viewModel.endPreviewInteraction() }
-#endif
-    }
-
-    private func regionSlider(_ title: String, amount: Bool) -> some View {
-        let keyPath: WritableKeyPath<ParametricToneCurve, Double>
-        switch title {
-        case "Highlights": keyPath = \.highlights
-        case "Lights": keyPath = \.lights
-        case "Darks": keyPath = \.darks
-        case "Shadows": keyPath = \.shadows
-        case "Shadow split": keyPath = \.shadowSplit
-        case "Dark split": keyPath = \.darkSplit
-        case "Light split": keyPath = \.lightSplit
-        default: keyPath = \.highlightSplit
-        }
+    private func regionSlider(_ region: ToneCurveRegion, amount: Bool) -> some View {
+        let title = amount ? region.rawValue : region.splitTitle
+        let keyPath = amount ? region.amountKeyPath : region.splitKeyPath
         let value = viewModel.document.light.parametricCurve[keyPath: keyPath]
-        let range = amount ? ParametricToneCurve.amountRange : 0...1
-        let parametricBinding = Binding<Double>(
-            get: { viewModel.document.light.parametricCurve[keyPath: keyPath] },
-                set: { next in
-                    viewModel.updateDocument(debounced: true) {
-                        var curve = $0.light.parametricCurve
-                        let gap = 0.02
-                        let bounded: Double
-                        switch title {
-                        case "Shadow split": bounded = min(max(next, 0.02), curve.darkSplit - gap)
-                        case "Dark split": bounded = min(max(next, curve.shadowSplit + gap), curve.lightSplit - gap)
-                        case "Light split": bounded = min(max(next, curve.darkSplit + gap), curve.highlightSplit - gap)
-                        case "Highlight split": bounded = min(max(next, curve.lightSplit + gap), 0.98)
-                        default: bounded = next
-                        }
-                        curve[keyPath: keyPath] = bounded
-                        $0.light.parametricCurve = curve
-                    }
-                }
-        )
+        let range = amount ? ParametricToneCurve.amountRange : ParametricToneCurve.splitRange
+        let parametricBinding = amount
+            ? viewModel.toneRegionAmountBinding(region) : viewModel.toneRegionSplitBinding(region)
         return VStack(alignment: .leading, spacing: 3) {
             HStack {
                 Text(title)
@@ -669,8 +407,7 @@ struct ParametricToneCurveControls: View {
                 )
             }
             NeutralOriginSlider(value: parametricBinding, in: range, neutral: 0,
-               accessibilityTitle: title, accessibilityReadout: String(format: "%.2f", value),
-               onEditingChanged: sliderEditingChanged)
+               accessibilityTitle: title, accessibilityReadout: String(format: "%.2f", value))
         }
     }
 }

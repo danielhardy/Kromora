@@ -18,14 +18,6 @@ struct EditorAdjustmentPanel<Sampling: View>: View {
         }
     }
 
-    private var detailTitle: String {
-        switch group {
-        case .light: "Curve"
-        case .color: "Mixer & Grading"
-        case .effects: "More"
-        }
-    }
-
     var body: some View {
         EditorAutoStatus(viewModel: viewModel)
         sampling
@@ -33,10 +25,14 @@ struct EditorAdjustmentPanel<Sampling: View>: View {
             if group == .light { EditorAutoAction(viewModel: viewModel) }
             if group == .color { EditorWhiteBalanceActions(viewModel: viewModel) }
         } trailing: {
-            Button(detailTitle, action: showDetails)
-                .frame(minHeight: 44)
-                .tint(KromoraTheme.primaryAccent)
-                .accessibilityIdentifier("editor-more-\(group.rawValue)")
+            if group == .light {
+                EditorResetLightAction(viewModel: viewModel)
+            } else {
+                Button(group == .color ? "Mixer & Grading" : "More", action: showDetails)
+                    .frame(minHeight: 44)
+                    .tint(KromoraTheme.primaryAccent)
+                    .accessibilityIdentifier("editor-more-\(group.rawValue)")
+            }
         }
     }
 }

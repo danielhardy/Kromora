@@ -940,59 +940,48 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         openPhotoInEditor(photo)
         XCTAssertTrue(app.buttons["Light"].waitForExistence(timeout: 10))
         chooseTool("Light")
-        openDetail("light")
-        // The toggle trait changes the element type, so match on the label alone.
-        let tone = app.descendants(matching: .any)["Tone"].firstMatch
-        XCTAssertTrue(tone.waitForExistence(timeout: 5))
-        tone.tap()
+        let canvas = element("mobile-photo-editor")
+        let photoFrame = canvas.frame
+        app.buttons["editor-tab-curve"].tap()
 
-        let graph = element("Master tone curve")
+        let graph = element("tone-curve-graph")
         XCTAssertTrue(graph.waitForExistence(timeout: 5))
+        XCTAssertEqual(canvas.frame, photoFrame, "The photo does not move between Basic and Curve.")
         let points = app.buttons.matching(NSPredicate(format: "label == %@", "Tone curve point"))
         XCTAssertEqual(points.count, 2)
-        // The graph takes its own touches, so scroll the sheet from its section title.
-        func scroll(from start: XCUICoordinate, by distance: CGFloat) {
-            start.press(
-                forDuration: 0.05,
-                thenDragTo: start.withOffset(CGVector(dx: 0, dy: -distance)),
-                withVelocity: .slow, thenHoldForDuration: 0.3)
-        }
-        let done = app.buttons["Done"]
-        XCTAssertTrue(done.waitForExistence(timeout: 5))
-        let panelTop = done.frame.maxY
-        let toggle = app.descendants(matching: .any)["Tone Curve"].firstMatch
-        scroll(
-            from: toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)),
-            by: toggle.frame.minY - panelTop + 25)
-        XCTAssertLessThan(
-            graph.frame.minY + graph.frame.width * 0.75, app.frame.maxY - 40,
-            "The part of the graph the test touches is on screen.")
-        // The plot is inset nine points from the graph edge.
-        let side = app.buttons["Master channel"].frame.width * 4
+        // The plot is inset sixteen points from the graph edge.
         func location(input: CGFloat, output: CGFloat) -> XCUICoordinate {
-            graph.coordinate(withNormalizedOffset: .zero).withOffset(
-                CGVector(dx: 9 + input * (side - 18), dy: 9 + (1 - output) * (side - 18)))
+            let size = graph.frame.size
+            return graph.coordinate(withNormalizedOffset: .zero).withOffset(
+                CGVector(
+                    dx: 16 + input * (size.width - 32),
+                    dy: 16 + (1 - output) * (size.height - 32)))
         }
-        location(input: 0.5, output: 0.5).tap()
-        let delete = app.buttons["Delete point"]
-        XCTAssertTrue(delete.waitForExistence(timeout: 5), "A tap on the curve adds a point.")
-        XCTAssertEqual(points.count, 3)
+        let undo = app.buttons["mobile-edit-undo"]
+        let stateBefore = try XCTUnwrap(canvas.value as? String)
+        location(input: 0.2, output: 0.8).press(
+            forDuration: 0.05, thenDragTo: location(input: 0.7, output: 0.3))
+        XCTAssertEqual(
+            canvas.value as? String, stateBefore,
+            "A swipe off the curve edits nothing and never pans or zooms the photo.")
+        XCTAssertFalse(undo.isEnabled)
 
+        location(input: 0.5, output: 0.5).tap()
+        wait(
+            for: NSPredicate { _, _ in points.count == 3 }, on: graph,
+            "A tap on the curve adds a point.")
         location(input: 0.5, output: 0.5)
             .press(forDuration: 0.1, thenDragTo: location(input: 0.5, output: 0.75))
         let output = app.buttons["Tone curve point output"].firstMatch
         XCTAssertTrue(output.waitForExistence(timeout: 5))
         let dragged = try XCTUnwrap(Double(output.value as? String ?? ""))
-        XCTAssertEqual(dragged, 0.75, accuracy: 0.04, "A finished drag keeps the new output.")
-        attachScreenshot(named: "tone-curve-dragged-point")
-        app.buttons["mobile-detail-undo"].tap()
+        XCTAssertEqual(dragged, 0.75, accuracy: 0.05, "A finished drag keeps the new output.")
+        attachScreenshot(named: "KRMA-1465 tone curve points")
+        undo.tap()
         wait(
             for: NSPredicate(format: "value == %@", "0.50"), on: output,
             "One undo removes the whole drag.")
 
-        // Undo scrolled the panel back. Bring the readout on screen here: a tap that XCUITest
-        // has to scroll for can land while the panel is still moving.
-        scroll(from: toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)), by: 440)
         output.tap()
         let field = app.textFields["Tone curve point output"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
@@ -1000,33 +989,37 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         wait(
             for: NSPredicate(format: "value == %@", "0.70"), on: output,
             "An exact output applies to the selected point.")
-
         location(input: 0.5, output: 0.7).doubleTap()
         wait(
             for: NSPredicate { _, _ in points.count == 2 }, on: graph,
             "A double tap on the drawn handle deletes the point.")
 
-        let channel = app.buttons["Master channel"]
-        func scrollFurther() {
-            scroll(
-                from: channel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)),
-                by: 150)
-        }
-        scrollFurther()
-        app.descendants(matching: .any)["Advanced Curve"].firstMatch.tap()
-        let region = app.sliders["Highlights"]
-        XCTAssertTrue(region.waitForExistence(timeout: 5))
-        // An iPad sheet is a centred card, so the slider can be clipped well above the screen edge.
-        for _ in 0..<3 where !region.isHittable || region.frame.maxY > app.frame.maxY - 40 {
-            scrollFurther()
-        }
-        let neutral = try XCTUnwrap(region.value as? String)
-        region.adjust(toNormalizedSliderPosition: 0.9)
-        wait(for: NSPredicate(format: "value != %@", neutral), on: region, "The drag applies.")
-        app.buttons["mobile-detail-undo"].tap()
+        app.buttons["curve-regions"].tap()
+        let highlights = app.buttons["curve-region-highlights"]
+        XCTAssertTrue(highlights.waitForExistence(timeout: 5))
+        highlights.tap()
+        let amount = app.buttons["editor-value-curve.region.highlights"]
+        XCTAssertTrue(amount.waitForExistence(timeout: 5))
+        amount.tap()
+        let amountField = app.textFields["Highlights"].firstMatch
+        XCTAssertTrue(amountField.waitForExistence(timeout: 5))
+        amountField.typeText("45\n")
+        wait(for: NSPredicate(format: "value == %@", "+45"), on: amount, "The amount applies.")
+        let split = app.descendants(matching: .any)["Highlight split"].firstMatch
+        let before = try XCTUnwrap(split.value as? String)
+        location(input: 0.84, output: 0)
+            .press(forDuration: 0.1, thenDragTo: location(input: 0.72, output: 0))
+        wait(for: NSPredicate(format: "value != %@", before), on: split, "The split handle drags.")
+        attachScreenshot(named: "KRMA-1465 tone curve regions")
+        undo.tap()
         wait(
-            for: NSPredicate(format: "value == %@", neutral), on: region,
-            "One undo removes the whole parametric drag.")
+            for: NSPredicate(format: "value == %@", before), on: split,
+            "One undo removes the whole split drag.")
+
+        app.buttons["curve-visibility"].tap()
+        XCTAssertTrue(graph.waitForNonExistence(timeout: 5), "The eye hides the curve.")
+        app.buttons["editor-tab-basic"].tap()
+        XCTAssertEqual(canvas.frame, photoFrame)
     }
 
     func testBundledLookAppliesAtAnIntensityAndResets() throws {

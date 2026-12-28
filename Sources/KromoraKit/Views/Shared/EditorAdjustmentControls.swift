@@ -87,6 +87,20 @@ struct EditorWhiteBalanceActions: View {
     }
 }
 
+/// Resets every Light control and both curves as one undo step.
+struct EditorResetLightAction: View {
+    let viewModel: AppViewModel
+
+    var body: some View {
+        Button(action: viewModel.resetAllLight) {
+            EditorItemChip(title: "Reset Light", systemImage: "arrow.counterclockwise")
+        }
+        .buttonStyle(.plain)
+        .disabled(!viewModel.hasLightAdjustments)
+        .accessibilityIdentifier("editor-reset-light")
+    }
+}
+
 /// Runs Auto, or cancels the run in progress.
 struct EditorAutoAction: View {
     let viewModel: AppViewModel
