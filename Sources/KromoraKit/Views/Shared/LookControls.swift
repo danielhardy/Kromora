@@ -3,9 +3,12 @@ import SwiftUI
 extension AdjustmentValue {
     /// The applied Look's strength, in percent. Disabled while there is no Look to scale.
     static func lookIntensity(in model: AppViewModel) -> Self {
-        make(
+        // The library names the Look first: one reloaded from a saved revision's embedded bytes is
+        // named after its identifier.
+        let listed = model.selectedLookID.flatMap { model.library.allLUTs.first(matching: $0) }
+        return make(
             id: "look.intensity",
-            title: model.selectedLook?.name
+            title: (listed ?? model.selectedLook)?.name
                 ?? (model.isLookNoneSelected ? "Original" : "Look unavailable"),
             range: 0...100, neutral: 100, isEnabled: model.selectedLook != nil, in: model,
             binding: {
@@ -167,12 +170,9 @@ private struct LookPicker: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        // One element: the thumbnail and caption must not repeat the name.
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityValue(isSelected ? "Selected" : "Not selected")
-        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction(.default, action)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private var moreButton: some View {
@@ -191,11 +191,8 @@ private struct LookPicker: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel("More Looks")
         .accessibilityHint("Import, save, search and organize Looks")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction(.default, showMore)
         .accessibilityIdentifier("look-more")
     }
 }
