@@ -48,6 +48,12 @@ extension AppViewModel {
                 self?.applicationShell.bind(packageLease: lease)
             }
         }
+        applicationShell.onBackgrounded = { [weak self] in
+            self?.export.backgroundJobs.didEnterBackground()
+        }
+        applicationShell.onForegrounded = { [weak self] in
+            self?.export.backgroundJobs.willEnterForeground()
+        }
         applicationShell.onCheckpointForBackground = { [weak lifecycleCoordinator] in
             await lifecycleCoordinator?.checkpointForBackground() ?? false
         }

@@ -144,7 +144,8 @@
                 fileDialog: fileDialog,
                 exportDelivery: UnavailableExportDelivery(),
                 lifecycle: UIKitApplicationLifecycle(),
-                reviewPresenter: UnavailableReviewPromptPresenter()
+                reviewPresenter: UnavailableReviewPromptPresenter(),
+                continuedProcessing: UIKitContinuedProcessing()
             )
         }
     }

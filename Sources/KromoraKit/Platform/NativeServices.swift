@@ -19,6 +19,8 @@ struct NativeServices {
     var lifecycle: any ApplicationLifecycleObserving
     /// The system's review request and whether it would interrupt the user.
     var reviewPresenter: any ReviewPromptPresenting
+    /// Background time for user-started jobs, where the platform offers it.
+    var continuedProcessing: (any ContinuedProcessingScheduling)? = nil
 
     /// The set for the destination this module was compiled for. Each destination declares exactly
     /// one native root; a destination whose services are not implemented yet gets ``unavailable``.

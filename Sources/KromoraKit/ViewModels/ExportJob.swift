@@ -29,6 +29,8 @@ struct ExportJob: Identifiable {
     let kind: ExportJobKind
     let itemCount: Int
     var cancellationRequested = false
+    /// Lifecycle ownership of a user-started export. Share and drag renders have none.
+    var background: BackgroundJob?
     var cancel: (@Sendable () -> Void)?
     var settled: (@Sendable () async -> Void)?
 }

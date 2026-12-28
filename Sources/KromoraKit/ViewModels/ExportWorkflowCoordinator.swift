@@ -848,6 +848,8 @@ final class ExportWorkflowCoordinator {
         // Another export may have started while the prompts were up.
         guard !refusesNewExport() else { return }
         let access = SecurityScopedResourceAccess.systemGranted(for: parent)
+        // Held for the whole job: a suspended attempt is run again with the same grant.
+        defer { access.release() }
         let stem = URL(fileURLWithPath: sourceName).deletingPathExtension().lastPathComponent
         let name = stem.isEmpty ? "Photo" : stem
         let bundleURL = parent.appendingPathComponent(
@@ -860,7 +862,6 @@ final class ExportWorkflowCoordinator {
         let lut = request.lut
         do {
             try await export.runJob(.originalBundle) { [export] in
-                defer { access.release() }
                 try await export.writeOriginalBundle(
                     source: source, assetID: assetID, document: document, lut: lut,
                     sourceName: sourceName, to: bundleURL
@@ -870,7 +871,7 @@ final class ExportWorkflowCoordinator {
                 "Original + settings bundle exported; the original remains read-only."
             )
         } catch is ExportJobBusyError {
-            access.release()
+            return
         } catch is CancellationError {
             return
         } catch {

@@ -90,6 +90,9 @@ final class ApplicationShellCoordinator {
     var onMediaChanged: (@MainActor () -> Void)?
     var onApplicationActivated: (@MainActor () -> Void)?
     var onApplicationDeactivated: (@MainActor () -> Void)?
+    /// Runs synchronously on backgrounding and on the foreground return, for running jobs.
+    var onBackgrounded: (@MainActor () -> Void)?
+    var onForegrounded: (@MainActor () -> Void)?
     /// Runs after admission closes on backgrounding: checkpoint accepted mutations (and
     /// navigation hints), then suspend the writer lease. Returns whether the checkpoint
     /// drained; `false` leaves the lease held so the foreground return only has to renew it.
@@ -195,6 +198,7 @@ final class ApplicationShellCoordinator {
         // Admission closes synchronously even when a checkpoint from an earlier backgrounding
         // is still draining; that drain checkpoints the same accepted work.
         isBackgrounded = true
+        onBackgrounded?()
         // Supersedes any in-flight foreground verification: its result must not reopen
         // admission this backgrounding just closed.
         phaseGeneration &+= 1
@@ -227,6 +231,7 @@ final class ApplicationShellCoordinator {
         // will exit without reopening admission, so it cannot answer this foreground return.
         if foregroundTask != nil, foregroundTaskGeneration == phaseGeneration { return }
         isBackgrounded = false
+        onForegrounded?()
         isWriteAdmissionPausedForUncertainOwnership = true
         phaseGeneration &+= 1
         let generation = phaseGeneration

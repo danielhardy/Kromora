@@ -1155,6 +1155,8 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
             maskResolver: CoordinatorLocalMaskResolver(coordinator: analysisCoordinator),
             editStore: effectiveEditStore
         )
+        self.export.backgroundJobs = BackgroundJobCoordinator(
+            scheduler: native.continuedProcessing)
         self.exportDelivery = native.exportDelivery
         self.exportWorkflow = ExportWorkflowCoordinator(
             export: self.export, delivery: native.exportDelivery, shareRoot: shareRoot,
@@ -4428,6 +4430,8 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         applicationShell.onApplicationActivated = nil
         applicationShell.onApplicationDeactivated = nil
         applicationShell.onCheckpointForBackground = nil
+        applicationShell.onBackgrounded = nil
+        applicationShell.onForegrounded = nil
         applicationShell.onEnteringForeground = nil
         await applicationShell.shutdown()
 

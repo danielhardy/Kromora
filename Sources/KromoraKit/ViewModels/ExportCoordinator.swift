@@ -37,6 +37,8 @@ final class ExportCoordinator {
     /// The most recent job to reach a terminal state.
     private(set) var lastFinishedJob: ExportJobRecord?
     var isExporting: Bool { !jobs.isEmpty }
+    /// Holds or continues accepted exports across backgrounding. The Mac never backgrounds.
+    @ObservationIgnored var backgroundJobs = BackgroundJobCoordinator()
     /// Set when shutdown begins and never cleared. A sheet that returns after this point must not
     /// start a job, because shutdown has already drained the registry and would not await it.
     private(set) var isShuttingDown = false
@@ -150,7 +152,17 @@ final class ExportCoordinator {
             return nil
         }
         let id = ExportJobID()
-        jobs[id] = ExportJob(id: id, kind: kind, itemCount: itemCount)
+        var job = ExportJob(id: id, kind: kind, itemCount: itemCount)
+        switch kind {
+        case .single, .batch, .originalBundle:
+            job.background = backgroundJobs.begin(
+                ContinuedProcessingRequest(
+                    title: itemCount == 1 ? "Exporting 1 photo" : "Exporting \(itemCount) photos",
+                    itemCount: itemCount))
+        case .share, .libraryDrag:
+            break
+        }
+        jobs[id] = job
         return id
     }
 
@@ -165,6 +177,8 @@ final class ExportCoordinator {
     /// Removes exactly this job. Calling it again, or for a job shutdown already cleared, is a no-op.
     func finishJob(_ id: ExportJobID, outcome: ExportJobOutcome = .completed) {
         guard let job = jobs.removeValue(forKey: id) else { return }
+        if outcome == .completed { job.background?.report(completed: job.itemCount) }
+        job.background?.finish(success: outcome == .completed)
         lastFinishedJob = ExportJobRecord(id: id, kind: job.kind, outcome: outcome)
     }
 
@@ -178,7 +192,8 @@ final class ExportCoordinator {
         jobs[id]?.cancel?()
     }
 
-    /// Runs `operation` as a registered job and returns its result. Cancelling the caller cancels
+    /// Runs `operation` as a registered job and returns its result. A suspension that breaks an
+    /// export runs it again in the foreground, so it must leave nothing behind when it throws. Cancelling the caller cancels
     /// the job, and shutdown cancels and awaits it. Throws `ExportJobBusyError` when refused; the
     /// refusal's status (busy, or quitting) is announced by `admitJob`.
     func runJob<Result: Sendable>(
@@ -189,9 +204,15 @@ final class ExportCoordinator {
         guard let id = admitJob(kind, itemCount: itemCount) else {
             throw ExportJobBusyError(isQuitting: isShuttingDown)
         }
+        let background = jobs[id]?.background
         let work = Task { @MainActor [weak self] in
             do {
-                let value = try await operation()
+                let value =
+                    if let background {
+                        try await background.run(operation)
+                    } else {
+                        try await operation()
+                    }
                 try Task.checkCancellation()
                 self?.finishJob(id)
                 return value
@@ -846,7 +867,11 @@ final class ExportCoordinator {
             if hasDestinationScope { folder.stopAccessingSecurityScopedResource() }
         }
 
+        let background = jobs[jobID]?.background
+
         for (item, snapshot) in zip(operationItems, snapshots) {
+            // Held here while backgrounded without a grant; a cancellation is seen just below.
+            try? await background?.waitUntilRunnable()
             guard !Task.isCancelled, !isCancellationRequested(jobID) else {
                 cancelled = true
                 break
@@ -899,26 +924,35 @@ final class ExportCoordinator {
                     }
                     var interval = KromoraObservability.begin(.export, source: source, quality: .export)
                     defer { interval.end() }
-                    if options.content == .originalBundle {
-                        try await writeOriginalBundle(
-                            source: source, assetID: itemAssetID, document: itemDocument,
-                            lut: itemLUT,
-                            sourceName: OriginalSettingsBundle.originalName(item.name, source: source),
-                            to: dest)
+                    // Leaves nothing at `dest` when it throws, so a suspended item can be redone.
+                    let render: @MainActor @Sendable () async throws -> Void = {
+                        [self, exportEngine] in
+                        if options.content == .originalBundle {
+                            try await writeOriginalBundle(
+                                source: source, assetID: itemAssetID, document: itemDocument,
+                                lut: itemLUT,
+                                sourceName: OriginalSettingsBundle.originalName(item.name, source: source),
+                                to: dest)
+                        } else {
+                            try await Self.export(RenderRequest(
+                                source: source, assetID: itemAssetID, document: itemDocument,
+                                lut: itemLUT, quality: .export,
+                                output: .encoded(
+                                    format: options.format, quality: CGFloat(options.quality)
+                                ),
+                                space: options.colorSpace,
+                                exportOptions: options
+                            ), using: exportEngine, to: dest, beforeCommit: {
+                                guard !self.isCancellationRequested(jobID) else {
+                                    throw CancellationError()
+                                }
+                            })
+                        }
+                    }
+                    if let background {
+                        try await background.run(render)
                     } else {
-                        try await Self.export(RenderRequest(
-                            source: source, assetID: itemAssetID, document: itemDocument,
-                            lut: itemLUT, quality: .export,
-                            output: .encoded(
-                                format: options.format, quality: CGFloat(options.quality)
-                            ),
-                            space: options.colorSpace,
-                            exportOptions: options
-                        ), using: exportEngine, to: dest, beforeCommit: {
-                            guard !self.isCancellationRequested(jobID) else {
-                                throw CancellationError()
-                            }
-                        })
+                        try await render()
                     }
                     committed = true
                     try Task.checkCancellation()
@@ -975,6 +1009,7 @@ final class ExportCoordinator {
             let done = exported + failed
             batchCompleted = done
             batchProgress = Double(done) / Double(total)
+            background?.report(completed: done)
             onStatus?("Exporting \(done) of \(total)…")
         }
 

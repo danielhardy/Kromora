@@ -51,6 +51,16 @@ and `importOriginals` are heavy.
 Running jobs are re-evaluated only at **item boundaries**, so a suspension never abandons a
 half-written item; the in-flight item completes (or is discarded on hard expiration).
 
+Production status (P4-23 / KRMA-1366): `BackgroundJobCoordinator` gives each accepted single,
+batch and bundle export its lifecycle ownership. Continued processing is off
+(`BackgroundContinuationPolicy.isEnabledByDefault`), so a backgrounded job holds before its next
+item, redoes an item the suspension broke, and continues on the foreground return; the export
+ledger covers process death (a single export is recorded only once its file is committed).
+Expiration abandons the item in flight. `UIKitContinuedProcessing` compiles but is never asked;
+enabling it also needs `<bundle id>.export.*` in `BGTaskSchedulerPermittedIdentifiers` and the GPU
+entitlement (B5-02/B5-03). Library transfers request no grant: they report no progress, so they
+rely on process suspension and their own ledger records.
+
 ## Per-process resource accounting
 
 - **Reservations:** each running job holds its item peak (`JobSpec.peakBytes`) until it leaves

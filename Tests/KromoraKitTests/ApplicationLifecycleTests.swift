@@ -82,6 +82,21 @@ final class ApplicationLifecycleTests: TempDirectoryTestCase {
         }
     }
 
+    func testRunningJobsHearBackgroundAndForegroundSynchronously() async throws {
+        let harness = makeCoordinator()
+        var events: [String] = []
+        harness.coordinator.onBackgrounded = { events.append("background") }
+        harness.coordinator.onForegrounded = { events.append("foreground") }
+
+        harness.lifecycle.send(.didResignActive)
+        XCTAssertEqual(events, [])
+        harness.lifecycle.send(.didEnterBackground)
+        XCTAssertEqual(events, ["background"])
+        harness.lifecycle.send(.willEnterForeground)
+        XCTAssertEqual(events, ["background", "foreground"])
+        await harness.coordinator.shutdown()
+    }
+
     func testBackgroundClosesAdmissionRunsCheckpointThenForegroundReopensAfterVerification()
         async throws
     {
