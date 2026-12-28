@@ -317,6 +317,15 @@ final class ExportCoordinator {
         }
     }
 
+    /// Receipts a resumable batch records while it runs.
+    struct BatchJournal {
+        /// The revisions resolved at admission, reported before the first render. A nil document is
+        /// an item whose edit or Look could not be resolved.
+        let admitted: @MainActor ([(assetID: PhotoAssetID?, document: EditDocument?)]) -> Void
+        /// An item was written or failed, by its position in the batch.
+        let settled: @MainActor (Int, BatchItemResult) -> Void
+    }
+
     // MARK: - Naming
 
     // Pure and `nonisolated`: the batch loop needs them off the main actor.
@@ -703,14 +712,16 @@ final class ExportCoordinator {
         document: EditDocument,
         lut: CubeLUT?,
         options: ExportOptions,
-        to folder: URL
+        to folder: URL,
+        journal: BatchJournal? = nil
     ) async -> BatchOutcome {
         guard let jobID = admitJob(.batch, itemCount: items.count) else {
             return BatchOutcome(exported: 0, failed: items.count, total: items.count)
         }
         let task = Task {
             await performBatchExport(
-                items, document: document, lut: lut, options: options, to: folder, jobID: jobID
+                items, document: document, lut: lut, options: options, to: folder, jobID: jobID,
+                journal: journal
             )
         }
         attach(task, to: jobID)
@@ -731,7 +742,8 @@ final class ExportCoordinator {
         to folder: URL,
         access: SecurityScopedResourceAccess? = nil,
         jobID admittedJob: ExportJobID? = nil,
-        singleOutputName: String? = nil
+        singleOutputName: String? = nil,
+        journal: BatchJournal? = nil
     ) async -> BatchOutcome {
         defer { access?.release() }
         do {
@@ -772,6 +784,8 @@ final class ExportCoordinator {
                 snapshots.append((assetID, .failure(error)))
             }
         }
+        journal?.admitted(
+            snapshots.map { (assetID: $0.0, document: try? $0.1.get().0) })
         let total = operationItems.count
         onStatus?("Exporting 0 of \(total)…")
 
@@ -781,7 +795,14 @@ final class ExportCoordinator {
         var editedExportCount = 0
         var failures: [ItemFailure] = []
         var cancelled = false
-        var itemResults: [BatchItemResult] = []
+        var itemResults: [BatchItemResult] = [] {
+            didSet {
+                guard itemResults.count > oldValue.count, let result = itemResults.last,
+                    result.state != .notStarted
+                else { return }
+                journal?.settled(itemResults.count - 1, result)
+            }
+        }
 
         // Reserve destinations in selection order before each render starts. The batch remains
         // serial to keep at most one full-resolution raster and encoded Data alive, while the

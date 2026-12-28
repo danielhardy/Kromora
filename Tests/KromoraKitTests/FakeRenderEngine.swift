@@ -177,6 +177,8 @@ actor FakeRenderEngine: RenderEngining {
 
     /// Swap in a failure to exercise the caller's error path.
     var shouldFailEncode = false
+
+    func failEncoding(_ fails: Bool) { shouldFailEncode = fails }
     private var encodedDataByFormat: [ExportFormat: Data] = [:]
     /// Test-only paths that create a staging file before failing or being cancelled.
     private var failAfterWritingPartialStagingFile = false

@@ -694,6 +694,17 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(
             app.cells["Save to Files"].waitForExistence(timeout: 10),
             "Files and sharing receive the rendered files.")
+
+        // Killed with the files undelivered, the next launch offers them again without re-rendering.
+        app.terminate()
+        app.launchArguments = Array(app.launchArguments.prefix(2))
+        app.launch()
+        XCTAssertTrue(
+            app.navigationBars["Batch Results"].waitForExistence(timeout: 60),
+            "The unfinished export reappears.")
+        XCTAssertEqual(element("mobile-batch-summary").label, "2 exported, 0 failed")
+        XCTAssertTrue(app.buttons["mobile-batch-add-to-photos"].exists)
+        app.buttons["Done"].tap()
     }
 
     func testSingleImageExportShowsOptionsAndStagesTheRender() throws {

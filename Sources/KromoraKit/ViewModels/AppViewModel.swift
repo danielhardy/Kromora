@@ -1155,7 +1155,8 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         )
         self.exportDelivery = native.exportDelivery
         self.exportWorkflow = ExportWorkflowCoordinator(
-            export: self.export, delivery: native.exportDelivery, shareRoot: shareRoot
+            export: self.export, delivery: native.exportDelivery, shareRoot: shareRoot,
+            ledger: ExportJobLedger.appDefault
         )
         self.previewCoordinator = PreviewCoordinator(engine: engine, scheduler: workScheduler)
         let previewFrameStore = LatestPreviewFrameStore(
@@ -5101,6 +5102,10 @@ extension AppViewModel: ExportWorkflowDestination {
         selectedOnly ? exportTargetRequest : batchExportRequest
     }
 
+    var exportLibraryID: UUID? { portableLibrary?.libraryID }
+    func currentExportURL(for identity: PortablePhotoIdentity) async -> URL? {
+        try? await portableLibrary?.materializedAsset(for: identity.assetID).url
+    }
     func setExportStatus(_ message: String) { statusMessage = message }
     func presentExportError(_ message: String) { presentError(message) }
 }

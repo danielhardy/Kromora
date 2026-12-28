@@ -26,6 +26,8 @@ struct StagedSingleExport: Sendable, Equatable {
     let options: ExportOptions
     let fileName: String
     let fileURL: URL
+    /// The resumable record of this file, when the platform keeps one.
+    var jobID: UUID? = nil
 }
 
 /// The photo's edit names a Look that is not available to render.
@@ -50,6 +52,15 @@ protocol ExportWorkflowDestination: AnyObject {
     func exportBatchRequest(selectedOnly: Bool) -> ExportBatchRequest
     func setExportStatus(_ message: String)
     func presentExportError(_ message: String)
+    /// The open library, which a resumable job belongs to.
+    var exportLibraryID: UUID? { get }
+    /// Where a library photo's original is now, for a job recorded by an earlier launch.
+    func currentExportURL(for identity: PortablePhotoIdentity) async -> URL?
+}
+
+extension ExportWorkflowDestination {
+    var exportLibraryID: UUID? { nil }
+    func currentExportURL(for identity: PortablePhotoIdentity) async -> URL? { nil }
 }
 
 /// One rendered batch waiting for delivery. `index` is the item's position in the outcome.
@@ -64,12 +75,17 @@ struct StagedBatchExport: Identifiable {
     let files: [File]
     let format: ExportFormat
     let outcome: ExportCoordinator.BatchOutcome
+    /// The resumable record of this batch, when the platform keeps one.
+    var jobID: UUID? = nil
 }
 
 /// What Photos did with each staged file, keyed by item position.
 struct BatchPhotosResult: Equatable {
-    let added: Set<Int>
-    let failures: [Int: String]
+    var added: Set<Int>
+    var failures: [Int: String]
+    /// Interrupted while Photos was working: never added again unless the user says so.
+    var unconfirmed: Set<Int> = []
+    var skipped: Set<Int> = []
 }
 
 /// Owns export entry points: the Share, Edit in External Editor, Copy, and original + settings bundle
@@ -117,17 +133,22 @@ final class ExportWorkflowCoordinator {
     /// Files of the staged batch that Photos has confirmed, so a retry does not add them twice.
     @ObservationIgnored private var batchFilesInPhotos: Set<URL> = []
 
+    /// Records staged exports so they survive a relaunch. Nil keeps them in memory only.
+    let ledger: ExportJobLedger?
+
     init(
         export: ExportCoordinator,
         delivery: any ExportDelivering,
         destination: (any ExportWorkflowDestination)? = nil,
         shareRoot: URL? = nil,
-        stagingRoot: URL = FileManager.default.temporaryDirectory
+        stagingRoot: URL = FileManager.default.temporaryDirectory,
+        ledger: ExportJobLedger? = nil
     ) {
+        self.ledger = ledger
         self.export = export
         self.delivery = delivery
         self.destination = destination
-        self.stagingRoot = stagingRoot
+        self.stagingRoot = ledger?.stagingRoot ?? stagingRoot
         self.shareRoot =
             shareRoot
             ?? FileManager.default.temporaryDirectory
@@ -169,8 +190,14 @@ final class ExportWorkflowCoordinator {
     /// point receives its refusal as its one terminal result.
     func shutdown() {
         externalEditorHandoffURL = nil
-        discardStagedSingleExport()
-        discardStagedBatchExport()
+        // A recorded export stays on disk for the next launch.
+        if ledger == nil {
+            discardStagedSingleExport()
+            discardStagedBatchExport()
+        } else {
+            stagedSingleExport = nil
+            stagedBatchExport = nil
+        }
         for directory in activeShareDirectories {
             try? FileManager.default.removeItem(at: directory)
         }
@@ -236,9 +263,11 @@ final class ExportWorkflowCoordinator {
                 try? FileManager.default.removeItem(at: staged.fileURL.deletingLastPathComponent())
                 return nil
             }
-            stagedSingleExport = staged
-            destination?.setExportStatus("Export ready: \(staged.fileName)")
-            return staged
+            var recorded = staged
+            recorded.jobID = record(staged, request: request)
+            stagedSingleExport = recorded
+            destination?.setExportStatus("Export ready: \(recorded.fileName)")
+            return recorded
         } catch is CancellationError {
             return nil
         } catch {
@@ -251,7 +280,38 @@ final class ExportWorkflowCoordinator {
     func discardStagedSingleExport() {
         guard let staged = stagedSingleExport else { return }
         stagedSingleExport = nil
+        if let jobID = staged.jobID { ledger?.removeExport(jobID) }
         if !filesInPhotosDelivery.contains(staged.fileURL) { removeStagedFile(staged) }
+    }
+
+    /// A single export is recorded once its file is committed; a crash before that leaves only an
+    /// unrecorded directory, which the ledger removes.
+    private func record(_ staged: StagedSingleExport, request: ExportSingleRequest) -> UUID? {
+        guard let ledger else { return nil }
+        let job = LedgerExportJob(
+            libraryID: destination?.exportLibraryID,
+            options: staged.options,
+            directoryName: staged.fileURL.deletingLastPathComponent().lastPathComponent,
+            items: [
+                LedgerExportItem(
+                    name: request.sourceStem ?? request.baseName,
+                    assetID: request.assetID,
+                    document: request.document,
+                    outputName: staged.fileName,
+                    state: .staged)
+            ])
+        return (try? ledger.save(job)) == nil ? nil : job.id
+    }
+
+    /// The receipt written around a Photos call for one recorded item.
+    private func recordPhotos(
+        _ state: LedgerExportItem.State, job id: UUID?, item index: Int, reason: String? = nil
+    ) throws {
+        guard let id else { return }
+        try ledger?.update(id) { job in
+            job.items[index].state = state
+            job.items[index].reason = reason
+        }
     }
 
     private func removeStagedFile(_ staged: StagedSingleExport) {
@@ -294,15 +354,28 @@ final class ExportWorkflowCoordinator {
             // Discarded or replaced while Photos was reading it.
             if staged != stagedSingleExport { removeStagedFile(staged) }
         }
-        let result = try await export.deliverAddOnly(
-            fileURL: staged.fileURL, filename: staged.fileName, format: staged.options.format
-        )
-        guard result.assetAdded else {
-            throw PhotosDeliveryError.assetCreationFailed(
-                "Photos did not confirm that the export was added.")
+        // Without the intent on disk a crash could deliver twice, so nothing is sent without it.
+        try recordPhotos(.addingToPhotos, job: staged.jobID, item: 0)
+        let result: PhotosDeliveryResult
+        do {
+            result = try await export.deliverAddOnly(
+                fileURL: staged.fileURL, filename: staged.fileName, format: staged.options.format
+            )
+            guard result.assetAdded else {
+                throw PhotosDeliveryError.assetCreationFailed(
+                    "Photos did not confirm that the export was added.")
+            }
+        } catch {
+            try? recordPhotos(
+                .photosFailed, job: staged.jobID, item: 0, reason: error.localizedDescription)
+            throw error
         }
+        try? recordPhotos(.inPhotos, job: staged.jobID, item: 0)
         // A newer export may have replaced this one while Photos was working. Leave that one staged.
-        if staged == stagedSingleExport { stagedSingleExport = nil }
+        if staged == stagedSingleExport {
+            stagedSingleExport = nil
+            if let jobID = staged.jobID { ledger?.removeExport(jobID) }
+        }
         destination?.setExportStatus("Added \(staged.fileName) to Photos")
         return result
     }
@@ -320,25 +393,57 @@ final class ExportWorkflowCoordinator {
             throw ExportJobBusyError(isQuitting: export.isShuttingDown)
         }
         discardStagedBatchExport()
-        let directory = stagingRoot.appendingPathComponent(
-            "Kromora Batch Export-\(UUID().uuidString)", isDirectory: true)
+        let directoryName = "Kromora Batch Export-\(UUID().uuidString)"
+        let directory = stagingRoot.appendingPathComponent(directoryName, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        let jobID = ledger == nil ? nil : UUID()
+        let libraryID = destination?.exportLibraryID
+        let journal = jobID.map { id in
+            ExportCoordinator.BatchJournal(
+                admitted: { [ledger] snapshots in
+                    let items = zip(request.items, snapshots).map { item, snapshot in
+                        LedgerExportItem(
+                            name: item.name, url: item.url, bookmarkData: item.bookmarkData,
+                            assetID: snapshot.assetID,
+                            portableIdentity: item.portableIdentity,
+                            document: snapshot.document, state: .pending)
+                    }
+                    try? ledger?.save(
+                        LedgerExportJob(
+                            id: id, libraryID: libraryID, options: options,
+                            directoryName: directoryName, items: items))
+                },
+                settled: { [weak self] index, result in
+                    self?.recordRender(result, job: id, item: index)
+                })
+        }
         let outcome = await export.runBatchExport(
             request.items, document: request.document, lut: request.lut,
-            options: options, to: directory)
+            options: options, to: directory, journal: journal)
         let files = outcome.itemResults.enumerated().compactMap { index, item in
             item.outputName.map {
                 StagedBatchExport.File(index: index, url: directory.appendingPathComponent($0))
             }
         }
+        // With nothing rendered there is no job to resume or retry.
         let staged = StagedBatchExport(
-            directory: directory, files: files, format: options.format, outcome: outcome)
+            directory: directory, files: files, format: options.format, outcome: outcome,
+            jobID: files.isEmpty ? nil : jobID)
+        // Quitting leaves the unrendered items recorded, to be finished after the next launch.
+        if export.isShuttingDown, jobID != nil { return nil }
         guard !Task.isCancelled, !export.isShuttingDown else {
-            try? FileManager.default.removeItem(at: directory)
+            removeBatch(jobID, directory: directory)
             return nil
         }
+        if outcome.cancelled, let jobID {
+            try? ledger?.update(jobID) { job in
+                for index in job.items.indices where job.items[index].state == .pending {
+                    job.items[index].state = .cancelled
+                }
+            }
+        }
         if files.isEmpty {
-            try? FileManager.default.removeItem(at: directory)
+            removeBatch(jobID, directory: directory)
         } else {
             stagedBatchExport = staged
             destination?.setExportStatus("Export ready: \(files.count) of \(outcome.total)")
@@ -346,11 +451,200 @@ final class ExportWorkflowCoordinator {
         return staged
     }
 
+    private func recordRender(
+        _ result: ExportCoordinator.BatchItemResult, job id: UUID, item index: Int
+    ) {
+        try? ledger?.update(id) { job in
+            job.items[index].state = result.state == .exported ? .staged : .failed
+            job.items[index].outputName = result.outputName
+            job.items[index].reason = result.reason
+        }
+    }
+
+    private func removeBatch(_ jobID: UUID?, directory: URL) {
+        if let jobID { ledger?.removeExport(jobID) }
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    // MARK: - Resume
+
+    /// The oldest export an earlier launch left unfinished in the open library.
+    func resumableExport() -> LedgerExportJob? {
+        ledger?.exports.first { job in
+            job.libraryID == destination?.exportLibraryID
+                && job.id != stagedBatchExport?.jobID && job.id != stagedSingleExport?.jobID
+        }
+    }
+
+    /// Reconciles a recorded export with its staging directory and renders only what is still
+    /// pending. Nothing is delivered here. `retryingFailed` also renders the failed and cancelled
+    /// items again. Nil when the job is gone or quitting interrupted it.
+    func resumeExport(
+        _ jobID: UUID, retryingFailed: Bool = false
+    ) async throws -> (staged: StagedBatchExport, photos: BatchPhotosResult)? {
+        guard let ledger, ledger.export(jobID) != nil else { return nil }
+        guard !export.isShuttingDown, !export.isExporting else {
+            throw ExportJobBusyError(isQuitting: export.isShuttingDown)
+        }
+        if stagedBatchExport?.jobID != jobID { discardStagedBatchExport() }
+        guard let job = ledger.export(jobID) else { return nil }
+        let directory = ledger.directory(for: job)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        try ledger.update(jobID) { job in
+            for index in job.items.indices {
+                var item = job.items[index]
+                // Photos was asked and never answered, so only the user can decide.
+                if item.state == .addingToPhotos { item.state = .needsConfirmation }
+                // Already delivered items need no file; anything else is rendered again.
+                if item.state.keepsFile, item.state != .inPhotos, item.state != .photosSkipped,
+                    !(item.outputName.map {
+                        FileManager.default.fileExists(
+                            atPath: directory.appendingPathComponent($0).path)
+                    } ?? false)
+                {
+                    // An unanswered Photos request stays a question even without its file.
+                    if item.state != .needsConfirmation {
+                        item.state = .pending
+                        item.outputName = nil
+                    }
+                }
+                if retryingFailed, item.state == .failed || item.state == .cancelled {
+                    item.state = .pending
+                    item.reason = nil
+                }
+                job.items[index] = item
+            }
+        }
+        guard let reconciled = ledger.export(jobID) else { return nil }
+        removePartialOutputs(of: reconciled, in: directory)
+
+        let pending = reconciled.items.indices.filter { reconciled.items[$0].state == .pending }
+        if !pending.isEmpty {
+            var items: [ExportCoordinator.BatchItem] = []
+            for index in pending {
+                items.append(await batchItem(for: reconciled.items[index]))
+            }
+            let journal = ExportCoordinator.BatchJournal(
+                admitted: { [ledger] snapshots in
+                    try? ledger.update(jobID) { job in
+                        for (index, snapshot) in zip(pending, snapshots)
+                        where job.items[index].document == nil {
+                            job.items[index].document = snapshot.document
+                        }
+                    }
+                },
+                settled: { [weak self] position, result in
+                    self?.recordRender(result, job: jobID, item: pending[position])
+                })
+            let outcome = await export.runBatchExport(
+                items, document: EditDocument(), lut: nil, options: reconciled.options,
+                to: directory, journal: journal)
+            if export.isShuttingDown { return nil }
+            // The sheet closed while this ran: the record stays, so it is offered again.
+            if Task.isCancelled { return nil }
+            if outcome.cancelled {
+                try? ledger.update(jobID) { job in
+                    for index in pending where job.items[index].state == .pending {
+                        job.items[index].state = .cancelled
+                    }
+                }
+            }
+        }
+        guard let finished = ledger.export(jobID) else { return nil }
+        return present(finished, in: directory)
+    }
+
+    /// Forgets a recorded export and removes its staged files.
+    func discardResumableExport(_ jobID: UUID) {
+        if stagedBatchExport?.jobID == jobID {
+            discardStagedBatchExport()
+        } else if let job = ledger?.export(jobID), let directory = ledger?.directory(for: job) {
+            removeBatch(jobID, directory: directory)
+        }
+    }
+
+    /// Removes files no receipt accounts for: partial encodes and outputs committed just before a
+    /// crash, which are rendered again.
+    private func removePartialOutputs(of job: LedgerExportJob, in directory: URL) {
+        let kept = Set(job.items.filter(\.state.keepsFile).compactMap(\.outputName))
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        for name in names where !kept.contains(name) {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+        }
+    }
+
+    private func batchItem(for item: LedgerExportItem) async -> ExportCoordinator.BatchItem {
+        var url = item.url
+        if let identity = item.portableIdentity,
+            let current = await destination?.currentExportURL(for: identity)
+        {
+            url = current
+        }
+        return ExportCoordinator.BatchItem(
+            url: url, data: nil, name: item.name, assetID: item.assetID,
+            portableIdentity: item.portableIdentity, bookmarkData: item.bookmarkData,
+            document: item.document)
+    }
+
+    private func present(
+        _ job: LedgerExportJob, in directory: URL
+    ) -> (staged: StagedBatchExport, photos: BatchPhotosResult) {
+        var files: [StagedBatchExport.File] = []
+        var inPhotos: Set<URL> = []
+        var photos = BatchPhotosResult(added: [], failures: [:])
+        var results: [ExportCoordinator.BatchItemResult] = []
+        for (index, item) in job.items.enumerated() {
+            let url = item.outputName.map { directory.appendingPathComponent($0) }
+            if item.state.keepsFile, let url, FileManager.default.fileExists(atPath: url.path) {
+                files.append(.init(index: index, url: url))
+            }
+            switch item.state {
+            case .inPhotos:
+                photos.added.insert(index)
+                if let url { inPhotos.insert(url) }
+            case .photosFailed: photos.failures[index] = item.reason ?? "Photos did not add it."
+            case .needsConfirmation: photos.unconfirmed.insert(index)
+            case .photosSkipped: photos.skipped.insert(index)
+            default: break
+            }
+            let state: ExportCoordinator.BatchItemResult.State =
+                item.state.keepsFile ? .exported : item.state == .failed ? .failed : .notStarted
+            results.append(
+                .init(
+                    name: item.name, state: state,
+                    outputName: item.state.keepsFile ? item.outputName : nil,
+                    reason: item.state.keepsFile ? nil : item.reason ?? "Cancelled"))
+        }
+        let outcome = ExportCoordinator.BatchOutcome(
+            exported: results.filter { $0.state == .exported }.count,
+            failed: results.filter { $0.state == .failed }.count,
+            total: results.count,
+            cancelled: job.items.contains { $0.state == .cancelled },
+            itemResults: results)
+        let staged = StagedBatchExport(
+            directory: directory, files: files, format: job.options.format, outcome: outcome,
+            jobID: job.id)
+        stagedBatchExport = staged
+        batchFilesInPhotos = inPhotos
+        return (staged, photos)
+    }
+
+    /// The user's answer for an item whose Photos delivery was interrupted: allow it to be added
+    /// again, or leave it out. Nothing is delivered by this call.
+    func resolveUnconfirmedPhotos(_ staged: StagedBatchExport, item index: Int, retry: Bool) {
+        guard staged.id == stagedBatchExport?.id, let jobID = staged.jobID,
+            ledger?.export(jobID)?.items[index].state == .needsConfirmation
+        else { return }
+        try? recordPhotos(retry ? .staged : .photosSkipped, job: jobID, item: index)
+    }
+
     /// Releases the staged batch after delivery or cancellation.
     func discardStagedBatchExport() {
         guard let staged = stagedBatchExport else { return }
         stagedBatchExport = nil
         batchFilesInPhotos = []
+        if let jobID = staged.jobID { ledger?.removeExport(jobID) }
         if batchInPhotosDelivery != staged.id {
             try? FileManager.default.removeItem(at: staged.directory)
         }
@@ -377,13 +671,25 @@ final class ExportWorkflowCoordinator {
         }
         var added: Set<Int> = []
         var failures: [Int: String] = [:]
+        var unconfirmed: Set<Int> = []
+        var skipped: Set<Int> = []
         for file in staged.files {
             guard staged.id == stagedBatchExport?.id else { break }
             if batchFilesInPhotos.contains(file.url) {
                 added.insert(file.index)
                 continue
             }
+            switch staged.jobID.flatMap({ ledger?.export($0)?.items[file.index].state }) {
+            case .needsConfirmation:
+                unconfirmed.insert(file.index)
+                continue
+            case .photosSkipped:
+                skipped.insert(file.index)
+                continue
+            default: break
+            }
             do {
+                try recordPhotos(.addingToPhotos, job: staged.jobID, item: file.index)
                 let result = try await export.deliverAddOnly(
                     fileURL: file.url, filename: file.url.lastPathComponent, format: staged.format)
                 guard result.assetAdded else {
@@ -391,16 +697,24 @@ final class ExportWorkflowCoordinator {
                         "Photos did not confirm that the export was added.")
                 }
                 added.insert(file.index)
+                try? recordPhotos(.inPhotos, job: staged.jobID, item: file.index)
                 if staged.id == stagedBatchExport?.id { batchFilesInPhotos.insert(file.url) }
             } catch {
                 failures[file.index] = error.localizedDescription
+                try? recordPhotos(
+                    .photosFailed, job: staged.jobID, item: file.index,
+                    reason: error.localizedDescription)
             }
         }
         destination?.setExportStatus("Added \(added.count) of \(staged.files.count) to Photos")
-        if failures.isEmpty, added.count == staged.files.count, staged.id == stagedBatchExport?.id {
+        if failures.isEmpty, unconfirmed.isEmpty, added.count + skipped.count == staged.files.count,
+            !staged.outcome.itemResults.contains(where: { $0.state == .failed }) || staged.jobID == nil,
+            staged.id == stagedBatchExport?.id
+        {
             discardStagedBatchExport()
         }
-        return BatchPhotosResult(added: added, failures: failures)
+        return BatchPhotosResult(
+            added: added, failures: failures, unconfirmed: unconfirmed, skipped: skipped)
     }
 
     /// The Files and sharing counterpart of `finishStagedSingleExport`.

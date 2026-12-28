@@ -124,10 +124,14 @@
                     MobileBatchExportSheet(
                         request: presentation.request,
                         export: viewModel.export,
-                        workflow: viewModel.exportWorkflow
+                        workflow: viewModel.exportWorkflow,
+                        resume: presentation.resume
                     )
                     .presentationDetents([.medium, .large])
                 }
+            }
+            .task(id: launch.viewModel.map(ObjectIdentifier.init)) {
+                await offerInterruptedExport()
             }
             .sheet(isPresented: $isManagingLibraries) {
                 LocalLibraryManagerView(launch: launch)
@@ -168,6 +172,19 @@
                     .presentationDetents([.medium, .large])
                 }
             }
+        }
+
+        /// Shows an export an earlier launch did not finish, once its library is open.
+        private func offerInterruptedExport() async {
+            guard let viewModel = launch.viewModel else { return }
+            await launch.waitForLibraryOpen()
+            guard !Task.isCancelled, launch.viewModel === viewModel,
+                batchExportPresentation == nil,
+                let job = viewModel.exportWorkflow.resumableExport()
+            else { return }
+            batchExportPresentation = BatchExportPresentation(
+                request: ExportBatchRequest(items: [], document: EditDocument(), lut: nil),
+                resume: job)
         }
 
         #if DEBUG

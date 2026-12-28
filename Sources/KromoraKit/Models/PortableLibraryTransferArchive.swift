@@ -45,22 +45,33 @@ struct PortableLibraryTransferArchive {
         case invalid, integrity, insufficientSpace, destinationExists, cancelled
     }
 
-    /// Writes a verified snapshot to a new archive using a sibling temporary file and atomic
-    /// publication. Existing destinations are never replaced.
+    /// The sibling files an export creates before publication, so a job interrupted by a crash can
+    /// remove exactly its own.
+    static func partialURLs(for transactionID: UUID, destination: URL) -> [URL] {
+        let folder = destination.deletingLastPathComponent()
+        return [
+            folder.appendingPathComponent(
+                ".kromora-transfer-snapshot-\(transactionID.uuidString).kromoralibrary",
+                isDirectory: true),
+            folder.appendingPathComponent(".kromora-transfer-\(transactionID.uuidString).staging"),
+        ]
+    }
+
     /// Captures an open library under its existing writer lease so foreground editing sessions
     /// can export without releasing ownership or racing accepted mutations.
     @discardableResult
     static func export(
         package: PortableLibraryPackage, holding lease: PortablePackageLease, to destination: URL,
+        transactionID: UUID = UUID(),
         isCancelled: @Sendable () -> Bool = { false }
     ) throws -> PortableLibrarySnapshotIdentity {
-        let snapshot = destination.deletingLastPathComponent().appendingPathComponent(
-            ".kromora-transfer-snapshot-\(UUID().uuidString).kromoralibrary",
-            isDirectory: true)
+        let snapshot = partialURLs(for: transactionID, destination: destination)[0]
         defer { try? FileManager.default.removeItem(at: snapshot) }
         let captured = try PortableLibraryBackup.run(
             package: package, holding: lease, to: snapshot, isCancelled: isCancelled)
-        let exported = try export(snapshotAt: snapshot, to: destination, isCancelled: isCancelled)
+        let exported = try export(
+            snapshotAt: snapshot, to: destination, transactionID: transactionID,
+            isCancelled: isCancelled)
         guard captured.checkpointDigest == exported.checkpointDigest else {
             throw Failure.integrity
         }
@@ -72,6 +83,7 @@ struct PortableLibraryTransferArchive {
     @discardableResult
     static func export(
         snapshotAt root: URL, to destination: URL,
+        transactionID: UUID = UUID(),
         isCancelled: @Sendable () -> Bool = { false },
         capacityProvider: CapacityProvider = volumeCapacity,
         afterInventoryVerification: @Sendable () throws -> Void = {},
@@ -104,8 +116,7 @@ struct PortableLibraryTransferArchive {
                 }
             }
         }
-        let staging = destination.deletingLastPathComponent().appendingPathComponent(
-            ".kromora-transfer-\(UUID().uuidString).staging")
+        let staging = partialURLs(for: transactionID, destination: destination)[1]
         guard fm.createFile(atPath: staging.path, contents: nil) else { throw Failure.invalid }
         defer { try? fm.removeItem(at: staging) }
         let output = try FileHandle(forWritingTo: staging)

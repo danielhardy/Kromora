@@ -23,19 +23,17 @@ struct LocalLibraryManagerView: View {
     @State private var storageBytes: [UUID: Int64] = [:]
     @State private var availableBytes: Int64?
     @State private var cleanCacheSize: Int64 = 0
-    @State private var transferTask: Task<Void, Never>?
     @State private var transferMessage: String?
     @State private var transferError: String?
     @State private var pendingRestore: (LibraryTransferService.PreparedImport, UUID?, Bool)?
     @State private var restoreConfirmation = false
     @State private var retryAction: TransferRetryAction = .importArchive
-    @State private var transferService: LibraryTransferService
     @State private var exportEstimateText: String?
 
-    init(launch: AppLaunch) {
-        self.launch = launch
-        _transferService = State(
-            initialValue: LibraryTransferService(registry: launch.localLibraryRegistry))
+    private var transferService: LibraryTransferService { launch.libraryTransfers }
+    private var transferTask: Task<Void, Never>? {
+        get { transferService.activeTask }
+        nonmutating set { transferService.activeTask = newValue }
     }
 
     private var registry: LocalLibraryRegistry { launch.localLibraryRegistry }
@@ -52,7 +50,10 @@ struct LocalLibraryManagerView: View {
             }
             .navigationTitle("Manage Libraries")
             .tint(KromoraTheme.primaryAccent)
-            .task { await refresh() }
+            .task {
+                transferService.reconcileInterrupted()
+                await refresh()
+            }
             .alert(
                 "Rename Library",
                 isPresented: Binding(get: { renameID != nil }, set: { if !$0 { renameID = nil } })
@@ -88,9 +89,21 @@ struct LocalLibraryManagerView: View {
         }
     }
 
+    /// A Mac panel returns a URL whose scope is already started; the iOS picker's is not.
+    private static func access(to url: URL) -> SecurityScopedResourceAccess {
+        #if os(macOS)
+            .systemGranted(for: url)
+        #else
+            .startAccessing(url) ?? .systemGranted(for: url, stop: { _ in })
+        #endif
+    }
+
     private var transferSection: some View {
         Section("Verified transfer") {
-            if let transferMessage {
+            // A transfer outlives this view, so a reopened one still shows it and can cancel it.
+            if let transferMessage = transferMessage
+                ?? (transferTask == nil ? nil : transferService.message)
+            {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(transferMessage)
                     if let transferError {
@@ -103,6 +116,7 @@ struct LocalLibraryManagerView: View {
                     }
                 }
             }
+            ForEach(transferService.interrupted) { job in interruptedRow(job) }
             Button("Export Active Library…", systemImage: "square.and.arrow.up") {
                 Task { await chooseExportDestination() }
             }
@@ -117,6 +131,45 @@ struct LocalLibraryManagerView: View {
                 Text(exportEstimateText)
                     .font(.caption).foregroundStyle(.secondary)
             }
+        }
+    }
+
+    private func interruptedRow(_ job: LedgerTransferJob) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(job.kind == .export ? "Unfinished export" : "Unfinished import")
+            Text(job.failure ?? "").font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Button("Retry") { retryInterrupted(job) }
+                    .accessibilityIdentifier("transfer-retry-interrupted")
+                Button("Discard", role: .destructive) { transferService.discardInterrupted(job.id) }
+            }
+            .buttonStyle(.borderless)
+            .disabled(transferTask != nil)
+        }
+    }
+
+    private func retryInterrupted(_ job: LedgerTransferJob) {
+        let session = launch.viewModel?.portableLibrary
+        transferError = nil
+        transferMessage = "Retrying transfer…"
+        transferTask = Task {
+            do {
+                if let staged = try await transferService.retry(
+                    job.id, package: session?.package, lease: session?.lease,
+                    activePackageURL: launch.viewModel?.portablePackageURL,
+                    isCancelled: { Task.isCancelled })
+                {
+                    pendingRestore = (
+                        staged, staged.matchingInstanceID, staged.isIdenticalToRegisteredCopy
+                    )
+                    restoreConfirmation = true
+                }
+                transferMessage = transferService.message
+            } catch {
+                reportTransferFailure(error)
+            }
+            transferTask = nil
+            await refresh()
         }
     }
 
@@ -164,7 +217,7 @@ struct LocalLibraryManagerView: View {
                 LibraryTransferService.uniqueExportName(for: activeID))
             accessURL = folder
         #endif
-        let access = SecurityScopedResourceAccess.systemGranted(for: accessURL)
+        let access = Self.access(to: accessURL)
         transferError = nil
         transferMessage = "Exporting and verifying library…"
         retryAction = .export
@@ -190,7 +243,7 @@ struct LocalLibraryManagerView: View {
                 title: "Import Verified Library", allowedContentTypes: [.data],
                 allowsMultipleSelection: false, startingAt: nil), let archive = urls.first
         else { return }
-        let access = SecurityScopedResourceAccess.systemGranted(for: archive)
+        let access = Self.access(to: archive)
         transferError = nil
         transferMessage = "Checking archive and available space…"
         retryAction = .importArchive
@@ -249,7 +302,7 @@ struct LocalLibraryManagerView: View {
     }
 
     private func discardPendingRestore() {
-        pendingRestore?.0.discard()
+        if let prepared = pendingRestore?.0 { transferService.cancel(prepared) }
         pendingRestore = nil
     }
 

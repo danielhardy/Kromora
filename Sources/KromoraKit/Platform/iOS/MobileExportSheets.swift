@@ -11,6 +11,8 @@
     struct BatchExportPresentation: Identifiable {
         let id = UUID()
         let request: ExportWorkflowCoordinator.BatchRequest
+        /// Set to finish an export an earlier launch left behind; the request is then unused.
+        var resume: LedgerExportJob? = nil
     }
 
     /// The option state of both export sheets, so their formats, sizes, naming and metadata
@@ -166,6 +168,7 @@
         let request: ExportWorkflowCoordinator.BatchRequest
         let export: ExportCoordinator
         let workflow: ExportWorkflowCoordinator
+        var resume: LedgerExportJob? = nil
         @Environment(\.dismiss) private var dismiss
         @State private var fields: ExportFormFields
         @State private var isRunning = false
@@ -181,11 +184,13 @@
         init(
             request: ExportWorkflowCoordinator.BatchRequest,
             export: ExportCoordinator,
-            workflow: ExportWorkflowCoordinator
+            workflow: ExportWorkflowCoordinator,
+            resume: LedgerExportJob? = nil
         ) {
             self.request = request
             self.export = export
             self.workflow = workflow
+            self.resume = resume
             _fields = State(
                 initialValue: ExportFormFields(
                     format: export.lastUsedFormat,
@@ -198,8 +203,10 @@
                 Group {
                     if let staged {
                         results(staged)
-                    } else if isRunning {
+                    } else if isRunning || (resume != nil && failure == nil) {
                         progress
+                    } else if resume != nil {
+                        resumeFailure
                     } else {
                         optionsForm
                     }
@@ -220,8 +227,15 @@
                             }
                         }
                         ToolbarItem(placement: .confirmationAction) {
-                            Button(isRunning ? "Exporting…" : "Export") { startExport() }
-                                .disabled(isRunning || request.items.isEmpty)
+                            if let resume {
+                                Button(isRunning ? "Exporting…" : "Retry") {
+                                    startResume(resume.id)
+                                }
+                                .disabled(isRunning)
+                            } else {
+                                Button(isRunning ? "Exporting…" : "Export") { startExport() }
+                                    .disabled(isRunning || request.items.isEmpty)
+                            }
                         }
                     } else {
                         ToolbarItem(placement: .confirmationAction) {
@@ -243,14 +257,30 @@
                     .ignoresSafeArea()
                 }
             }
+            .task {
+                if let resume, staged == nil { startResume(resume.id) }
+            }
             .onDisappear {
                 exportTask?.cancel()
                 if staged != nil { workflow.discardStagedBatchExport() }
             }
         }
 
+        private var resumeFailure: some View {
+            Form {
+                Section {
+                    Label(failure ?? "", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.red)
+                    Button("Discard Export", role: .destructive) {
+                        if let resume { workflow.discardResumableExport(resume.id) }
+                        dismiss()
+                    }
+                }
+            }
+        }
+
         private var sheetTitle: String {
-            let count = request.items.count
+            let count = resume?.items.count ?? request.items.count
             return count == 1 ? "Export 1 Photo" : "Export \(count) Photos"
         }
 
@@ -295,6 +325,7 @@
                         Label(deliveryFailure, systemImage: "exclamationmark.triangle")
                             .foregroundStyle(.red)
                     }
+                    unconfirmedRows(result)
                     if isDelivered {
                         Label("Delivered", systemImage: "checkmark.circle")
                     } else if !result.files.isEmpty {
@@ -309,6 +340,17 @@
                         }
                         .disabled(isDeliveringToPhotos)
                         .accessibilityIdentifier("mobile-batch-deliver")
+                    }
+                }
+                if !isDelivered, outcome.failed > 0 || outcome.cancelled,
+                    let jobID = result.jobID
+                {
+                    Section {
+                        Button("Retry Unfinished Photos", systemImage: "arrow.clockwise") {
+                            startResume(jobID, retryingFailed: true)
+                        }
+                        .disabled(isDeliveringToPhotos)
+                        .accessibilityIdentifier("mobile-batch-retry")
                     }
                 }
                 Section("Photos") {
@@ -327,6 +369,10 @@
                 detail += " — not added to Photos: \(photosError)"
             } else if photos?.added.contains(index) == true {
                 detail += " — added to Photos"
+            } else if photos?.unconfirmed.contains(index) == true {
+                detail += " — needs confirmation"
+            } else if photos?.skipped.contains(index) == true {
+                detail += " — skipped for Photos"
             }
             return VStack(alignment: .leading, spacing: 3) {
                 Label(
@@ -336,6 +382,58 @@
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("mobile-batch-item-\(index)")
+        }
+
+        /// Items whose Photos delivery was interrupted. Only the user can have them added again.
+        @ViewBuilder
+        private func unconfirmedRows(_ result: StagedBatchExport) -> some View {
+            ForEach((photos?.unconfirmed ?? []).sorted(), id: \.self) { index in
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(
+                        "\(result.outcome.itemResults[index].name) needs confirmation",
+                        systemImage: "questionmark.circle")
+                    Text("It may already be in Photos. Check there before adding it again.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        Button("Add Again") { resolve(result, index, retry: true) }
+                            .accessibilityIdentifier("mobile-batch-confirm-retry-\(index)")
+                        Button("Skip") { resolve(result, index, retry: false) }
+                            .accessibilityIdentifier("mobile-batch-confirm-skip-\(index)")
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(isDeliveringToPhotos)
+                }
+            }
+        }
+
+        private func resolve(_ result: StagedBatchExport, _ index: Int, retry: Bool) {
+            workflow.resolveUnconfirmedPhotos(result, item: index, retry: retry)
+            photos?.unconfirmed.remove(index)
+            if retry { addToPhotos(result) } else { photos?.skipped.insert(index) }
+        }
+
+        private func startResume(_ jobID: UUID, retryingFailed: Bool = false) {
+            guard !isRunning else { return }
+            isRunning = true
+            failure = nil
+            // The results give way to progress; the files stay with the workflow.
+            staged = nil
+            exportTask = Task { @MainActor in
+                do {
+                    let resumed = try await workflow.resumeExport(
+                        jobID, retryingFailed: retryingFailed)
+                    staged = resumed?.staged
+                    photos = resumed?.photos
+                    isDelivered = false
+                    if resumed == nil, !Task.isCancelled {
+                        failure = "This export is no longer available."
+                    }
+                } catch {
+                    failure = error.localizedDescription
+                }
+                isRunning = false
+                exportTask = nil
+            }
         }
 
         private var photosTitle: String {
@@ -368,7 +466,7 @@
                 let delivered = await workflow.deliverStagedBatchToPhotos(result)
                 photos = delivered
                 // With every file in Photos the workflow has released them.
-                isDelivered = delivered.failures.isEmpty
+                isDelivered = delivered.failures.isEmpty && delivered.unconfirmed.isEmpty
                 isDeliveringToPhotos = false
             }
         }

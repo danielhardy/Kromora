@@ -22,6 +22,9 @@ final class AppLaunch {
     @ObservationIgnored private var replacementInProgress = false
     @ObservationIgnored private let instanceRegistry: LocalLibraryRegistry
     var localLibraryRegistry: LocalLibraryRegistry { instanceRegistry }
+    /// Owned for the app's lifetime so a running transfer outlives the sheet that started it.
+    @ObservationIgnored private(set) lazy var libraryTransfers = LibraryTransferService(
+        registry: instanceRegistry, ledger: ExportJobLedger.appDefault)
     @ObservationIgnored private let releaseLibrary: @MainActor (
         AppViewModel, @escaping @MainActor (PersistenceFlushResult) -> SaveFailureChoice
     ) async -> LibraryReleaseOutcome

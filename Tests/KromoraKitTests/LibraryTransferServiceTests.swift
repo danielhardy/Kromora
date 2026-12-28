@@ -34,6 +34,107 @@ final class LibraryTransferServiceTests: TempDirectoryTestCase {
         XCTAssertEqual(try registry.loadSnapshot().entries.count, 2)
     }
 
+    // MARK: - Recorded transfers
+
+    private func ledgerDirectory() -> URL { tempDirectory.appendingPathComponent("Jobs") }
+
+    private func copyLedger(_ label: String) throws -> URL {
+        let copy = tempDirectory.appendingPathComponent("crash-\(label)")
+        try FileManager.default.copyItem(at: ledgerDirectory(), to: copy)
+        return copy
+    }
+
+    func testRestoreInterruptedAtEveryReceiptCreatesExactlyOneCopy() async throws {
+        let archive = try transferArchive(of: try makeLibrary(named: "remote"), named: "remote")
+        let registryRoot = tempDirectory.appendingPathComponent("registry")
+        let registry = LocalLibraryRegistry(rootURL: registryRoot)
+        let ledger = ExportJobLedger(directory: ledgerDirectory())
+        var crashes: [URL] = []
+        ledger.didPersist = { [unowned self] in
+            do { crashes.append(try copyLedger("\(crashes.count)")) } catch { XCTFail("\(error)") }
+        }
+        let service = LibraryTransferService(registry: registry, ledger: ledger)
+        let prepared = try await service.prepareImport(archive: archive)
+        let beforeRestore = try copyLedger("confirm")
+        _ = try await service.completeImport(prepared)
+        XCTAssertTrue(ledger.transfers.isEmpty)
+        XCTAssertEqual(try registry.loadSnapshot().entries.count, 1)
+
+        // The restore published; a crash before the record was removed must not repeat it.
+        let finished = LibraryTransferService(
+            registry: registry, ledger: ExportJobLedger(directory: beforeRestore))
+        finished.reconcileInterrupted()
+        XCTAssertTrue(finished.interrupted.isEmpty)
+        XCTAssertEqual(try registry.loadSnapshot().entries.count, 1)
+
+        // Every earlier boundary retries into an empty registry and ends with one copy.
+        for (index, disk) in crashes.dropLast().enumerated() {
+            let fresh = LocalLibraryRegistry(
+                rootURL: tempDirectory.appendingPathComponent("fresh-\(index)"))
+            let next = ExportJobLedger(directory: disk)
+            let retrying = LibraryTransferService(registry: fresh, ledger: next)
+            retrying.reconcileInterrupted()
+            let job = try XCTUnwrap(retrying.interrupted.first)
+            if let again = try await retrying.retry(job.id) {
+                _ = try await retrying.completeImport(again)
+            }
+            XCTAssertEqual(try fresh.loadSnapshot().entries.count, 1)
+            XCTAssertTrue(next.transfers.isEmpty)
+            XCTAssertEqual(
+                try FileManager.default.contentsOfDirectory(atPath: next.stagingRoot.path), [])
+        }
+    }
+
+    func testInterruptedExportRemovesPartialsAndRevokedAccessStaysRetryable() async throws {
+        let package = try makeLibrary(named: "source")
+        let registry = LocalLibraryRegistry(
+            rootURL: tempDirectory.appendingPathComponent("registry"))
+        let folder = tempDirectory.appendingPathComponent("chosen", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let destination = folder.appendingPathComponent("out.kromoratransfer")
+        let ledger = ExportJobLedger(directory: ledgerDirectory())
+        var job = LedgerTransferJob(
+            kind: .export, accessURL: folder, fileName: destination.lastPathComponent)
+        job.libraryID = package.manifest.libraryID
+        try ledger.save(job)
+        for partial in PortableLibraryTransferArchive.partialURLs(
+            for: job.id, destination: destination)
+        {
+            try Data("partial".utf8).write(to: partial)
+        }
+
+        let revoked = LibraryTransferService(
+            registry: registry, ledger: ledger, accessProvider: { _ in nil })
+        revoked.reconcileInterrupted()
+        XCTAssertEqual(revoked.interrupted.map(\.id), [job.id])
+        let lease = try PortablePackageLease.acquire(at: package.rootURL)
+        defer { try? lease.release() }
+        do {
+            try await revoked.retry(job.id, package: package, lease: lease)
+            XCTFail("A revoked destination cannot be written")
+        } catch {
+            XCTAssertEqual(error as? PortableLibraryTransferError, .accessLost)
+        }
+        XCTAssertEqual(revoked.interrupted.map(\.id), [job.id], "still retryable")
+
+        let granted = LibraryTransferService(registry: registry, ledger: ledger)
+        granted.reconcileInterrupted()
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])
+        try await granted.retry(job.id, package: package, lease: lease)
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: folder.path),
+            ["out.kromoratransfer"])
+        XCTAssertTrue(ledger.transfers.isEmpty)
+
+        // A crash after publication is recognized and nothing is exported again.
+        try ledger.save(job)
+        let published = try Data(contentsOf: destination)
+        granted.reconcileInterrupted()
+        XCTAssertTrue(ledger.transfers.isEmpty)
+        XCTAssertTrue(granted.interrupted.isEmpty)
+        XCTAssertEqual(try Data(contentsOf: destination), published)
+    }
+
     private func makeLibrary(named name: String, payload: UInt8 = 0x34) throws
         -> PortableLibraryPackage
     {

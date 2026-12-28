@@ -29,6 +29,7 @@ are not opened as a fallback or alternate authority.
 | App-local instance packages | `LocalLibraryRegistry` + `PortableLibraryPackage` | `~/Library/Application Support/Kromora/Libraries/<instance-id>.kromoralibrary` (the container equivalent on iOS) | The writable local copy of a logical library on this device | The package directory itself remains the portable, transferable artifact |
 | External (Mac-chosen) instance roots | `LocalLibraryRegistry` | The registered package path plus its volume/file identifiers | The existing Mac library choice, recorded as one registry entry per real root | Resolved by bookmark/path identity; a renamed root in the same folder is re-adopted, a replacement at the same path is refused |
 | Launch hints | `LaunchHintsStore` | `~/Library/Application Support/Kromora/LaunchHints.json` | Device-local, bounded, atomically replaced operational hint; safe to delete and regenerate | Excluded from backup; never required to open or navigate the package |
+| Export and transfer job ledger (iOS only) | `ExportJobLedger` | `Application Support/Kromora/Jobs/` in the app container: `ExportJobLedger.json` and `Staging/` | Device-local record of unfinished jobs and their staged files; safe to delete, which only loses the ability to resume | Excluded from backup; never part of a package |
 | Edit revision reads | `EditDocumentStore` (no retained edit values) | In memory only for the duration of a load or save; no production standalone edit database is authoritative | Nothing to rebuild: each load validates and decodes the package's native/XMP revision pair | Not required; edits are restored from package sidecars |
 | GPU/Core Image/Metal render caches and transient render intermediates | `RenderEngine` | Process memory and system cache boundary as applicable | Device-specific and disposable | Never required; recreated on demand |
 | Mask rasters | `MaskStore` | `~/Library/Caches/Kromora/Masks/<asset-hash>/` | Rebuildable device cache; mask recipes remain in edit revisions. One directory per asset (deleting an asset or a batch is one directory delete each, no scan); 2 GiB / 30-day cap with LRU eviction, superseded provider/source variants dropped after 24 h unused, interrupted two-file writes reclaimed after 1 h; trimmed in the background at low priority | Optional; missing or stale rasters are cache misses |
@@ -239,6 +240,25 @@ conflicted record is moved to `Recovery/EditIntents/Conflicts/<operation-uuid>.j
 per-asset intent slot is reused. Conflict records remain available for inspection and are included
 in replay conflict reporting; acknowledging the newer edit does not remove them. A user or future
 recovery flow must explicitly resolve or discard a quarantined conflict.
+
+## Resumable export and transfer jobs
+
+On iOS, staged exports and verified transfers are recorded in a versioned ledger beside, not inside,
+the library packages. The Mac writes exports straight to the chosen folder and keeps no ledger.
+
+- A batch records its admitted edit documents (which name the Looks) before the first render, then one
+  receipt per item. A relaunch renders only `pending` items and removes any staged file without a
+  receipt. A job is offered only while its own library is open.
+- An `addingToPhotos` intent is written before PhotoKit is called; without it nothing is sent. An
+  intent that survives a relaunch becomes `needsConfirmation`, and only the user can add it again or
+  skip it. Nothing is delivered automatically, and add-only access is all that is used.
+- An interrupted export transfer removes its own partial files (named from the job ID) and is
+  retryable after the folder bookmark is revalidated; a published archive counts as complete. A
+  restore fixes its instance ID before it starts, so a retry cannot create a second copy.
+- A corrupt ledger is treated as empty and unowned staging is removed. A ledger written by a newer
+  version is left untouched.
+
+Running these jobs in the background is not part of this contract.
 
 ## Moving or backing up a library
 
