@@ -636,6 +636,47 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
     }
 
     /// The sheet must show its form on the first presentation and stage a real render.
+    func testBatchExportFromLibrarySelectionReportsEachPhoto() throws {
+        let first = try fixtureJPEG(color: .systemIndigo)
+        let second = try fixtureJPEG(color: .systemOrange)
+        app.launchArguments = [
+            "-kromora-ui-test-library", UUID().uuidString,
+            "-kromora-ui-test-import-jpeg", first.base64EncodedString(),
+            "-kromora-ui-test-import-jpeg", second.base64EncodedString(),
+        ]
+        app.launch()
+        let one = gridElement(containing: ["kromora-ui-test-import-1"])
+        let two = gridElement(containing: ["kromora-ui-test-import-2"])
+        XCTAssertTrue(one.waitForExistence(timeout: 30))
+        XCTAssertTrue(two.waitForExistence(timeout: 30))
+        // The import leaves the first photo selected, and selection mode keeps it.
+        app.buttons["Select photos"].tap()
+        two.tap()
+
+        let batch = app.buttons["mobile-batch-export"]
+        XCTAssertTrue(batch.waitForExistence(timeout: 10), "Selection mode offers batch export.")
+        batch.tap()
+        XCTAssertTrue(
+            app.navigationBars["Export 2 Photos"].waitForExistence(timeout: 10),
+            "Both selected photos are admitted.")
+        app.buttons["Export"].tap()
+
+        let summary = element("mobile-batch-summary")
+        XCTAssertTrue(summary.waitForExistence(timeout: 60), "The batch should finish.")
+        XCTAssertEqual(summary.label, "2 exported, 0 failed")
+        for index in 0..<2 {
+            XCTAssertTrue(
+                element("mobile-batch-item-\(index)").waitForExistence(timeout: 5),
+                "Each photo has its own result.")
+        }
+        attachScreenshot(named: "batch-results")
+        XCTAssertTrue(app.buttons["mobile-batch-add-to-photos"].isHittable)
+        app.buttons["mobile-batch-deliver"].tap()
+        XCTAssertTrue(
+            app.cells["Save to Files"].waitForExistence(timeout: 10),
+            "Files and sharing receive the rendered files.")
+    }
+
     func testSingleImageExportShowsOptionsAndStagesTheRender() throws {
         let size = CGSize(width: 640, height: 480)
         let image = UIGraphicsImageRenderer(size: size).image { context in

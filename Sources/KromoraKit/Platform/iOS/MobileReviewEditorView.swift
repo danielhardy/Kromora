@@ -66,7 +66,6 @@
         /// The bottom tools, which grow with the text in them.
         @ScaledMetric(relativeTo: .caption) private var toolRowHeight: CGFloat = 60
         @State private var exportPresentation: ExportPresentation?
-        @State private var batchExportPresentation: BatchExportPresentation?
         @State private var comparison = ReviewComparison()
         @GestureState private var isPinchActive = false
         @GestureState private var isDragActive = false
@@ -202,16 +201,6 @@
                                 staged, completed: completed, error: error
                             )
                         }
-                    )
-                    .presentationDetents([.medium, .large])
-                }
-                .sheet(item: $batchExportPresentation) { presentation in
-                    MobileBatchExportSheet(
-                        request: presentation.request,
-                        export: viewModel.export,
-                        initialFormat: viewModel.export.lastUsedFormat,
-                        initialQuality: viewModel.export.lastUsedQuality,
-                        initialFilenamePolicy: viewModel.export.lastUsedFilenamePolicy
                     )
                     .presentationDetents([.medium, .large])
                 }

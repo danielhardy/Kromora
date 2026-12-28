@@ -26,6 +26,7 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
 
     private final class PhotosDelivery: PhotosDelivering {
         var shouldFail = false
+        var failingNames: Set<String> = []
         var whileDelivering: (@MainActor () async -> Void)?
         var deliveries: [(URL, String, ExportFormat)] = []
 
@@ -40,7 +41,7 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
         ) async throws -> PhotosDeliveryResult {
             deliveries.append((fileURL, filename, format))
             await whileDelivering?()
-            if shouldFail {
+            if shouldFail || failingNames.contains(filename) {
                 throw PhotosDeliveryError.libraryUnavailable("Photos is unavailable")
             }
             return PhotosDeliveryResult(assetAdded: true)
@@ -60,6 +61,147 @@ final class ExportWorkflowCoordinatorTests: XCTestCase {
                 .appendingPathComponent("KromoraShareTests-\(UUID().uuidString)", isDirectory: true)
         )
         return (workflow, destination)
+    }
+
+    private func emptyRoot() throws -> URL {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KromoraBatchStaging-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        return root
+    }
+
+    private func batchRequest() -> ExportWorkflowCoordinator.BatchRequest {
+        let items = ["one", "two"].enumerated().map { index, name in
+            ExportCoordinator.BatchItem(url: nil, data: Data([UInt8(index + 1)]), name: name)
+        }
+        return ExportWorkflowCoordinator.BatchRequest(
+            items: items, document: EditDocument(), lut: nil)
+    }
+
+    private func makeBatchWorkflow(
+        photos: PhotosDelivery
+    ) throws -> (ExportWorkflowCoordinator, ExportWorkflowCoordinator.BatchRequest) {
+        let workflow = ExportWorkflowCoordinator(
+            export: ExportCoordinator(engine: FakeRenderEngine(), photosDelivery: photos),
+            delivery: AppKitExportDelivery(), destination: Destination(),
+            stagingRoot: try emptyRoot())
+        return (workflow, batchRequest())
+    }
+
+    func testStagedBatchPhotosFailureStaysOnItsItemAndRetryAddsOnlyThatFile() async throws {
+        let photos = PhotosDelivery()
+        photos.failingNames = ["two.png"]
+        let (workflow, request) = try makeBatchWorkflow(photos: photos)
+        let result = try await workflow.stageBatchExport(
+            request: request, options: ExportOptions(format: .png))
+        let staged = try XCTUnwrap(result)
+        XCTAssertEqual(staged.files.map(\.url.lastPathComponent), ["one.png", "two.png"])
+
+        let first = await workflow.deliverStagedBatchToPhotos(staged)
+        XCTAssertEqual(first.added, [0])
+        XCTAssertEqual(Array(first.failures.keys), [1])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: staged.files[1].url.path))
+
+        photos.failingNames = []
+        let second = await workflow.deliverStagedBatchToPhotos(staged)
+        XCTAssertEqual(second, BatchPhotosResult(added: [0, 1], failures: [:]))
+        XCTAssertEqual(photos.deliveries.map(\.1), ["one.png", "two.png", "two.png"])
+        XCTAssertNil(workflow.stagedBatchExport)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staged.directory.path))
+    }
+
+    func testStagedBatchIsKeptUntilShareSucceedsAndRemovedOnDiscardOrShutdown() async throws {
+        let (workflow, request) = try makeBatchWorkflow(photos: PhotosDelivery())
+        let options = ExportOptions(format: .png)
+        let result = try await workflow.stageBatchExport(request: request, options: options)
+        let shared = try XCTUnwrap(result)
+
+        XCTAssertNil(
+            workflow.finishStagedBatchDelivery(
+                shared, completed: false, error: CocoaError(.userCancelled)))
+        XCTAssertNotNil(
+            workflow.finishStagedBatchDelivery(
+                shared, completed: false, error: CocoaError(.fileWriteNoPermission)))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: shared.directory.path))
+        XCTAssertNil(workflow.finishStagedBatchDelivery(shared, completed: true, error: nil))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: shared.directory.path))
+
+        let discardedResult = try await workflow.stageBatchExport(
+            request: request, options: options)
+        let discarded = try XCTUnwrap(discardedResult)
+        workflow.discardStagedBatchExport()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: discarded.directory.path))
+
+        let lastResult = try await workflow.stageBatchExport(request: request, options: options)
+        let last = try XCTUnwrap(lastResult)
+        workflow.shutdown()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: last.directory.path))
+    }
+
+    func testStagedBatchDiscardedDuringPhotosDeliveryIsRemovedAfterwards() async throws {
+        let photos = PhotosDelivery()
+        let (workflow, request) = try makeBatchWorkflow(photos: photos)
+        let result = try await workflow.stageBatchExport(
+            request: request, options: ExportOptions(format: .png))
+        let staged = try XCTUnwrap(result)
+        var existedWhileReading = false
+        photos.whileDelivering = {
+            workflow.discardStagedBatchExport()
+            existedWhileReading = FileManager.default.fileExists(atPath: staged.files[0].url.path)
+        }
+
+        _ = await workflow.deliverStagedBatchToPhotos(staged)
+
+        XCTAssertTrue(existedWhileReading)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staged.directory.path))
+    }
+
+    func testCancellingAStagedBatchKeepsOnlyCommittedFiles() async throws {
+        let engine = FakeRenderEngine()
+        await engine.gateEncodeAfterFirst()
+        let export = ExportCoordinator(engine: engine, photosDelivery: nil)
+        let root = try emptyRoot()
+        let workflow = ExportWorkflowCoordinator(
+            export: export, delivery: AppKitExportDelivery(), destination: Destination(),
+            stagingRoot: root)
+        let request = batchRequest()
+        let task = Task {
+            try await workflow.stageBatchExport(
+                request: request, options: ExportOptions(format: .png))
+        }
+        while await engine.encodeRequests.count < 2 { await Task.yield() }
+        export.cancelBatchExport()
+        await engine.releaseEncode()
+        let result = try await task.value
+        let staged = try XCTUnwrap(result)
+
+        XCTAssertEqual(staged.outcome.itemResults.map(\.state), [.exported, .notStarted])
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: staged.directory.path),
+            ["one.png"])
+    }
+
+    func testStagedBatchIsRemovedWhenItsCallerGoesAway() async throws {
+        let engine = FakeRenderEngine()
+        await engine.gateEncodeAfterFirst()
+        let root = try emptyRoot()
+        let workflow = ExportWorkflowCoordinator(
+            export: ExportCoordinator(engine: engine, photosDelivery: nil),
+            delivery: AppKitExportDelivery(), destination: Destination(), stagingRoot: root)
+        let request = batchRequest()
+        let task = Task {
+            try await workflow.stageBatchExport(
+                request: request, options: ExportOptions(format: .png))
+        }
+        while await engine.encodeRequests.count < 2 { await Task.yield() }
+        task.cancel()
+        await engine.releaseEncode()
+        let result = try await task.value
+
+        XCTAssertNil(result)
+        XCTAssertNil(workflow.stagedBatchExport)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), [])
     }
 
     func testShareDialogModeSwitchesAtMultipleSelection() {

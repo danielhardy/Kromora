@@ -52,6 +52,26 @@ protocol ExportWorkflowDestination: AnyObject {
     func presentExportError(_ message: String)
 }
 
+/// One rendered batch waiting for delivery. `index` is the item's position in the outcome.
+struct StagedBatchExport: Identifiable {
+    struct File: Equatable {
+        let index: Int
+        let url: URL
+    }
+
+    let id = UUID()
+    let directory: URL
+    let files: [File]
+    let format: ExportFormat
+    let outcome: ExportCoordinator.BatchOutcome
+}
+
+/// What Photos did with each staged file, keyed by item position.
+struct BatchPhotosResult: Equatable {
+    let added: Set<Int>
+    let failures: [Int: String]
+}
+
 /// Owns export entry points: the Share, Edit in External Editor, Copy, and original + settings bundle
 /// commands, plus the handoff state that follows a completed render. The workflow decides what to
 /// export and from which snapshot; the platform delivery (`ExportDelivering`) presents every panel,
@@ -91,6 +111,11 @@ final class ExportWorkflowCoordinator {
     private(set) var stagedSingleExport: StagedSingleExport?
     /// Staged files Photos is still reading. Discarding one only forgets it; the delivery removes it.
     @ObservationIgnored private var filesInPhotosDelivery: Set<URL> = []
+    private(set) var stagedBatchExport: StagedBatchExport?
+    /// The staged batch Photos is reading. Discarding it only forgets it; the delivery removes it.
+    @ObservationIgnored private var batchInPhotosDelivery: UUID?
+    /// Files of the staged batch that Photos has confirmed, so a retry does not add them twice.
+    @ObservationIgnored private var batchFilesInPhotos: Set<URL> = []
 
     init(
         export: ExportCoordinator,
@@ -145,6 +170,7 @@ final class ExportWorkflowCoordinator {
     func shutdown() {
         externalEditorHandoffURL = nil
         discardStagedSingleExport()
+        discardStagedBatchExport()
         for directory in activeShareDirectories {
             try? FileManager.default.removeItem(at: directory)
         }
@@ -279,6 +305,117 @@ final class ExportWorkflowCoordinator {
         if staged == stagedSingleExport { stagedSingleExport = nil }
         destination?.setExportStatus("Added \(staged.fileName) to Photos")
         return result
+    }
+
+    // MARK: - Staged batch delivery
+
+    /// Renders a batch into one private directory that this workflow owns until the files are
+    /// delivered, discarded, replaced, or the app shuts down. Nil when the caller was cancelled.
+    /// Throws when the job is refused or the options cannot be used, so the reason can be shown.
+    func stageBatchExport(
+        request: BatchRequest, options: ExportOptions
+    ) async throws -> StagedBatchExport? {
+        try options.validate()
+        guard !export.isShuttingDown, !export.isExporting else {
+            throw ExportJobBusyError(isQuitting: export.isShuttingDown)
+        }
+        discardStagedBatchExport()
+        let directory = stagingRoot.appendingPathComponent(
+            "Kromora Batch Export-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        let outcome = await export.runBatchExport(
+            request.items, document: request.document, lut: request.lut,
+            options: options, to: directory)
+        let files = outcome.itemResults.enumerated().compactMap { index, item in
+            item.outputName.map {
+                StagedBatchExport.File(index: index, url: directory.appendingPathComponent($0))
+            }
+        }
+        let staged = StagedBatchExport(
+            directory: directory, files: files, format: options.format, outcome: outcome)
+        guard !Task.isCancelled, !export.isShuttingDown else {
+            try? FileManager.default.removeItem(at: directory)
+            return nil
+        }
+        if files.isEmpty {
+            try? FileManager.default.removeItem(at: directory)
+        } else {
+            stagedBatchExport = staged
+            destination?.setExportStatus("Export ready: \(files.count) of \(outcome.total)")
+        }
+        return staged
+    }
+
+    /// Releases the staged batch after delivery or cancellation.
+    func discardStagedBatchExport() {
+        guard let staged = stagedBatchExport else { return }
+        stagedBatchExport = nil
+        batchFilesInPhotos = []
+        if batchInPhotosDelivery != staged.id {
+            try? FileManager.default.removeItem(at: staged.directory)
+        }
+    }
+
+    /// Adds each staged file Photos does not have yet. A failure stays on its own file and the
+    /// others continue. The batch is released once Photos has confirmed every file.
+    func deliverStagedBatchToPhotos(_ staged: StagedBatchExport) async -> BatchPhotosResult {
+        guard staged.id == stagedBatchExport?.id, batchInPhotosDelivery == nil else {
+            return BatchPhotosResult(
+                added: [],
+                failures: Dictionary(
+                    uniqueKeysWithValues: staged.files.map {
+                        ($0.index, "The staged export is no longer available.")
+                    }))
+        }
+        batchInPhotosDelivery = staged.id
+        defer {
+            batchInPhotosDelivery = nil
+            // Discarded or replaced while Photos was reading it.
+            if staged.id != stagedBatchExport?.id {
+                try? FileManager.default.removeItem(at: staged.directory)
+            }
+        }
+        var added: Set<Int> = []
+        var failures: [Int: String] = [:]
+        for file in staged.files {
+            guard staged.id == stagedBatchExport?.id else { break }
+            if batchFilesInPhotos.contains(file.url) {
+                added.insert(file.index)
+                continue
+            }
+            do {
+                let result = try await export.deliverAddOnly(
+                    fileURL: file.url, filename: file.url.lastPathComponent, format: staged.format)
+                guard result.assetAdded else {
+                    throw PhotosDeliveryError.assetCreationFailed(
+                        "Photos did not confirm that the export was added.")
+                }
+                added.insert(file.index)
+                if staged.id == stagedBatchExport?.id { batchFilesInPhotos.insert(file.url) }
+            } catch {
+                failures[file.index] = error.localizedDescription
+            }
+        }
+        destination?.setExportStatus("Added \(added.count) of \(staged.files.count) to Photos")
+        if failures.isEmpty, added.count == staged.files.count, staged.id == stagedBatchExport?.id {
+            discardStagedBatchExport()
+        }
+        return BatchPhotosResult(added: added, failures: failures)
+    }
+
+    /// The Files and sharing counterpart of `finishStagedSingleExport`.
+    func finishStagedBatchDelivery(
+        _ staged: StagedBatchExport, completed: Bool, error: (any Error)?
+    ) -> String? {
+        guard staged.id == stagedBatchExport?.id else { return nil }
+        if let error {
+            guard (error as? CocoaError)?.code != .userCancelled else { return nil }
+            let message = "Delivery failed: \(error.localizedDescription)"
+            destination?.setExportStatus(message)
+            return message
+        }
+        if completed { discardStagedBatchExport() }
+        return nil
     }
 
     /// Share the active photo, or every selected photo when the selection has more than one item.

@@ -13,207 +13,319 @@
         let request: ExportWorkflowCoordinator.BatchRequest
     }
 
-    /// Shared batch options and per-item results. The request is captured before destination
-    /// selection, and the existing coordinator owns admission, rendering, naming and cleanup.
-    @MainActor
-    struct MobileBatchExportSheet: View {
-        let request: ExportWorkflowCoordinator.BatchRequest
-        let export: ExportCoordinator
-        @Environment(\.dismiss) private var dismiss
-        @State private var format: ExportFormat
-        @State private var quality: Double
-        @State private var colorSpace: WorkingSpace = .current
-        @State private var preserveMetadata = true
-        @State private var includeLocation = false
-        @State private var limitSize = false
-        @State private var longEdge = 2048
-        @State private var appendsLook: Bool
-        @State private var filenamePrefix: String
-        @State private var filenameSuffix: String
-        @State private var isFolderPickerPresented = false
-        @State private var folder: URL?
-        @State private var isRunning = false
-        @State private var outcome: ExportCoordinator.BatchOutcome?
-        @State private var failure: String?
+    /// The option state of both export sheets, so their formats, sizes, naming and metadata
+    /// rules cannot drift apart.
+    struct ExportFormFields {
+        var format: ExportFormat
+        var quality: Double
+        var colorSpace: WorkingSpace = .current
+        var preserveMetadata = true
+        var includeLocation = false
+        var limitSize = false
+        var longEdge = 2048
+        var appendsLook: Bool
+        var filenamePrefix: String
+        var filenameSuffix: String
 
-        init(
-            request: ExportWorkflowCoordinator.BatchRequest,
-            export: ExportCoordinator,
-            initialFormat: ExportFormat,
-            initialQuality: Double,
-            initialFilenamePolicy: ExportFilenamePolicy
-        ) {
-            self.request = request
-            self.export = export
-            _format = State(initialValue: initialFormat)
-            _quality = State(initialValue: initialQuality)
-            _appendsLook = State(initialValue: initialFilenamePolicy.appendsLook)
-            _filenamePrefix = State(initialValue: initialFilenamePolicy.prefix)
-            _filenameSuffix = State(initialValue: initialFilenamePolicy.suffix)
+        init(format: ExportFormat, quality: Double, filenamePolicy: ExportFilenamePolicy) {
+            self.format = format
+            self.quality = quality
+            appendsLook = filenamePolicy.appendsLook
+            filenamePrefix = filenamePolicy.prefix
+            filenameSuffix = filenamePolicy.suffix
         }
 
-        private var options: ExportOptions {
+        var filenamePolicy: ExportFilenamePolicy {
+            ExportFilenamePolicy(
+                appendsLook: appendsLook, prefix: filenamePrefix, suffix: filenameSuffix)
+        }
+
+        var options: ExportOptions {
             ExportOptions(
                 format: format,
                 quality: quality,
                 sizing: limitSize ? .longEdge(longEdge) : .fullSize,
                 colorSpace: colorSpace,
-                filenamePolicy: ExportFilenamePolicy(
-                    appendsLook: appendsLook, prefix: filenamePrefix, suffix: filenameSuffix),
-                destination: folder.map(ExportDestination.folder),
+                filenamePolicy: filenamePolicy,
                 metadata: preserveMetadata ? .preserve : .strip,
+                // Location travels inside the metadata, so stripping it excludes location too.
                 location: preserveMetadata && includeLocation ? .include : .exclude
             )
+        }
+
+        /// The name `source` would get under these options.
+        func fileName(source: String, look: String?) -> String {
+            filenamePolicy.baseName(source: source, look: look) + "." + format.fileExtension
+        }
+    }
+
+    /// The option sections both export forms share.
+    struct ExportOptionSections: View {
+        @Binding var fields: ExportFormFields
+        let nameLabel: String
+        let exampleName: String
+
+        var body: some View {
+            Section("File") {
+                Picker("Format", selection: $fields.format) {
+                    ForEach(ExportFormat.allCases) { value in
+                        Text(value.rawValue).tag(value)
+                    }
+                }
+                if fields.format.supportsQuality {
+                    VStack(alignment: .leading) {
+                        LabeledContent("Quality", value: "\(Int(fields.quality * 100))%")
+                        Slider(value: $fields.quality, in: 0.5...1, step: 0.01)
+                            .accessibilityLabel("Export quality")
+                    }
+                }
+                Picker("Color Space", selection: $fields.colorSpace) {
+                    ForEach(WorkingSpace.allCases, id: \.self) { value in
+                        Text(value == .displayP3 ? "Display P3" : "sRGB").tag(value)
+                    }
+                }
+            }
+
+            Section("Size") {
+                Toggle("Resize Long Edge", isOn: $fields.limitSize)
+                if fields.limitSize {
+                    Picker("Long Edge", selection: $fields.longEdge) {
+                        ForEach([1024, 2048, 4096, 8192], id: \.self) { edge in
+                            Text("\(edge) px").tag(edge)
+                        }
+                    }
+                }
+            }
+
+            Section("Naming") {
+                Toggle("Append Look Name", isOn: $fields.appendsLook)
+                TextField("Prefix", text: $fields.filenamePrefix)
+                    .textInputAutocapitalization(.never)
+                TextField("Suffix", text: $fields.filenameSuffix)
+                    .textInputAutocapitalization(.never)
+                LabeledContent(nameLabel, value: exampleName)
+                    .lineLimit(1)
+            }
+
+            Section("Metadata") {
+                Toggle("Preserve Camera Metadata", isOn: $fields.preserveMetadata)
+                Toggle("Include Location (GPS)", isOn: $fields.includeLocation)
+                    .disabled(!fields.preserveMetadata)
+            }
+        }
+    }
+
+    /// Batch options, progress and per-item results. The request is captured before the sheet
+    /// opens; the workflow owns the rendered files until Photos, Files or sharing has them.
+    @MainActor
+    struct MobileBatchExportSheet: View {
+        let request: ExportWorkflowCoordinator.BatchRequest
+        let export: ExportCoordinator
+        let workflow: ExportWorkflowCoordinator
+        @Environment(\.dismiss) private var dismiss
+        @State private var fields: ExportFormFields
+        @State private var isRunning = false
+        @State private var exportTask: Task<Void, Never>?
+        @State private var staged: StagedBatchExport?
+        @State private var failure: String?
+        @State private var deliveryFailure: String?
+        @State private var photos: BatchPhotosResult?
+        @State private var isDeliveringToPhotos = false
+        @State private var isDeliveryPresented = false
+        @State private var isDelivered = false
+
+        init(
+            request: ExportWorkflowCoordinator.BatchRequest,
+            export: ExportCoordinator,
+            workflow: ExportWorkflowCoordinator
+        ) {
+            self.request = request
+            self.export = export
+            self.workflow = workflow
+            _fields = State(
+                initialValue: ExportFormFields(
+                    format: export.lastUsedFormat,
+                    quality: export.lastUsedQuality,
+                    filenamePolicy: export.lastUsedFilenamePolicy))
         }
 
         var body: some View {
             NavigationStack {
                 Group {
-                    if let outcome {
-                        results(outcome)
+                    if let staged {
+                        results(staged)
+                    } else if isRunning {
+                        progress
                     } else {
                         optionsForm
                     }
                 }
                 .navigationTitle(
-                    outcome == nil ? "Export \(request.items.count) Photos" : "Batch Results"
+                    staged == nil ? sheetTitle : "Batch Results"
                 )
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(isRunning ? "Cancel Export" : "Close") {
-                            if isRunning {
-                                export.cancelBatchExport()
-                            } else {
-                                dismiss()
+                    if staged == nil {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(isRunning ? "Cancel Export" : "Close") {
+                                if isRunning {
+                                    export.cancelBatchExport()
+                                } else {
+                                    dismiss()
+                                }
                             }
                         }
-                    }
-                    if outcome == nil {
                         ToolbarItem(placement: .confirmationAction) {
                             Button(isRunning ? "Exporting…" : "Export") { startExport() }
-                                .disabled(isRunning || folder == nil || request.items.isEmpty)
+                                .disabled(isRunning || request.items.isEmpty)
                         }
                     } else {
                         ToolbarItem(placement: .confirmationAction) {
                             Button("Done") { dismiss() }
+                                .disabled(isDeliveringToPhotos)
                         }
                     }
                 }
             }
-            .fileImporter(
-                isPresented: $isFolderPickerPresented,
-                allowedContentTypes: [.folder],
-                allowsMultipleSelection: false
-            ) { result in
-                switch result {
-                case .success(let urls): folder = urls.first
-                case .failure(let error): failure = error.localizedDescription
+            .interactiveDismissDisabled(isRunning || isDeliveringToPhotos)
+            .sheet(isPresented: $isDeliveryPresented) {
+                if let staged {
+                    MobileExportActivitySheet(fileURLs: staged.files.map(\.url)) { completed, error in
+                        isDeliveryPresented = false
+                        deliveryFailure = workflow.finishStagedBatchDelivery(
+                            staged, completed: completed, error: error)
+                        if completed, error == nil { isDelivered = true }
+                    }
+                    .ignoresSafeArea()
                 }
             }
-            .interactiveDismissDisabled(isRunning)
+            .onDisappear {
+                exportTask?.cancel()
+                if staged != nil { workflow.discardStagedBatchExport() }
+            }
+        }
+
+        private var sheetTitle: String {
+            let count = request.items.count
+            return count == 1 ? "Export 1 Photo" : "Export \(count) Photos"
         }
 
         private var optionsForm: some View {
             Form {
-                Section("Destination") {
-                    Button(folder.map { "Folder: \($0.lastPathComponent)" } ?? "Choose Folder…") {
-                        isFolderPickerPresented = true
+                if let failure {
+                    Section {
+                        Label(failure, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.red)
                     }
-                    if let failure { Text(failure).foregroundStyle(.red) }
                 }
-                Section("File") {
-                    Picker("Format", selection: $format) {
-                        ForEach(ExportFormat.allCases) { value in Text(value.rawValue).tag(value) }
+                ExportOptionSections(
+                    fields: $fields, nameLabel: "Example Name", exampleName: exampleName)
+            }
+        }
+
+        private var exampleName: String {
+            guard let first = request.items.first else { return "" }
+            return fields.fileName(
+                source: ExportFilenamePolicy.sourceStem(name: first.name, url: first.url),
+                look: (first.lut ?? request.lut)?.name)
+        }
+
+        private var progress: some View {
+            Form {
+                Section("Progress") {
+                    ProgressView(value: export.batchProgress)
+                    Text("\(export.batchCompleted) of \(export.batchTotal) complete")
+                    if let current = export.batchCurrentItem { Text(current) }
+                }
+            }
+        }
+
+        private func results(_ result: StagedBatchExport) -> some View {
+            let outcome = result.outcome
+            let counts = "\(outcome.exported) exported, \(outcome.failed) failed"
+            return List {
+                Section {
+                    Text(outcome.cancelled ? "Cancelled: \(counts)" : counts)
+                        .accessibilityIdentifier("mobile-batch-summary")
+                    if let deliveryFailure {
+                        Label(deliveryFailure, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.red)
                     }
-                    if format.supportsQuality {
-                        VStack(alignment: .leading) {
-                            LabeledContent("Quality", value: "\(Int(quality * 100))%")
-                            Slider(value: $quality, in: 0.5...1, step: 0.01)
+                    if isDelivered {
+                        Label("Delivered", systemImage: "checkmark.circle")
+                    } else if !result.files.isEmpty {
+                        Button(photosTitle, systemImage: "photo.badge.plus") {
+                            addToPhotos(result)
                         }
-                    }
-                    Picker("Color Space", selection: $colorSpace) {
-                        ForEach(WorkingSpace.allCases, id: \.self) { value in
-                            Text(value == .displayP3 ? "Display P3" : "sRGB").tag(value)
+                        .disabled(isDeliveringToPhotos)
+                        .accessibilityIdentifier("mobile-batch-add-to-photos")
+                        Button("Save or Share…", systemImage: "square.and.arrow.up") {
+                            deliveryFailure = nil
+                            isDeliveryPresented = true
                         }
+                        .disabled(isDeliveringToPhotos)
+                        .accessibilityIdentifier("mobile-batch-deliver")
                     }
                 }
-                Section("Size") {
-                    Toggle("Resize Long Edge", isOn: $limitSize)
-                    if limitSize {
-                        Picker("Long Edge", selection: $longEdge) {
-                            ForEach([1024, 2048, 4096, 8192], id: \.self) { edge in
-                                Text("\(edge) px").tag(edge)
-                            }
-                        }
-                    }
-                }
-                Section("Naming") {
-                    Toggle("Append Look Name", isOn: $appendsLook)
-                    TextField("Prefix", text: $filenamePrefix)
-                        .textInputAutocapitalization(.never)
-                    TextField("Suffix", text: $filenameSuffix)
-                        .textInputAutocapitalization(.never)
-                }
-                Section("Metadata") {
-                    Toggle("Preserve Camera Metadata", isOn: $preserveMetadata)
-                    Toggle("Include Location (GPS)", isOn: $includeLocation)
-                        .disabled(!preserveMetadata)
-                }
-                if isRunning {
-                    Section("Progress") {
-                        ProgressView(value: export.batchProgress)
-                        Text("\(export.batchCompleted) of \(export.batchTotal) complete")
-                        if let current = export.batchCurrentItem { Text(current) }
+                Section("Photos") {
+                    ForEach(Array(outcome.itemResults.enumerated()), id: \.offset) { index, item in
+                        row(item, at: index)
                     }
                 }
             }
         }
 
-        private func results(_ outcome: ExportCoordinator.BatchOutcome) -> some View {
-            List {
-                Section {
-                    Text(
-                        outcome.cancelled
-                            ? "Cancelled: \(outcome.exported) exported, \(outcome.failed) failed"
-                            : "\(outcome.exported) exported, \(outcome.failed) failed")
-                }
-                Section("Photos") {
-                    ForEach(Array(outcome.itemResults.enumerated()), id: \.offset) { _, item in
-                        VStack(alignment: .leading, spacing: 3) {
-                            Label(
-                                item.name,
-                                systemImage: item.state == .exported
-                                    ? "checkmark.circle.fill" : "exclamationmark.circle")
-                            if let outputName = item.outputName {
-                                Text(outputName).font(.caption).foregroundStyle(.secondary)
-                            } else if let reason = item.reason {
-                                Text(reason).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
+        private func row(_ item: ExportCoordinator.BatchItemResult, at index: Int) -> some View {
+            let photosError = photos?.failures[index]
+            let succeeded = item.state == .exported && photosError == nil
+            var detail = item.outputName ?? item.reason ?? ""
+            if let photosError {
+                detail += " — not added to Photos: \(photosError)"
+            } else if photos?.added.contains(index) == true {
+                detail += " — added to Photos"
             }
+            return VStack(alignment: .leading, spacing: 3) {
+                Label(
+                    item.name,
+                    systemImage: succeeded ? "checkmark.circle.fill" : "exclamationmark.circle")
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("mobile-batch-item-\(index)")
+        }
+
+        private var photosTitle: String {
+            if isDeliveringToPhotos { return "Adding to Photos…" }
+            let failed = photos?.failures.count ?? 0
+            return failed == 0 ? "Add to Photos" : "Retry \(failed) in Photos"
         }
 
         private func startExport() {
-            guard let folder, !isRunning else { return }
-            let capturedOptions = options
-            let capturedRequest = request
+            guard !isRunning else { return }
+            let options = fields.options
             isRunning = true
             failure = nil
-            Task { @MainActor in
-                // The importer returns the folder without starting its security scope; the
-                // coordinator starts and stops it around the job.
-                let result = await export.runBatchExport(
-                    capturedRequest.items,
-                    document: capturedRequest.document,
-                    lut: capturedRequest.lut,
-                    options: capturedOptions,
-                    to: folder
-                )
-                outcome = result
+            exportTask = Task { @MainActor in
+                do {
+                    staged = try await workflow.stageBatchExport(request: request, options: options)
+                } catch {
+                    failure = error.localizedDescription
+                }
                 isRunning = false
+                exportTask = nil
+            }
+        }
+
+        private func addToPhotos(_ result: StagedBatchExport) {
+            guard !isDeliveringToPhotos else { return }
+            deliveryFailure = nil
+            isDeliveringToPhotos = true
+            Task { @MainActor in
+                let delivered = await workflow.deliverStagedBatchToPhotos(result)
+                photos = delivered
+                // With every file in Photos the workflow has released them.
+                isDelivered = delivered.failures.isEmpty
+                isDeliveringToPhotos = false
             }
         }
     }
@@ -228,16 +340,7 @@
         let deliverToPhotos: (StagedSingleExport) async throws -> PhotosDeliveryResult
         let finishDelivery: (StagedSingleExport, Bool, (any Error)?) -> String?
         @Environment(\.dismiss) private var dismiss
-        @State private var format: ExportFormat
-        @State private var quality: Double
-        @State private var colorSpace: WorkingSpace = .current
-        @State private var preserveMetadata = true
-        @State private var includeLocation = false
-        @State private var limitSize = false
-        @State private var longEdge = 2048
-        @State private var appendsLook: Bool
-        @State private var filenamePrefix: String
-        @State private var filenameSuffix: String
+        @State private var fields: ExportFormFields
         @State private var isPreparing = false
         @State private var staged: StagedSingleExport?
         @State private var preparationTask: Task<Void, Never>?
@@ -260,34 +363,15 @@
             self.cancelStagedExport = cancelStagedExport
             self.deliverToPhotos = deliverToPhotos
             self.finishDelivery = finishDelivery
-            _format = State(initialValue: initialFormat)
-            _quality = State(initialValue: initialQuality)
-            _appendsLook = State(initialValue: initialFilenamePolicy.appendsLook)
-            _filenamePrefix = State(initialValue: initialFilenamePolicy.prefix)
-            _filenameSuffix = State(initialValue: initialFilenamePolicy.suffix)
+            _fields = State(
+                initialValue: ExportFormFields(
+                    format: initialFormat, quality: initialQuality,
+                    filenamePolicy: initialFilenamePolicy))
         }
 
-        private var sourceStem: String { request.sourceStem ?? request.baseName }
         private var generatedName: String {
-            filenamePolicy.baseName(source: sourceStem, look: request.lut?.name)
-                + "." + format.fileExtension
-        }
-        private var filenamePolicy: ExportFilenamePolicy {
-            ExportFilenamePolicy(
-                appendsLook: appendsLook, prefix: filenamePrefix, suffix: filenameSuffix
-            )
-        }
-        private var options: ExportOptions {
-            ExportOptions(
-                format: format,
-                quality: quality,
-                sizing: limitSize ? .longEdge(longEdge) : .fullSize,
-                colorSpace: colorSpace,
-                filenamePolicy: filenamePolicy,
-                metadata: preserveMetadata ? .preserve : .strip,
-                // Location travels inside the metadata, so stripping it excludes location too.
-                location: preserveMetadata && includeLocation ? .include : .exclude
-            )
+            fields.fileName(
+                source: request.sourceStem ?? request.baseName, look: request.lut?.name)
         }
 
         var body: some View {
@@ -315,7 +399,7 @@
                             Button(isPreparing ? "Preparing…" : "Prepare") {
                                 beginPreparation()
                             }
-                            .disabled(isPreparing || (limitSize && longEdge <= 0))
+                            .disabled(isPreparing || (fields.limitSize && fields.longEdge <= 0))
                         }
                     } else {
                         ToolbarItem(placement: .confirmationAction) {
@@ -329,7 +413,7 @@
             .interactiveDismissDisabled(isDeliveringToPhotos)
             .sheet(isPresented: $isDeliveryPresented) {
                 if let staged {
-                    MobileExportActivitySheet(fileURL: staged.fileURL) { completed, error in
+                    MobileExportActivitySheet(fileURLs: [staged.fileURL]) { completed, error in
                         isDeliveryPresented = false
                         deliveryFailure = finishDelivery(staged, completed, error)
                         if completed, error == nil {
@@ -348,52 +432,8 @@
 
         private var optionsForm: some View {
             Form {
-                Section("File") {
-                    Picker("Format", selection: $format) {
-                        ForEach(ExportFormat.allCases) { value in
-                            Text(value.rawValue).tag(value)
-                        }
-                    }
-                    if format.supportsQuality {
-                        VStack(alignment: .leading) {
-                            LabeledContent("Quality", value: "\(Int(quality * 100))%")
-                            Slider(value: $quality, in: 0.5...1, step: 0.01)
-                                .accessibilityLabel("Export quality")
-                        }
-                    }
-                    Picker("Color Space", selection: $colorSpace) {
-                        ForEach(WorkingSpace.allCases, id: \.self) { value in
-                            Text(value == .displayP3 ? "Display P3" : "sRGB").tag(value)
-                        }
-                    }
-                }
-
-                Section("Size") {
-                    Toggle("Resize Long Edge", isOn: $limitSize)
-                    if limitSize {
-                        Picker("Long Edge", selection: $longEdge) {
-                            ForEach([1024, 2048, 4096, 8192], id: \.self) { edge in
-                                Text("\(edge) px").tag(edge)
-                            }
-                        }
-                    }
-                }
-
-                Section("Naming") {
-                    Toggle("Append Look Name", isOn: $appendsLook)
-                    TextField("Prefix", text: $filenamePrefix)
-                        .textInputAutocapitalization(.never)
-                    TextField("Suffix", text: $filenameSuffix)
-                        .textInputAutocapitalization(.never)
-                    LabeledContent("File Name", value: generatedName)
-                        .lineLimit(1)
-                }
-
-                Section("Metadata") {
-                    Toggle("Preserve Camera Metadata", isOn: $preserveMetadata)
-                    Toggle("Include Location (GPS)", isOn: $includeLocation)
-                        .disabled(!preserveMetadata)
-                }
+                ExportOptionSections(
+                    fields: $fields, nameLabel: "File Name", exampleName: generatedName)
 
                 if isPreparing {
                     Section { ProgressView("Rendering full resolution…") }
@@ -491,7 +531,7 @@
         private func beginPreparation() {
             guard !isPreparing else { return }
             isPreparing = true
-            let currentOptions = options
+            let currentOptions = fields.options
             let currentName = generatedName
             preparationTask = Task { @MainActor in
                 staged = await prepare(currentOptions, currentName)
@@ -518,17 +558,17 @@
         }
     }
 
-    /// Presents the system's Files and sharing destinations for one already rendered file. The
-    /// completion callback is the lifetime boundary: the owner keeps the source file until UIKit
+    /// Presents the system's Files and sharing destinations for already rendered files. The
+    /// completion callback is the lifetime boundary: the owner keeps the source files until UIKit
     /// reports completion, cancellation, or provider failure.
     @MainActor
     struct MobileExportActivitySheet: UIViewControllerRepresentable {
-        let fileURL: URL
+        let fileURLs: [URL]
         let completion: @MainActor (Bool, (any Error)?) -> Void
 
         func makeUIViewController(context: Context) -> UIActivityViewController {
             let controller = UIActivityViewController(
-                activityItems: [fileURL], applicationActivities: nil)
+                activityItems: fileURLs, applicationActivities: nil)
             controller.completionWithItemsHandler = { _, completed, _, error in
                 Task { @MainActor in completion(completed, error) }
             }

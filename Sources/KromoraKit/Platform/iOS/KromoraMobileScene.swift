@@ -110,9 +110,7 @@
                     MobileBatchExportSheet(
                         request: presentation.request,
                         export: viewModel.export,
-                        initialFormat: viewModel.export.lastUsedFormat,
-                        initialQuality: viewModel.export.lastUsedQuality,
-                        initialFilenamePolicy: viewModel.export.lastUsedFilenamePolicy
+                        workflow: viewModel.exportWorkflow
                     )
                     .presentationDetents([.medium, .large])
                 }
