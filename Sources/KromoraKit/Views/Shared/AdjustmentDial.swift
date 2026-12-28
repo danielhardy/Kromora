@@ -21,6 +21,8 @@ struct AdjustmentValue: Identifiable {
     var snapRadius: CGFloat = AdjustmentDialMapping.defaultSnapRadius
     /// Set for a Kelvin control, whose scale is not linear.
     let temperatureScale: TemperatureSliderMapping?
+    /// Gives the low end of the scale more room, for a size whose useful values are small.
+    var isSquareRootScale = false
     /// False while the photo cannot supply the value yet, such as a RAW whose white balance is
     /// still being read.
     let isEnabled: Bool
@@ -194,6 +196,13 @@ struct AdjustmentValue: Identifiable {
 
     /// The value under `x` on a scale `width` wide, snapping to neutral.
     func value(atPosition x: CGFloat, width: CGFloat) -> Double {
+        if isSquareRootScale {
+            let neutralPosition = squareRootPosition(of: neutral)
+            let position = AdjustmentDialMapping.value(
+                atPosition: x, width: width, in: 0...1, neutral: neutralPosition,
+                snapRadius: snapRadius)
+            return position == neutralPosition ? neutral : squareRootValue(at: position)
+        }
         guard let temperatureScale else {
             return AdjustmentDialMapping.value(
                 atPosition: x, width: width, in: range, neutral: neutral, snapRadius: snapRadius)
@@ -207,12 +216,25 @@ struct AdjustmentValue: Identifiable {
 
     /// Where the marker for `value` is drawn on a scale `width` wide.
     func markerPosition(of value: Double, width: CGFloat) -> CGFloat {
+        if isSquareRootScale {
+            return AdjustmentDialMapping.position(
+                of: squareRootPosition(of: value), width: width, in: 0...1)
+        }
         guard let temperatureScale else {
             return AdjustmentDialMapping.position(of: value, width: width, in: range)
         }
         return AdjustmentDialMapping.position(
             of: temperatureScale.sliderPosition(for: value), width: width,
             in: TemperatureSliderMapping.sliderRange)
+    }
+
+    private func squareRootPosition(of value: Double) -> Double {
+        let fraction = (value - range.lowerBound) / (range.upperBound - range.lowerBound)
+        return max(0, min(1, fraction)).squareRoot()
+    }
+
+    private func squareRootValue(at position: Double) -> Double {
+        range.lowerBound + position * position * (range.upperBound - range.lowerBound)
     }
 
     /// One VoiceOver adjust action: one hundredth of the range and one undo step. A step that would

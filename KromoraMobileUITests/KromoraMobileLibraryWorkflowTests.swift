@@ -490,9 +490,9 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(auto.isEnabled)
     }
 
-    /// An armed retouch brush owns the canvas: painting adds spots without the canvas zooming
-    /// underneath, and leaving the panel hands the gestures back.
-    func testRetouchBrushPaintsSpotsWithoutMovingTheCanvas() throws {
+    /// Painting works as soon as Retouch is open and never moves the photo. Leaving Retouch hands
+    /// the gestures back.
+    func testRetouchPaintsSpotsAndFixesEyesWithoutMovingTheCanvas() throws {
         let jpeg = try fixtureJPEG(color: UIColor(red: 0.2, green: 0.3, blue: 0.4, alpha: 1))
         app.launchArguments = [
             "-kromora-ui-test-library", UUID().uuidString,
@@ -503,43 +503,63 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(photo.waitForExistence(timeout: 30))
         openPhotoInEditor(photo)
         chooseTool("Retouch")
-        let brush = app.buttons["mobile-retouch-brush"]
-        XCTAssertTrue(brush.waitForExistence(timeout: 10))
-        brush.tap()
-        XCTAssertEqual(brush.label, "Done")
+        XCTAssertTrue(app.buttons["retouch-tool-heal"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["mobile-retouch-brush"].exists)
+        XCTAssertTrue(app.staticTexts["Paint over a spot to remove it"].exists)
 
         let canvas = element("mobile-photo-editor")
         let center = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         center.press(
             forDuration: 0.05, thenDragTo: center.withOffset(CGVector(dx: 30, dy: 0)))
-        XCTAssertTrue(
-            app.staticTexts["1 spots"].waitForExistence(timeout: 10),
-            "A drag with the armed brush adds one spot.")
-        attachScreenshot(named: "retouch-first-spot")
+        let first = element("retouch-circle-spot-1")
+        let second = element("retouch-circle-spot-2")
+        XCTAssertTrue(first.waitForExistence(timeout: 10), "A drag adds one spot.")
+        XCTAssertEqual(first.label, "Heal spot 1")
+        XCTAssertFalse(second.exists)
 
         // The first tap paints and the second picks up the spot it made. The point is offset from
         // the center because an iPad canvas is tall enough to letterbox the photo.
         center.withOffset(CGVector(dx: -60, dy: -45)).doubleTap()
-        XCTAssertTrue(app.staticTexts["2 spots"].waitForExistence(timeout: 10))
+        XCTAssertTrue(second.waitForExistence(timeout: 10))
         let afterDoubleTap = try XCTUnwrap(canvas.value as? String)
         XCTAssertTrue(
             afterDoubleTap.hasSuffix(", Fit"),
-            "A double tap with the brush must not zoom the canvas: \(afterDoubleTap)")
+            "A double tap in Retouch must not zoom the canvas: \(afterDoubleTap)")
+        XCTAssertFalse(element("retouch-circle-spot-3").exists)
+        attachScreenshot(named: "retouch-spot-selected")
+
+        // The selected spot can be given another source, hidden, nudged and deleted.
+        XCTAssertTrue(app.buttons["retouch-next-source"].exists)
+        app.buttons["retouch-hide"].tap()
+        wait(
+            for: NSPredicate(format: "value CONTAINS %@", "Hidden"), on: second,
+            "Hiding marks the circle.")
+        app.buttons["retouch-nudge"].tap()
+        let nudge = app.buttons["retouch-nudge-right"]
+        XCTAssertTrue(nudge.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Source"].exists)
+        let before = second.frame.midX
+        nudge.tap()
+        wait(
+            for: NSPredicate { element, _ in (element as? XCUIElement)?.frame.midX != before },
+            on: second, "An arrow moves the spot.")
+        attachScreenshot(named: "retouch-nudge")
+        app.buttons["retouch-delete"].tap()
+        XCTAssertTrue(second.waitForNonExistence(timeout: 10))
 
         let undo = app.buttons["mobile-edit-undo"]
         undo.tap()
-        XCTAssertTrue(
-            app.staticTexts["1 spots"].waitForExistence(timeout: 10),
-            "One Undo removes one painted spot.")
+        XCTAssertTrue(second.waitForExistence(timeout: 10), "One Undo restores the spot.")
 
         canvas.pinch(withScale: 2, velocity: 1)
         wait(
             for: NSPredicate(format: "value CONTAINS %@", "of Fit"), on: canvas,
-            "Two fingers still zoom with the brush armed.")
-        XCTAssertTrue(app.staticTexts["1 spots"].exists, "A pinch paints nothing.")
+            "Two fingers still zoom in Retouch.")
+        XCTAssertFalse(element("retouch-circle-spot-3").exists, "A pinch paints nothing.")
 
-        // Leaving the panel disarms, as choosing another inspector tab does on the Mac.
+        // Leaving the tool stops painting.
         chooseTool("Light")
+        XCTAssertFalse(first.exists)
         canvas.doubleTap()
         wait(
             for: NSPredicate(format: "value ENDSWITH %@", ", Fit"), on: canvas,
@@ -547,11 +567,33 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
         wait(
             for: NSPredicate(format: "value CONTAINS %@", "of Fit"), on: canvas,
-            "Without the brush a double tap zooms again.")
+            "Outside Retouch a double tap zooms again.")
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
+        wait(
+            for: NSPredicate(format: "value ENDSWITH %@", ", Fit"), on: canvas,
+            "The photo returns to Fit.")
+
         chooseTool("Retouch")
-        XCTAssertTrue(brush.waitForExistence(timeout: 10))
-        XCTAssertEqual(brush.label, "Brush", "Returning to Retouch starts disarmed.")
-        XCTAssertTrue(app.staticTexts["1 spots"].exists)
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        first.tap()
+        wait(
+            for: NSPredicate(format: "value CONTAINS %@", "Selected"), on: first,
+            "A tap on a circle selects it.")
+        XCTAssertFalse(element("retouch-circle-spot-3").exists, "Selecting paints nothing.")
+
+        app.buttons["retouch-tool-red-eye"].tap()
+        XCTAssertTrue(app.staticTexts["Tap an eye to fix it"].waitForExistence(timeout: 5))
+        XCTAssertFalse(first.exists, "Red Eye shows the eyes.")
+        center.tap()
+        let eye = element("retouch-circle-eye-1")
+        XCTAssertTrue(eye.waitForExistence(timeout: 10), "A tap adds an eye fix.")
+        let pet = app.buttons["retouch-eye-pet"]
+        XCTAssertTrue(pet.waitForExistence(timeout: 5))
+        pet.tap()
+        XCTAssertTrue(pet.isSelected)
+        attachScreenshot(named: "retouch-eye-selected")
+        app.buttons["retouch-delete"].tap()
+        XCTAssertTrue(eye.waitForNonExistence(timeout: 10))
         XCTAssertFalse(app.alerts.firstMatch.exists)
     }
 

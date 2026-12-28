@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 /// Canvas guides and native pointer delivery for source-space retouch gestures.
@@ -10,12 +11,6 @@ struct RetouchCanvasOverlay: View {
     let navigation: CanvasNavigation
     let backingScale: CGFloat
     @State private var lastPointerPoint: CGPoint?
-    #if os(iOS)
-        /// Set between the start and end of a two-finger gesture reported by the pointer surface.
-        @State private var isNavigating = false
-        /// A fingertip needs a larger target for a pin or source ring than a pointer does.
-        private static let touchHitRadius: CGFloat = 22
-    #endif
 
     var body: some View {
         GeometryReader { geometry in
@@ -26,33 +21,14 @@ struct RetouchCanvasOverlay: View {
                     draw(context: &context, size: size, mapping: mapping)
                 }
                 .allowsHitTesting(false)
-                #if os(macOS)
-                    MaskPointerSurface(
-                        isInteractive: state.isArmed,
-                        cursor: state.isSpacePanning ? .openHand : .crosshair
-                    ) { event, modifiers in
-                        handle(
-                            event, modifiers: modifiers, mapping: mapping, viewport: geometry.size)
-                    }
-                #else
-                    MaskPointerSurface(
-                        isInteractive: state.isArmed,
-                        policy: viewModel.settings.pencilOnlyDrawing
-                            ? .pencilOnly : .fingerAndPencil
-                    ) { event, modifiers in
-                        handle(
-                            event, modifiers: modifiers, mapping: mapping, viewport: geometry.size)
-                    }
-                #endif
+                MaskPointerSurface(
+                    isInteractive: state.isArmed,
+                    cursor: state.isSpacePanning ? .openHand : .crosshair
+                ) { event, modifiers in
+                    handle(event, modifiers: modifiers, mapping: mapping, viewport: geometry.size)
+                }
             }
         }
-        #if os(iOS)
-            // A surface that is disarmed or removed mid-gesture reports no end.
-            .onChange(of: state.isArmed) { _, armed in
-                if !armed { setNavigating(false) }
-            }
-            .onDisappear { setNavigating(false) }
-        #endif
         .accessibilityLabel("Retouch canvas")
         .accessibilityHint(
             "Drag to paint a spot. The Spots section of the Heal inspector selects, moves, chooses a source for, and deletes spots."
@@ -235,30 +211,6 @@ struct RetouchCanvasOverlay: View {
         return max(4, hypot(x.x - c.x, x.y - c.y))
     }
 
-    #if os(iOS)
-        private func setNavigating(_ navigating: Bool) {
-            guard navigating != isNavigating else { return }
-            isNavigating = navigating
-            if navigating {
-                viewModel.beginCanvasInteraction()
-            } else {
-                viewModel.endCanvasInteraction()
-            }
-        }
-    #endif
-
-    /// The extra reach around a pin, as a fraction of the shorter source side.
-    private func hitSlop(at point: CGPoint, size: CGSize, mapping: GeometryPointMapping) -> Double {
-        #if os(macOS)
-            return 0
-        #else
-            // Measured over a short offset, so perspective cannot distort the local scale.
-            let probe = 0.1
-            return Self.touchHitRadius * probe
-                / screenRadius(probe, center: point, size: size, mapping: mapping)
-        #endif
-    }
-
     private func handle(
         _ event: MaskNativePointerEvent, modifiers: EventModifiers, mapping: GeometryPointMapping,
         viewport: CGSize
@@ -283,8 +235,7 @@ struct RetouchCanvasOverlay: View {
             guard !state.isSpacePanning else { return }
             guard let sample = actualSamples.last, let p = sourcePoint(sample.point) else { return }
             viewModel.retouchWorkflow.beginGesture(
-                at: p, pressure: sample.pressure, modifiers: modifiers,
-                hitSlop: hitSlop(at: p, size: viewport, mapping: mapping))
+                at: p, pressure: sample.pressure, modifiers: modifiers)
         case .dragged:
             for sample in event.actualSamples {
                 if state.isSpacePanning {
@@ -315,11 +266,9 @@ struct RetouchCanvasOverlay: View {
                     by: 1 + scroll.deltaY * 0.002, at: scroll.point, viewportSize: viewport)
             }
         case .magnified(let value):
-            #if os(iOS)
-                if value.phase != .changed { setNavigating(value.phase == .began) }
-            #endif
             viewModel.zoomCanvas(by: value.factor, at: value.point, viewportSize: viewport)
         case .translated(let value): viewModel.panCanvas(by: value.delta, viewportSize: viewport)
         }
     }
 }
+#endif

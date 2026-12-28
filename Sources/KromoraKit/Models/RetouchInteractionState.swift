@@ -9,12 +9,20 @@ final class RetouchInteractionState {
     enum OverlayPolicy: String, CaseIterable, Sendable { case auto, always, selected, never
         var title: String { rawValue.capitalized }
     }
-    enum Handle: Sendable, Equatable { case destination(UUID), source(UUID), create }
+    enum Handle: Sendable, Equatable { case destination(UUID), source(UUID), create, eye(UUID) }
 
     var mode: RetouchMode = .heal
     var radius = 0.012
     var feather = 0.35
     var opacity = 1.0
+    /// Red Eye: taps add and pick eyes instead of painting. The Mac never turns this on.
+    var editsEyes = false
+    /// The kind given to the next eye.
+    var eyeKind: EyeKind = .human
+    private(set) var selectedEyeID: UUID?
+    /// Live positions of a source or eye drag, which reach the document only when the drag ends.
+    private(set) var draftSourceOffset: CGVector?
+    private(set) var draftEyeCenter: CGPoint?
     private(set) var isArmed = false
     private(set) var selectedSpotID: UUID?
     private(set) var hoveredSpotID: UUID?
@@ -46,15 +54,20 @@ final class RetouchInteractionState {
     func disarm() {
         isArmed = false; selectedSpotID = nil; hoveredSpotID = nil; hoverPoint = nil
         activeHandle = nil; draftSamples = []; shiftClickAnchor = nil; solvingSpotIDs = []
-        isSpacePanning = false
+        isSpacePanning = false; editsEyes = false; selectedEyeID = nil
+        draftSourceOffset = nil; draftEyeCenter = nil
     }
     /// Clears everything tied to the previously open photo; keeps arming and user preferences.
     func resetPhotoState() {
         selectedSpotID = nil; hoveredSpotID = nil; hoverPoint = nil
         activeHandle = nil; draftSamples = []; shiftClickAnchor = nil; solvingSpotIDs = []
         dustSuggestions = []; visualizationCandidates = []
+        selectedEyeID = nil; draftSourceOffset = nil; draftEyeCenter = nil
     }
     func select(_ id: UUID?) { selectedSpotID = id }
+    func selectEye(_ id: UUID?) { selectedEyeID = id }
+    func setDraftSourceOffset(_ offset: CGVector?) { draftSourceOffset = offset }
+    func setDraftEyeCenter(_ center: CGPoint?) { draftEyeCenter = center }
     func hover(_ id: UUID?) { hoveredSpotID = id }
     func hover(_ id: UUID?, at point: CGPoint?) { hoveredSpotID = id; hoverPoint = point }
     func setHandle(_ handle: Handle?) { activeHandle = handle }
@@ -65,7 +78,9 @@ final class RetouchInteractionState {
     func setSolving(_ id: UUID, _ solving: Bool) {
         if solving { solvingSpotIDs.insert(id) } else { solvingSpotIDs.remove(id) }
     }
-    func clearGesture() { activeHandle = nil; draftSamples = [] }
+    func clearGesture() {
+        activeHandle = nil; draftSamples = []; draftSourceOffset = nil; draftEyeCenter = nil
+    }
     func cycleOverlayPolicy() {
         let cases = OverlayPolicy.allCases
         overlayPolicy = cases[(cases.firstIndex(of: overlayPolicy)! + 1) % cases.count]

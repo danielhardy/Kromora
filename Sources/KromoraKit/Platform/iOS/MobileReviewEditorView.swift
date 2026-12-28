@@ -56,6 +56,7 @@
         @State private var maskState = MaskEditorState()
         @State private var selectedAdjustments: [MobileEditTool: String] = [:]
         @State private var colorState = ColorToolState()
+        @State private var retouchState = RetouchPanelState()
         /// The tool whose full panel is open in a sheet.
         @State private var detailTool: MobileEditTool?
         /// The bottom tools, which grow with the text in them.
@@ -218,18 +219,20 @@
                     tool = .light
                     curveState.tab = .basic
                     colorState.tab = .basic
+                    retouchState.isNudging = false
                     detailTool = nil
                     comparison.dismiss(in: viewModel)
                     viewModel.cancelWhiteBalanceSampling()
-                    viewModel.retouchWorkflow.setArmed(false)
                     updateMaskingWorkspace()
+                    updateRetouchArming()
                 }
-                // Leaving Retouch disarms its brush, as choosing another tab does on the Mac.
-                .onChange(of: tool) { previous, _ in
-                    if previous == .retouch { viewModel.retouchWorkflow.setArmed(false) }
+                .onChange(of: tool) {
                     viewModel.cancelWhiteBalanceSampling()
                     updateMaskingWorkspace()
+                    updateRetouchArming()
                 }
+                // Crop disarms the brush, and Retouch takes it up again afterwards.
+                .onChange(of: canvasState.isCropToolActive) { updateRetouchArming() }
                 .onChange(of: colorState.tab) { viewModel.cancelWhiteBalanceSampling() }
                 // Sampling needs the photo, which the sheet covers.
                 .onChange(of: viewModel.whiteBalance.isSampling) { _, isSampling in
@@ -239,6 +242,8 @@
                     maskState.photoChanged(in: viewModel)
                     detailTool = nil
                     curveState.pointIndex = nil
+                    retouchState.isNudging = false
+                    viewModel.retouchWorkflow.cancelGesture()
                     viewModel.cancelMaskGesture()
                     updateMaskingWorkspace()
                 }
@@ -248,6 +253,7 @@
                 .onAppear {
                     maskState.photoChanged(in: viewModel)
                     updateMaskingWorkspace()
+                    updateRetouchArming()
                 }
                 .onDisappear {
                     viewModel.retouchWorkflow.setArmed(false)
@@ -354,6 +360,8 @@
                 case (.color, .grading): 352
                 // The mask and part rows sit over the same dial as the other tools.
                 case (.masks, _): 340
+                // The tool row sits over the same dial as the other tools.
+                case (.retouch, _): 208
                 default: 0
                 }
             let controlsHeight = max(
@@ -369,6 +377,13 @@
                         CropActionBar(viewModel: viewModel)
                     }
                     canvas.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        // Above the canvas and its gestures, so painting never moves the photo.
+                        .overlay { retouchLayer }
+                        .overlay(alignment: .bottom) {
+                            if !wide && showsRetouch {
+                                retouchSelection.padding(8)
+                            }
+                        }
                         // Outside the canvas and its gestures, so curve touches never pan or zoom.
                         .overlay(alignment: .bottom) {
                             if !side && showsCurveOverlay {
@@ -467,8 +482,12 @@
                             viewModel: viewModel, state: maskState, layout: .panel,
                             offersPencilOnly: true)
                             .id(viewModel.activeAssetID)
-                    } else {
-                        hostedPanel.frame(minHeight: 440)
+                    } else if tool == .retouch {
+                        EditorAutoStatus(viewModel: viewModel, showsCancel: true)
+                        RetouchControls(
+                            viewModel: viewModel, state: retouchState, layout: .list,
+                            offersPencilOnly: true)
+                            .id(viewModel.activeAssetID)
                     }
             }
         }
@@ -688,11 +707,21 @@
                                 offersPencilOnly: true)
                                 .id(viewModel.activeAssetID)
                         }
-                    case .retouch, .crop:
-                        VStack(spacing: 4) {
-                            EditorAutoStatus(viewModel: viewModel, showsCancel: true)
-                            hostedPanel
+                    case .retouch:
+                        // Scrolls only where a short window cannot hold the dial and its row.
+                        ScrollView {
+                            VStack(spacing: 4) {
+                                EditorAutoStatus(viewModel: viewModel, showsCancel: true)
+                                RetouchControls(
+                                    viewModel: viewModel, state: retouchState,
+                                    offersPencilOnly: true)
+                                    .id(viewModel.activeAssetID)
+                            }
+                            .frame(minHeight: height, alignment: alignment)
                         }
+                        .scrollBounceBehavior(.basedOnSize)
+                    case .crop:
+                        EmptyView()
                     }
                 }
             }
@@ -797,21 +826,6 @@
             case .effects: AdjustmentValue.effectsControls(in: viewModel)
             case .looks, .masks, .crop, .retouch: []
             }
-        }
-
-        /// Today's panels, for the tools the dial does not cover yet.
-        @ViewBuilder
-        private var hostedPanel: some View {
-            Group {
-                switch tool {
-                case .retouch:
-                    ScrollView { RetouchInspectorView(viewModel: viewModel) }
-                case .light, .color, .effects, .looks, .masks, .crop:
-                    EmptyView()
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .id(viewModel.activeAssetID)
         }
 
         /// What the dial does not cover: the Effects detail rows and the Look browser.
@@ -939,17 +953,6 @@
                         }
                         WhiteBalanceLoupeOverlay(
                             state: viewModel.whiteBalance, viewportSize: size)
-                        if showsRetouchOverlay(in: layout) {
-                            RetouchCanvasOverlay(
-                                viewModel: viewModel,
-                                state: viewModel.retouchInteractionState,
-                                sourceSize: viewModel.sourceSize,
-                                crop: viewModel.document.crop,
-                                rotation: viewModel.document.rotation,
-                                navigation: canvasState.navigation,
-                                backingScale: 1
-                            )
-                        }
                         if showsMaskOverlays(in: layout) {
                             maskOverlays
                         }
@@ -1069,9 +1072,50 @@
                 && !showsOriginal
         }
 
-        private func showsRetouchOverlay(in layout: ReviewPaneLayout) -> Bool {
-            stage == .edit && tool == .retouch && showsCanvas && !layout.isSplit
-                && !canvasState.isCropToolActive
+        private var showsRetouch: Bool {
+            stage == .edit && tool == .retouch && showsCanvas && !canvasState.isCropToolActive
+                && !showsOriginal && viewModel.sourceSize != .zero
+        }
+
+        /// The circles and their touch surface, laid over the canvas in the canvas's coordinates.
+        @ViewBuilder
+        private var retouchLayer: some View {
+            if showsRetouch {
+                GeometryReader { proxy in
+                    let geometry = RetouchCircleGeometry(
+                        sourceSize: viewModel.sourceSize,
+                        mapping: GeometryPointMapping(
+                            sourceSize: viewModel.sourceSize,
+                            rotation: viewModel.document.rotation, crop: viewModel.document.crop),
+                        navigation: canvasState.navigation, viewportSize: proxy.size,
+                        backingScale: displayScale)
+                    ZStack {
+                        RetouchTouchSurface(viewModel: viewModel, geometry: geometry)
+                        RetouchCircles(viewModel: viewModel, geometry: geometry)
+                    }
+                }
+                .clipped()
+            }
+        }
+
+        /// The selection's actions, or a hint, over the photo. A wide panel holds its own.
+        @ViewBuilder
+        private var retouchSelection: some View {
+            let workflow = viewModel.retouchWorkflow
+            let hasSelection = viewModel.retouchInteractionState.editsEyes
+                ? workflow.selectedEye != nil : workflow.selectedSpot != nil
+            if hasSelection {
+                RetouchSelectionActions(viewModel: viewModel, state: retouchState)
+            } else {
+                RetouchHint(viewModel: viewModel, offersPencilOnly: true)
+            }
+        }
+
+        /// Painting works for as long as Retouch is open.
+        private func updateRetouchArming() {
+            let arms = stage == .edit && tool == .retouch && !canvasState.isCropToolActive
+            guard arms != viewModel.retouchInteractionState.isArmed else { return }
+            viewModel.retouchWorkflow.setArmed(arms)
         }
 
         private func showsMaskOverlays(in layout: ReviewPaneLayout) -> Bool {
@@ -1127,12 +1171,10 @@
             }
         }
 
-        /// An armed brush owns the canvas. Its pointer surface sends pan and zoom itself, and the
-        /// SwiftUI gestures would otherwise take the touch away from the stroke. A mask tool with no
-        /// mounted surface (hidden overlay, no selected mask) leaves navigation to the canvas.
+        /// A mask tool's pointer surface sends pan and zoom itself, and the SwiftUI gestures would
+        /// otherwise take the touch away from the stroke. A mask tool with no mounted surface (hidden overlay, no selected mask) leaves navigation to the canvas.
         private func canvasGesturesEnabled(in layout: ReviewPaneLayout) -> Bool {
             !canvasState.isCropToolActive
-                && !(showsRetouchOverlay(in: layout) && viewModel.retouchInteractionState.isArmed)
                 && !(showsMaskOverlays(in: layout) && mountsMaskCanvas
                     && maskingState.activeTool != .selection)
         }

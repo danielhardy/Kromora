@@ -16,13 +16,7 @@ struct RetouchInspectorView: View {
         _interaction = Bindable(wrappedValue: viewModel.retouchInteractionState)
     }
 
-    private static var emptySpotsHint: String {
-        #if os(macOS)
-            "Paint on the photo to add a spot. Press Q to arm the brush."
-        #else
-            "Tap Brush, then paint on the photo to add a spot."
-        #endif
-    }
+    private static let emptySpotsHint = "Paint on the photo to add a spot. Press Q to arm the brush."
 
     var body: some View {
         InspectorScrollingContent {
@@ -30,18 +24,6 @@ struct RetouchInspectorView: View {
                 HStack {
                     Text("Heal").font(InspectorStyle.panelTitle).accessibilityAddTraits(.isHeader)
                     Spacer()
-                    #if os(iOS)
-                        Button {
-                            viewModel.retouchWorkflow.setArmed(!interaction.isArmed)
-                        } label: {
-                            Label(
-                                interaction.isArmed ? "Done" : "Brush",
-                                systemImage: interaction.isArmed
-                                    ? "checkmark" : "paintbrush.pointed")
-                        }
-                        .buttonStyle(.bordered)
-                        .accessibilityIdentifier("mobile-retouch-brush")
-                    #endif
                     ResetIconButton(
                         "Reset All Heal controls", disabled: viewModel.document.retouch.isIdentity
                     ) {

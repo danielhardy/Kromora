@@ -17,15 +17,27 @@ protocol RetouchWorkflowDestination: AnyObject {
     var retouchAnalysisSource: ImageSource? { get }
     func retouchAnalysisProxy(source: ImageSource) async -> RetouchAnalysisProxy?
     func publishRetouchStatus(_ message: String)
+    /// The photo whose document edits now go to. It can change before its source is installed.
+    var retouchDocumentID: PhotoAssetID? { get }
+}
+
+extension RetouchWorkflowDestination {
+    var retouchDocumentID: PhotoAssetID? { nil }
 }
 
 /// Owns transient retouch selection and gestures; each completed pointer action is one document edit.
 @MainActor
 final class RetouchWorkflowCoordinator {
-    enum Gesture: Equatable { case create, move(UUID), source(UUID), suggestion(UUID) }
+    enum Gesture: Equatable {
+        case create, move(UUID), source(UUID), suggestion(UUID), eye(UUID), newEye
+    }
     let interactionState = RetouchInteractionState()
     weak var destination: (any RetouchWorkflowDestination)?
     private var gesture: Gesture?
+    /// The photo the gesture started on. Nothing from it may reach another.
+    private var gestureDocumentID: PhotoAssetID?
+    private var startEyeCenter: CGPoint?
+    private var newEyeWasMoved = false
     private var startPoint: CGPoint = .zero
     private var startRegion: RetouchRegion?
     private var startSource: RetouchSource?
@@ -107,6 +119,11 @@ final class RetouchWorkflowCoordinator {
     ) {
         guard !isShutDown, let destination, interactionState.isArmed, normalized(point) else { return }
         startPoint = point
+        gestureDocumentID = destination.retouchDocumentID
+        if interactionState.editsEyes {
+            beginEyeGesture(at: point, reach: hitSlop)
+            return
+        }
         isShiftSegment = modifiers.contains(.shift)
         isCommandCreatingSource = modifiers.contains(.command)
         if let suggestion = hitSuggestion(point) {
@@ -155,11 +172,14 @@ final class RetouchWorkflowCoordinator {
         var best: (spot: RetouchSpot, isSource: Bool, distance: Double)?
         func consider(_ spot: RetouchSpot, isSource: Bool, at center: CGPoint) {
             let separation = distance(point, center)
-            guard separation <= max(reach, 0.006), separation <= (best?.distance ?? .infinity)
+            // The whole circle takes a touch, however large the brush was.
+            guard separation <= max(reach, spot.region.radius, 0.006),
+                separation <= (best?.distance ?? .infinity)
             else { return }
             best = (spot, isSource, separation)
         }
-        for spot in spots where spot.isVisible {
+        // Hidden spots keep a faint circle, which is how they are chosen and shown again.
+        for spot in spots {
             guard let center = spot.region.samples.first?.point else { continue }
             if spot.id == interactionState.selectedSpotID, spot.source != nil {
                 consider(spot, isSource: true, at: sourcePoint(of: spot))
@@ -195,6 +215,13 @@ final class RetouchWorkflowCoordinator {
     func updateGesture(to point: CGPoint, pressure: Double? = nil) {
         guard let destination, let gesture, normalized(point) else { return }
         switch gesture {
+        case .eye:
+            guard let start = startEyeCenter else { return }
+            interactionState.setDraftEyeCenter(
+                clampedEyeCenter(
+                    CGPoint(x: start.x + point.x - startPoint.x, y: start.y + point.y - startPoint.y)))
+        case .newEye:
+            newEyeWasMoved = true
         case .create:
             if isCommandCreatingSource {
                 pendingSource = .manual(offset: CGVector(dx: point.x - startPoint.x, dy: point.y - startPoint.y))
@@ -226,6 +253,7 @@ final class RetouchWorkflowCoordinator {
             let dest = spot.region.samples.first?.point ?? startPoint
             manualSourceOffset = CGVector(dx: point.x - dest.x, dy: point.y - dest.y)
             pendingSource = .manual(offset: manualSourceOffset ?? .zero)
+            interactionState.setDraftSourceOffset(manualSourceOffset)
         case .suggestion(let id):
             guard let original = startSuggestion else { return }
             let size = destination.sourceSize
@@ -244,7 +272,15 @@ final class RetouchWorkflowCoordinator {
 
     func endGesture() {
         guard !isShutDown, let destination, let gesture else { return }
+        guard gestureDocumentID == destination.retouchDocumentID else {
+            cancelGesture()
+            return
+        }
         switch gesture {
+        case .eye(let id):
+            if let center = interactionState.draftEyeCenter { updateEye(id) { $0.center = center } }
+        case .newEye:
+            if !newEyeWasMoved { addEye(at: startPoint) }
         case .create:
             guard !samples.isEmpty else { cancelGesture(); return }
             let id = UUID()
@@ -263,7 +299,7 @@ final class RetouchWorkflowCoordinator {
             if needsAutoPick { startPick(spotID: id, rank: 0, closesUndoGroup: true) }
         case .move(let id):
             let needsAutoPick: Bool = {
-                guard pendingSource == nil,
+                guard pendingRegion != nil, pendingSource == nil,
                       let spot = destination.document.retouch.spots.first(where: { $0.id == id }),
                       case .auto? = spot.source
                 else { return false }
@@ -278,7 +314,7 @@ final class RetouchWorkflowCoordinator {
             if !suggestionWasMoved { acceptDustSuggestion(id) }
             startSuggestion = nil
         }
-        self.gesture = nil; startRegion = nil; startSource = nil; samples = []; manualSourceOffset = nil; pendingRegion = nil; pendingSource = nil; isCommandCreatingSource = false; startSuggestion = nil; suggestionWasMoved = false; isResizingSuggestion = false
+        self.gesture = nil; startRegion = nil; startSource = nil; startEyeCenter = nil; newEyeWasMoved = false; samples = []; manualSourceOffset = nil; pendingRegion = nil; pendingSource = nil; isCommandCreatingSource = false; startSuggestion = nil; suggestionWasMoved = false; isResizingSuggestion = false
         interactionState.clearGesture()
     }
 
@@ -287,8 +323,129 @@ final class RetouchWorkflowCoordinator {
             interactionState.setDustSuggestions(
                 interactionState.dustSuggestions.map { $0.id == id ? startSuggestion : $0 })
         }
-        gesture = nil; startRegion = nil; startSource = nil; samples = []; manualSourceOffset = nil; pendingRegion = nil; pendingSource = nil; isCommandCreatingSource = false; startSuggestion = nil; suggestionWasMoved = false; isResizingSuggestion = false
+        gesture = nil; startRegion = nil; startSource = nil; startEyeCenter = nil; newEyeWasMoved = false; samples = []; manualSourceOffset = nil; pendingRegion = nil; pendingSource = nil; isCommandCreatingSource = false; startSuggestion = nil; suggestionWasMoved = false; isResizingSuggestion = false
         interactionState.clearGesture()
+    }
+
+    // MARK: Tools and eyes
+
+    enum Tool: String, CaseIterable, Sendable {
+        case heal = "Heal", clone = "Clone", redEye = "Red Eye"
+    }
+
+    var tool: Tool {
+        interactionState.editsEyes ? .redEye : interactionState.mode == .clone ? .clone : .heal
+    }
+
+    func selectTool(_ tool: Tool) {
+        guard tool != self.tool else { return }
+        cancelGesture()
+        interactionState.editsEyes = tool == .redEye
+        if tool == .redEye {
+            interactionState.select(nil)
+            interactionState.hover(nil, at: nil)
+        } else {
+            interactionState.selectEye(nil)
+            interactionState.mode = tool == .clone ? .clone : .heal
+        }
+    }
+
+    var selectedSpot: RetouchSpot? {
+        destination?.document.retouch.spots.first { $0.id == interactionState.selectedSpotID }
+    }
+
+    var selectedEye: EyeCorrection? {
+        destination?.document.retouch.eyes.first { $0.id == interactionState.selectedEyeID }
+    }
+
+    func selectEye(_ id: UUID?) {
+        interactionState.selectEye(id)
+        if let eye = selectedEye { interactionState.eyeKind = eye.kind }
+    }
+
+    func addEye(at center: CGPoint = CGPoint(x: 0.5, y: 0.5)) {
+        guard !isShutDown, let destination else { return }
+        let eye = EyeCorrection(kind: interactionState.eyeKind, center: center)
+        destination.updateDocument { $0.retouch.eyes.append(eye) }
+        interactionState.selectEye(eye.id)
+    }
+
+    func updateEye(_ id: UUID, _ change: (inout EyeCorrection) -> Void) {
+        guard !isShutDown else { return }
+        destination?.updateDocument { document in
+            guard let index = document.retouch.eyes.firstIndex(where: { $0.id == id }) else { return }
+            change(&document.retouch.eyes[index])
+        }
+    }
+
+    func setEyeKind(_ kind: EyeKind) {
+        interactionState.eyeKind = kind
+        if let eye = selectedEye { updateEye(eye.id) { $0.kind = kind } }
+    }
+
+    func deleteEye(_ id: UUID) {
+        guard !isShutDown else { return }
+        destination?.updateDocument { $0.retouch.eyes.removeAll { $0.id == id } }
+        if interactionState.selectedEyeID == id { interactionState.selectEye(nil) }
+    }
+
+    func nudgeSelectedEye(dx: Int, dy: Int) {
+        guard let eye = selectedEye else { return }
+        let delta = nudgeVector(dx: dx, dy: dy)
+        updateEye(eye.id) {
+            $0.center = clampedEyeCenter(
+                CGPoint(x: $0.center.x + delta.dx, y: $0.center.y + delta.dy))
+        }
+    }
+
+    func toggleSelectedVisibility() {
+        if interactionState.editsEyes {
+            if let eye = selectedEye { updateEye(eye.id) { $0.isVisible.toggle() } }
+        } else if let spot = selectedSpot {
+            updateSpot(spot.id) { $0.isVisible.toggle() }
+        }
+    }
+
+    func deleteSelectedItem() {
+        if interactionState.editsEyes {
+            if let eye = selectedEye { deleteEye(eye.id) }
+        } else {
+            deleteSelected()
+        }
+    }
+
+    func resetAll() {
+        guard !isShutDown else { return }
+        cancelGesture()
+        destination?.updateDocument { $0.retouch = .neutral }
+        interactionState.select(nil)
+        interactionState.selectEye(nil)
+        interactionState.setShiftClickAnchor(nil)
+    }
+
+    private func beginEyeGesture(at point: CGPoint, reach: Double) {
+        let size = destination?.sourceSize ?? CGSize(width: 1, height: 1)
+        let short = max(min(size.width, size.height), 1)
+        let hit = (destination?.document.retouch.eyes ?? [])
+            .map { eye in
+                (eye: eye, separation: distance(point, eye.center),
+                 extent: max(eye.radiusX * size.width, eye.radiusY * size.height) / short)
+            }
+            .filter { $0.separation <= max(reach, $0.extent, 0.006) }
+            .min { $0.separation < $1.separation }
+        if let eye = hit?.eye {
+            selectEye(eye.id)
+            gesture = .eye(eye.id)
+            startEyeCenter = eye.center
+            interactionState.setHandle(.eye(eye.id))
+        } else {
+            interactionState.selectEye(nil)
+            gesture = .newEye
+        }
+    }
+
+    private func clampedEyeCenter(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: min(max(point.x, 0), 1), y: min(max(point.y, 0), 1))
     }
 
     func deleteSelected() { if let id = interactionState.selectedSpotID { deleteSpot(id) } }
@@ -604,7 +761,7 @@ final class RetouchWorkflowCoordinator {
             return distance(point, center) <= max(spot.region.radius * 0.25, 0.006)
         }
     }
-    private func updateSpot(_ id: UUID, _ change: (inout RetouchSpot) -> Void) {
+    func updateSpot(_ id: UUID, _ change: (inout RetouchSpot) -> Void) {
         guard !isShutDown else { return }
         destination?.updateDocument { doc in
             guard let index = doc.retouch.spots.firstIndex(where: { $0.id == id }) else { return }
