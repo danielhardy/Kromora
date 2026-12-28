@@ -39,6 +39,14 @@ enum OriginalSettingsBundle {
         }
     }
 
+    /// `name` with the source file's extension when `name` carries none of its own.
+    static func originalName(_ name: String, source: ImageSource) -> String {
+        guard case .url(let url) = source.backing, !url.pathExtension.isEmpty,
+            ExportFilenamePolicy.sourceStem(name: name, url: url) == name
+        else { return name }
+        return name + "." + url.pathExtension
+    }
+
     static func create(
         source: ImageSource,
         sourceName: String,

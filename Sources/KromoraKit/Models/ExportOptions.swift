@@ -53,6 +53,15 @@ enum ExportSizing: Codable, Sendable, Equatable {
 
 }
 
+/// What an export writes for each photo.
+enum ExportContent: String, Codable, CaseIterable, Sendable, Equatable {
+    /// The edit rendered into the chosen image format.
+    case image
+    /// The untouched original, its edit settings and a rendered companion (see
+    /// `OriginalSettingsBundle`). The image format options do not apply.
+    case originalBundle
+}
+
 /// The destination is represented as data so export options do not depend on an AppKit panel.
 enum ExportDestination: Codable, Sendable, Equatable {
     case file(URL)
@@ -221,6 +230,7 @@ struct ExportOptions: Codable, Sendable, Equatable {
     /// Optional post-export delivery. The file/folder destination is committed first.
     let photos: PhotosExportOptions?
     let outputSharpening: OutputSharpening
+    let content: ExportContent
 
     init(
         format: ExportFormat = .jpeg,
@@ -234,7 +244,8 @@ struct ExportOptions: Codable, Sendable, Equatable {
         metadata: ExportMetadataPolicy = .preserve,
         location: ExportLocationPolicy = .exclude,
         photos: PhotosExportOptions? = nil,
-        outputSharpening: OutputSharpening = .none
+        outputSharpening: OutputSharpening = .none,
+        content: ExportContent = .image
     ) {
         self.format = format
         self.quality = quality
@@ -248,13 +259,14 @@ struct ExportOptions: Codable, Sendable, Equatable {
         self.location = location
         self.photos = photos
         self.outputSharpening = outputSharpening
+        self.content = content
     }
 
     static let `default` = ExportOptions()
 
     private enum CodingKeys: String, CodingKey {
         case format, quality, sizing, colorSpace, bitDepth, alpha, filenamePolicy, destination
-        case metadata, location, photos, outputSharpening
+        case metadata, location, photos, outputSharpening, content
     }
 
     /// Older queued/persisted export descriptions did not have a location field. Decoding those
@@ -273,6 +285,7 @@ struct ExportOptions: Codable, Sendable, Equatable {
         self.location = try values.decodeIfPresent(ExportLocationPolicy.self, forKey: .location) ?? .exclude
         self.photos = try values.decodeIfPresent(PhotosExportOptions.self, forKey: .photos)
         self.outputSharpening = try values.decodeIfPresent(OutputSharpening.self, forKey: .outputSharpening) ?? .none
+        self.content = try values.decodeIfPresent(ExportContent.self, forKey: .content) ?? .image
     }
 
     func validate() throws {
@@ -283,6 +296,10 @@ struct ExportOptions: Codable, Sendable, Equatable {
             throw ExportOptionsError.invalidLongEdge(edge)
         }
         try validateFormatCombination()
+        // Photos holds images, not a bundle directory.
+        if content == .originalBundle, photos != nil {
+            throw ExportOptionsError.originalBundleCannotGoToPhotos
+        }
     }
 
     private func validateFormatCombination() throws {
@@ -298,8 +315,17 @@ struct ExportOptions: Codable, Sendable, Equatable {
         }
     }
 
+    /// A bundle is named for its original alone, as on the Mac; the naming policy applies to images.
+    func baseName(source: String, look: String?) -> String {
+        content == .originalBundle ? source : filenamePolicy.baseName(source: source, look: look)
+    }
+
+    var fileExtension: String {
+        content == .originalBundle ? OriginalSettingsBundle.fileExtension : format.fileExtension
+    }
+
     func fileName(source: String, look: String? = nil) -> String {
-        filenamePolicy.baseName(source: source, look: look) + "." + format.fileExtension
+        baseName(source: source, look: look) + "." + fileExtension
     }
 
     func outputSize(for sourceExtent: CGSize) -> CGSize {
@@ -315,6 +341,7 @@ enum ExportOptionsError: LocalizedError, Codable, Sendable, Equatable {
     case unsupportedBitDepth(format: ExportFormat, bitDepth: ExportBitDepth)
     case unsupportedColorSpace(format: ExportFormat, colorSpace: WorkingSpace)
     case unsupportedAlpha(format: ExportFormat, alpha: ExportAlpha)
+    case originalBundleCannotGoToPhotos
 
     var errorDescription: String? {
         switch self {
@@ -332,6 +359,8 @@ enum ExportOptionsError: LocalizedError, Codable, Sendable, Equatable {
             return "\(format.rawValue) does not support the \(colorSpace.rawValue) color space."
         case .unsupportedAlpha(let format, let alpha):
             return "\(format.rawValue) does not support \(alpha.rawValue) alpha output."
+        case .originalBundleCannotGoToPhotos:
+            return "Photos cannot hold an original + settings bundle. Save or share it instead."
         }
     }
 }

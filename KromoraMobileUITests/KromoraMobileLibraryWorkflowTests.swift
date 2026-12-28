@@ -766,6 +766,42 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertFalse(app.alerts.firstMatch.exists)
     }
 
+    /// The shared form's original + settings choice stages a verified bundle that goes to Files or
+    /// sharing and is not offered to Photos.
+    func testOriginalBundleExportStagesAVerifiedBundleForFiles() throws {
+        let size = CGSize(width: 640, height: 480)
+        let image = UIGraphicsImageRenderer(size: size).image { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+        let jpeg = try XCTUnwrap(image.jpegData(compressionQuality: 0.9))
+        app.launchArguments = [
+            "-kromora-ui-test-library", UUID().uuidString,
+            "-kromora-ui-test-import-jpeg", jpeg.base64EncodedString(),
+        ]
+        app.launch()
+        let photo = gridElement(containing: ["kromora-ui-test-import"])
+        XCTAssertTrue(photo.waitForExistence(timeout: 30))
+        openPhotoInEditor(photo)
+        chooseShareAction("Export Photo")
+
+        let content = element("mobile-export-content")
+        XCTAssertTrue(content.waitForExistence(timeout: 10), "The form offers what to export.")
+        content.tap()
+        app.buttons["Original + Settings"].tap()
+        app.buttons["Prepare"].tap()
+
+        XCTAssertTrue(app.navigationBars["Export Ready"].waitForExistence(timeout: 60))
+        let reopened = element("mobile-export-reopened-image")
+        XCTAssertTrue(reopened.waitForExistence(timeout: 10))
+        XCTAssertEqual(reopened.value as? String, "Verified bundle")
+        XCTAssertFalse(app.buttons["mobile-single-image-add-to-photos"].exists)
+        app.buttons["mobile-single-image-deliver"].tap()
+        XCTAssertTrue(
+            app.cells["Save to Files"].waitForExistence(timeout: 10),
+            "Files accepts the bundle directory.")
+    }
+
     private func attachScreenshot(named name: String) {
         // The draft preview renders after the control reports idle.
         Thread.sleep(forTimeInterval: 1.5)

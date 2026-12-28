@@ -18,6 +18,7 @@
     /// The option state of both export sheets, so their formats, sizes, naming and metadata
     /// rules cannot drift apart.
     struct ExportFormFields {
+        var content: ExportContent = .image
         var format: ExportFormat
         var quality: Double
         var colorSpace: WorkingSpace = .current
@@ -60,13 +61,15 @@
                 metadata: preserveMetadata ? .preserve : .strip,
                 // Location travels inside the metadata, so stripping it excludes location too.
                 location: preserveMetadata && includeLocation ? .include : .exclude,
-                outputSharpening: OutputSharpening(medium: sharpeningMedium, strength: sharpeningStrength)
+                outputSharpening: OutputSharpening(
+                    medium: sharpeningMedium, strength: sharpeningStrength),
+                content: content
             )
         }
 
         /// The name `source` would get under these options.
         func fileName(source: String, look: String?) -> String {
-            filenamePolicy.baseName(source: source, look: look) + "." + format.fileExtension
+            options.fileName(source: source, look: look)
         }
     }
 
@@ -81,6 +84,32 @@
         }
 
         var body: some View {
+            Section("Content") {
+                Picker("Export", selection: $fields.content) {
+                    Text("Image").tag(ExportContent.image)
+                    Text("Original + Settings").tag(ExportContent.originalBundle)
+                }
+                .accessibilityIdentifier("mobile-export-content")
+            }
+            if fields.content == .originalBundle {
+                Section {
+                    LabeledContent(nameLabel, value: exampleName)
+                        .lineLimit(1)
+                } footer: {
+                    Text(
+                        """
+                        The bundle holds your original file unchanged, including any location (GPS) \
+                        metadata, with its edit settings and a full-size TIFF rendering.
+                        """
+                    )
+                }
+            } else {
+                imageSections
+            }
+        }
+
+        @ViewBuilder
+        private var imageSections: some View {
             Section("File") {
                 Picker("Format", selection: $fields.format) {
                     ForEach(ExportFormat.allCases) { value in
@@ -329,11 +358,13 @@
                     if isDelivered {
                         Label("Delivered", systemImage: "checkmark.circle")
                     } else if !result.files.isEmpty {
-                        Button(photosTitle, systemImage: "photo.badge.plus") {
-                            addToPhotos(result)
+                        if result.content == .image {
+                            Button(photosTitle, systemImage: "photo.badge.plus") {
+                                addToPhotos(result)
+                            }
+                            .disabled(isDeliveringToPhotos)
+                            .accessibilityIdentifier("mobile-batch-add-to-photos")
                         }
-                        .disabled(isDeliveringToPhotos)
-                        .accessibilityIdentifier("mobile-batch-add-to-photos")
                         Button("Save or Share…", systemImage: "square.and.arrow.up") {
                             deliveryFailure = nil
                             isDeliveryPresented = true
@@ -602,14 +633,16 @@
                             .foregroundStyle(.red)
                             .accessibilityIdentifier("mobile-single-image-delivery-failure")
                     }
-                    Button(
-                        isDeliveringToPhotos ? "Adding to Photos…" : "Add to Photos",
-                        systemImage: "photo.badge.plus"
-                    ) {
-                        addToPhotos(result)
+                    if result.options.content == .image {
+                        Button(
+                            isDeliveringToPhotos ? "Adding to Photos…" : "Add to Photos",
+                            systemImage: "photo.badge.plus"
+                        ) {
+                            addToPhotos(result)
+                        }
+                        .disabled(isDeliveringToPhotos)
+                        .accessibilityIdentifier("mobile-single-image-add-to-photos")
                     }
-                    .disabled(isDeliveringToPhotos)
-                    .accessibilityIdentifier("mobile-single-image-add-to-photos")
                     Button("Save or Share…", systemImage: "square.and.arrow.up") {
                         deliveryFailure = nil
                         isDeliveryPresented = true
@@ -619,15 +652,15 @@
                 }
 
                 Section {
-                    LabeledContent("Format", value: result.options.format.rawValue)
+                    LabeledContent(
+                        "Format",
+                        value: result.options.content == .originalBundle
+                            ? "Original + Settings" : result.options.format.rawValue)
                     LabeledContent("Revision", value: String(result.revision))
                     if let lookName = result.lookName {
                         LabeledContent("Look", value: lookName)
                     }
-                    if let attributes = try? FileManager.default.attributesOfItem(
-                        atPath: result.fileURL.path),
-                        let size = attributes[.size] as? Int64
-                    {
+                    if let size = stagedSize(of: result.fileURL) {
                         LabeledContent(
                             "File Size",
                             value: ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
@@ -635,10 +668,26 @@
                     }
                 } footer: {
                     Text(
-                        "Add the rendered file to Photos, or save it to Files and share it with another app."
+                        result.options.content == .originalBundle
+                            ? "Save the bundle to Files or share it with another app."
+                            : """
+                            Add the rendered file to Photos, or save it to Files and share it with \
+                            another app.
+                            """
                     )
                 }
             }
+        }
+
+        /// The staged bytes: one file, or everything inside a bundle directory.
+        private func stagedSize(of url: URL) -> Int64? {
+            let files =
+                (try? FileManager.default.contentsOfDirectory(
+                    at: url, includingPropertiesForKeys: nil)) ?? [url]
+            let sizes = files.compactMap {
+                (try? FileManager.default.attributesOfItem(atPath: $0.path))?[.size] as? Int64
+            }
+            return sizes.isEmpty ? nil : sizes.reduce(0, +)
         }
 
         #if DEBUG
@@ -646,6 +695,10 @@
             /// output without exposing the app container's temporary file URL to XCTest. The
             /// average green level shows whether the edit reached the pixels.
             private func reopenedImageDescription(_ result: StagedSingleExport) -> String {
+                if result.options.content == .originalBundle {
+                    return (try? OriginalSettingsBundle.verify(at: result.fileURL)) == nil
+                        ? "Unreadable" : "Verified bundle"
+                }
                 guard let cgImage = UIImage(contentsOfFile: result.fileURL.path)?.cgImage,
                     let space = CGColorSpace(name: CGColorSpace.sRGB)
                 else { return "Unreadable" }

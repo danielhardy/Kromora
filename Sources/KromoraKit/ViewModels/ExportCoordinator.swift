@@ -469,6 +469,38 @@ final class ExportCoordinator {
         ), to: stagingURL)
     }
 
+    /// Writes `source`, its edit and a rendered companion as one checksum-verified bundle directory.
+    /// The original is copied byte for byte, so its embedded metadata (location included) travels
+    /// with it; the companion excludes location. The directory is published atomically.
+    func writeOriginalBundle(
+        source: ImageSource,
+        assetID: PhotoAssetID?,
+        document: EditDocument,
+        lut: CubeLUT?,
+        sourceName: String,
+        to destination: URL
+    ) async throws {
+        let options = OriginalBundleCompanionPolicy.options()
+        let stem = URL(fileURLWithPath: sourceName).deletingPathExtension().lastPathComponent
+        let companionName =
+            "\(stem.isEmpty ? "Photo" : stem)_rendered.\(options.format.fileExtension)"
+        // The companion streams into the bundle's staging folder; it is never held in memory.
+        let rendered = OriginalSettingsBundle.RenderedCompanion(filename: companionName) { url in
+            try await self.encodeRendering(
+                source: source, assetID: assetID, document: document, lut: lut,
+                options: options, to: url
+            )
+        }
+        try await OriginalSettingsBundle.create(
+            source: source,
+            sourceName: sourceName,
+            document: document,
+            destination: destination,
+            locationMetadataIncluded: true,
+            rendered: rendered
+        )
+    }
+
     /// The full-size export request both the in-memory and streamed encodes render, so the same
     /// options always produce the same pixels and metadata.
     private func encodedRequest(
@@ -848,12 +880,12 @@ final class ExportCoordinator {
                 // A typed single-photo name is used as written; otherwise derive it from the source
                 // name without its file extension (`DSC001.ARW` -> `DSC001`).
                 let base = (operationItems.count == 1 ? singleOutputName : nil)
-                    ?? options.filenamePolicy.baseName(
+                    ?? options.baseName(
                         source: ExportFilenamePolicy.sourceStem(name: item.name, url: item.url),
                         look: itemLUT?.name
                     )
                 let dest = uniqueExportURL(
-                    in: folder, base: base, ext: options.format.fileExtension,
+                    in: folder, base: base, ext: options.fileExtension,
                     reservedPaths: reservedPaths
                 )
                 reservedPaths.insert(dest.standardizedFileURL.path)
@@ -867,17 +899,27 @@ final class ExportCoordinator {
                     }
                     var interval = KromoraObservability.begin(.export, source: source, quality: .export)
                     defer { interval.end() }
-                    try await Self.export(RenderRequest(
-                        source: source, assetID: itemAssetID, document: itemDocument, lut: itemLUT,
-                        quality: .export,
-                        output: .encoded(
-                            format: options.format, quality: CGFloat(options.quality)
-                        ),
-                        space: options.colorSpace,
-                        exportOptions: options
-                    ), using: exportEngine, to: dest, beforeCommit: {
-                        guard !self.isCancellationRequested(jobID) else { throw CancellationError() }
-                    })
+                    if options.content == .originalBundle {
+                        try await writeOriginalBundle(
+                            source: source, assetID: itemAssetID, document: itemDocument,
+                            lut: itemLUT,
+                            sourceName: OriginalSettingsBundle.originalName(item.name, source: source),
+                            to: dest)
+                    } else {
+                        try await Self.export(RenderRequest(
+                            source: source, assetID: itemAssetID, document: itemDocument,
+                            lut: itemLUT, quality: .export,
+                            output: .encoded(
+                                format: options.format, quality: CGFloat(options.quality)
+                            ),
+                            space: options.colorSpace,
+                            exportOptions: options
+                        ), using: exportEngine, to: dest, beforeCommit: {
+                            guard !self.isCancellationRequested(jobID) else {
+                                throw CancellationError()
+                            }
+                        })
+                    }
                     committed = true
                     try Task.checkCancellation()
                     guard !isCancellationRequested(jobID) else { throw CancellationError() }

@@ -367,4 +367,23 @@ final class ExportOptionsTests: TempDirectoryTestCase {
             "DSC001.png"
         )
     }
+
+    func testContentDefaultsToImageForOlderDescriptionsAndRefusesPhotosForBundles() throws {
+        var encoded = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(ExportOptions()))
+                as? [String: Any])
+        encoded.removeValue(forKey: "content")
+        let legacy = try JSONDecoder().decode(
+            ExportOptions.self, from: JSONSerialization.data(withJSONObject: encoded))
+        XCTAssertEqual(legacy.content, .image)
+
+        let bundle = ExportOptions(content: .originalBundle)
+        XCTAssertEqual(
+            try JSONDecoder().decode(ExportOptions.self, from: JSONEncoder().encode(bundle)), bundle)
+        XCTAssertThrowsError(
+            try ExportOptions(photos: PhotosExportOptions(), content: .originalBundle).validate()
+        ) { error in
+            XCTAssertEqual(error as? ExportOptionsError, .originalBundleCannotGoToPhotos)
+        }
+    }
 }

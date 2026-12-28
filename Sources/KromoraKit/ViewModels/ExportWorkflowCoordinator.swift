@@ -16,6 +16,8 @@ struct ExportSingleRequest {
     var revision: UInt64 = 0
     /// The source stem before applying the selected naming policy.
     var sourceStem: String? = nil
+    /// The user-facing source file name, which a bundle keeps for its copy of the original.
+    var sourceName: String? = nil
 }
 
 /// A completed single-image render held until a delivery adapter consumes or cancels it.
@@ -74,6 +76,7 @@ struct StagedBatchExport: Identifiable {
     let directory: URL
     let files: [File]
     let format: ExportFormat
+    var content: ExportContent = .image
     let outcome: ExportCoordinator.BatchOutcome
     /// The resumable record of this batch, when the platform keeps one.
     var jobID: UUID? = nil
@@ -226,7 +229,8 @@ final class ExportWorkflowCoordinator {
                 throw UnresolvedExportLookError()
             }
             discardStagedSingleExport()
-            let staged = try await export.runJob(.single) { [export, stagingRoot] in
+            let kind: ExportJobKind = options.content == .originalBundle ? .originalBundle : .single
+            let staged = try await export.runJob(kind) { [export, stagingRoot] in
                 let directory =
                     stagingRoot
                     .appendingPathComponent(
@@ -235,14 +239,28 @@ final class ExportWorkflowCoordinator {
                     at: directory, withIntermediateDirectories: false)
                 let url = directory.appendingPathComponent(fileName, isDirectory: false)
                 do {
-                    try await export.encodeRendering(
-                        source: request.source,
-                        assetID: request.assetID,
-                        document: request.document,
-                        lut: request.lut,
-                        options: options,
-                        to: url
-                    )
+                    if options.content == .originalBundle {
+                        let name = request.sourceName.flatMap { $0.isEmpty ? nil : $0 }
+                        try await export.writeOriginalBundle(
+                            source: request.source,
+                            assetID: request.assetID,
+                            document: request.document,
+                            lut: request.lut,
+                            sourceName: OriginalSettingsBundle.originalName(
+                                name ?? request.sourceStem ?? request.baseName,
+                                source: request.source),
+                            to: url
+                        )
+                    } else {
+                        try await export.encodeRendering(
+                            source: request.source,
+                            assetID: request.assetID,
+                            document: request.document,
+                            lut: request.lut,
+                            options: options,
+                            to: url
+                        )
+                    }
                     try Task.checkCancellation()
                     return StagedSingleExport(
                         assetID: request.assetID,
@@ -354,6 +372,9 @@ final class ExportWorkflowCoordinator {
             // Discarded or replaced while Photos was reading it.
             if staged != stagedSingleExport { removeStagedFile(staged) }
         }
+        guard staged.options.content == .image else {
+            throw ExportOptionsError.originalBundleCannotGoToPhotos
+        }
         // Without the intent on disk a crash could deliver twice, so nothing is sent without it.
         try recordPhotos(.addingToPhotos, job: staged.jobID, item: 0)
         let result: PhotosDeliveryResult
@@ -427,7 +448,8 @@ final class ExportWorkflowCoordinator {
         }
         // With nothing rendered there is no job to resume or retry.
         let staged = StagedBatchExport(
-            directory: directory, files: files, format: options.format, outcome: outcome,
+            directory: directory, files: files, format: options.format, content: options.content,
+            outcome: outcome,
             jobID: files.isEmpty ? nil : jobID)
         // Quitting leaves the unrendered items recorded, to be finished after the next launch.
         if export.isShuttingDown, jobID != nil { return nil }
@@ -623,7 +645,8 @@ final class ExportWorkflowCoordinator {
             cancelled: job.items.contains { $0.state == .cancelled },
             itemResults: results)
         let staged = StagedBatchExport(
-            directory: directory, files: files, format: job.options.format, outcome: outcome,
+            directory: directory, files: files, format: job.options.format,
+            content: job.options.content, outcome: outcome,
             jobID: job.id)
         stagedBatchExport = staged
         batchFilesInPhotos = inPhotos
@@ -660,6 +683,12 @@ final class ExportWorkflowCoordinator {
                     uniqueKeysWithValues: staged.files.map {
                         ($0.index, "The staged export is no longer available.")
                     }))
+        }
+        guard staged.content == .image else {
+            let reason = ExportOptionsError.originalBundleCannotGoToPhotos.localizedDescription
+            return BatchPhotosResult(
+                added: [],
+                failures: Dictionary(uniqueKeysWithValues: staged.files.map { ($0.index, reason) }))
         }
         batchInPhotosDelivery = staged.id
         defer {
@@ -829,25 +858,12 @@ final class ExportWorkflowCoordinator {
         let source = request.source
         let document = request.document
         let lut = request.lut
-        let options = OriginalBundleCompanionPolicy.options()
-        let companionName = "\(name)_rendered.\(options.format.fileExtension)"
         do {
             try await export.runJob(.originalBundle) { [export] in
                 defer { access.release() }
-                // The companion streams into the bundle's staging folder; it is never held in memory.
-                let rendered = OriginalSettingsBundle.RenderedCompanion(filename: companionName) { url in
-                    try await export.encodeRendering(
-                        source: source, assetID: assetID, document: document, lut: lut,
-                        options: options, to: url
-                    )
-                }
-                try await OriginalSettingsBundle.create(
-                    source: source,
-                    sourceName: sourceName,
-                    document: document,
-                    destination: bundleURL,
-                    locationMetadataIncluded: true,
-                    rendered: rendered
+                try await export.writeOriginalBundle(
+                    source: source, assetID: assetID, document: document, lut: lut,
+                    sourceName: sourceName, to: bundleURL
                 )
             }
             self.destination?.setExportStatus(
