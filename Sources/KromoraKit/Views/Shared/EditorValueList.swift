@@ -20,7 +20,8 @@ struct EditorValueList<Leading: View, Trailing: View>: View {
                 } else {
                     Button { selection = control.id } label: {
                         HStack {
-                            Text(control.title)
+                            // Holds the name's place; the visible name sits over it.
+                            Text(control.title).hidden()
                             Spacer()
                             Text(control.readout)
                                 .monospacedDigit()
@@ -30,13 +31,29 @@ struct EditorValueList<Leading: View, Trailing: View>: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(control.title)
                     .accessibilityValue(control.readout)
+                    .accessibilityAction(named: Text("Reset to neutral"), control.resetIfChanged)
                     .accessibilityIdentifier("editor-control-\(control.id)")
+                    // Outside the button's label, so a double-tap on the name is not two presses.
+                    .overlay(alignment: .leading) { name(of: control) }
                     .disabled(!control.isEnabled)
                 }
             }
             trailing
         }
+    }
+
+    /// An unselected row's name: one tap still selects, two reset without selecting first.
+    private func name(of control: AdjustmentValue) -> some View {
+        Text(control.title)
+            .foregroundStyle(control.isEnabled ? .primary : .tertiary)
+            .frame(minWidth: 44, minHeight: 48, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2, perform: control.resetIfChanged)
+            .onTapGesture { selection = control.id }
+            // The row is one VoiceOver element, which carries the name and the reset action.
+            .accessibilityHidden(true)
     }
 
     private var selectedID: String? {

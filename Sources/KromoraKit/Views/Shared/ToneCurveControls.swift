@@ -252,7 +252,7 @@ struct ToneCurveControls: View {
         let isSelected = state.editsInput == isInput
         let title = isInput ? "In" : "Out"
         HStack(spacing: 4) {
-            Text(title).font(.footnote)
+            Text(title).font(.footnote).resetsAdjustment(control)
             if isSelected {
                 SliderValueField(
                     title: control.title, value: control.valueBinding,
@@ -329,6 +329,7 @@ struct ToneCurveControls: View {
             AdjustmentReadout(control: amount)
             HStack(spacing: 4) {
                 Text("Split").font(.footnote).foregroundStyle(.secondary)
+                    .resetsAdjustment(split)
                 SliderValueField(
                     title: split.title, value: split.valueBinding, entry: split.entry,
                     readout: split.readout, width: 40,

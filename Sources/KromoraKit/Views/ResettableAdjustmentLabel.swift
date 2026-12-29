@@ -11,21 +11,44 @@ struct ResettableAdjustmentLabel: View {
     var resetActionTitle: String = "Reset to neutral"
     @Environment(\.isEnabled) private var isEnabled
 
+    var body: some View {
+        Text(title)
+            .font(.caption)
+            .foregroundStyle(isEnabled ? KromoraTheme.adjustmentLabel : Color.secondary)
+            .modifier(
+                ResetOnDoubleTap(title: title, reset: reset, resetActionTitle: resetActionTitle))
+    }
+}
+
+/// The double-click or double-tap reset on an adjustment's name, with its VoiceOver action.
+private struct ResetOnDoubleTap: ViewModifier {
+    let title: String
+    let reset: () -> Void
+    var resetActionTitle = "Reset to neutral"
+
     #if os(macOS)
         private static let resetGesture = "Double-click"
     #else
         private static let resetGesture = "Double-tap"
     #endif
 
-    var body: some View {
-        Text(title)
-            .font(.caption)
-            .foregroundStyle(isEnabled ? KromoraTheme.adjustmentLabel : Color.secondary)
+    func body(content: Content) -> some View {
+        content
             .contentShape(Rectangle())
             .onTapGesture(count: 2, perform: reset)
             .accessibilityElement()
             .accessibilityLabel(title)
             .accessibilityHint("\(Self.resetGesture) to \(resetActionTitle.lowercased()).")
             .accessibilityAction(named: Text(resetActionTitle), reset)
+    }
+}
+
+extension View {
+    /// Makes a touch adjustment's visible name reset that one control on a double-tap. A single
+    /// tap writes nothing.
+    func resetsAdjustment(_ control: AdjustmentValue) -> some View {
+        frame(minHeight: 44)
+            .modifier(ResetOnDoubleTap(title: control.fullTitle, reset: control.resetIfChanged))
+            .accessibilityIdentifier("editor-label-\(control.id)")
     }
 }

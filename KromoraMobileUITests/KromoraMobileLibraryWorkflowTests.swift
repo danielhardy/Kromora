@@ -1392,6 +1392,75 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         }
     }
 
+    func testDoubleTappingAnAdjustmentNameResetsOnlyThatControl() throws {
+        let jpeg = try fixtureJPEG(color: UIColor(red: 0.2, green: 0.3, blue: 0.4, alpha: 1))
+        app.launchArguments = [
+            "-kromora-ui-test-library", UUID().uuidString,
+            "-kromora-ui-test-import-jpeg", jpeg.base64EncodedString(),
+        ]
+        app.launch()
+        openPhotoInEditor(gridElement(containing: ["kromora-ui-test-import"]))
+        chooseTool("Light")
+
+        func type(_ text: String, into id: String, title: String) -> XCUIElement {
+            let value = app.buttons["editor-value-\(id)"]
+            XCTAssertTrue(value.waitForExistence(timeout: 10))
+            value.tap()
+            let field = app.textFields[title].firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            field.typeText(text)
+            app.buttons["Done"].tap()
+            XCTAssertTrue(value.waitForExistence(timeout: 5))
+            return value
+        }
+        /// The iPad lists every value; the iPhone selects from the item row.
+        func select(_ id: String) {
+            let row = app.buttons["editor-control-\(id)"]
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            row.tap()
+        }
+
+        let exposure = type("1.25", into: "light.exposure", title: "Exposure")
+        wait(for: NSPredicate(format: "value == %@", "+1.25"), on: exposure, "Exposure is set.")
+        select("light.contrast")
+        let contrast = type("20", into: "light.contrast", title: "Contrast")
+        wait(for: NSPredicate(format: "value == %@", "+20"), on: contrast, "Contrast is set.")
+
+        let name = element("editor-label-light.contrast")
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        XCTAssertEqual(contrast.value as? String, "+20", "A single tap on the name writes nothing.")
+        name.doubleTap()
+        wait(for: NSPredicate(format: "value == %@", "0"), on: contrast, "Contrast is reset.")
+
+        // One reset is one undo step, and resetting a neutral control adds none.
+        name.doubleTap()
+        app.buttons["mobile-edit-undo"].tap()
+        wait(for: NSPredicate(format: "value == %@", "+20"), on: contrast, "Undo restores it.")
+
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            // The value list is the side panel, which the iPad shows in landscape.
+            XCUIDevice.shared.orientation = .landscapeLeft
+            defer { XCUIDevice.shared.orientation = .portrait }
+            // Contrast is selected, so Exposure is an unselected value-list row.
+            let row = app.buttons["editor-control-light.exposure"]
+            wait(for: NSPredicate(format: "value == %@", "+1.25"), on: row, "The list is shown.")
+            let onName = row.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+                .withOffset(CGVector(dx: 20, dy: 0))
+            onName.doubleTap()
+            wait(for: NSPredicate(format: "value == %@", "0.00"), on: row, "Its row is reset.")
+            XCTAssertEqual(contrast.value as? String, "+20", "Only that row's control resets.")
+            onName.tap()
+            XCTAssertTrue(
+                exposure.waitForExistence(timeout: 5), "A single tap on the name selects the row.")
+            XCTAssertEqual(exposure.value as? String, "0.00")
+        } else {
+            select("light.exposure")
+            XCTAssertTrue(exposure.waitForExistence(timeout: 5))
+            XCTAssertEqual(exposure.value as? String, "+1.25", "Only Contrast was reset.")
+        }
+    }
+
     func testBundledLookAppliesAtAnIntensityAndResets() throws {
         let size = CGSize(width: 640, height: 480)
         let image = UIGraphicsImageRenderer(size: size).image { context in

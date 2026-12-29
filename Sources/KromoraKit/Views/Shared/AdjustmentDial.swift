@@ -192,6 +192,11 @@ struct AdjustmentValue: Identifiable {
     }
 
     var isChanged: Bool { abs(value - neutral) > 1e-9 }
+
+    /// Reset for a gesture that can land on a neutral control, where it must record nothing.
+    func resetIfChanged() {
+        if isChanged { reset() }
+    }
     var valueBinding: Binding<Double> { $value }
 
     /// The value under `x` on a scale `width` wide, snapping to neutral.
@@ -507,6 +512,7 @@ struct AdjustmentReadout: View {
             .lineLimit(1)
             // A long name shrinks a little in the narrow panel rather than truncating.
             .minimumScaleFactor(0.75)
+            .resetsAdjustment(control)
             valueField(
                 width: touchValueWidth, font: .title2.weight(.semibold).monospacedDigit(),
                 alignment: .leading, minHeight: 44)
