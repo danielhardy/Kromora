@@ -228,6 +228,12 @@ struct AdjustmentValue: Identifiable {
             in: TemperatureSliderMapping.sliderRange)
     }
 
+    /// The value after dragging `translation` points away from `start` on a scale `width` wide.
+    /// Travelling the scale covers the whole range; right raises the value.
+    func value(draggedBy translation: CGFloat, from start: Double, width: CGFloat) -> Double {
+        value(atPosition: markerPosition(of: start, width: width) + translation, width: width)
+    }
+
     private func squareRootPosition(of value: Double) -> Double {
         let fraction = (value - range.lowerBound) / (range.upperBound - range.lowerBound)
         return max(0, min(1, fraction)).squareRoot()
@@ -260,17 +266,14 @@ struct AdjustmentValue: Identifiable {
 /// it started on, so later movement can never retarget another control or photo.
 @MainActor
 struct AdjustmentDrag {
-    private var held: (control: AdjustmentValue, restore: () -> Void)?
+    private var held: (control: AdjustmentValue, start: Double, restore: () -> Void)?
 
     var isActive: Bool { held != nil }
 
     /// Returns `true` when this movement brings the value onto neutral.
     @discardableResult
     mutating func move(_ control: AdjustmentValue, to proposed: Double) -> Bool {
-        if held == nil {
-            held = (control, control.captureRestore())
-            control.beginInteraction()
-        }
+        beginIfNeeded(control)
         guard let held, held.control.identity == control.identity else { return false }
         // A RAW's as-shot neutral is not a whole number, so snapping must not move off it.
         let next = proposed == held.control.neutral
@@ -278,6 +281,23 @@ struct AdjustmentDrag {
         let reachesNeutral = next == held.control.neutral && held.control.value != next
         held.control.value = next
         return reachesNeutral
+    }
+
+    /// Moves relative to the value the drag started on, so where the finger lands changes nothing.
+    /// Returns `true` when this movement brings the value onto neutral.
+    @discardableResult
+    mutating func move(_ control: AdjustmentValue, by translation: CGFloat, width: CGFloat) -> Bool {
+        beginIfNeeded(control)
+        guard let held else { return false }
+        return move(
+            control,
+            to: held.control.value(draggedBy: translation, from: held.start, width: width))
+    }
+
+    private mutating func beginIfNeeded(_ control: AdjustmentValue) {
+        guard held == nil else { return }
+        held = (control, control.value, control.captureRestore())
+        control.beginInteraction()
     }
 
     mutating func end() {
@@ -326,7 +346,7 @@ enum AdjustmentDialMapping {
     }
 }
 
-/// Fixed-range adjustment control. Touch density draws the scale used by the mobile redesign;
+/// Fixed-range adjustment control. Touch density draws the scrolling scale used on iPhone and iPad;
 /// compact density is the 40 pt slider row for the Mac.
 struct AdjustmentDial: View {
     enum Density { case touch, compact }
@@ -363,7 +383,7 @@ struct AdjustmentDial: View {
     }
 }
 
-/// The touch scale. It owns the drag, so it must be keyed on `AdjustmentValue.identity`.
+/// The touch scale: the ticks scroll under a marker fixed at the center. It owns the drag, so it must be keyed on `AdjustmentValue.identity`.
 struct AdjustmentScale: View {
     let control: AdjustmentValue
     @State private var drag = AdjustmentDrag()
@@ -376,35 +396,24 @@ struct AdjustmentScale: View {
     var body: some View {
         GeometryReader { geometry in
             let width = geometry.size.width
-            let tickCount = max(Int((width - 2 * AdjustmentDialMapping.inset) / 8), 1) + 1
             ZStack {
-                HStack(spacing: 0) {
-                    ForEach(0..<tickCount, id: \.self) { tick in
-                        Capsule().fill(Color.secondary.opacity(0.65))
-                            .frame(width: 1, height: 20)
-                        if tick != tickCount - 1 { Spacer(minLength: 0) }
-                    }
-                }
-                .padding(.horizontal, AdjustmentDialMapping.inset)
-                Capsule().fill(Color.primary)
-                    .frame(width: 2, height: 28)
-                    .position(
-                        x: control.markerPosition(of: control.neutral, width: width),
-                        y: Self.height / 2)
+                scale(width: width)
+                    // Puts the current value under the center marker.
+                    .offset(x: width / 2 - control.markerPosition(of: control.value, width: width))
                 RoundedRectangle(cornerRadius: 2)
                     .fill(KromoraTheme.primaryAccent)
                     .frame(width: 4, height: 40)
-                    .position(
-                        x: control.markerPosition(of: control.value, width: width),
-                        y: Self.height / 2)
             }
+            .frame(width: width, height: Self.height)
+            .clipped()
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 6)
                     .updating($isDragActive) { _, active, _ in active = true }
                     .onChanged { gesture in
-                        let next = control.value(atPosition: gesture.location.x, width: width)
-                        if drag.move(control, to: next) { neutralSnaps += 1 }
+                        if drag.move(control, by: gesture.translation.width, width: width) {
+                            neutralSnaps += 1
+                        }
                     }
                     .onEnded { _ in drag.end() }
             )
@@ -424,6 +433,34 @@ struct AdjustmentScale: View {
             .accessibilityAction(named: Text("Reset to neutral"), control.reset)
         }
         .frame(height: Self.height)
+        // A finished drag has already ended in `onEnded`.
+        .onChange(of: isDragActive) { _, active in
+            if !active { drag.cancel() }
+        }
+        .onDisappear { drag.cancel() }
+        .sensoryFeedback(.impact(weight: .light), trigger: neutralSnaps)
+    }
+
+    /// The whole range laid out across `width`: ticks, the neutral mark and any gradient strip.
+    private func scale(width: CGFloat) -> some View {
+        let inset = AdjustmentDialMapping.inset
+        let tickCount = max(Int((width - 2 * inset) / 8), 1) + 1
+        return ZStack {
+            HStack(spacing: 0) {
+                ForEach(0..<tickCount, id: \.self) { tick in
+                    Capsule().fill(Color.secondary.opacity(0.65))
+                        .frame(width: 1, height: 20)
+                    if tick != tickCount - 1 { Spacer(minLength: 0) }
+                }
+            }
+            .padding(.horizontal, inset)
+            Capsule().fill(Color.primary)
+                .frame(width: 2, height: 28)
+                .position(
+                    x: control.markerPosition(of: control.neutral, width: width),
+                    y: Self.height / 2)
+        }
+        .frame(width: width, height: Self.height)
         .overlay(alignment: .bottom) {
             if control.trackStyle != .neutral {
                 let neutralFraction = control.temperatureScale?.sliderPosition(for: control.neutral)
@@ -434,16 +471,11 @@ struct AdjustmentScale: View {
                     startPoint: .leading, endPoint: .trailing
                 )
                 .clipShape(Capsule())
-                .frame(height: 5).padding(.horizontal, 2)
+                // Spans the ticks, so each color sits at the value it stands for.
+                .frame(height: 5).padding(.horizontal, inset)
                 .accessibilityHidden(true)
             }
         }
-        // A finished drag has already ended in `onEnded`.
-        .onChange(of: isDragActive) { _, active in
-            if !active { drag.cancel() }
-        }
-        .onDisappear { drag.cancel() }
-        .sensoryFeedback(.impact(weight: .light), trigger: neutralSnaps)
     }
 }
 

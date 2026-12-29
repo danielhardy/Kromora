@@ -104,6 +104,69 @@ final class AdjustmentDialTests: TempDirectoryTestCase {
         }
     }
 
+    func testDragIsRelativeToTheStartingValueAndClampsAtBothEnds() {
+        // 214 wide leaves 200 points between the insets.
+        let width: CGFloat = 214
+        let control = dialValue(range: -100...100, neutral: 0)
+        XCTAssertEqual(control.value(draggedBy: 0, from: 40, width: width), 40, accuracy: 1e-9)
+        XCTAssertEqual(control.value(draggedBy: 20, from: 40, width: width), 60, accuracy: 1e-9)
+        XCTAssertEqual(control.value(draggedBy: -20, from: 40, width: width), 20, accuracy: 1e-9)
+        XCTAssertEqual(control.value(draggedBy: 200, from: -100, width: width), 100, accuracy: 1e-9)
+        XCTAssertEqual(control.value(draggedBy: 500, from: 40, width: width), 100)
+        XCTAssertEqual(control.value(draggedBy: -500, from: 40, width: width), -100)
+        XCTAssertEqual(control.value(draggedBy: -38, from: 40, width: width), 0, "snaps to neutral")
+    }
+
+    func testRelativeDragFollowsTheKelvinAndSquareRootScales() {
+        let width: CGFloat = 214
+        let kelvin = TemperatureSliderMapping(kelvinRange: 2000...50000)
+        let temperature = dialValue(range: 2000...50000, neutral: 6500, temperatureScale: kelvin)
+        XCTAssertEqual(
+            temperature.value(draggedBy: 20, from: 4000, width: width),
+            kelvin.kelvinValue(for: kelvin.sliderPosition(for: 4000)
+                + 0.1 * (TemperatureSliderMapping.sliderRange.upperBound
+                    - TemperatureSliderMapping.sliderRange.lowerBound)),
+            accuracy: 1e-6)
+
+        var size = dialValue(range: 0...100, neutral: 0)
+        size.isSquareRootScale = true
+        // Halfway along the scale is a quarter of the range.
+        XCTAssertEqual(size.value(draggedBy: 100, from: 0, width: width), 25, accuracy: 1e-9)
+        XCTAssertEqual(size.value(draggedBy: 100, from: 25, width: width), 100, accuracy: 1e-9)
+    }
+
+    func testDragMovesFromTheValueItStartedOnUntilItEnds() {
+        final class Box { var value = 40.0 }
+        let box = Box()
+        let control = dialValue(
+            range: -100...100, neutral: 0,
+            value: Binding(get: { box.value }, set: { box.value = $0 }))
+        var drag = AdjustmentDrag()
+
+        drag.move(control, by: 20, width: 214)
+        XCTAssertEqual(box.value, 60)
+        // Travel is measured from the start, so it does not accumulate.
+        drag.move(control, by: 20, width: 214)
+        XCTAssertEqual(box.value, 60)
+        XCTAssertTrue(drag.move(control, by: -40, width: 214), "reaching neutral")
+        XCTAssertEqual(box.value, 0)
+        drag.end()
+
+        drag.move(control, by: -10, width: 214)
+        XCTAssertEqual(box.value, -10, "the next drag starts from where the last one ended")
+    }
+
+    private func dialValue(
+        range: ClosedRange<Double>, neutral: Double,
+        temperatureScale: TemperatureSliderMapping? = nil,
+        value: Binding<Double> = .constant(0)
+    ) -> AdjustmentValue {
+        AdjustmentValue(
+            id: "test", title: "Test", range: range, neutral: neutral,
+            temperatureScale: temperatureScale, value: value, reset: {}, beginInteraction: {},
+            endInteraction: {}, captureRestore: { {} })
+    }
+
     // `makeAppViewModel` is a Mac fixture; `MobileDocumentOwnershipTests` drives a drag on iOS.
     #if os(macOS)
     func testOneDragIsOneUndoStepAndReportsReachingNeutralOnce() async throws {

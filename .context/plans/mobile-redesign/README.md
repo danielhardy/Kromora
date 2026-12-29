@@ -24,8 +24,11 @@ at least 4.5:1 contrast. Use system text styles so text can grow. Use SF Symbols
 
 ## The dial
 
-A horizontal scale with the full range visible and a copper marker at the current value. It does not
-scroll. It is 52 high; ticks are 1 wide, about 8 apart. Above it, 44 high: name, value, and a reset button
+A horizontal scale that scrolls under a copper marker fixed at its midpoint. The ticks, the neutral mark
+and any gradient strip move with the value; ticks outside the control are clipped, so at a range end
+they fill one side only. A drag may start anywhere and is relative: right raises the value, and travelling
+the scale's width covers the full range. A tap changes nothing. It is 52 high; ticks are 1 wide, about 8
+apart. Above it, 44 high: name, value, and a reset button
 at the right edge. Below it, 44 high: the scrolling item row. Changed items are copper, the selected one
 sits in a pill. Color Mixer, Hue and similar controls draw a 5 pt gradient strip under the scale.
 
