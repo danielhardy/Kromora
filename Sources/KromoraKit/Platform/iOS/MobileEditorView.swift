@@ -15,6 +15,9 @@
         @State private var arbiter = CanvasTouchArbiter()
         @State private var isCanvasInteracting = false
         @State private var viewportSize = CGSize.zero
+        /// The bottom of what the keyboard leaves in view, and of the stacked controls.
+        @State private var visibleBottom = CGFloat.infinity
+        @State private var controlsBottom: CGFloat = 0
         @State private var isInfoPresented: Bool
         /// The Library's Info opened the editor only to show this, so closing it goes back.
         @State private var returnsAfterInformation: Bool
@@ -36,6 +39,8 @@
         /// Room for the corner handles. The photo and the crop overlay take the same inset, which
         /// keeps the frame registered with the pixels it crops.
         private static let cropHandleMargin: CGFloat = 12
+        /// The dial and item row under a value's readout, less some room above the keyboard.
+        private static let belowReadoutHeight: CGFloat = 80
 
         init(viewModel: AppViewModel, showsInformation: Bool, onBack: @escaping () -> Void) {
             self.viewModel = viewModel
@@ -222,6 +227,12 @@
             // The keyboard must not change the window arrangement while a value field is active:
             // replacing the controls would discard the field and its uncommitted entry.
             .ignoresSafeArea(.keyboard)
+            // Outside that, the frame still ends where the keyboard begins.
+            .onGeometryChange(for: CGFloat.self) {
+                $0.frame(in: .global).maxY
+            } action: {
+                visibleBottom = $0
+            }
         }
 
         private var lookSaveSheet: some View {
@@ -291,6 +302,19 @@
                         editorControls(height: controlsHeight + (cropping ? toolRowHeight : 0))
                             .frame(maxWidth: 700)
                             .frame(maxWidth: .infinity)
+                            // Raised over the photo while a value is typed, so the editor keeps
+                            // its arrangement and the open field stays. Only the readout has to
+                            // clear the keyboard, which leaves more of the photo in view.
+                            .background(KromoraTheme.canvasBackground)
+                            .offset(
+                                y: -max(
+                                    0, controlsBottom - visibleBottom - Self.belowReadoutHeight))
+                            .onGeometryChange(for: CGFloat.self) {
+                                $0.frame(in: .global).maxY
+                            } action: {
+                                controlsBottom = $0
+                            }
+                            .zIndex(1)
                         if !cropping {
                             editorToolStrip(.horizontal)
                                 .frame(maxWidth: 700)

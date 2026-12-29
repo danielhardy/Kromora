@@ -1175,6 +1175,14 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         texture.tap()
         let textureField = app.textFields["Texture"].firstMatch
         XCTAssertTrue(textureField.waitForExistence(timeout: 5))
+        let keyboard = app.keyboards.firstMatch
+        if UIDevice.current.userInterfaceIdiom == .phone,
+            keyboard.waitForExistence(timeout: 5)
+        {
+            wait(
+                for: NSPredicate { _, _ in textureField.frame.maxY <= keyboard.frame.minY },
+                on: textureField, "The keyboard must not cover the value being typed.")
+        }
         textureField.typeText("25\n")
         XCTAssertTrue(texture.waitForExistence(timeout: 5))
         XCTAssertEqual(texture.value as? String, "+25")
@@ -1198,7 +1206,11 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         let field = app.textFields["Exposure"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.typeText("2")
-        element("mobile-photo-editor").swipeLeft()
+        // The controls are raised over the lower photo while typing, so swipe its top.
+        let canvas = element("mobile-photo-editor")
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.2)).press(
+            forDuration: 0.05,
+            thenDragTo: canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.2)))
 
         XCTAssertTrue(
             field.waitForNonExistence(timeout: 10),

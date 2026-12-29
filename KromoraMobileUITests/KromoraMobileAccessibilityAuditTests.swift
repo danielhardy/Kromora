@@ -124,7 +124,10 @@ final class KromoraMobileAccessibilityAuditTests: XCTestCase {
             "Rotating keeps Crop open.")
         audit("crop-rotated")
         XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
-        tap(app.buttons["Cancel"].firstMatch)
+        // A tap during the turn is dropped.
+        Thread.sleep(forTimeInterval: 2)
+        tap(app.buttons["crop-cancel"])
+        XCTAssertTrue(app.buttons["crop-cancel"].waitForNonExistence(timeout: 10))
         chooseTool("light")
         tap(app.buttons["editor-histogram"])
         audit("info")
