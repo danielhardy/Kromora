@@ -19,6 +19,7 @@ the editor.
 | `V` | Performs the same action as the top-bar control. It is consumed only when that action is available. |
 | `Space` (hold) | In single-image view, temporarily replaces the edited surface with the comparison baseline. It is not consumed in side-by-side view because both versions are already visible. |
 | `⌘\\` (hold) | The same temporary Original behavior as Space, with Command held. A bare `\\` is not a shortcut. Auto-repeat does not retrigger the transition; losing focus, the key window, or app activation restores the edited presentation. It is a claimed no-op in side-by-side view. |
+| Touch and hold the photo (iPhone and iPad) | The touch counterpart of the Space hold: in the Light, Color, Effects, and Looks tools, a long press on the single photo shows the comparison baseline until the finger lifts. Crop, mask painting, retouch, and white balance sampling keep the touch. A pinch or pan that starts first wins. A cancelled touch, leaving the foreground, switching photos, or leaving the editor also restores the edit. It does nothing in side-by-side view or on an unedited photo. A window too narrow to split shows one photo, so the hold works there and keeps the side-by-side preference. VoiceOver has a compare action on the photo and on the compare button instead. |
 
 The comparison baseline is the non-destructive `EditDocument.comparisonBaseline`: it keeps the
 develop frame and removes the visible Light, Color, Effects, Look, and local-mask stages according

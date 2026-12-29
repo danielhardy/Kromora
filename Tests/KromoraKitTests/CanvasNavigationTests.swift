@@ -915,6 +915,32 @@ final class CanvasTouchArbiterTests: XCTestCase {
         XCTAssertNil(arbiter.dragEnded(translation: leftward, zoom: 1, swipeAllowed: false))
     }
 
+    func testAHeldTouchNeitherPansNorNavigatesUntilItLifts() {
+        var arbiter = CanvasTouchArbiter()
+        XCTAssertTrue(arbiter.holdBegan())
+        XCTAssertNil(arbiter.dragChanged(start: start, translation: leftward, zoom: 2))
+        XCTAssertNil(arbiter.dragEnded(translation: leftward, zoom: 1, swipeAllowed: true))
+        arbiter.holdEnded()
+
+        XCTAssertNil(arbiter.dragChanged(start: start, translation: leftward, zoom: 1))
+        XCTAssertEqual(arbiter.dragEnded(translation: leftward, zoom: 1, swipeAllowed: true), 1)
+    }
+
+    func testAPanOrPinchThatStartedFirstRefusesTheHold() {
+        var panning = CanvasTouchArbiter()
+        XCTAssertNotNil(panning.dragChanged(start: start, translation: leftward, zoom: 2))
+        XCTAssertFalse(panning.holdBegan())
+        // A cancelled pan reports no end and must not refuse the next touch.
+        panning.dragCancelled()
+        XCTAssertTrue(panning.holdBegan())
+
+        var pinching = CanvasTouchArbiter()
+        _ = pinching.pinchChanged(magnification: 1.2)
+        XCTAssertFalse(pinching.holdBegan())
+        pinching.pinchEnded()
+        XCTAssertTrue(pinching.holdBegan())
+    }
+
     func testAZoomedPhotoPansByEachSampleAndNeverNavigates() {
         var arbiter = CanvasTouchArbiter()
         XCTAssertEqual(

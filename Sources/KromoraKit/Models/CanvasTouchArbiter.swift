@@ -18,6 +18,27 @@ struct CanvasTouchArbiter: Equatable, Sendable {
     private var lastTranslation = CGSize.zero
     /// Set once a pinch or a pan has used the drag in flight, which can then no longer be a swipe.
     private var dragIsClaimed = false
+    /// A recognized long press owns its finger until it lifts, so it neither pans nor swipes.
+    private(set) var isHolding = false
+
+    /// Takes the finger for a recognized long press. A pinch or a pan already using it wins.
+    mutating func holdBegan() -> Bool {
+        guard !isPinching, !dragIsClaimed else { return false }
+        isHolding = true
+        return true
+    }
+
+    /// The finger lifted or the touch was cancelled.
+    mutating func holdEnded() {
+        isHolding = false
+    }
+
+    /// Forgets a cancelled drag, which reported no end and would otherwise refuse the next hold.
+    mutating func dragCancelled() {
+        dragStart = nil
+        lastTranslation = .zero
+        dragIsClaimed = false
+    }
 
     /// The zoom factor since the previous pinch sample.
     mutating func pinchChanged(magnification: CGFloat) -> CGFloat {
@@ -46,6 +67,10 @@ struct CanvasTouchArbiter: Equatable, Sendable {
             height: translation.height - lastTranslation.height
         )
         lastTranslation = translation
+        if isHolding {
+            dragIsClaimed = true
+            return nil
+        }
         if isPinching {
             dragIsClaimed = true
             return nil
@@ -59,7 +84,7 @@ struct CanvasTouchArbiter: Equatable, Sendable {
     mutating func dragEnded(
         translation: CGSize, zoom: CGFloat, swipeAllowed: Bool
     ) -> Int? {
-        let claimed = dragIsClaimed || isPinching
+        let claimed = dragIsClaimed || isPinching || isHolding
         dragStart = nil
         lastTranslation = .zero
         dragIsClaimed = false

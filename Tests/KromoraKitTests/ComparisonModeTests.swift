@@ -87,6 +87,60 @@ final class ComparisonModeTests: TempDirectoryTestCase {
         XCTAssertFalse(comparison.showsOriginal(in: viewModel))
     }
 
+    func testTouchHoldShowsTheOriginalAndReleaseRestoresTheEdit() async throws {
+        let viewModel = makeViewModel(defaults: makeDefaults())
+        try await openPhoto(viewModel, named: "touch-hold.png")
+        var comparison = ReviewComparison()
+
+        // An identity photo has no Original to hold.
+        comparison.beginHold(in: viewModel)
+        XCTAssertFalse(comparison.showsOriginal(in: viewModel))
+        comparison.endHold(in: viewModel)
+
+        viewModel.updateDocument { $0.light.exposure = 0.5 }
+        let document = viewModel.document
+        let undoDepth = viewModel.undoDepth
+        comparison.beginHold(in: viewModel)
+        XCTAssertTrue(viewModel.isShowingOriginal)
+        comparison.endHold(in: viewModel)
+        XCTAssertFalse(viewModel.isShowingOriginal)
+
+        // A narrow window shows one photo with the preference still on; the hold keeps it.
+        viewModel.toggleSideBySide()
+        comparison.beginHold(in: viewModel)
+        XCTAssertTrue(viewModel.isShowingOriginal)
+        comparison.endHold(in: viewModel)
+        XCTAssertFalse(viewModel.isShowingOriginal)
+        XCTAssertTrue(viewModel.isSideBySide)
+        XCTAssertEqual(viewModel.document, document)
+        XCTAssertEqual(viewModel.undoDepth, undoDepth)
+
+        // Leaving the editor releases a hold that is still down.
+        comparison.beginHold(in: viewModel)
+        comparison.dismiss(in: viewModel)
+        XCTAssertFalse(viewModel.isShowingOriginal)
+        XCTAssertTrue(viewModel.isSideBySide)
+    }
+
+    func testTouchHoldDoesNotFollowAPhotoSwitchOrReleaseAnotherOwnersOriginal() async throws {
+        let viewModel = makeViewModel(defaults: makeDefaults())
+        try await openPhoto(viewModel, named: "hold-first.png")
+        viewModel.updateDocument { $0.light.exposure = 0.5 }
+        var comparison = ReviewComparison()
+        comparison.beginHold(in: viewModel)
+
+        try await openPhoto(viewModel, named: "hold-second.png")
+        comparison.endHold(in: viewModel)
+        XCTAssertFalse(viewModel.isShowingOriginal)
+
+        // A keyboard hold is already showing it: the touch neither takes nor releases it.
+        viewModel.updateDocument { $0.light.exposure = 0.5 }
+        XCTAssertTrue(viewModel.showOriginal(true))
+        comparison.beginHold(in: viewModel)
+        comparison.endHold(in: viewModel)
+        XCTAssertTrue(viewModel.isShowingOriginal)
+    }
+
     func testReviewPaneLayoutMapsGesturesIntoEitherPane() {
         let canvas = CGSize(width: 805, height: 600)
         let single = ReviewPaneLayout(canvasSize: canvas, isSplit: false)

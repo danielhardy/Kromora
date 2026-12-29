@@ -304,6 +304,49 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         return text[range.upperBound...].split(separator: ",", maxSplits: 1).first.map(String.init)
     }
 
+    func testLongPressOnThePhotoShowsTheOriginalUntilRelease() throws {
+        let jpeg = try fixtureJPEG(color: .systemTeal)
+        app.launchArguments = [
+            "-kromora-ui-test-library", UUID().uuidString,
+            "-kromora-ui-test-import-jpeg", jpeg.base64EncodedString(),
+        ]
+        app.launch()
+        let photo = gridElement(containing: ["kromora-ui-test-import"])
+        XCTAssertTrue(photo.waitForExistence(timeout: 30))
+        photo.tap()
+        openPhotoInEditor()
+        let canvas = element("mobile-photo-editor")
+        wait(for: NSPredicate(format: "value CONTAINS %@", ", Edited, "), on: canvas, "Edit opens.")
+
+        canvas.press(forDuration: 1.2)
+        wait(
+            for: NSPredicate(format: "value CONTAINS %@", "original holds 0,"), on: canvas,
+            "An unedited photo has no Original to hold.")
+
+        let exposure = app.buttons["editor-value-light.exposure"]
+        XCTAssertTrue(exposure.waitForExistence(timeout: 10))
+        exposure.tap()
+        let exposureField = app.textFields["Exposure"].firstMatch
+        XCTAssertTrue(exposureField.waitForExistence(timeout: 5))
+        exposureField.typeText("1.25")
+        app.buttons["Done"].tap()
+        wait(
+            for: NSPredicate(format: "NOT value CONTAINS %@", "revision 0,"), on: canvas,
+            "The exposure entry edits the photo.")
+        let edited = try XCTUnwrap(canvas.value as? String)
+        // The press blocks this thread, so the app counts the holds that showed the Original.
+        canvas.press(forDuration: 1.2)
+        wait(
+            for: NSPredicate(format: "value CONTAINS %@", "original holds 1,"), on: canvas,
+            "A long press shows the Original.")
+        wait(
+            for: NSPredicate(format: "value CONTAINS %@", ", Edited, "), on: canvas,
+            "Lifting the finger restores the edit.")
+        XCTAssertEqual(
+            value(after: "revision ", in: try XCTUnwrap(canvas.value as? String)),
+            value(after: "revision ", in: edited), "A hold changes no edit.")
+    }
+
     func testLibraryPreviewEditAndBackRestoresSelection() throws {
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 48))
         let image = renderer.image { context in

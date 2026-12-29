@@ -36,6 +36,17 @@
         @State private var comparison = ReviewComparison()
         @GestureState private var isPinchActive = false
         @GestureState private var isDragActive = false
+        @GestureState private var holdPhase = CanvasHoldPhase.idle
+        /// The photo under the finger at touch down, the only one its hold may apply to.
+        @State private var pressedAssetID: PhotoAssetID?
+        #if DEBUG
+            /// A UI test cannot read the canvas while it is pressing, so holds are counted.
+            @State private var originalHoldCount = 0
+        #endif
+
+        private enum CanvasHoldPhase {
+            case idle, pressing, holding
+        }
 
         /// Room for the corner handles. The photo and the crop overlay take the same inset, which
         /// keeps the frame registered with the pixels it crops.
@@ -110,6 +121,7 @@
                         "mask strokes \(maskStrokeCount)",
                         "exposure \(viewModel.document.light.exposure)",
                         "saved edit \(viewModel.durableCurrentEditRevision)",
+                        "original holds \(originalHoldCount)",
                         zoom,
                     ].joined(separator: ", ")
                 }
@@ -203,18 +215,26 @@
                     workspace.editorIsCovered = isCovered
                 }
                 .onChange(of: tool) {
+                    comparison.endHold(in: viewModel)
                     viewModel.cancelWhiteBalanceSampling()
                     updateMaskingWorkspace()
                     updateRetouchArming()
                 }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase != .active { comparison.endHold(in: viewModel) }
+                }
                 // Crop disarms the brush, and Retouch takes it up again afterwards.
-                .onChange(of: canvasState.isCropToolActive) { updateRetouchArming() }
+                .onChange(of: canvasState.isCropToolActive) {
+                    comparison.endHold(in: viewModel)
+                    updateRetouchArming()
+                }
                 .onChange(of: colorState.tab) { viewModel.cancelWhiteBalanceSampling() }
                 // Sampling needs the photo, which the sheet covers.
                 .onChange(of: viewModel.whiteBalance.isSampling) { _, isSampling in
                     if isSampling { detailTool = nil }
                 }
                 .onChange(of: viewModel.activeAssetID) { _, _ in
+                    comparison.endHold(in: viewModel)
                     maskState.photoChanged(in: viewModel)
                     detailTool = nil
                     curveState.pointIndex = nil
@@ -878,8 +898,13 @@
                     dragGesture(in: layout), isEnabled: canvasGesturesEnabled(in: layout)
                 )
                 .simultaneousGesture(
+                    holdGesture, isEnabled: holdsOriginal(in: layout)
+                )
+                .simultaneousGesture(
                     SpatialTapGesture()
                         .onEnded { value in
+                            // A hold that ends is not a tap on the photo.
+                            guard !arbiter.isHolding else { return }
                             if let channel = viewModel.mixerChannel(
                                 at: layout.panePoint(for: value.location),
                                 viewportSize: layout.paneSize) {
@@ -914,13 +939,15 @@
             }
             // Gesture state also resets when the system cancels a gesture, which reports no end.
             .onChange(of: isPinchActive) { _, active in
-                guard !active else { return }
+                // A second finger that pinches takes the touch back from the hold.
+                guard !active else { return comparison.endHold(in: viewModel) }
                 arbiter.pinchEnded()
                 if !isDragActive { finishCanvasInteraction() }
             }
             .onChange(of: isDragActive) { _, active in
                 if !active, !isPinchActive { finishCanvasInteraction() }
             }
+            .onChange(of: holdPhase) { _, phase in holdChanged(to: phase) }
             .onDisappear { finishCanvasInteraction() }
             .navigationBarBackButtonHidden(true)
             // In Crop the canvas is only a container, so VoiceOver reaches the crop frame.
@@ -939,6 +966,13 @@
                 if !canvasState.isCropToolActive {
                     Button("Previous Photo") { moveSelection(by: -1) }
                     Button("Next Photo") { moveSelection(by: 1) }
+                    // VoiceOver cannot hold, so this toggles as the compare button does.
+                    if holdsOriginal(in: paneLayout(viewportSize)),
+                        viewModel.isComparisonAvailable {
+                        Button(showsOriginal ? "Show Edited" : "Compare with Original") {
+                            comparison.toggle(in: viewModel)
+                        }
+                    }
                     Button("Fit Photo") { viewModel.fitCanvas() }
                     Button("Inspect Photo") {
                         guard imageExtent.width > 0, imageExtent.height > 0 else { return }
@@ -956,6 +990,43 @@
             else { return }
             viewModel.toggleCanvasZoom(
                 at: layout.panePoint(for: location), viewportSize: layout.paneSize)
+        }
+
+        /// Crop, masks, retouch and white balance sampling keep the touch for their own tools, and
+        /// side-by-side already shows both frames.
+        private func holdsOriginal(in layout: ReviewPaneLayout) -> Bool {
+            tool != .masks && tool != .retouch && !canvasState.isCropToolActive
+                && !viewModel.whiteBalance.isSampling && !layout.isSplit
+        }
+
+        /// The drag after the long press keeps the gesture alive until the finger lifts. Gesture
+        /// state also resets when the system cancels the touch.
+        private var holdGesture: some Gesture {
+            LongPressGesture(minimumDuration: 0.4, maximumDistance: 10)
+                .sequenced(before: DragGesture(minimumDistance: 0))
+                .updating($holdPhase) { value, phase, _ in
+                    switch value {
+                    case .first(let isPressing): if isPressing { phase = .pressing }
+                    case .second(let isPressed, _): if isPressed { phase = .holding }
+                    }
+                }
+        }
+
+        private func holdChanged(to phase: CanvasHoldPhase) {
+            switch phase {
+            case .pressing:
+                pressedAssetID = viewModel.activeAssetID
+                if !isDragActive { arbiter.dragCancelled() }
+            case .holding:
+                guard pressedAssetID == viewModel.activeAssetID, arbiter.holdBegan() else { return }
+                comparison.beginHold(in: viewModel)
+                #if DEBUG
+                    if showsOriginal { originalHoldCount += 1 }
+                #endif
+            case .idle:
+                arbiter.holdEnded()
+                comparison.endHold(in: viewModel)
+            }
         }
 
         /// A selected color part takes taps on the photo as samples.
