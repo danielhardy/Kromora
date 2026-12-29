@@ -216,8 +216,17 @@ struct RetouchControls: View {
         .onChange(of: interaction.selectedSpotID) { state.isNudging = false }
     }
 
+    /// A phone on its side gives the column less than the row's full width, so it draws tighter.
     private var toolRow: some View {
-        HStack(spacing: 6) {
+        ViewThatFits(in: .horizontal) {
+            toolRow(isCompact: layout == .list)
+            toolRow(isCompact: true)
+        }
+        .padding(.horizontal, layout == .dial ? 4 : 0)
+    }
+
+    private func toolRow(isCompact: Bool) -> some View {
+        HStack(spacing: isCompact ? 4 : 6) {
             ForEach(RetouchWorkflowCoordinator.Tool.allCases, id: \.self) { tool in
                 let isSelected = workflow.tool == tool
                 Button {
@@ -229,7 +238,7 @@ struct RetouchControls: View {
                         .foregroundStyle(isSelected ? Color.black : .primary)
                         .lineLimit(1)
                         .fixedSize()
-                        .padding(.horizontal, layout == .dial ? 14 : 10)
+                        .padding(.horizontal, isCompact ? 8 : 14)
                         .frame(minHeight: 44)
                         .background(
                             isSelected ? KromoraTheme.primaryAccent : Color.secondary.opacity(0.2),
@@ -247,18 +256,18 @@ struct RetouchControls: View {
                 interaction.overlayPolicy = isHidden ? .auto : .never
             } label: {
                 Image(systemName: isHidden ? "eye.slash" : "eye")
-                    .frame(width: layout == .dial ? 44 : 32, height: 44)
+                    .frame(width: isCompact ? 32 : 44, height: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(isHidden ? "Show Circles" : "Hide Circles")
             .accessibilityIdentifier("retouch-circles")
-            moreMenu
+            moreMenu(isCompact: isCompact)
         }
-        .padding(.horizontal, layout == .dial ? 8 : 0)
+        .padding(.horizontal, isCompact ? 0 : 4)
     }
 
-    private var moreMenu: some View {
+    private func moreMenu(isCompact: Bool) -> some View {
         Menu {
             Picker(
                 "Show Circles",
@@ -287,7 +296,7 @@ struct RetouchControls: View {
             .disabled(viewModel.document.retouch == .neutral)
         } label: {
             Image(systemName: "ellipsis")
-                .frame(width: layout == .dial ? 44 : 32, height: 44)
+                .frame(width: isCompact ? 32 : 44, height: 44)
                 .contentShape(Rectangle())
         }
         .foregroundStyle(.primary)

@@ -587,6 +587,10 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(first.waitForExistence(timeout: 10), "Rotating keeps the circles.")
         XCTAssertTrue(app.buttons["retouch-next-source"].waitForExistence(timeout: 5))
         attachScreenshot(named: "retouch-landscape")
+        XCTAssertGreaterThanOrEqual(
+            app.buttons["retouch-tool-heal"].frame.minX, canvas.frame.maxX,
+            "The controls stay beside the photo.")
+        XCTAssertLessThanOrEqual(app.buttons["retouch-more"].frame.maxX, app.frame.maxX)
         XCUIDevice.shared.orientation = .portrait
         XCTAssertTrue(first.waitForExistence(timeout: 10))
 
