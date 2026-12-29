@@ -17,9 +17,15 @@ or an empty library; there is no tour. Dismissing the welcome by swiping starts 
 it is. A library with no photos repeats those choices on screen and adds a card or drive. Once
 it has photos, a one-time tip says that holding a photo rates, picks or rejects it. Settings holds
 Libraries and storage, Export library, Show photo names, the mask overlay, Draw with Apple Pencil
-only, Show welcome again, and About. Settings and the welcome are centered sheets on iPad. The
+only, Show welcome again, Diagnostic report, and About. Settings and the welcome are centered sheets on iPad. The
 library is stored only on that device, and moving it is an explicit export. If Photos access is
 off after choosing photos, the app says so and offers Settings, a retry, and Files.
+
+Diagnostic report shows the exact plain text before anything leaves the device. It lists the app
+and OS versions, the device class, capability flags, failure codes with counts, and schema and
+render-policy versions. It is built from that allow-list, so it has no photos, metadata, names,
+paths, account identifiers or log text. Kromora sends nothing itself: Share report opens the system
+share sheet, and Cancel leaves without sharing.
 
 The short Library/Edit/Export tour and searchable shortcut reference are available from the
 main-window toolbar. Guided Edit cards appear over the preview until dismissed. Each card applies

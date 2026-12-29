@@ -6,6 +6,7 @@
         /// Opened from "Export library", which starts the export on arrival.
         case libraries(exportsOnArrival: Bool)
         case about
+        case diagnostics
     }
 
     /// Settings, with Libraries and storage and About pushed over it.
@@ -16,6 +17,7 @@
         @State private var libraries: LibraryStorageModel
         @State private var path: [MobileSettingsPage]
         @Environment(\.dismiss) private var dismiss
+        private let launch: AppLaunch
 
         private static let overlayColors: [(name: String, color: MaskOverlayColor)] = [
             ("Orange", .orange),
@@ -32,6 +34,7 @@
             launch: AppLaunch, path: [MobileSettingsPage] = [],
             onShowWelcome: @escaping () -> Void
         ) {
+            self.launch = launch
             settings = launch.settings
             self.onShowWelcome = onShowWelcome
             _libraries = State(initialValue: LibraryStorageModel(launch: launch))
@@ -76,6 +79,8 @@
                     }
             case .about:
                 MobileAboutView()
+            case .diagnostics:
+                MobileDiagnosticReportView(launch: launch) { path.removeLast() }
             }
         }
 
@@ -185,6 +190,9 @@
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                NavigationLink(value: MobileSettingsPage.diagnostics) {
+                    Text("Diagnostic report")
+                }
                 NavigationLink(value: MobileSettingsPage.about) {
                     LabeledContent("About and licenses", value: KromoraAboutMetadata().version)
                 }
@@ -222,6 +230,40 @@
                     guard let url = StarterSampleLibrary.urls.dropFirst().first else { return }
                     image = await UIImage(contentsOfFile: url.path)?.byPreparingThumbnail(
                         ofSize: CGSize(width: 288, height: 192))
+                }
+        }
+    }
+
+    /// The shared report preview, with the system share sheet on top when the user asks for it.
+    @MainActor
+    private struct MobileDiagnosticReportView: View {
+        @State private var model: DiagnosticReportModel
+        let onCancel: () -> Void
+
+        init(launch: AppLaunch, onCancel: @escaping () -> Void) {
+            let deviceClass: DiagnosticSources.DeviceClass =
+                UIDevice.current.userInterfaceIdiom == .pad ? .iPad : .iPhone
+            _model = State(
+                initialValue: DiagnosticReportModel {
+                    await DiagnosticReport(
+                        sources: .current(launch: launch, deviceClass: deviceClass)
+                    ).text
+                })
+            self.onCancel = onCancel
+        }
+
+        var body: some View {
+            DiagnosticReportPreview(model: model, onCancel: onCancel)
+                .navigationTitle("Diagnostic report")
+                .navigationBarTitleDisplayMode(.inline)
+                .sheet(
+                    isPresented: Binding(
+                        get: { model.shareRequest != nil },
+                        set: { if !$0 { model.finishSharing() } })
+                ) {
+                    if let text = model.shareRequest {
+                        MobileExportActivitySheet(text: text) { model.finishSharing() }
+                    }
                 }
         }
     }

@@ -102,6 +102,18 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         if clear.isEnabled { clear.tap() }
         app.navigationBars["Libraries and storage"].buttons.element(boundBy: 0).tap()
 
+        let report = app.buttons["Diagnostic report"]
+        if !report.isHittable { app.swipeUp() }
+        XCTAssertTrue(report.waitForExistence(timeout: 5))
+        report.tap()
+        XCTAssertTrue(
+            app.staticTexts["diagnostic-report-text"].waitForExistence(timeout: 10),
+            "The report is shown before it can be shared.")
+        XCTAssertTrue(app.buttons["Share report"].isEnabled)
+        attachScreenshot("diagnostic report")
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+
         if !pencil.isHittable { app.swipeUp() }
         XCTAssertTrue(pencil.waitForExistence(timeout: 5), "Pencil only is a setting.")
         let again = app.buttons["Show welcome again"]

@@ -753,17 +753,27 @@
         }
     }
 
-    /// Presents the system's Files and sharing destinations for already rendered files. The
-    /// completion callback is the lifetime boundary: the owner keeps the source files until UIKit
-    /// reports completion, cancellation, or provider failure.
+    /// Presents the system's Files and sharing destinations for already rendered files, or for plain
+    /// text. The completion callback is the lifetime boundary: the owner keeps the source files
+    /// until UIKit reports completion, cancellation, or provider failure.
     @MainActor
     struct MobileExportActivitySheet: UIViewControllerRepresentable {
-        let fileURLs: [URL]
-        let completion: @MainActor (Bool, (any Error)?) -> Void
+        private let items: [Any]
+        private let completion: @MainActor (Bool, (any Error)?) -> Void
+
+        init(fileURLs: [URL], completion: @escaping @MainActor (Bool, (any Error)?) -> Void) {
+            items = fileURLs
+            self.completion = completion
+        }
+
+        init(text: String, completion: @escaping @MainActor () -> Void) {
+            items = [text]
+            self.completion = { _, _ in completion() }
+        }
 
         func makeUIViewController(context: Context) -> UIActivityViewController {
             let controller = UIActivityViewController(
-                activityItems: fileURLs, applicationActivities: nil)
+                activityItems: items, applicationActivities: nil)
             controller.completionWithItemsHandler = { _, completed, _, error in
                 Task { @MainActor in completion(completed, error) }
             }
