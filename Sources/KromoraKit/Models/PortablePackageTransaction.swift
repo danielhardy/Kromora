@@ -293,6 +293,10 @@ enum PortablePackageLeaseError: Error, Equatable, LocalizedError, CustomStringCo
 /// `recoverExpiredWriter` and, normally, user confirmation.
 final class PortablePackageLease: Sendable {
     static let defaultDuration: TimeInterval = 180
+    /// How long heartbeat acquisition waits for a busy fence when there is no lock file yet. The
+    /// legitimate holders at that point (another acquisition or a release) finish in one durable
+    /// write, so anything longer is treated as a session-lifetime holder.
+    private static let acquisitionFenceTimeout: Duration = .seconds(2)
 
     private struct State: Sendable {
         var info: PortablePackageLeaseInfo
@@ -397,7 +401,8 @@ final class PortablePackageLease: Sendable {
     /// sequence inside it, so none can interleave with another. The kernel scopes the lock to the
     /// open file description, so separate lease callers in one process and separate processes are
     /// serialized alike, and it is released if the holder dies. `blocking` callers wait their turn;
-    /// the rest throw `FenceBusy` immediately.
+    /// the rest throw `FenceBusy` immediately. Acquisition uses neither: a session-lifetime lease
+    /// holds this same lock for its whole session, so it waits only up to a deadline.
     private static func withFence<T>(
         at packageRoot: URL, blocking: Bool, _ body: () throws -> T
     ) throws -> T {
@@ -410,6 +415,21 @@ final class PortablePackageLease: Sendable {
         }
         defer { flock(descriptor, LOCK_UN) }
         return try body()
+    }
+
+    /// Retries a non-blocking fence until `timeout` elapses, then throws `FenceBusy`.
+    private static func withFence<T>(
+        at packageRoot: URL, waitingUpTo timeout: Duration, _ body: () throws -> T
+    ) throws -> T {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while true {
+            do {
+                return try withFence(at: packageRoot, blocking: false, body)
+            } catch is FenceBusy where clock.now < deadline {
+                Thread.sleep(forTimeInterval: 0.005)
+            }
+        }
     }
 
     /// Maps a busy fence to the lease error that describes whoever holds the lock right now.
@@ -477,26 +497,33 @@ final class PortablePackageLease: Sendable {
             }
             throw rejection(for: existing)
         }
-        return try withFence(at: packageRoot, blocking: true) {
-            let descriptor = open(lockURL.path, O_WRONLY | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR)
-            guard descriptor >= 0 else {
-                if errno != EEXIST { throw PortablePackageLeaseError.invalid }
-                guard let existing = try? Self.readInfo(at: lockURL) else {
-                    if Self.sessionWitness(at: lockURL) != nil {
-                        throw PortablePackageLeaseError.sessionLockHeld
+        // A session-lifetime holder keeps the fence from before it publishes its witness until it
+        // releases, so this wait must be bounded: an absent lock file does not prove it is brief.
+        do {
+            return try withFence(at: packageRoot, waitingUpTo: acquisitionFenceTimeout) {
+                let descriptor = open(lockURL.path, O_WRONLY | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR)
+                guard descriptor >= 0 else {
+                    if errno != EEXIST { throw PortablePackageLeaseError.invalid }
+                    guard let existing = try? Self.readInfo(at: lockURL) else {
+                        if Self.sessionWitness(at: lockURL) != nil {
+                            throw PortablePackageLeaseError.sessionLockHeld
+                        }
+                        throw PortablePackageLeaseError.invalid
                     }
-                    throw PortablePackageLeaseError.invalid
+                    throw rejection(for: existing)
                 }
-                throw rejection(for: existing)
+                do {
+                    try Self.write(data, to: descriptor)
+                    try fullSyncDirectory(packageRoot)
+                } catch {
+                    try? fm.removeItem(at: lockURL)
+                    throw error
+                }
+                return Self(packageRoot: packageRoot, info: info, duration: duration)
             }
-            do {
-                try Self.write(data, to: descriptor)
-                try fullSyncDirectory(packageRoot)
-            } catch {
-                try? fm.removeItem(at: lockURL)
-                throw error
-            }
-            return Self(packageRoot: packageRoot, info: info, duration: duration)
+        } catch is FenceBusy {
+            if let existing = existingInfo(at: packageRoot) { throw rejection(for: existing) }
+            throw PortablePackageLeaseError.sessionLockHeld
         }
     }
 

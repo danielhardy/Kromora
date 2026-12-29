@@ -176,6 +176,9 @@ symlinked root, unavailable storage — opening or writing stops instead of gues
 policies are fail-closed toward each other: a Mac heartbeat lock is a recovery stop for the
 session policy at any age, and a session witness (left only by a crash, since clean release
 removes it under ownership) denies the Mac lease rather than being broken or expired away.
+A Mac acquisition also never waits indefinitely on the directory lock: a session holds it before
+publishing its witness, so with no lock file the Mac route retries briefly and then reports the
+session lock as held (KRMA-1383).
 The one exception is the upgrade of the mobile default: under its lock, a heartbeat file with
 no host identity or process start time (what earlier iOS builds wrote) is replaced by the
 session witness. The registry records no absolute path for that entry, because iOS can move the

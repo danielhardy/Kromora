@@ -88,6 +88,74 @@ final class PortablePackageSessionLeaseTests: TempDirectoryTestCase {
         try lease.release()
     }
 
+    func testHeartbeatAcquireDuringSessionAcquisitionFailsClosedBeforeWitness() throws {
+        let packageURL = try makePackage()
+        let witnessURL = lockURL(at: packageURL)
+        let acquisitionTime = now
+        let probes = OSAllocatedUnfairLock(initialState: 0)
+        let outcome = OSAllocatedUnfairLock<PortablePackageLeaseError?>(initialState: nil)
+        // The second availability probe runs after the session holds the directory lock and
+        // before it publishes its witness.
+        let session = try PortablePackageLease.acquire(
+            at: packageURL, now: now,
+            leasePolicy: .sessionLifetime(
+                instanceID: instanceID,
+                isAvailable: {
+                    let probe = probes.withLock { count in
+                        count += 1
+                        return count
+                    }
+                    guard probe == 2 else { return true }
+                    XCTAssertFalse(FileManager.default.fileExists(atPath: witnessURL.path))
+                    let finished = DispatchSemaphore(value: 0)
+                    DispatchQueue.global().async {
+                        do {
+                            _ = try PortablePackageLease.acquire(
+                                at: packageURL, now: acquisitionTime)
+                        } catch {
+                            outcome.withLock { $0 = error as? PortablePackageLeaseError }
+                        }
+                        finished.signal()
+                    }
+                    XCTAssertEqual(finished.wait(timeout: .now() + 30), .success)
+                    return true
+                }))
+        XCTAssertEqual(outcome.withLock { $0 }, .sessionLockHeld)
+        XCTAssertNoThrow(try session.assertOwnership(at: now))
+        try session.release()
+    }
+
+    func testHeartbeatAcquireNeverWaitsOutAHeldDirectoryLock() throws {
+        let packageURL = try makePackage()
+        let descriptor = open(packageURL.path, O_RDONLY | O_DIRECTORY)
+        XCTAssertGreaterThanOrEqual(descriptor, 0)
+        defer { close(descriptor) }
+        XCTAssertEqual(flock(descriptor, LOCK_EX | LOCK_NB), 0)
+        // Safety net: an acquisition that blocks succeeds after this and fails the assertion.
+        let unlock = DispatchWorkItem { flock(descriptor, LOCK_UN) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 30, execute: unlock)
+        defer { unlock.cancel() }
+        XCTAssertEqual(
+            leaseError { _ = try PortablePackageLease.acquire(at: packageURL, now: self.now) },
+            .sessionLockHeld)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: lockURL(at: packageURL).path))
+    }
+
+    func testHeartbeatAcquireStillWaitsOutABriefFenceHold() throws {
+        let packageURL = try makePackage()
+        let descriptor = open(packageURL.path, O_RDONLY | O_DIRECTORY)
+        XCTAssertGreaterThanOrEqual(descriptor, 0)
+        XCTAssertEqual(flock(descriptor, LOCK_EX | LOCK_NB), 0)
+        let unlocked = DispatchSemaphore(value: 0)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) {
+            close(descriptor)
+            unlocked.signal()
+        }
+        let lease = try PortablePackageLease.acquire(at: packageURL, now: now)
+        XCTAssertEqual(unlocked.wait(timeout: .now() + 30), .success)
+        try lease.release()
+    }
+
     func testHeartbeatExpiryNeverRevokesSessionLifetimeOwnership() throws {
         let packageURL = try makePackage()
         let stateURL = try watchState(at: packageURL)
