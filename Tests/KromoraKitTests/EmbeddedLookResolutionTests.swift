@@ -153,7 +153,7 @@ final class EmbeddedLookResolutionTests: TempDirectoryTestCase {
         XCTAssertTrue(selection.replacesStoredBytes(with: replaced, for: h.reference))
         XCTAssertFalse(selection.replacesStoredBytes(with: h.look, for: h.reference),
                        "re-selecting the bytes the revision already embeds is not a change")
-        await selection.adopt(replaced, for: h.reference)
+        selection.adopt(.embedded(replaced), for: h.reference)
         try await store.save(lookedDocument(h, exposure: 0.2), for: h.reference)
         XCTAssertEqual(
             try currentReferences(h), [PortablePackageLookReference(data: try Data(contentsOf: replacedURL))])
@@ -576,7 +576,7 @@ final class EmbeddedLookResolutionTests: TempDirectoryTestCase {
         let adoptedURL = try Fixtures.writeCube(
             cubeText(red: 1.5, blue: 1.5), named: "Adopted.cube", in: h.looksDirectory)
         let adopted = try CubeLUT(url: adoptedURL)
-        await reopened.adoptLook(adopted, for: photos[0].reference)
+        reopened.adoptLook(AdoptedLook(look: .embedded(adopted)), for: photos[0].reference)
         for photo in photos.dropFirst() { _ = await reopened.load(for: photo.reference) }
 
         guard
@@ -766,6 +766,174 @@ final class EmbeddedLookResolutionTests: TempDirectoryTestCase {
         viewModel.undo()
         XCTAssertNil(viewModel.document.lut.lutID)
         XCTAssertFalse(viewModel.canUndo, "a paste is one undo step")
+    }
+
+    // MARK: Package-only Looks through undo and paste (KRMA-1476)
+
+    /// A library whose saved photo has a Look only the package holds, plus a browsable Look B.
+    private func openPackageOnlyLookPhoto(_ h: Harness) async throws -> (
+        viewModel: AppViewModel, photo: EditSourceReference, other: CubeLUT
+    ) {
+        let looks = tempDirectory.appendingPathComponent("browser-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: looks, withIntermediateDirectories: true)
+        let other = try CubeLUT(
+            url: Fixtures.writeCube(cubeText(red: 0.5, blue: 1), named: "Other.cube", in: looks))
+        let viewModel = makeAppViewModel(engine: FakeRenderEngine(), editStore: h.fixture.store())
+        viewModel.library.allLUTs = [other]
+        try await openPhoto(viewModel, h.fixture)
+        let item = try XCTUnwrap(viewModel.collection.items.first { $0.id == viewModel.maskingAssetID })
+        let photo = EditSourceReference(assetID: item.id, url: item.url)
+        viewModel.openImage(url: try XCTUnwrap(item.url))
+        try await waitUntil("the photo") {
+            !viewModel.isLoading && viewModel.clipboardActiveSourceReference == photo
+        }
+        return (viewModel, photo, other)
+    }
+
+    /// Saves Look A to `reference` through a store that is the only one ever to see its bytes.
+    private func saveLook(_ h: Harness, to reference: EditSourceReference) async throws {
+        let writer = h.fixture.store()
+        await writer.setEmbeddedLookBytes([h.lookID.raw: h.lookBytes])
+        try await writer.save(lookedDocument(h), for: reference)
+    }
+
+    private func flush(_ viewModel: AppViewModel) async {
+        let result = await viewModel.flushPendingWrites()
+        XCTAssertEqual(result, .success)
+    }
+
+    func testUndoingALookChangeRestoresThePackageOnlyLook() async throws {
+        let h = try makeHarness()
+        let (viewModel, photo, other) = try await openPackageOnlyLookPhoto(h)
+        // Give the open session Look A by pasting it from a photo whose package holds the bytes.
+        let source = try registerCopy(h)
+        try await saveLook(h, to: source)
+        try FileManager.default.removeItem(at: h.looksDirectory)
+        viewModel.editClipboardWorkflow.copyAllEdits(from: source, name: "source")
+        try await waitUntil("the copy") { viewModel.canPasteEdits }
+        viewModel.pasteEdits()
+        await viewModel.editClipboardWorkflow.waitForPendingPaste()
+        await flush(viewModel)
+        let saved = try references(of: photo, h)
+        XCTAssertEqual(saved.map(\.contentHash), [h.look.contentHash])
+
+        viewModel.selectLook(other)
+        await flush(viewModel)
+        XCTAssertEqual(try references(of: photo, h).map(\.contentHash), [other.contentHash])
+
+        viewModel.undo()
+        XCTAssertEqual(viewModel.document.lut.lutID, h.lookID)
+        XCTAssertEqual(viewModel.selectedLook?.contentHash, h.look.contentHash, "shown again")
+        await flush(viewModel)
+        XCTAssertEqual(try references(of: photo, h), saved)
+
+        // Redo and undo once more: each step keeps its own bytes.
+        viewModel.redo()
+        await flush(viewModel)
+        XCTAssertEqual(try references(of: photo, h).map(\.contentHash), [other.contentHash])
+        viewModel.undo()
+        await flush(viewModel)
+        XCTAssertEqual(try references(of: photo, h), saved)
+    }
+
+    /// An undo can land before the newly chosen Look has been saved.
+    func testAPendingAdoptionDoesNotHideAnEarlierLook() async throws {
+        let h = try makeHarness()
+        try await saveLook(h, to: h.reference)
+        let store = freshStore(h)
+        _ = await store.load(for: h.reference)
+        let other = try CubeLUT(url: Fixtures.writeCube(
+            cubeText(red: 0.5, blue: 1), named: "Pending.cube", in: h.looksDirectory))
+
+        store.adoptLook(AdoptedLook(look: .embedded(other)), for: h.reference)
+
+        let asset = h.reference.portableAssetID
+        XCTAssertEqual(
+            store.storedLooks.storedLook(for: asset, lutID: h.lookID)?.contentHash,
+            h.look.contentHash)
+        XCTAssertEqual(
+            store.storedLooks.storedLook(for: asset, lutID: other.lutID)?.contentHash,
+            other.contentHash)
+    }
+
+    /// The history alone is enough: a store that never published Look A still finds it.
+    func testAReturnToAnEarlierLookPinsTheBytesFromHistory() async throws {
+        let h = try makeHarness()
+        try await saveLook(h, to: h.reference)
+        let original = try currentReferences(h)
+        try FileManager.default.removeItem(at: h.looksDirectory)
+        try await freshStore(h).save(EditDocument(), for: h.reference)
+
+        try await freshStore(h).save(lookedDocument(h), for: h.reference)
+
+        XCTAssertEqual(try currentReferences(h), original)
+    }
+
+    func testChoosingAReplacedFileForAnEarlierLookSavesTheChosenBytes() async throws {
+        let h = try makeHarness()
+        let (viewModel, photo, other) = try await openPackageOnlyLookPhoto(h)
+        viewModel.selectLook(h.look)
+        await flush(viewModel)
+        viewModel.selectLook(other)
+        await flush(viewModel)
+        let replaced = try CubeLUT(url: Fixtures.writeCube(
+            cubeText(red: 0.6, blue: 1.4), named: h.look.url.lastPathComponent, in: h.looksDirectory))
+        viewModel.library.allLUTs = [other, replaced]
+
+        viewModel.selectLook(replaced)
+        await flush(viewModel)
+
+        XCTAssertEqual(try references(of: photo, h).map(\.contentHash), [replaced.contentHash])
+        XCTAssertEqual(viewModel.selectedLook?.contentHash, replaced.contentHash)
+    }
+
+    func testPastingTheSameIDWithDifferentBytesSavesTheSourceBytes() async throws {
+        let h = try makeHarness()
+        let (viewModel, photo, other) = try await openPackageOnlyLookPhoto(h)
+        let replaced = try CubeLUT(url: Fixtures.writeCube(
+            cubeText(red: 0.6, blue: 1.4), named: h.look.url.lastPathComponent, in: h.looksDirectory))
+        viewModel.library.allLUTs = [other, replaced]
+        viewModel.selectLook(replaced)
+        await flush(viewModel)
+        let source = try registerCopy(h)
+        try await saveLook(h, to: source)
+        try FileManager.default.removeItem(at: h.looksDirectory)
+        viewModel.library.allLUTs = [other]
+        let before = viewModel.document
+
+        viewModel.editClipboardWorkflow.copyAllEdits(from: source, name: "source")
+        try await waitUntil("the copy") { viewModel.canPasteEdits }
+        viewModel.pasteEdits()
+        await viewModel.editClipboardWorkflow.waitForPendingPaste()
+        await flush(viewModel)
+
+        XCTAssertEqual(viewModel.document, before, "only the bytes differ")
+        XCTAssertEqual(viewModel.selectedLook?.contentHash, h.look.contentHash)
+        XCTAssertEqual(try references(of: photo, h), try references(of: source, h))
+    }
+
+    func testPastingAnUnreadableLookKeepsItsReferenceAndSubstitutesNothing() async throws {
+        let h = try makeHarness()
+        let (viewModel, photo, other) = try await openPackageOnlyLookPhoto(h)
+        let source = try registerCopy(h)
+        try await saveLook(h, to: source)
+        let sourceReferences = try references(of: source, h)
+        let blob = try h.fixture.package.packageURL(for: XCTUnwrap(sourceReferences.first).relativePath)
+        try Data("corrupt".utf8).write(to: blob)
+        // A different grade sits at the same path under the same ID, and the browser offers it.
+        let replaced = try CubeLUT(url: Fixtures.writeCube(
+            cubeText(red: 0.5, blue: 0.5), named: h.look.url.lastPathComponent, in: h.looksDirectory))
+        viewModel.library.allLUTs = [other, replaced]
+
+        viewModel.editClipboardWorkflow.copyAllEdits(from: source, name: "source")
+        try await waitUntil("the copy") { viewModel.canPasteEdits }
+        viewModel.pasteEdits()
+        await viewModel.editClipboardWorkflow.waitForPendingPaste()
+        await flush(viewModel)
+
+        XCTAssertEqual(viewModel.document.lut.lutID, h.lookID)
+        XCTAssertNil(viewModel.selectedLook, "a different file must not stand in")
+        XCTAssertEqual(try references(of: photo, h), sourceReferences)
     }
 
     func testALookSavedToMyLooksIsEmbeddedAndSurvivesRemoval() async throws {

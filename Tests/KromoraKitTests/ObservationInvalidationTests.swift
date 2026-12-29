@@ -597,9 +597,7 @@ private final class ClipboardTrackingDestination: EditClipboardDestination {
         EditDocumentLoadResult(document: EditDocument(), found: false, status: .ready)
     }
     func flushClipboardPersistence() {}
-    func clipboardLook(_ id: LUTID, for reference: EditSourceReference) -> CubeLUT? { nil }
-    func clipboardLookNeedsAdoption(_ look: CubeLUT, for reference: EditSourceReference) -> Bool {
-        false
-    }
-    func adoptClipboardLook(_ look: CubeLUT, for reference: EditSourceReference) async {}
+    func clipboardLook(_ id: LUTID, for reference: EditSourceReference) -> AdoptedLook? { nil }
+    func adoptClipboardLook(_ look: AdoptedLook, for reference: EditSourceReference) -> Bool { false }
+    func persistClipboardLookChange(_ document: EditDocument, for reference: EditSourceReference) {}
 }

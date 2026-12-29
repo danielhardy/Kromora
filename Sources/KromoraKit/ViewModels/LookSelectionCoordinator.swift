@@ -88,29 +88,40 @@ final class LookSelectionCoordinator {
         }
     }
 
-    /// The Look the photo's current saved revision was written with, if it embeds one.
-    func storedLook(for reference: EditSourceReference?) -> StoredLook? {
-        reference.flatMap { store?.storedLooks.storedLook(for: $0.portableAssetID) }
+    /// The stored Look the photo renders `id` with: its saved revision's, one it used earlier, or
+    /// one just chosen for it.
+    func storedLook(_ id: LUTID, for reference: EditSourceReference?) -> StoredLook? {
+        reference.flatMap { store?.storedLooks.storedLook(for: $0.portableAssetID, lutID: id) }
     }
 
     /// Resolve a document's Look for the photo at `reference`. The photo's saved revision wins over
     /// the browser, so its embedded, hash-verified bytes reproduce the saved render even when the
     /// external file moved, vanished or was replaced in place.
     func resolve(_ id: LUTID?, for reference: EditSourceReference?) -> CubeLUT? {
-        resolve(id, stored: storedLook(for: reference))
+        resolve(id, stored: id.flatMap { storedLook($0, for: reference) })
     }
 
     /// True when choosing `look` re-selects the Look the photo already uses but with different bytes
     /// than its saved revision embeds (the external file changed since). That choice is deliberate,
     /// so it replaces the embedded bytes; the document itself does not change.
     func replacesStoredBytes(with look: CubeLUT, for reference: EditSourceReference) -> Bool {
-        guard let stored = storedLook(for: reference) else { return false }
-        return stored.lutID == look.lutID && stored.contentHash != look.contentHash
+        guard let stored = storedLook(look.lutID, for: reference) else { return false }
+        return stored.contentHash != look.contentHash
     }
 
     /// Makes `look` the photo's stored Look; its next save embeds the look's bytes.
-    func adopt(_ look: CubeLUT, for reference: EditSourceReference) async {
-        await store?.adoptLook(look, for: reference)
+    func adopt(
+        _ look: StoredLook, reference lookReference: PortablePackageLookReference? = nil,
+        for reference: EditSourceReference
+    ) {
+        store?.adoptLook(AdoptedLook(look: look, reference: lookReference), for: reference)
+    }
+
+    /// The package reference behind the photo's stored Look for `id`, when it has one.
+    func packageReference(
+        _ id: LUTID, for reference: EditSourceReference
+    ) -> PortablePackageLookReference? {
+        store?.storedLooks.reference(for: id, of: reference.portableAssetID)
     }
 
     /// A derived LUT is in no library, so nothing but the registry can resolve it later. Remember
@@ -133,13 +144,13 @@ final class LookSelectionCoordinator {
     /// Evaluate the active document's Look reference. Waiting for scan completion avoids a false
     /// warning while the library is still assembling; the document retains the unresolved ID.
     func refreshStatus(for id: LUTID?, reference: EditSourceReference? = nil) -> StatusUpdate {
-        let stored = storedLook(for: reference)
+        let stored = id.flatMap { storedLook($0, for: reference) }
         guard let id else {
             lastReportedMissingLUT = nil
             return .cleared
         }
         // Embedded bytes need no scan, so they settle the question immediately.
-        if case .embedded? = stored, stored?.lutID == id {
+        if case .embedded? = stored {
             lastReportedMissingLUT = nil
             return .cleared
         }

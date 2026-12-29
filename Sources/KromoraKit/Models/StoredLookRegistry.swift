@@ -30,6 +30,13 @@ enum StoredLook: Sendable, Equatable {
     }
 }
 
+/// A Look chosen for an asset that no save has consumed yet.
+struct AdoptedLook: Sendable, Equatable {
+    let look: StoredLook
+    /// The package reference a copied Look came with. Nil for a browser choice.
+    var reference: PortablePackageLookReference?
+}
+
 /// Thread-safe, synchronous view of each asset's current stored Look.
 ///
 /// `EditDocumentStore` (an actor) publishes here whenever it loads, saves or navigates to a
@@ -47,6 +54,11 @@ enum StoredLook: Sendable, Equatable {
 /// eviction can change cost but never pixels. Adopted browser Looks have no package reference
 /// until the next save, so they are pinned rather than evicted; the store already retains their
 /// bytes until then.
+///
+/// **Adoptions and earlier Looks.** A Look the user chose (browser or paste) is held apart from the
+/// published revision until a save consumes it, so a save that lands in between cannot overwrite
+/// it. The registry also remembers each asset's reference per `LUTID`, so undoing a Look change
+/// resolves, and saves, the bytes that Look was saved with.
 final class StoredLookRegistry: Sendable {
     static let defaultResidentCapacity = 32
 
@@ -74,6 +86,10 @@ final class StoredLookRegistry: Sendable {
         /// Assets with a `.resident` entry, least recently used first.
         var residentOrder: [PortablePhotoAssetID] = []
         var reloader: Reloader?
+        /// The chosen Look no save has consumed yet.
+        var adopted: [PortablePhotoAssetID: AdoptedLook] = [:]
+        /// The last published reference for each Look an asset has used. References only.
+        var remembered: [PortablePhotoAssetID: [LUTID: PortablePackageLookReference]] = [:]
 
         mutating func touch(_ assetID: PortablePhotoAssetID) {
             residentOrder.removeAll { $0 == assetID }
@@ -117,7 +133,14 @@ final class StoredLookRegistry: Sendable {
         state.withLock { $0.reloader = reloader }
     }
 
+    /// The asset's current stored Look: a pending adoption, else the published revision's.
     func storedLook(for assetID: PortablePhotoAssetID) -> StoredLook? {
+        if let adopted = adoption(for: assetID) { return adopted.look }
+        return publishedLook(for: assetID)
+    }
+
+    /// The published revision's Look, whatever adoption is pending.
+    private func publishedLook(for assetID: PortablePhotoAssetID) -> StoredLook? {
         let read = state.withLock { state -> Read in
             switch state.entries[assetID] {
             case nil:
@@ -153,6 +176,59 @@ final class StoredLookRegistry: Sendable {
         }
     }
 
+    /// The stored Look to render `lutID` with. A document that moved back to an earlier Look, by
+    /// undo for example, gets the reference that Look was last published with.
+    func storedLook(for assetID: PortablePhotoAssetID, lutID: LUTID) -> StoredLook? {
+        if let adopted = adoption(for: assetID), adopted.look.lutID == lutID { return adopted.look }
+        state.withLock { state in
+            switch state.entries[assetID] {
+            case .pinned(let look)? where look.lutID == lutID: return
+            case .resident(let table, _)? where table.lutID == lutID: return
+            case .released(let currentID, _)? where currentID == lutID: return
+            default: break
+            }
+            guard let reference = state.remembered[assetID]?[lutID] else { return }
+            state.residentOrder.removeAll { $0 == assetID }
+            state.entries[assetID] = .released(lutID, reference)
+        }
+        let look = publishedLook(for: assetID)
+        return look?.lutID == lutID ? look : nil
+    }
+
+    /// The package reference `assetID` has for `lutID`: the pending adoption's, else the one last
+    /// published.
+    func reference(
+        for lutID: LUTID, of assetID: PortablePhotoAssetID
+    ) -> PortablePackageLookReference? {
+        state.withLock { state in
+            if let adopted = state.adopted[assetID], adopted.look.lutID == lutID {
+                return adopted.reference
+            }
+            return state.remembered[assetID]?[lutID]
+        }
+    }
+
+    /// Drops the remembered reference, for a revision that names `lutID` without pinning bytes.
+    func forgetReference(for lutID: LUTID, of assetID: PortablePhotoAssetID) {
+        state.withLock { $0.remembered[assetID]?[lutID] = nil }
+    }
+
+    func adopt(_ adoption: AdoptedLook, for assetID: PortablePhotoAssetID) {
+        state.withLock { $0.adopted[assetID] = adoption }
+    }
+
+    func adoption(for assetID: PortablePhotoAssetID) -> AdoptedLook? {
+        state.withLock { $0.adopted[assetID] }
+    }
+
+    /// Ends the pending adoption. With `adoption`, only if it is still the pending one.
+    func endAdoption(for assetID: PortablePhotoAssetID, matching adoption: AdoptedLook? = nil) {
+        state.withLock {
+            guard adoption == nil || $0.adopted[assetID] == adoption else { return }
+            $0.adopted[assetID] = nil
+        }
+    }
+
     /// Publishes `look` for `assetID`. `reference` is the package reference the Look was read from.
     /// Nil marks an adoption that has no package reference yet, so the entry is pinned.
     func set(
@@ -160,6 +236,7 @@ final class StoredLookRegistry: Sendable {
         reference: PortablePackageLookReference? = nil
     ) {
         state.withLock {
+            if let look, let reference { $0.remembered[assetID, default: [:]][look.lutID] = reference }
             $0.install(look, for: assetID, reference: reference, capacity: residentCapacity)
         }
     }

@@ -1617,6 +1617,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
 
         guard let current = document.lut.lutID, current == derive.derivedLUT?.lutID else { return }
         endUndoGrouping()
+        if let reference = activeSourceReference { lookSelection.adopt(.embedded(saved), for: reference) }
         updateDocument { $0.lut.lutID = saved.lutID }
     }
 
@@ -3409,17 +3410,34 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     func selectLook(_ look: CubeLUT?) {
         if let look, look.lutID.isDerived { lookSelection.register(look) }
         endUndoGrouping()
-        updateDocument { $0.lut.lutID = look?.lutID }
-        if let look, let reference = activeSourceReference, lookSelection.replacesStoredBytes(with: look, for: reference) {
-            Task { [weak self] in
-                await self?.lookSelection.adopt(look, for: reference)
-                guard let self, !self.isShuttingDown, self.activeSourceReference == reference else { return }
-                queuePersistence(document, for: reference, reportsStatus: true)
-                schedulePreview()
-                editedThumbnailCoordinator.refreshMaterializedThumbnails(affecting: [look.lutID])
+        var replacesBytes = false
+        if let look, let reference = activeSourceReference {
+            replacesBytes = lookSelection.replacesStoredBytes(with: look, for: reference)
+            // Before the update, so the save it queues embeds the browser's bytes rather than
+            // ones this photo used under the same ID earlier.
+            if replacesBytes || document.lut.lutID != look.lutID {
+                lookSelection.adopt(.embedded(look), for: reference)
             }
         }
+        let previous = document
+        updateDocument { $0.lut.lutID = look?.lutID }
+        if replacesBytes, document == previous, let reference = activeSourceReference {
+            persistLookBytesChange(document, for: reference)
+        }
         refreshLUTResolutionStatus()
+    }
+
+    /// The Look's bytes changed under an unchanged document, so nothing else would save or redraw.
+    private func persistLookBytesChange(_ document: EditDocument, for reference: EditSourceReference) {
+        queuePersistence(document, for: reference, reportsStatus: true, force: true)
+        if activeSourceReference == reference {
+            schedulePreview()
+        } else {
+            requestEditedThumbnail(for: reference.assetID, priority: .visibleGrid, force: true)
+        }
+        if let lutID = document.lut.lutID {
+            editedThumbnailCoordinator.refreshMaterializedThumbnails(affecting: [lutID])
+        }
     }
 
     /// Select a Look by its stable document ID. The browser binds to IDs rather than resolved LUT
@@ -5090,15 +5108,21 @@ extension AppViewModel: EditClipboardDestination {
         await editStore.load(for: reference)
     }
     func flushClipboardPersistence() { requestPersistenceFlush() }
-    func clipboardLook(_ id: LUTID, for reference: EditSourceReference) -> CubeLUT? {
-        resolvedLUT(id, for: reference)
+    func clipboardLook(_ id: LUTID, for reference: EditSourceReference) -> AdoptedLook? {
+        let stored = resolvedLUT(id, for: reference).map(StoredLook.embedded)
+            ?? lookSelection.storedLook(id, for: reference)
+        return stored.map {
+            AdoptedLook(look: $0, reference: lookSelection.packageReference(id, for: reference))
+        }
     }
-    func clipboardLookNeedsAdoption(_ look: CubeLUT, for reference: EditSourceReference) -> Bool {
-        lookSelection.resolve(look.lutID)?.contentHash != look.contentHash
-            || lookSelection.replacesStoredBytes(with: look, for: reference)
+    func adoptClipboardLook(_ look: AdoptedLook, for reference: EditSourceReference) -> Bool {
+        let id = look.look.lutID
+        let previous = resolvedLUT(id, for: reference)?.contentHash
+        lookSelection.adopt(look.look, reference: look.reference, for: reference)
+        return previous != resolvedLUT(id, for: reference)?.contentHash
     }
-    func adoptClipboardLook(_ look: CubeLUT, for reference: EditSourceReference) async {
-        await lookSelection.adopt(look, for: reference)
+    func persistClipboardLookChange(_ document: EditDocument, for reference: EditSourceReference) {
+        persistLookBytesChange(document, for: reference)
     }
 }
 

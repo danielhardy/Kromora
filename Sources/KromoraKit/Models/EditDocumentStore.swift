@@ -174,9 +174,6 @@ actor EditDocumentStore {
     /// tables are retained.
     private var parsedEmbeddedLooks: [EmbeddedLookKey: CubeLUT] = [:]
     private var parsedEmbeddedLookOrder: [EmbeddedLookKey] = []
-    /// Looks the user deliberately (re)selected from the browser since the asset's last save. The
-    /// next save embeds their bytes instead of carrying the saved revision's reference forward.
-    private var adoptedLooks: [PortablePhotoAssetID: CubeLUT] = [:]
     private var embeddedLookTask: Task<Void, Never>?
     private var embeddedLookGeneration: UInt64 = 0
     /// Receives the membership entry a package transaction committed beside an edit, so the
@@ -420,7 +417,7 @@ actor EditDocumentStore {
         ) {
             membershipObserver?(membership)
         }
-        adoptedLooks.removeValue(forKey: source.portableAssetID)
+        storedLooks.endAdoption(for: source.portableAssetID)
         if let selected = try? package.readEditRevision(
             for: source.portableAssetID, revision: revision
         ) {
@@ -669,8 +666,10 @@ actor EditDocumentStore {
                 return appliedRevision
             }
             await beforeEditCommitGate?()
+            let adoption = storedLooks.adoption(for: source.portableAssetID)
             let pin = lookPin(
-                for: document, source: source.portableAssetID, copiedFrom: origin, in: package
+                for: document, source: source.portableAssetID, adopted: adoption,
+                copiedFrom: origin, in: package
             )
             let commit = try package.commitEditRevision(
                 for: source.portableAssetID, document: document,
@@ -683,7 +682,9 @@ actor EditDocumentStore {
             if let membership = commit.membership { membershipObserver?(membership) }
             // A snapshot leaves the current revision, and the Look it publishes, untouched.
             if !preservingCurrent {
-                adoptedLooks.removeValue(forKey: source.portableAssetID)
+                if let adoption, adoption.look.lutID == document.lut.lutID {
+                    storedLooks.endAdoption(for: source.portableAssetID, matching: adoption)
+                }
                 publishStoredLook(of: sidecar.native, in: package)
             }
             writeCount += 1
@@ -718,27 +719,44 @@ actor EditDocumentStore {
     /// The Look a save pins for `document`. An ordinary save of an unchanged Look keeps the
     /// revision's reference: verified embedded bytes are carried forward, and a reference that cannot
     /// be verified is carried as written, so neither a missing nor a replaced external file can
-    /// change or drop it. A virtual copy has no revision yet, so it pins the reference its source's
-    /// current revision names. A different Look, or one the user deliberately re-selected
-    /// (`adoptLook`), embeds the browser's current bytes.
+    /// change or drop it. A document that returns to an earlier Look, by undo for example, pins the
+    /// reference this asset used for it before. A virtual copy has no revision yet, so it pins the
+    /// reference its source's current revision names. A Look the user chose (`adoptLook`) embeds
+    /// those bytes, or keeps their reference when they could not be loaded.
     private func lookPin(
         for document: EditDocument,
         source: PortablePhotoAssetID,
+        adopted: AdoptedLook?,
         copiedFrom origin: PortablePhotoAssetID?,
         in package: PortableLibraryPackage
     ) -> LookPin {
         guard let lutID = document.lut.lutID else { return LookPin() }
         let external = embeddedLookBytes[lutID.raw]
-        if let adopted = adoptedLooks[source], adopted.lutID == lutID {
-            if let external, Self.isLook(external, contentHash: adopted.contentHash) {
+        var chosenReference: PortablePackageLookReference?
+        if let adopted, adopted.look.lutID == lutID {
+            let contentHash = adopted.look.contentHash
+            if let external, Self.isLook(external, contentHash: contentHash) {
                 return LookPin(bytes: [external])
             }
-            let browsed = try? Data(contentsOf: adopted.url)
-            if let browsed, Self.isLook(browsed, contentHash: adopted.contentHash) {
+            if case .embedded(let look) = adopted.look,
+               let browsed = try? Data(contentsOf: look.url),
+               Self.isLook(browsed, contentHash: contentHash) {
                 return LookPin(bytes: [browsed])
             }
+            if adopted.reference?.contentHash == contentHash { chosenReference = adopted.reference }
         }
-        var pinned = pinnedLookReference(for: lutID, of: source, in: package)
+        var pinned = chosenReference
+        if pinned == nil {
+            let current = try? package.readEditRevision(for: source)
+            if let current, current.document.lut.lutID == lutID {
+                // A revision that names the Look without bytes predates embedding.
+                pinned = current.lookReferences.first
+            } else {
+                pinned =
+                    storedLooks.reference(for: lutID, of: source)
+                    ?? historicalLookReference(for: lutID, of: source, in: package)
+            }
+        }
         if pinned == nil, let origin {
             pinned = pinnedLookReference(for: lutID, of: origin, in: package)
         }
@@ -755,6 +773,21 @@ actor EditDocumentStore {
             return LookPin(bytes: [external])
         }
         return LookPin(carriedReferences: [reference])
+    }
+
+    /// The reference the newest readable revision that pinned `lutID` for `assetID` names.
+    private func historicalLookReference(
+        for lutID: LUTID, of assetID: PortablePhotoAssetID, in package: PortableLibraryPackage
+    ) -> PortablePackageLookReference? {
+        guard let record = try? package.readAssetRecord(for: assetID) else { return nil }
+        for edit in record.editHistory.edits.sorted(by: { $0.revision > $1.revision }) {
+            guard let revision = try? package.readEditRevision(for: assetID, revision: edit.revision),
+                  revision.document.lut.lutID == lutID,
+                  let reference = revision.lookReferences.first
+            else { continue }
+            return reference
+        }
+        return nil
     }
 
     private static func isLook(_ bytes: Data, contentHash: String) -> Bool {
@@ -785,12 +818,12 @@ actor EditDocumentStore {
         var carriedReferences: [PortablePackageLookReference] = []
     }
 
-    /// Records that the user chose `look` from the Look browser for this asset. The look becomes the
-    /// asset's stored Look immediately, and the next save embeds its bytes, so an intentional
+    /// Records that the user chose `look` for this asset, from the Look browser or a paste. It is
+    /// the asset's stored Look immediately, and the next save embeds its bytes, so an intentional
     /// re-selection after the external file changed produces a new edit rather than being ignored.
-    func adoptLook(_ look: CubeLUT, for source: EditSourceReference) {
-        adoptedLooks[source.portableAssetID] = look
-        storedLooks.set(.embedded(look), for: source.portableAssetID)
+    /// Synchronous, so a save queued right after the choice cannot run ahead of it.
+    nonisolated func adoptLook(_ adoption: AdoptedLook, for source: EditSourceReference) {
+        storedLooks.adopt(adoption, for: source.portableAssetID)
     }
 
     private struct EmbeddedLookKey: Hashable {
@@ -808,6 +841,9 @@ actor EditDocumentStore {
         guard let lutID = revision.document.lut.lutID,
               let reference = revision.lookReferences.first
         else {
+            if let lutID = revision.document.lut.lutID {
+                storedLooks.forgetReference(for: lutID, of: revision.assetID)
+            }
             storedLooks.set(nil, for: revision.assetID)
             return
         }

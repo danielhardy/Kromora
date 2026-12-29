@@ -41,15 +41,16 @@ final class EditClipboardCoordinatorTests: TempDirectoryTestCase {
             persisted.append((document, reference))
             events.append("persist")
         }
-        var sourceLook: CubeLUT?
-        var lookNeedsAdoption = false
+        var sourceLook: AdoptedLook?
+        var adoptionChangesLook = false
         var events: [String] = []
-        func clipboardLook(_ id: LUTID, for reference: EditSourceReference) -> CubeLUT? { sourceLook }
-        func clipboardLookNeedsAdoption(_ look: CubeLUT, for reference: EditSourceReference) -> Bool {
-            lookNeedsAdoption
-        }
-        func adoptClipboardLook(_ look: CubeLUT, for reference: EditSourceReference) async {
+        func clipboardLook(_ id: LUTID, for reference: EditSourceReference) -> AdoptedLook? { sourceLook }
+        func adoptClipboardLook(_ look: AdoptedLook, for reference: EditSourceReference) -> Bool {
             events.append("adopt")
+            return adoptionChangesLook
+        }
+        func persistClipboardLookChange(_ document: EditDocument, for reference: EditSourceReference) {
+            events.append("persist-look")
         }
         var durableBases: [PhotoAssetID: EditDocumentLoadResult] = [:]
         func loadClipboardBase(for reference: EditSourceReference) async -> EditDocumentLoadResult {
@@ -256,8 +257,7 @@ final class EditClipboardCoordinatorTests: TempDirectoryTestCase {
         let sourceID = PhotoAssetID(rawValue: "source")
         destination.clipboardActiveSourceReference = EditSourceReference(assetID: sourceID)
         destination.clipboardDocument = EditDocument(lut: LUTSettings(lutID: look.lutID))
-        destination.sourceLook = look
-        destination.lookNeedsAdoption = true
+        destination.sourceLook = AdoptedLook(look: .embedded(look))
         workflow.copyAllEdits()
 
         let targetID = PhotoAssetID(rawValue: "target")
@@ -278,6 +278,37 @@ final class EditClipboardCoordinatorTests: TempDirectoryTestCase {
         workflow.pasteEdits()
         await workflow.waitForPendingPaste()
         XCTAssertEqual(destination.events, ["persist"], "a paste without the Look adopts nothing")
+    }
+
+    func testPasteThatChangesOnlyTheLookBytesPersistsTheDestination() async throws {
+        let (workflow, destination, _) = makeWorkflow()
+        let cube = try Fixtures.writeCube(
+            Fixtures.identityCubeText(size: 2), named: "Same.cube", in: tempDirectory)
+        let look = try CubeLUT(url: cube)
+        let document = EditDocument(lut: LUTSettings(lutID: look.lutID))
+        destination.clipboardActiveSourceReference = reference("active.png")
+        destination.clipboardDocument = document
+        destination.sourceLook = AdoptedLook(look: .embedded(look))
+        workflow.copyAllEdits()
+
+        workflow.pasteEdits()
+        XCTAssertEqual(destination.events, ["adopt"], "identical bytes need no write")
+
+        destination.events = []
+        destination.adoptionChangesLook = true
+        workflow.pasteEdits()
+        XCTAssertEqual(destination.events, ["adopt", "persist-look"])
+
+        destination.events = []
+        let inactive = reference("inactive.png")
+        destination.editor.apply(document, to: inactive.assetID)
+        destination.clipboardSelectedTargets = [
+            EditClipboardTarget(sourceReference: inactive, isRAW: false)
+        ]
+        workflow.pasteEdits()
+        await workflow.waitForPendingPaste()
+        XCTAssertEqual(destination.events, ["adopt", "persist-look"])
+        XCTAssertEqual(destination.status, "Pasted edits to 1 photo; retouch sources resolve per photo")
     }
 
     func testBatchUsesDisplayedSourceIdentityDuringSelectionTransitionAndPreservesPerPhotoHistory() {

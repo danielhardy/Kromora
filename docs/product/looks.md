@@ -382,6 +382,12 @@ content-addressed `PortablePackageLookReference` (`Looks/<sha256>.cube`) does. T
 - **Save.** An ordinary save, snapshot, or edit of an unchanged Look carries the current revision's
   verified embedded reference forward, even when the external file is gone. Choosing a different
   Look embeds that Look's browser bytes.
+- **Returning to an earlier Look.** Undo, redo, or anything else that puts a photo back on a Look it
+  used before shows and saves the reference that photo last had for it, read from memory or from the
+  edit history.
+- **Paste.** A pasted Look is the source's exact bytes, even when the destination already names the
+  same `LUTID` with different ones. If the source's blob cannot be loaded, the destination keeps the
+  source's reference and renders without the Look; no other file under that ID stands in (KRMA-1476).
 - **Same-path replacement and retired IDs.** A rescan that finds different bytes at the same path,
   or a starter ID later retired in favour of a successor, does not change a saved revision. Choosing
   the same Look again in the Look browser while its bytes differ from the revision's is the
