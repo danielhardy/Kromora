@@ -285,6 +285,9 @@ struct ToneCurveControls: View {
                 .accessibilityHint("Selects this value for the dial")
             }
         }
+        // Large text shrinks a value rather than breaking its digits.
+        .lineLimit(1)
+        .minimumScaleFactor(0.6)
         .padding(.horizontal, 8)
         .background {
             if isSelected {

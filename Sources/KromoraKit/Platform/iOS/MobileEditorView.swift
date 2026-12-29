@@ -2,32 +2,6 @@
     import SwiftUI
     import UIKit
 
-    /// The tools along the bottom of the editor. Crop is a workspace over the current tool, so it is
-    /// never the selected one.
-    private enum MobileEditTool: String, CaseIterable, Identifiable {
-        case light = "Light"
-        case color = "Color"
-        case effects = "Effects"
-        case looks = "Looks"
-        case masks = "Masks"
-        case crop = "Crop"
-        case retouch = "Retouch"
-
-        var id: Self { self }
-
-        var symbol: String {
-            switch self {
-            case .light: "sun.max"
-            case .color: "drop"
-            case .effects: "sparkle"
-            case .looks: "camera.filters"
-            case .masks: "square.circle"
-            case .crop: "crop"
-            case .retouch: "eraser"
-            }
-        }
-    }
-
     /// The editor over the one active document and preview owned by AppViewModel.
     @MainActor
     struct MobileEditorView: View {
@@ -44,14 +18,14 @@
         @State private var isInfoPresented: Bool
         /// The Library's Info opened the editor only to show this, so closing it goes back.
         @State private var returnsAfterInformation: Bool
-        @State private var tool: MobileEditTool = .light
+        @State private var tool: EditorTool = .light
         /// The open mask, its selected part and its sheet, which rotation and resizing keep.
         @State private var maskState = MaskEditorState()
-        @State private var selectedAdjustments: [MobileEditTool: String] = [:]
+        @State private var selectedAdjustments: [EditorTool: String] = [:]
         @State private var colorState = ColorToolState()
         @State private var retouchState = RetouchPanelState()
         /// The tool whose full panel is open in a sheet.
-        @State private var detailTool: MobileEditTool?
+        @State private var detailTool: EditorTool?
         /// The bottom tools, which grow with the text in them.
         @ScaledMetric(relativeTo: .caption) private var toolRowHeight: CGFloat = 60
         @State private var exportPresentation: ExportPresentation?
@@ -173,6 +147,8 @@
                 ) {
                     photoInformation(onClose: closeInformation)
                         .presentationDetents([.medium, .large])
+                        // Solid, so the small secondary text keeps its contrast over any photo.
+                        .presentationBackground(KromoraTheme.inspectorChrome)
                 }
                 // The item form hands the captured request to the sheet itself. A separate optional
                 // that only the content closure reads presents blank the first time.
@@ -315,7 +291,12 @@
                         editorControls(height: controlsHeight + (cropping ? toolRowHeight : 0))
                             .frame(maxWidth: 700)
                             .frame(maxWidth: .infinity)
-                        if !cropping { editorToolRow }
+                        if !cropping {
+                            editorToolStrip(.horizontal)
+                                .frame(maxWidth: 700)
+                                .frame(height: toolRowHeight)
+                                .frame(maxWidth: .infinity)
+                        }
                     }
                 }
                 if side {
@@ -337,9 +318,12 @@
                         }
                     }
                     .frame(width: wide ? 300 : min(300, size.width * 0.36))
-                    if !cropping { editorToolColumn(width: wide ? 72 : 68) }
+                    if !cropping { editorToolStrip(.vertical, columnWidth: wide ? 72 : 68) }
                 }
             }
+            // The editor's rows have fixed heights under a photo that must not move, so its text
+            // stops growing where they still fit. Sheets, Info and Settings follow every size.
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .toolbar(.hidden, for: .navigationBar)
         }
 
@@ -417,33 +401,17 @@
             .frame(height: 96)
         }
 
-        private func editorToolColumn(width: CGFloat) -> some View {
-            ScrollView {
-                VStack(spacing: 2) {
-                    ForEach(MobileEditTool.allCases) { item in
-                        Button {
-                            isInfoPresented = false
-                            returnsAfterInformation = false
-                            if item == .crop {
-                                viewModel.cancelWhiteBalanceSampling()
-                                viewModel.beginCrop()
-                            } else { tool = item }
-                        } label: {
-                            VStack(spacing: 4) {
-                                Image(systemName: item.symbol).font(.system(size: 18))
-                                Text(item.rawValue).font(.caption)
-                            }
-                            .foregroundStyle(tool == item ? KromoraTheme.primaryAccent : .secondary)
-                            .frame(width: width).frame(minHeight: 52)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(item.rawValue)
-                        .accessibilityAddTraits(tool == item ? .isSelected : [])
-                        .accessibilityIdentifier("mobile-tool-\(item.rawValue.lowercased())")
-                    }
+        private func editorToolStrip(_ axis: Axis, columnWidth: CGFloat = 72) -> some View {
+            EditorToolStrip(axis: axis, selection: tool, columnWidth: columnWidth) { item in
+                isInfoPresented = false
+                returnsAfterInformation = false
+                if item == .crop {
+                    viewModel.cancelWhiteBalanceSampling()
+                    viewModel.beginCrop()
+                } else {
+                    tool = item
                 }
-            }.frame(width: width)
+            }
         }
 
         private func editorHeader(showsHistogram: Bool) -> some View {
@@ -745,7 +713,7 @@
         }
 
         /// What the dial does not cover: the Effects detail rows and the Look browser.
-        private func detailSheet(_ item: MobileEditTool) -> some View {
+        private func detailSheet(_ item: EditorTool) -> some View {
             NavigationStack {
                 Group {
                     if item == .looks {
@@ -783,49 +751,6 @@
             .presentationBackgroundInteraction(.enabled(upThrough: .medium))
             .presentationContentInteraction(.scrolls)
             .presentationDragIndicator(.visible)
-        }
-
-        private var editorToolRow: some View {
-            ScrollView(.horizontal) {
-                HStack(spacing: 2) {
-                    ForEach(MobileEditTool.allCases) { item in
-                        Button {
-                            isInfoPresented = false
-                            returnsAfterInformation = false
-                            if item == .crop {
-                                viewModel.cancelWhiteBalanceSampling()
-                                viewModel.beginCrop()
-                            } else {
-                                tool = item
-                            }
-                        } label: {
-                            VStack(spacing: 4) {
-                                Image(systemName: item.symbol)
-                                    .font(.system(size: 18))
-                                    .frame(height: 22)
-                                Text(item.rawValue)
-                                    .font(.caption.weight(tool == item ? .semibold : .regular))
-                                    .lineLimit(1)
-                                    .fixedSize()
-                            }
-                            .foregroundStyle(tool == item ? KromoraTheme.primaryAccent : .secondary)
-                            .frame(minWidth: 60, minHeight: 52)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(item.rawValue)
-                        .accessibilityAddTraits(tool == item ? .isSelected : [])
-                        .accessibilityIdentifier("mobile-tool-\(item.rawValue.lowercased())")
-                    }
-                }
-                .padding(.horizontal, 4)
-            }
-            .scrollIndicators(.hidden)
-            // Centered when every tool fits, as in a tall iPad window.
-            .defaultScrollAnchor(.center, for: .alignment)
-            .frame(maxWidth: 700)
-            .frame(height: toolRowHeight)
-            .frame(maxWidth: .infinity)
         }
 
         private var canvas: some View {
@@ -1236,31 +1161,6 @@
         func makeBody(configuration: Configuration) -> some View {
             configuration.label
                 .onChange(of: configuration.isPressed) { _, isPressed in onHoldChange(isPressed) }
-        }
-    }
-
-    /// Explicit exit from white-balance sampling. It is its own view so that the pointer-rate sample
-    /// point invalidates these two buttons and not the whole editor.
-    private struct WhiteBalanceSampleBar: View {
-        let viewModel: AppViewModel
-
-        var body: some View {
-            HStack {
-                Button("Cancel", systemImage: "xmark") { viewModel.cancelWhiteBalanceSampling() }
-                    .accessibilityIdentifier("white-balance-sample-cancel")
-                    .accessibilityHint("Keep the current white balance")
-                Spacer()
-                Button("Done", systemImage: "checkmark") { viewModel.commitWhiteBalanceSampling() }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(viewModel.whiteBalance.samplerPoint == nil)
-                    .accessibilityIdentifier("white-balance-sample-done")
-                    .accessibilityHint("Apply the sampled white balance as one edit")
-            }
-            .padding(.horizontal)
-            .padding(.vertical, 8)
-            .background(.bar)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("White balance sample controls")
         }
     }
 

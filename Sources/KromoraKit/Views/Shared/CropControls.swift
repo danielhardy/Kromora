@@ -159,6 +159,8 @@ struct CropActionBar: View {
             Button(action: viewModel.commitCrop) {
                 Text("Done")
                     .fontWeight(.semibold)
+                    .lineLimit(1)
+                    .fixedSize()
                     .foregroundStyle(Color.black.opacity(0.9))
                     .padding(.horizontal, 18)
                     .frame(minWidth: 72, minHeight: 44)

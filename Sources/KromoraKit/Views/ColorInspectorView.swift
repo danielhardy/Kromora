@@ -36,14 +36,8 @@ struct ColorInspectorView: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    // A Mac click samples and applies. A touch only places the sample, which Done then applies.
-#if os(macOS)
     private static let sampleVerb = "Click"
     private static let samplingInstruction = "Click a neutral area in the photo to apply"
-#else
-    private static let sampleVerb = "Touch"
-    private static let samplingInstruction = "Touch a neutral area, then select Done to apply"
-#endif
 
     private var whiteBalanceSection: some View {
         InspectorDisclosure(
@@ -143,10 +137,7 @@ struct ColorInspectorView: View {
             }
             .padding(.top, 10)
         }
-#if os(macOS)
-        // On iOS a label on this container replaces the names of the controls inside it.
         .accessibilityLabel("White Balance")
-#endif
     }
 
     private var colorSection: some View {
@@ -203,11 +194,6 @@ struct ColorInspectorView: View {
                     beginInteraction: viewModel.beginPreviewInteraction,
                     endInteraction: viewModel.endPreviewInteraction
                 )
-#if os(iOS)
-                // Another channel gets new rows. An open numeric field would otherwise commit its
-                // text to the newly selected channel.
-                .id(selectedMixerChannel)
-#endif
             }
             .padding(.top, 10)
         }
@@ -370,11 +356,6 @@ private struct ColorMixerChannelStrip: View {
                         }
                     }
                     .frame(maxWidth: .infinity)
-#if os(iOS)
-                    // Inside the label, so the whole height takes the touch. Width is shared
-                    // equally; a 44 pt minimum for eight chips overflows a narrow phone.
-                    .frame(minHeight: 44)
-#endif
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -566,27 +547,9 @@ private struct ColorGradingZoneUnit: View {
     let endInteraction: () -> Void
     let cancellationRestore: () -> () -> Void
 
-    private var wheelDiameter: CGFloat {
-#if os(iOS)
-        144
-#else
-        112
-#endif
-    }
-    private var arcWidth: CGFloat {
-#if os(iOS)
-        44
-#else
-        22
-#endif
-    }
-    private var arcHeight: CGFloat {
-#if os(iOS)
-        144
-#else
-        112
-#endif
-    }
+    private let wheelDiameter: CGFloat = 112
+    private let arcWidth: CGFloat = 22
+    private let arcHeight: CGFloat = 112
 
     var body: some View {
         VStack(spacing: 4) {
@@ -643,36 +606,6 @@ private struct ColorGradingZoneUnit: View {
                 .frame(maxWidth: .infinity)
                 .accessibilityAddTraits(.isHeader)
 
-#if os(iOS)
-            ColorValueRow(
-                title: "\(title) Hue",
-                value: Binding(get: { wheel.hue }, set: { wheel.hue = $0 }),
-                range: ColorGradingWheel.hueRange,
-                neutral: ColorGradingWheel.neutral.hue,
-                trackStyle: .hue,
-                readout: { "\(Int($0.rounded()))°" },
-                fieldFormat: ColorSettingFormatting.wholeNumberFormat,
-                reset: reset,
-                resetActionTitle: "Reset \(title) color grading",
-                beginInteraction: beginInteraction,
-                endInteraction: endInteraction,
-                usesTemperatureSlider: false
-            )
-            ColorValueRow(
-                title: "\(title) Saturation",
-                value: Binding(get: { wheel.saturation }, set: { wheel.saturation = $0 }),
-                range: ColorGradingWheel.saturationRange,
-                neutral: ColorGradingWheel.neutral.saturation,
-                trackStyle: .saturation,
-                readout: { "\(Int($0.rounded()))%" },
-                fieldFormat: ColorSettingFormatting.wholeNumberFormat,
-                reset: reset,
-                resetActionTitle: "Reset \(title) color grading",
-                beginInteraction: beginInteraction,
-                endInteraction: endInteraction,
-                usesTemperatureSlider: false
-            )
-#endif
         }
         .padding(.vertical, 5)
         .accessibilityElement(children: .contain)

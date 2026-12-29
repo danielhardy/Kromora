@@ -10,9 +10,12 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
     override func setUp() async throws {
         try await super.setUp()
         continueAfterFailure = false
+        // An earlier run can leave a simulator turned, and these tests expect the stacked layout.
+        XCUIDevice.shared.orientation = .portrait
     }
 
     override func tearDown() async throws {
+        XCUIDevice.shared.orientation = .portrait
         app.terminate()
         try await super.tearDown()
     }
@@ -1314,9 +1317,12 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         graph.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.4)).press(
             forDuration: 0.05,
             thenDragTo: graph.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.08)))
-        XCTAssertLessThan(
-            graph.frame.minY, graphTop - 20,
-            "A swipe off the curve scrolls the side panel past its graph.")
+        // An iPad's panel holds the whole tool, so there the swipe has nothing to scroll.
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            XCTAssertLessThan(
+                graph.frame.minY, graphTop - 20,
+                "A swipe off the curve scrolls the side panel past its graph.")
+        }
     }
 
     func testBundledLookAppliesAtAnIntensityAndResets() throws {
@@ -1437,15 +1443,18 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         // The strip holds the saved Look too, after the starter Looks.
         XCTAssertTrue(app.buttons["look-tile-original"].waitForExistence(timeout: 10))
         let strip = app.buttons["look-tile-original"].frame.midY
+        // A tall iPad window centers the strip at 700 pt wide, so drag inside it.
+        let reach = min(app.frame.width, 700) / 2
         let origin = app.coordinate(withNormalizedOffset: .zero)
         // Asking a scrolled-off tile whether it is hittable is itself a failure, so read its frame.
         for _ in 0..<8
         where !(saved.exists
             && app.frame.contains(CGPoint(x: saved.frame.midX, y: saved.frame.midY)))
         {
-            origin.withOffset(CGVector(dx: app.frame.maxX - 90, dy: strip)).press(
+            origin.withOffset(CGVector(dx: app.frame.midX + reach - 90, dy: strip)).press(
                 forDuration: 0.05,
-                thenDragTo: origin.withOffset(CGVector(dx: 20, dy: strip)),
+                thenDragTo: origin.withOffset(
+                    CGVector(dx: app.frame.midX - reach + 20, dy: strip)),
                 withVelocity: .slow, thenHoldForDuration: 0.2)
         }
         XCTAssertTrue(saved.isHittable, "The saved Look is in the strip.")

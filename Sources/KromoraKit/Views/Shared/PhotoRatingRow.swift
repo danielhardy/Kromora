@@ -12,6 +12,7 @@ struct PhotoRatingRow: View {
     let onInfo: () -> Void
     let onShowGrid: () -> Void
     let onEdit: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         Group {
@@ -33,6 +34,12 @@ struct PhotoRatingRow: View {
                         }
                         ratingControls
                     }
+                }
+            } else if dynamicTypeSize.isAccessibilitySize {
+                // Large text gives the name its own line rather than squeezing it to a letter.
+                VStack(alignment: .leading, spacing: 4) {
+                    title
+                    buttons.frame(maxWidth: .infinity, alignment: .trailing)
                 }
             } else {
                 HStack(spacing: 8) {

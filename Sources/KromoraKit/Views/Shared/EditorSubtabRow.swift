@@ -11,6 +11,20 @@ where Tab: Hashable & CaseIterable & RawRepresentable, Tab.RawValue == String,
 
     var body: some View {
         HStack(spacing: 4) {
+            // The tabs scroll at large text sizes, keeping the tool's buttons on screen.
+            ViewThatFits(in: .horizontal) {
+                tabs
+                ScrollView(.horizontal) { tabs }
+                    .scrollIndicators(.hidden)
+            }
+            Spacer(minLength: 0)
+            trailing
+        }
+        .padding(.horizontal, 8)
+    }
+
+    private var tabs: some View {
+        HStack(spacing: 4) {
             ForEach(Tab.allCases, id: \.self) { tab in
                 let isSelected = selection == tab
                 Button {
@@ -35,9 +49,6 @@ where Tab: Hashable & CaseIterable & RawRepresentable, Tab.RawValue == String,
                 .accessibilityValue(isHighlighted(tab) ? "Changed" : "")
                 .accessibilityIdentifier("editor-tab-\(tab.rawValue.lowercased())")
             }
-            Spacer(minLength: 0)
-            trailing
         }
-        .padding(.horizontal, 8)
     }
 }

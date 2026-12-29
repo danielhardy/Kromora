@@ -23,6 +23,24 @@ final class EditorWindowLayoutTests: XCTestCase {
         }
     }
 
+    /// iPad Split View tiles and Stage Manager windows are sized by their points alone.
+    func testSplitViewAndStageManagerSizes() {
+        let cases: [(CGSize, EditorWindowLayout.Arrangement, Int)] = [
+            (CGSize(width: 320, height: 1032), .stacked, 3),
+            (CGSize(width: 438, height: 1032), .stacked, 3),
+            (CGSize(width: 683, height: 1032), .stacked, 5),
+            (CGSize(width: 981, height: 1032), .stacked, 5),
+            (CGSize(width: 981, height: 834), .sideBySide, 3),
+            (CGSize(width: 782, height: 744), .sideBySideShort, 3),
+            (CGSize(width: 640, height: 480), .sideBySideShort, 3),
+        ]
+        for (size, arrangement, columns) in cases {
+            XCTAssertEqual(EditorWindowLayout(size: size).arrangement, arrangement, "\(size)")
+            XCTAssertEqual(
+                LibraryWindowLayout(size: size, showsFullGrid: false).columns, columns, "\(size)")
+        }
+    }
+
     func testOnlyTallWindowsRaiseTheStackedControlsLimit() {
         func limit(_ width: CGFloat, _ height: CGFloat) -> CGFloat {
             EditorWindowLayout(size: CGSize(width: width, height: height))

@@ -29,13 +29,7 @@ struct CropInspectorView: View {
     /// so the inspector carries only adjustments.
     let onCancel: () -> Void
 
-    private var controlButtonSize: CGFloat {
-        #if os(iOS)
-            44
-        #else
-            32
-        #endif
-    }
+    private let controlButtonSize: CGFloat = 32
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
