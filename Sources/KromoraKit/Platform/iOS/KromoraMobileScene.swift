@@ -44,6 +44,8 @@
         @State private var mobileStage: MobileStage = .library
         @State private var editorShowsInformation = false
         @State private var batchExportPresentation: BatchExportPresentation?
+        @State private var libraries = MobileLibraryList()
+        @State private var isShowingSettings = false
         #if DEBUG
             @State private var didRunUITestImport = false
         #endif
@@ -90,6 +92,12 @@
             // Another library has its own composition and selection; it opens on its grid.
             .onChange(of: launch.viewModel.map(ObjectIdentifier.init)) { _, _ in
                 mobileStage = .library
+                libraries.load(from: launch.localLibraryRegistry)
+            }
+            .sheet(isPresented: $isShowingSettings) {
+                if let viewModel = launch.viewModel {
+                    MobileSettingsSheet(settings: viewModel.settings)
+                }
             }
             .sheet(item: $batchExportPresentation) { presentation in
                 if let viewModel = launch.viewModel {
@@ -105,7 +113,11 @@
             .task(id: launch.viewModel.map(ObjectIdentifier.init)) {
                 await offerInterruptedExport()
             }
-            .sheet(isPresented: $isManagingLibraries) {
+            .sheet(
+                isPresented: $isManagingLibraries,
+                // Creating, renaming and deleting happen in the sheet; the menu reads them after.
+                onDismiss: { libraries.load(from: launch.localLibraryRegistry) }
+            ) {
                 LocalLibraryManagerView(launch: launch)
             }
             .fileImporter(
@@ -196,10 +208,14 @@
                         onInfo: { open($0, viewModel: viewModel, showsInformation: true) },
                         onExportSelection: {
                             batchExportPresentation = BatchExportPresentation(
-                                request: viewModel.selectedBatchExportRequest)
+                                request: viewModel.exportTargetRequest)
                         },
                         onChooseFiles: { isChoosingFiles = true },
-                        onManageLibraries: { isManagingLibraries = true })
+                        libraries: libraries,
+                        onSwitchLibrary: { switchLibrary(to: $0, from: viewModel) },
+                        onManageLibraries: { isManagingLibraries = true },
+                        onSettings: { isShowingSettings = true })
+                    .task { libraries.load(from: launch.localLibraryRegistry) }
                 case .edit:
                     MobileEditorView(
                         viewModel: viewModel, showsInformation: editorShowsInformation
@@ -250,6 +266,17 @@
                 }
             } message: {
                 Text(viewModel.libraryPresentation.deletionConfirmation?.message ?? "")
+            }
+        }
+
+        private func switchLibrary(to instanceID: UUID, from viewModel: AppViewModel) {
+            Task {
+                // Pending edits that cannot be saved keep the current library open.
+                let outcome = await launch.replaceLibrary(with: instanceID) { _ in .cancel }
+                if outcome == .declined {
+                    viewModel.status.errorMessage =
+                        launch.replacementError ?? "Could not open this library."
+                }
             }
         }
 

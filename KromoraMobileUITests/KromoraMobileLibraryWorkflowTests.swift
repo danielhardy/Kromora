@@ -833,6 +833,15 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         // The import leaves the first photo selected, and selection mode keeps it.
         app.buttons["Select photos"].tap()
         two.tap()
+        XCTAssertTrue(app.buttons["Done selecting"].isHittable)
+        app.buttons["library-selection-rate"].tap()
+        app.buttons["3 Stars"].firstMatch.tap()
+        for photo in ["kromora-ui-test-import-1", "kromora-ui-test-import-2"] {
+            XCTAssertTrue(
+                gridElement(containing: [photo, "rated 3 of 5"]).waitForExistence(timeout: 10),
+                "Rate applies to every selected photo.")
+        }
+        attachScreenshot(named: "library-select-bar")
 
         let batch = app.buttons["mobile-batch-export"]
         XCTAssertTrue(batch.waitForExistence(timeout: 10), "Selection mode offers batch export.")

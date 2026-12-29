@@ -89,7 +89,8 @@ struct PhotoAction: Identifiable, Equatable {
 struct PhotoActionMenu: View {
     let viewModel: AppViewModel
     let photoID: PhotoAssetID
-    var includesExport = false
+    /// Exports the selection, with this photo in it. Export is offered only where it is set.
+    var onExport: (() -> Void)?
     let onEdit: () -> Void
     let onInfo: () -> Void
 
@@ -98,7 +99,7 @@ struct PhotoActionMenu: View {
         let sections = PhotoAction.sections(
             flag: item?.asset.flag ?? .none, rating: item?.asset.rating ?? 0,
             state: viewModel.libraryContextMenuState(for: photoID),
-            includesExport: includesExport)
+            includesExport: onExport != nil)
         // A palette keeps the five stars on one row.
         ControlGroup {
             ForEach(sections[0]) { button($0) }
@@ -132,6 +133,9 @@ struct PhotoActionMenu: View {
             onInfo()
         case .edit:
             onEdit()
+        case .library(.export):
+            viewModel.retargetLibrarySelection(toContext: photoID)
+            onExport?()
         case .library(let action):
             viewModel.performLibraryContextAction(action, on: photoID)
         }

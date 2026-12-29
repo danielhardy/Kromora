@@ -26,6 +26,11 @@ struct LibraryGridView: View {
     var style = LibraryGridStyle.standard
     /// Touch only: the hold menu's Info action.
     var onInfo: (PhotoAssetID) -> Void = { _ in }
+    /// Touch only: the hold menu's Export action, offered where the host can export.
+    var onExport: ((PhotoAssetID) -> Void)?
+    /// Replaces the empty state where the host knows why nothing is shown.
+    var emptyMessage: LibraryEmptyMessage?
+    var onEmptyMessageAction: () -> Void = {}
 
     private var layout: LibraryGridLayout { style.layout }
     private var contentPadding: Double { style.contentPadding }
@@ -57,7 +62,10 @@ struct LibraryGridView: View {
             LibraryImportProgressBar(viewModel: viewModel)
             HStack(spacing: 0) {
                 GeometryReader { geometry in
-                    if entries.isEmpty {
+                    if entries.isEmpty, let emptyMessage {
+                        LibraryEmptyMessageView(message: emptyMessage, action: onEmptyMessageAction)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if entries.isEmpty {
                         LibraryEmptyState(collection: collection, viewModel: viewModel)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
@@ -102,6 +110,7 @@ struct LibraryGridView: View {
                                             isSelectionMode: isSelectionMode,
                                             cellStyle: style.cellStyle,
                                             onInfo: onInfo,
+                                            onExport: onExport,
                                             viewModel: viewModel,
                                             onAppearIndex: {
                                                 viewModel.loadMorePortableIfNeeded(currentIndex: $0)
@@ -461,6 +470,7 @@ private struct LibraryGridRow: View {
     var isSelectionMode = false
     var cellStyle = LibraryGridCell.Style.captioned
     var onInfo: (PhotoAssetID) -> Void = { _ in }
+    var onExport: ((PhotoAssetID) -> Void)?
     let viewModel: AppViewModel
     var onAppearIndex: ((Int) -> Void)? = nil
 
@@ -545,6 +555,7 @@ private struct LibraryGridRow: View {
                         .contextMenu {
                             PhotoActionMenu(
                                 viewModel: viewModel, photoID: item.id,
+                                onExport: onExport.map { export in { export(item.id) } },
                                 onEdit: { onOpen(item.id) }, onInfo: { onInfo(item.id) })
                         }
                         .accessibilityAction {

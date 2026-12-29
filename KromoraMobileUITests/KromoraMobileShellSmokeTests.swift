@@ -20,7 +20,7 @@ final class KromoraMobileShellSmokeTests: XCTestCase {
         static let selectButton = "Select photos"
         static let cancelSelectionButton = "Cancel selection"
         static let doneSelectionButton = "Done selecting"
-        static let sortButton = "Sort order"
+        static let libraryMenu = "mobile-library-menu"
     }
 
     private let app = XCUIApplication()
@@ -62,12 +62,16 @@ final class KromoraMobileShellSmokeTests: XCTestCase {
                 "\(title) must be offered in the floating bar.")
         }
 
-        // Selecting a collection retitles the Library: it is a real flag filter now.
-        app.buttons["mobile-library-collection-picks"].tap()
-        XCTAssertTrue(app.navigationBars["Picks"].waitForExistence(timeout: 5))
-        XCTAssertTrue(
-            app.staticTexts[Shell.emptyStateTitle].exists,
-            "The empty library stays empty under the Picks filter.")
+        // Selecting a collection is a real flag filter, with its own empty message.
+        let picks = app.buttons["mobile-library-collection-picks"]
+        picks.tap()
+        XCTAssertTrue(app.staticTexts["No picks yet"].waitForExistence(timeout: 5))
+        XCTAssertTrue(picks.isSelected)
+        app.buttons["mobile-library-collection-rejected"].tap()
+        XCTAssertTrue(app.staticTexts["Nothing rejected"].waitForExistence(timeout: 5))
+        app.buttons["Show All Photos"].tap()
+        XCTAssertTrue(app.staticTexts[Shell.emptyStateTitle].waitForExistence(timeout: 5))
+        picks.tap()
         attachScreenshot(named: "picks-\(formFactor)")
     }
 
@@ -81,23 +85,36 @@ final class KromoraMobileShellSmokeTests: XCTestCase {
 
         let cancel = app.buttons[Shell.cancelSelectionButton]
         XCTAssertTrue(cancel.waitForExistence(timeout: 5), "Selection mode must offer Cancel.")
-        // A compact-width navigation bar moves Done into its overflow menu.
-        if isPad { XCTAssertTrue(app.buttons[Shell.doneSelectionButton].exists) }
+        let done = app.buttons[Shell.doneSelectionButton]
+        XCTAssertTrue(done.isHittable, "Done must be in the bar, not behind a menu.")
         attachScreenshot(named: "selection-mode-\(formFactor)")
 
         cancel.tap()
         XCTAssertTrue(
             app.buttons[Shell.selectButton].waitForExistence(timeout: 5),
             "Cancelling selection mode returns to the ordinary toolbar.")
+        app.buttons[Shell.selectButton].tap()
+        done.tap()
+        XCTAssertTrue(app.buttons[Shell.selectButton].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons[Shell.cancelSelectionButton].exists)
     }
 
-    func testSortMenuIsOffered() throws {
+    func testLibraryMenuOffersLibrariesSortAndSettings() throws {
         XCTAssertTrue(app.staticTexts[Shell.emptyStateTitle].waitForExistence(timeout: 30))
         XCTAssertFalse(app.alerts.firstMatch.exists, "A launch error alert must not cover the library.")
+        let menu = app.buttons[Shell.libraryMenu]
+        XCTAssertTrue(menu.waitForExistence(timeout: 10), "The title offers the Library menu.")
+        menu.tap()
+        for name in ["Manage Libraries", "Settings"] {
+            XCTAssertTrue(app.buttons[name].waitForExistence(timeout: 5), "Missing \(name).")
+        }
         XCTAssertTrue(
-            app.buttons[Shell.sortButton].waitForExistence(timeout: 10),
-            "The detail toolbar must offer the sort/order menu.")
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Sort by"))
+                .firstMatch.exists, "Sort by is in the menu.")
+        attachScreenshot(named: "library-menu-\(formFactor)")
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
     }
 
     func testRotationChangesLayoutButNeverTheProcessOrTheLibrary() throws {

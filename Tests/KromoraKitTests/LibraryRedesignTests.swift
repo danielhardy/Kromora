@@ -3,8 +3,8 @@ import XCTest
 
 @testable import KromoraKit
 
-/// KRMA-1470: the shared Library views' logic — window layout, grid settings, the photo action
-/// list and the preview loader.
+/// KRMA-1470 and KRMA-1471: the shared Library views' logic — window layout, grid settings, photo
+/// and selection actions, filter and empty messages, and the preview loader.
 @MainActor
 final class LibraryRedesignTests: XCTestCase {
     private let first = PhotoAssetID(rawValue: "portable:11111111-1111-1111-1111-111111111111")
@@ -112,6 +112,70 @@ final class LibraryRedesignTests: XCTestCase {
         XCTAssertEqual(
             actions.first { $0.kind == .library(.pasteEditSettings) }?.isEnabled, false,
             "Nothing is copied yet.")
+    }
+
+    // MARK: Filters, empty messages and selection
+
+    func testEmptyMessageNamesTheFilterThatEmptiedTheGrid() {
+        var query = LibraryQuery.all
+        XCTAssertNil(LibraryEmptyMessage(query: query), "An unfiltered library keeps its own.")
+
+        query.filter.flag = .picks
+        XCTAssertEqual(LibraryEmptyMessage(query: query), .noPicks)
+        XCTAssertEqual(LibraryEmptyMessage.noPicks.title, "No picks yet")
+        XCTAssertEqual(LibraryEmptyMessage.noPicks.actionTitle, "Show All Photos")
+
+        query.filter.flag = .rejected
+        XCTAssertEqual(LibraryEmptyMessage(query: query), .nothingRejected)
+        XCTAssertEqual(LibraryEmptyMessage.nothingRejected.title, "Nothing rejected")
+        XCTAssertEqual(LibraryEmptyMessage.nothingRejected.actionTitle, "Show All Photos")
+
+        // Picking more would not help while something else is also narrowing the grid.
+        query.searchText = "beach"
+        XCTAssertEqual(LibraryEmptyMessage(query: query), .noMatches)
+        query = .all
+        query.filter.rating = .minimum(3)
+        XCTAssertEqual(LibraryEmptyMessage(query: query), .noMatches)
+    }
+
+    func testFilterBarNamesItsThreeCollections() {
+        XCTAssertEqual(
+            LibraryShellState.Collection.allCases.map(LibraryFilterBar.title(for:)),
+            ["All", "Picks", "Rejected"])
+    }
+
+    private func selectionActions(
+        count: Int, hasSource: Bool = true, canPaste: Bool = false, isExportBusy: Bool = false
+    ) -> PhotoSelectionActions {
+        var menu = menuState(selectionCount: count)
+        menu.canPaste = canPaste
+        menu.isExportBusy = isExportBusy
+        return PhotoSelectionActions(menu: menu, count: count, hasSource: hasSource)
+    }
+
+    func testSelectionBarOffersNothingWithoutASelection() {
+        let actions = selectionActions(count: 0, hasSource: false, canPaste: true)
+        XCTAssertTrue(PhotoSelectionActions.Action.allCases.allSatisfy { !actions.isEnabled($0) })
+        XCTAssertEqual(PhotoSelectionActions.title(for: 0), "Select Photos")
+        XCTAssertEqual(PhotoSelectionActions.title(for: 3), "3 Selected")
+    }
+
+    func testSelectionBarActsOnEverySelectedPhoto() {
+        let actions = selectionActions(count: 2)
+        for action: PhotoSelectionActions.Action in [
+            .pick, .reject, .clearFlag, .rate, .export, .copyEdits, .copyImages, .share, .delete,
+        ] {
+            XCTAssertTrue(actions.isEnabled(action), "\(action)")
+        }
+        XCTAssertFalse(actions.isEnabled(.pasteEdits), "Nothing is copied yet.")
+        XCTAssertFalse(actions.isEnabled(.virtualCopy), "One virtual copy at a time.")
+        XCTAssertTrue(selectionActions(count: 1).isEnabled(.virtualCopy))
+        XCTAssertTrue(selectionActions(count: 2, canPaste: true).isEnabled(.pasteEdits))
+
+        let busy = selectionActions(count: 2, isExportBusy: true)
+        XCTAssertFalse(busy.isEnabled(.export))
+        XCTAssertFalse(busy.isEnabled(.share))
+        XCTAssertTrue(busy.isEnabled(.pick))
     }
 
     // MARK: Preview
