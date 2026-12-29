@@ -79,6 +79,7 @@
                 onCardOrDrive: { viewModel.refreshRemovableMedia() },
                 onSamples: { viewModel.openImages(urls: StarterSampleLibrary.urls) }
             )
+            .background(KromoraTheme.canvasBackground)
             .navigationTitle("")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { libraryMenu }

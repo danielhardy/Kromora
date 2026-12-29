@@ -94,10 +94,13 @@
                     HStack {
                         Text("Export library").foregroundStyle(.primary)
                         Spacer()
-                        Image(systemName: "square.and.arrow.up").accessibilityHidden(true)
+                        Image(systemName: "square.and.arrow.up")
+                            .foregroundStyle(KromoraTheme.primaryAccent)
+                            .accessibilityHidden(true)
                     }
                     .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 Toggle("Show photo names", isOn: $settings.showPhotoNames)
             } header: {
                 Text("Library")
@@ -178,10 +181,10 @@
                     dismiss()
                 } label: {
                     Text("Show welcome again")
-                        .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 NavigationLink(value: MobileSettingsPage.about) {
                     LabeledContent("About and licenses", value: KromoraAboutMetadata().version)
                 }

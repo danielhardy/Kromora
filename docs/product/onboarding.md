@@ -12,6 +12,14 @@ edit revisions, other Settings, and sample photos are unchanged. Choosing the qu
 the sample photos when the open library is empty; otherwise it uses the existing library.
 Dismissing the welcome sets the flag again.
 
+On iPhone and iPad the welcome offers import from Photos, import from Files, the sample photos,
+or an empty library; there is no tour. A library with no photos also offers a card or drive. Once
+it has photos, a one-time tip says that holding a photo rates, picks or rejects it. Settings holds
+Libraries and storage, Export library, Show photo names, the mask overlay, Draw with Apple Pencil
+only, Show welcome again, and About. Settings and the welcome are centered sheets on iPad. The
+library is stored only on that device, and moving it is an explicit export. If Photos access is
+off after choosing photos, the app says so and offers Settings, a retry, and Files.
+
 The short Library/Edit/Export tour and searchable shortcut reference are available from the
 main-window toolbar. Guided Edit cards appear over the preview until dismissed. Each card applies
 one `EditDocument` adjustment with `AppViewModel.updateDocument`, so the regular history,
