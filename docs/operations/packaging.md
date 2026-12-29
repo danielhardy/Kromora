@@ -31,7 +31,7 @@ scripts/app-store-build.sh verify
 
 Use Xcode 27 or newer with the macOS 27 SDK. This builds the Release, arm64 app with a macOS 26 (Tahoe) minimum. Local verification can use an ad-hoc signature; set `DEVELOPMENT_TEAM` in the environment to use Xcode automatic development signing.
 
-[`scripts/verify-xcode-app.sh`](../../scripts/verify-xcode-app.sh) checks the built app's bundle identity and required Info.plist values, including the bundle identifier, name, executable, marketing version and build number (each must equal the `Base.xcconfig` value; a verification build instead carries the throwaway `PRODUCT_BUNDLE_IDENTIFIER` it was built with, and `KromoraAllowLibraryOverride` is `YES` only there, otherwise empty), Photography category, encryption flag, macOS 26 minimum, principal class, high-resolution flag, and the Photos usage string (which must equal the `Base.xcconfig` value). It opens the packaged resource bundle and checks every bundled Look listed by its manifest, then calls the signature and icon verifiers. [`scripts/verify-app-signature.sh`](../../scripts/verify-app-signature.sh) validates the code signature and exact sandbox entitlement set (the allowlist lives in [`check-sandbox-entitlements.py`](../../scripts/check-sandbox-entitlements.py), shared with `verify-library-package-metadata.sh`); [`scripts/verify-app-icon.sh`](../../scripts/verify-app-icon.sh) validates the packaged app icon and required assets.
+[`scripts/verify-xcode-app.sh`](../../scripts/verify-xcode-app.sh) checks the built app's bundle identity and required Info.plist values, including the bundle identifier, name, executable, marketing version and build number (version and build must equal the `Version.xcconfig` values, the rest the `Base.xcconfig` values; a verification build instead carries the throwaway `PRODUCT_BUNDLE_IDENTIFIER` it was built with, and `KromoraAllowLibraryOverride` is `YES` only there, otherwise empty), Photography category, encryption flag, macOS 26 minimum, principal class, high-resolution flag, and the Photos usage string (which must equal the `Base.xcconfig` value). It opens the packaged resource bundle and checks every bundled Look listed by its manifest, then calls the signature and icon verifiers. [`scripts/verify-app-signature.sh`](../../scripts/verify-app-signature.sh) validates the code signature and exact sandbox entitlement set (the allowlist lives in [`check-sandbox-entitlements.py`](../../scripts/check-sandbox-entitlements.py), shared with `verify-library-package-metadata.sh`); [`scripts/verify-app-icon.sh`](../../scripts/verify-app-icon.sh) validates the packaged app icon and required assets.
 
 ## Native iPhone and iPad target
 
@@ -55,10 +55,12 @@ reaches the Mac target (the Mac target is pinned to `SUPPORTED_PLATFORMS = macos
 | Entitlements | None. The App Sandbox, Hardened Runtime, Pictures, bookmark, principal-class and verification-override settings are Mac-only. |
 | Photos | `NSPhotoLibraryUsageDescription` and `NSPhotoLibraryAddUsageDescription` are declared. The placeholder shell requests no authorization; import (P2) and export (P3) ask in context. |
 | Package types | The same two exported UTIs as the Mac app, from the checked-in `Info.plist`. |
-| Version and build | `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` mirror `Base.xcconfig`. A single allocator across both platforms, and archiving the mobile target, are P4-15; `app-store-build.sh` neither reads nor bumps the mobile numbers. |
+| Version and build | Both apps include [`Version.xcconfig`](../../Config/Version.xcconfig); see [Versioning](#versioning). |
+| Privacy manifest | [`KromoraMobile/PrivacyInfo.xcprivacy`](../../KromoraMobile/PrivacyInfo.xcprivacy), at the app bundle root; see [Privacy manifest and permissions](#privacy-manifest-and-permissions). |
+| Background execution | No background modes or task identifiers. Continued processing is compiled but off (`BackgroundContinuationPolicy`) until B5-02/B5-03. |
 
-Not yet present, and owned by later tickets: the privacy manifest and required-reason declarations (P4-15) and signed
-builds, provisioning and archives (B5-01, P4-15). The unsigned mobile CI job is present (P1-12): the `mobile` job in
+Not yet done, and owned by B5-01: signed builds, provisioning and archives (see
+[iPhone and iPad signing and archive](#iphone-and-ipad-signing-and-archive)). The unsigned mobile CI job is present (P1-12): the `mobile` job in
 `.github/workflows/ci.yml` runs `scripts/ci-mobile.sh build|verify|audit|test|smoke`, whose `build` subcommand is
 the scripted form of the commands below with per-run artifact paths under `artifacts/mobile-ci/`. Library storage, writer ownership and
 lifecycle checkpoints on iOS arrive with P2; until then the shell mounts on the shared `AppLaunch` but never opens a
@@ -80,11 +82,48 @@ scripts/verify-mobile-app.sh .build/mobile-verify/simulator/Build/Products/Relea
 ```
 
 [`scripts/verify-mobile-app.sh`](../../scripts/verify-mobile-app.sh) is the iPhone and iPad counterpart of
-`verify-xcode-app.sh`. It checks the built bundle against `MobileBase.xcconfig`: identity and versions, device
+`verify-xcode-app.sh`. It checks the built bundle against `MobileBase.xcconfig` and `Version.xcconfig`: identity and versions, device
 families, minimum OS, orientations, the single-scene manifest, the absence of every Mac-only Info.plist key, the
 exported UTIs, the executable (arm64 only, the right platform and minimum OS, no AppKit), the SwiftPM resource
-bundle (Starter Looks and this destination's Core Image kernel library) and the compiled icon. It does not inspect
-entitlements or a profile, so it is not the signing check. The Mac build and `scripts/app-store-build.sh` are unchanged.
+bundle (Starter Looks and this destination's Core Image kernel library) and the compiled icon. It also checks the
+privacy manifest, that the only usage descriptions are the two Photos strings, that no background mode or task
+identifier is declared, and that the bundle carries no profile, entitlements file or undeclared entitlement.
+
+### Privacy manifest and permissions
+
+The manifest declares no tracking and no collected data: the app makes no network requests of its own, and a
+diagnostic report leaves the device only when the user shares it. (The photo info map is Apple's MapKit, which
+loads map tiles from Apple; the app asks for no location access.) Required-reason categories:
+
+| Category | Reason | Use |
+| --- | --- | --- |
+| User defaults | `CA92.1` | App-private preferences. |
+| File timestamps | `C617.1`, `3B52.1` | Cache ages and source fingerprints inside the container, and files the user picked. |
+| System boot time | `35F9.1` | Uptime for in-app animation timing. |
+| Disk space | `E174.1`, `85F4.1` | Refusing an import, copy or transfer that would not fit, and showing free space in Libraries and storage. |
+
+`XcodeProjectInvariantTests` fails when the code starts or stops using a category. It matches categories, not
+reasons, so review the reason when a new use appears. The Mac app carries no manifest (see below).
+
+### iPhone and iPad signing and archive
+
+None of this is needed for unsigned builds, and none of it has been run. It is the B5-01 (KRMA-1372) procedure:
+
+1. Confirm the account facts in [mobile release preparation](../research/mobile-release-preparation.md): the
+   existing Mac App Store record, its bundle ID `com.last8.kromora.photo`, the Add Platform option for iOS,
+   price and agreements, and the highest build number already uploaded on either platform.
+2. Set `DEVELOPMENT_TEAM` in `Config/Local.xcconfig` and keep automatic signing. The app declares no
+   entitlements and no capabilities.
+3. In `Config/Version.xcconfig`, set `CURRENT_PROJECT_VERSION` to the next unused integer (and
+   `MARKETING_VERSION` if the release changes) and commit.
+4. In Xcode choose the `KromoraMobile` scheme with **Any iOS Device**, then **Product > Archive**. In Organizer
+   validate, generate and inspect the privacy report, then **Distribute App > App Store Connect > Upload** with
+   automatic build-number management turned off. Inspect the signed entitlements of the exported app.
+5. The Mac archive takes its own number: run `scripts/app-store-build.sh archive`, which increments the shared
+   counter. Commit the result.
+
+There is no scripted iOS archive. The Mac script re-signs its SwiftPM resource bundle to avoid ITMS-90284;
+whether an iOS upload needs the same has not been observed, so check Organizer's validation result.
 
 ## Signing and capabilities
 
@@ -100,20 +139,20 @@ The production app uses the App Sandbox and Hardened Runtime. Both are enabled i
 
 This is the complete set. There is no removable-media entitlement: the Mac App Store rejects `com.apple.security.files.removable-media.read-only` as unsupported on macOS, so camera cards are imported through an Open-panel grant. Kromora makes no app-owned network requests, so it does not request the network-client entitlement. Photos import and saving to Photos use PhotoKit with the existing `NSPhotoLibraryUsageDescription`, generated from `INFOPLIST_KEY_NSPhotoLibraryUsageDescription` in [`Base.xcconfig`](../../Config/Base.xcconfig). Standard open/save panels and sandbox grants do not need file or folder usage-description strings. The current privacy and permission analysis is in [sandbox audit](../../.context/audits/2026-11-01-app-store-sandbox-audit.md).
 
-Required-reason API declarations in a privacy manifest are not a current signing or packaging prerequisite for Kromora's native macOS-only target. See the sandbox audit for the current platform scope and rationale; revisit the manifest requirements if target platforms or SDK requirements change. App Store Connect privacy answers are a separate submission task; see [`app-store-submission.md`](app-store-submission.md).
+Required-reason API declarations in a privacy manifest are not a signing or packaging prerequisite for the native Mac target (the [iPhone and iPad app carries one](#privacy-manifest-and-permissions)). See the sandbox audit for the current platform scope and rationale; revisit the manifest requirements if target platforms or SDK requirements change. App Store Connect privacy answers are a separate submission task; see [`app-store-submission.md`](app-store-submission.md).
 
 ## Versioning
 
-Identity and versions live only in [`Base.xcconfig`](../../Config/Base.xcconfig) build settings, which generate the built `Info.plist`. The checked-in [`Info.plist`](../../Kromora/Info.plist) carries only keys with no build-setting form: `UTExportedTypeDeclarations`, `KromoraGitCommit` (substituted from `KROMORA_GIT_COMMIT`), and `NSHighResolutionCapable` (Xcode 27 has no `INFOPLIST_KEY_` setting that emits it). Do not re-add identity or version keys to the plist.
+Identity lives in [`Base.xcconfig`](../../Config/Base.xcconfig) and the version and build number in [`Version.xcconfig`](../../Config/Version.xcconfig), which the Mac and mobile configurations both include. These settings generate the built `Info.plist`. The checked-in [`Info.plist`](../../Kromora/Info.plist) carries only keys with no build-setting form: `UTExportedTypeDeclarations`, `KromoraGitCommit` (substituted from `KROMORA_GIT_COMMIT`), and `NSHighResolutionCapable` (Xcode 27 has no `INFOPLIST_KEY_` setting that emits it). Do not re-add identity or version keys to the plist.
 
-[`Base.xcconfig`](../../Config/Base.xcconfig) defines `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION`. Bump `MARKETING_VERSION` for a new user-facing release. `scripts/app-store-build.sh archive` increments `CURRENT_PROJECT_VERSION` before it archives, so each archive gets a new build number, including successive TestFlight builds of the same marketing version. Pass `--keep-build-number` to archive the number already in the file. Commit the updated `Base.xcconfig` after an upload. Do not reuse an uploaded build number. Verify mode leaves the file unchanged.
+[`Version.xcconfig`](../../Config/Version.xcconfig) defines `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION`, one counter for both platforms: every distribution archive takes the next integer. Bump `MARKETING_VERSION` for a new user-facing release. `scripts/app-store-build.sh archive` increments `CURRENT_PROJECT_VERSION` before it archives, so each archive gets a new build number, including successive TestFlight builds of the same marketing version. Pass `--keep-build-number` to archive the number already in the file. Commit the updated `Version.xcconfig` after an upload. Do not reuse an uploaded build number. Verify mode leaves the file unchanged.
 
 ## Release procedure
 
 Before archiving, the release owner needs Apple Developer Program membership and account access, an App Store Connect app record, the App ID `com.last8.kromora.photo`, and an App Store distribution certificate and provisioning profile. Xcode account access and signing assets must be configured for the team. Do not put credentials, private keys, or team identifiers in this repository.
 
-1. Set `MARKETING_VERSION` in `Base.xcconfig` when the user-facing version changes, then run the required checks in [Testing](testing.md). The archive command assigns the build number.
-2. Run `scripts/app-store-build.sh archive`. It increments `CURRENT_PROJECT_VERSION`, then writes `.build/xcode/Kromora.xcarchive`. Pass `--keep-build-number` to reuse the number already in `Base.xcconfig`; if the archive fails after an increment, that flag reuses the number just written. The script uses `DEVELOPMENT_TEAM` when that is set. Otherwise it uses the local signing certificate when exactly one team is present, or the team that holds the Apple Distribution certificate when a personal team is also installed. It signs each resource bundle with that team's Apple Distribution certificate. Organizer would otherwise leave those bundles on the development certificate, and App Store Connect rejects that with ITMS-90284. **Product > Archive** in Xcode uses the build number already in `Base.xcconfig` and does not increment it.
+1. Set `MARKETING_VERSION` in `Version.xcconfig` when the user-facing version changes, then run the required checks in [Testing](testing.md). The archive command assigns the build number.
+2. Run `scripts/app-store-build.sh archive`. It increments `CURRENT_PROJECT_VERSION`, then writes `.build/xcode/Kromora.xcarchive`. Pass `--keep-build-number` to reuse the number already in `Version.xcconfig`; if the archive fails after an increment, that flag reuses the number just written. The script uses `DEVELOPMENT_TEAM` when that is set. Otherwise it uses the local signing certificate when exactly one team is present, or the team that holds the Apple Distribution certificate when a personal team is also installed. It signs each resource bundle with that team's Apple Distribution certificate. Organizer would otherwise leave those bundles on the development certificate, and App Store Connect rejects that with ITMS-90284. **Product > Archive** in Xcode uses the build number already in `Version.xcconfig` and does not increment it.
 3. In Organizer, validate the archive and choose **Distribute App > App Store Connect > Upload**. Xcode performs the upload interactively; there is no automated upload step in this repository.
 4. Wait for App Store Connect to process the build, make it available to internal TestFlight testers, and test that build before selecting it for App Review. Complete the listing, privacy, and review information in App Store Connect using [`app-store-submission.md`](app-store-submission.md) as the preparation checklist.
 

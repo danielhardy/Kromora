@@ -4,13 +4,11 @@
 // Nothing here includes Base.xcconfig, so no Mac setting reaches this target.
 
 // The app shares the Mac app's App Store record (universal purchase), so the bundle identifier is the
-// Mac app's. XcodeProjectInvariantTests keeps the two identifiers equal. Version and build numbers
-// mirror Base.xcconfig for now; one allocator across both platforms is P4-15 (docs/research/
-// mobile-release-preparation.md), so an archive does not touch these yet.
+// Mac app's. XcodeProjectInvariantTests keeps the two identifiers equal. The marketing version and
+// build number are shared with the Mac app through Version.xcconfig.
 PRODUCT_NAME = Kromora
 PRODUCT_BUNDLE_IDENTIFIER = com.last8.kromora.photo
-MARKETING_VERSION = 1.1
-CURRENT_PROJECT_VERSION = 6
+#include "Version.xcconfig"
 
 // iPhone and iPad, device and simulator, on Apple Silicon only. There is no Mac Catalyst and no
 // Designed-for-iPad build: the Mac app is its own native target.
@@ -35,8 +33,10 @@ INFOPLIST_KEY_LSApplicationCategoryType = public.app-category.photography
 INFOPLIST_KEY_NSHumanReadableCopyright = Copyright © 2026 Tim; Copyright © 2026 Last8 LLC
 INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO
 
-// Photos strings are declared with the app's PhotoKit use. The placeholder shell requests no
-// authorization; P2 (import) and P3 (export) ask in context, when the user starts the action.
+// The only protected resource the app asks for is Photos: read/write to import selected originals,
+// add-only to save exports, each requested when the user starts the action. No camera, microphone,
+// location or local network access, and no background modes or task identifiers (continued
+// processing is off, see BackgroundContinuationPolicy). scripts/verify-mobile-app.sh enforces this.
 INFOPLIST_KEY_NSPhotoLibraryUsageDescription = Kromora accesses your Photos library so you can choose photos to import into a Kromora library.
 INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = Kromora saves the images you export to your Photos library.
 

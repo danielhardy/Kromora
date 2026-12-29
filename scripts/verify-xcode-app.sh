@@ -34,7 +34,8 @@ import re
 import sys
 
 info = plistlib.loads(pathlib.Path(sys.argv[1]).read_bytes())
-xcconfig = pathlib.Path(sys.argv[2]).read_text()
+config_directory = pathlib.Path(sys.argv[2]).parent
+xcconfig = pathlib.Path(sys.argv[2]).read_text() + (config_directory / "Version.xcconfig").read_text()
 
 
 def setting(name):

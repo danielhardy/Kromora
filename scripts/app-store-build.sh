@@ -260,7 +260,7 @@ if [[ "$mode" == "verify" ]]; then
   xcodebuild "${xcodebuild_args[@]}" "${signing_args[@]}" "${build_metadata_args[@]}" "${identity_args[@]}" "${architecture_args[@]}" build
   "$project_root/scripts/verify-xcode-app.sh" "$derived_data_path/Build/Products/Release/Kromora.app"
 else
-  version_config="Config/Base.xcconfig"
+  version_config="Config/Version.xcconfig"
   if (( keep_build_number )); then
     kept="$(current_project_version "$version_config")" || exit 1
     print "Keeping CURRENT_PROJECT_VERSION ${kept}."

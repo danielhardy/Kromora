@@ -289,8 +289,8 @@ final class XcodeProjectInvariantTests: XCTestCase {
         XCTAssertEqual(single("SWIFT_VERSION"), "6.0")
         XCTAssertEqual(single("INFOPLIST_FILE"), "$(SRCROOT)/KromoraMobile/Info.plist")
 
-        // Universal purchase needs one bundle identifier across platforms. Versions and builds mirror the
-        // Mac file until the shared allocator (P4-15); only the identifier is an invariant today.
+        // Universal purchase needs one bundle identifier across platforms. Versions and builds come from
+        // the shared file (testBothAppsTakeTheirVersionAndBuildFromOneFile).
         XCTAssertEqual(
             single("PRODUCT_BUNDLE_IDENTIFIER"), xcconfigValues("PRODUCT_BUNDLE_IDENTIFIER", in: mac).first,
             "The mobile app must carry the Mac app's bundle identifier.")
@@ -314,8 +314,56 @@ final class XcodeProjectInvariantTests: XCTestCase {
         }
         let baseIncludes = mobile.split(whereSeparator: \.isNewline).filter { $0.hasPrefix("#include") }
         XCTAssertEqual(
-            baseIncludes.map(String.init), ["#include? \"Local.xcconfig\""],
-            "MobileBase.xcconfig may include only the optional per-developer file, never the Mac configuration.")
+            baseIncludes.map(String.init), ["#include \"Version.xcconfig\"", "#include? \"Local.xcconfig\""],
+            "MobileBase.xcconfig may include only the shared version file and the optional per-developer "
+                + "file, never the Mac configuration.")
+    }
+
+    func testBothAppsTakeTheirVersionAndBuildFromOneFile() throws {
+        let config = packageRoot.appendingPathComponent("Config", isDirectory: true)
+        let version = try String(contentsOf: config.appendingPathComponent("Version.xcconfig"), encoding: .utf8)
+        XCTAssertEqual(
+            xcconfigAssignments(version).map(\.name), ["MARKETING_VERSION", "CURRENT_PROJECT_VERSION"],
+            "Version.xcconfig carries the version and build and nothing platform-specific.")
+        for name in ["Base.xcconfig", "MobileBase.xcconfig"] {
+            let text = try String(contentsOf: config.appendingPathComponent(name), encoding: .utf8)
+            XCTAssertTrue(text.contains("\n#include \"Version.xcconfig\"\n"), name)
+            XCTAssertTrue(xcconfigValues("MARKETING_VERSION", in: text).isEmpty, name)
+            XCTAssertTrue(xcconfigValues("CURRENT_PROJECT_VERSION", in: text).isEmpty, name)
+        }
+    }
+
+    /// The privacy manifest must declare exactly the required-reason API categories the shared code and
+    /// launcher use, so a new use of one fails here until the manifest and its reason are reviewed.
+    func testMobilePrivacyManifestDeclaresTheRequiredReasonAPIsTheCodeUses() throws {
+        let patterns = [
+            "UserDefaults": #"UserDefaults|@AppStorage|@SceneStorage"#,
+            "FileTimestamp":
+                #"modificationDate|creationDate(Key)?\b|contentModificationDate|attributesOfItem|\b[fl]?stat(at)?\(|getattrlist"#,
+            "SystemBootTime": #"systemUptime|mach_absolute_time"#,
+            "DiskSpace": #"volume(Available|Total)Capacity|systemFreeSize|systemSize\b|\bf?stat(v)?fs\("#,
+            "ActiveKeyboards": #"activeInputModes"#,
+        ]
+        var sources = ""
+        for folder in ["Sources/KromoraKit", "KromoraMobile"] {
+            let root = packageRoot.appendingPathComponent(folder)
+            for path in try XCTUnwrap(swiftFiles(under: root)) {
+                sources += try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+            }
+        }
+        let used = try patterns.filter { _, pattern in
+            try NSRegularExpression(pattern: pattern).firstMatch(
+                in: sources, range: NSRange(sources.startIndex..., in: sources)) != nil
+        }.map { "NSPrivacyAccessedAPICategory" + $0.key }
+
+        let data = try Data(contentsOf: packageRoot.appendingPathComponent("KromoraMobile/PrivacyInfo.xcprivacy"))
+        let manifest = try XCTUnwrap(
+            PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        let declared = try XCTUnwrap(manifest["NSPrivacyAccessedAPITypes"] as? [[String: Any]])
+        XCTAssertEqual(
+            declared.compactMap { $0["NSPrivacyAccessedAPIType"] as? String }.sorted(), used.sorted())
+        XCTAssertEqual(manifest["NSPrivacyTracking"] as? Bool, false)
+        XCTAssertEqual((manifest["NSPrivacyCollectedDataTypes"] as? [Any])?.count, 0)
     }
 
     func testMacOnlySettingsStayOutOfTheMobileTargetAndIOSSettingsOutOfTheMacTarget() throws {
@@ -473,7 +521,7 @@ final class XcodeProjectInvariantTests: XCTestCase {
     }
 
     func testCheckedInBuildNumberStaysPutUnlessArchiveBumpsIt() throws {
-        let config = packageRoot.appendingPathComponent("Config/Base.xcconfig")
+        let config = packageRoot.appendingPathComponent("Config/Version.xcconfig")
         let before = try String(contentsOf: config, encoding: .utf8)
         let read = try runBuildNumberFunction("current_project_version \(shellQuote(config.path))")
         XCTAssertEqual(read.status, 0, read.output)
@@ -541,7 +589,7 @@ final class XcodeProjectInvariantTests: XCTestCase {
     }
 
     func testBundleIdentityRefusalsHappenBeforeAnyBuildOrVersionBump() throws {
-        let config = packageRoot.appendingPathComponent("Config/Base.xcconfig")
+        let config = packageRoot.appendingPathComponent("Config/Version.xcconfig")
         let before = try String(contentsOf: config, encoding: .utf8)
         let throwaway = "com.example.kromora.smoke"
 

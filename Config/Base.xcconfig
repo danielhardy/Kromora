@@ -11,9 +11,8 @@ MACOSX_DEPLOYMENT_TARGET = 26.0
 ARCHS = arm64
 EXCLUDED_ARCHS = x86_64
 
-// The app's user-facing marketing version and monotonically increasing build number.
-MARKETING_VERSION = 1.1
-CURRENT_PROJECT_VERSION = 6
+// The app's user-facing marketing version and build number, shared with the iPhone and iPad app.
+#include "Version.xcconfig"
 
 // The checked-in plist carries only the keys with no build-setting form: the exported package
 // UTIs and the KromoraGitCommit substitution. Everything else is generated from build settings.

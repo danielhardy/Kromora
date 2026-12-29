@@ -1,0 +1,9 @@
+// The one marketing version and build number for both native apps (universal purchase). Base.xcconfig
+// (Mac) and MobileBase.xcconfig (iPhone and iPad) include this file, and nothing else sets either value.
+//
+// CURRENT_PROJECT_VERSION is a single counter across both platforms: every distribution archive takes
+// the next integer, and an uploaded number is never reused. `scripts/app-store-build.sh archive`
+// increments it for the Mac; before an iOS archive increment it by hand and commit (see
+// docs/operations/packaging.md). Keep one plain assignment per setting: the scripts read them.
+MARKETING_VERSION = 1.1
+CURRENT_PROJECT_VERSION = 6

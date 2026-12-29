@@ -222,6 +222,9 @@ orientations, icons, package UTIs, shared Looks/resources, usage descriptions, p
 and capability gating. Confirm all declared behavior in permission tests and in Phase 5A
 device qualification.
 
+> P4-15 (KRMA-1370) landed the shared version file, the privacy manifest and the bundle checks. The settings
+> in effect and the signing and archive steps are in [Packaging](../operations/packaging.md).
+
 ## B5-01 (KRMA-1372) account and signed beta confirmation
 
 The following evidence belongs to the integrated beta handoff and its B5-01 qualification.

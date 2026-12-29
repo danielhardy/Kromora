@@ -1,12 +1,14 @@
 #!/bin/zsh
 # Verifies a built KromoraMobile app bundle (device or simulator) against Config/MobileBase.xcconfig:
 # bundle identity and versions, device families, deployment target, orientations, the single-scene
-# manifest, the absence of every Mac-only key, the binary's platform and architecture, and the
-# SwiftPM resource bundle (Starter Looks and the destination's kernel library).
+# manifest, the absence of every Mac-only key, the privacy manifest, the declared permissions and
+# background modes, the binary's platform and architecture, the absence of entitlements and a
+# provisioning profile, and the SwiftPM resource bundle (Starter Looks and the destination's kernel
+# library).
 #
 # It is the iPhone/iPad counterpart of scripts/verify-xcode-app.sh and needs no signing identity, so it
-# runs on an unsigned build. It does not inspect entitlements or a provisioning profile: signing and
-# capability verification belong to the signed-archive work (P4-15), not to an unsigned shell build.
+# runs on an unsigned build. The app declares no entitlements; checking what a distribution profile adds
+# to a signed archive is part of B5-01 (docs/operations/packaging.md).
 #
 # usage: scripts/verify-mobile-app.sh path/to/Kromora.app
 set -euo pipefail
@@ -34,13 +36,13 @@ import sys
 app = pathlib.Path(sys.argv[1])
 root = pathlib.Path(sys.argv[2])
 info = plistlib.loads((app / "Info.plist").read_bytes())
-config = (root / "Config/MobileBase.xcconfig").read_text()
+config = (root / "Config/MobileBase.xcconfig").read_text() + (root / "Config/Version.xcconfig").read_text()
 
 
 def setting(name):
     matches = re.findall(rf"^{name}\s*=\s*(.*?)\s*$", config, re.MULTILINE)
     if len(matches) != 1:
-        raise SystemExit(f"Config/MobileBase.xcconfig must set {name} exactly once")
+        raise SystemExit(f"Config/MobileBase.xcconfig and Version.xcconfig must set {name} exactly once")
     return matches[0]
 
 
@@ -97,6 +99,44 @@ if types != ["com.kromora.kromoralibrary", "com.kromora.original-settings-bundle
 if incorrect:
     raise SystemExit(f"{destination} Info.plist does not match the mobile configuration: {incorrect}")
 
+# Declared permissions match what the code asks for: the two Photos strings (checked above) and nothing
+# else. Background modes and task identifiers stay absent while continued processing is off.
+usage = sorted(key for key in info if key.endswith("UsageDescription"))
+if usage != ["NSPhotoLibraryAddUsageDescription", "NSPhotoLibraryUsageDescription"]:
+    raise SystemExit(f"unexpected usage descriptions: {usage}")
+for gated in ("UIBackgroundModes", "BGTaskSchedulerPermittedIdentifiers", "UIFileSharingEnabled"):
+    if gated in info:
+        raise SystemExit(f"{gated} must be absent: {info[gated]}")
+
+# Privacy manifest at the bundle root, identical to the checked-in one. XcodeProjectInvariantTests keeps
+# the source manifest in step with the required-reason APIs the code calls.
+manifest_path = app / "PrivacyInfo.xcprivacy"
+if not manifest_path.is_file():
+    raise SystemExit("PrivacyInfo.xcprivacy is missing from the app bundle root")
+privacy = plistlib.loads(manifest_path.read_bytes())
+if privacy != plistlib.loads((root / "KromoraMobile/PrivacyInfo.xcprivacy").read_bytes()):
+    raise SystemExit("the bundled PrivacyInfo.xcprivacy differs from KromoraMobile/PrivacyInfo.xcprivacy")
+if privacy.get("NSPrivacyTracking") is not False or privacy.get("NSPrivacyTrackingDomains") != [] \
+        or privacy.get("NSPrivacyCollectedDataTypes") != []:
+    raise SystemExit("the privacy manifest must declare no tracking and no collected data")
+reasons = privacy.get("NSPrivacyAccessedAPITypes") or []
+if not reasons or not all(entry.get("NSPrivacyAccessedAPITypeReasons") for entry in reasons):
+    raise SystemExit("every required-reason category needs at least one reason")
+
+# Entitlements: the app declares none, so an unsigned build carries no profile, no entitlements file
+# and no signature that grants one.
+if re.search(r"^CODE_SIGN_ENTITLEMENTS\s*=", config, re.MULTILINE):
+    raise SystemExit("the mobile configuration must not declare an entitlements file")
+embedded = [p.name for p in app.rglob("*") if p.suffix in (".entitlements", ".xcent", ".mobileprovision")]
+if embedded:
+    raise SystemExit(f"unexpected signing material in the bundle: {embedded}")
+signed = subprocess.run(["codesign", "-d", "--entitlements", "-", "--xml", str(app)], capture_output=True)
+granted = plistlib.loads(signed.stdout) if signed.returncode == 0 and signed.stdout.strip() else {}
+# Keys a provisioning profile adds by itself; anything else is a capability nobody declared.
+automatic = {"application-identifier", "com.apple.developer.team-identifier", "get-task-allow", "keychain-access-groups"}
+if set(granted) - automatic:
+    raise SystemExit(f"unexpected entitlements: {sorted(set(granted) - automatic)}")
+
 # Binary: one arm64 slice built for this destination at the deployment floor, with no AppKit.
 executable = app / expected["CFBundleExecutable"]
 if not executable.is_file():
@@ -139,6 +179,7 @@ if not (app / "Assets.car").is_file() or info.get("CFBundleIcons", {}).get("CFBu
 print(
     f"verified {destination} bundle {expected['CFBundleIdentifier']} {expected['CFBundleShortVersionString']} "
     f"({expected['CFBundleVersion']}): families 1,2, iOS {expected['MinimumOSVersion']}, arm64 {vtool_platform}, "
-    f"single scene, orientations, UTIs, no AppKit, {len(looks)} Looks and the {kernel_sdk} kernel library"
+    f"single scene, orientations, UTIs, privacy manifest, Photos-only permissions, no entitlements, "
+    f"no AppKit, {len(looks)} Looks and the {kernel_sdk} kernel library"
 )
 PY
