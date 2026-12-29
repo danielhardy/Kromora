@@ -173,7 +173,7 @@ final class PhotosImportTests: TempDirectoryTestCase {
         XCTAssertTrue(coordinator.failures.isEmpty)
     }
 
-    func testPortablePhotosBatchDefersProjectionAndMaterializationUntilFinish() throws {
+    func testPortablePhotosBatchPublishesCommitsBeforeFinish() throws {
         let packageURL = tempDirectory.appendingPathComponent("Batch.kromoralibrary")
         let existingURLs = try (0..<3).map { index in
             try Fixtures.writeJPEG(
@@ -207,15 +207,11 @@ final class PhotosImportTests: TempDirectoryTestCase {
                 ),
                 ordinal: index
             )
-            XCTAssertEqual(
-                viewModel.portableLibrary?.assetCount, 3,
-                "the portable projection must remain stable during the streamed batch"
-            )
-            XCTAssertEqual(
-                viewModel.collection.items.count, 3,
-                "the presentation bridge must not materialize the full library per item"
-            )
         }
+
+        XCTAssertGreaterThan(
+            viewModel.portableLibrary?.assetCount ?? 0, 3,
+            "the first commit reaches the live index before the batch ends")
 
         viewModel.finishPhotosImport(cancelled: false)
 
@@ -241,7 +237,7 @@ final class PhotosImportTests: TempDirectoryTestCase {
             ),
             ordinal: 0
         )
-        XCTAssertTrue(viewModel.collection.items.isEmpty)
+        XCTAssertNil(viewModel.collection.selection.activeID, "nothing opens before the batch ends")
         XCTAssertFalse(viewModel.isInspectorPresented)
 
         viewModel.finishPhotosImport(cancelled: false)

@@ -162,6 +162,7 @@
 				PersonSignalWarmingTests.swift,
 				PhotoAnalysisPerformanceTests.swift,
 				PhotosImportPerformanceTests.swift,
+				PhotosImportLiveLibraryTests.swift,
 				PhotosImportTests.swift,
 				PhotosThumbnailLoaderTests.swift,
 				PortablePackageEndToEndRegressionTests.swift,

@@ -76,6 +76,8 @@
             viewModel.libraryOpen.state == .ready && viewModel.collection.items.isEmpty
                 && !viewModel.libraryPresentation.query.hasActiveFilters && searchText.isEmpty
                 && viewModel.libraryPresentation.importProgress == nil && !state.isSelectionMode
+                && viewModel.photosImportCoordinator.progress == nil
+                && viewModel.photosImportCoordinator.pendingItems.isEmpty
         }
 
         private var emptyLibrary: some View {

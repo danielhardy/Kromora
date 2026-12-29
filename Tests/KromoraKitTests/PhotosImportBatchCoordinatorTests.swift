@@ -13,6 +13,9 @@ private final class PhotosImportBatchDestinationFake: PhotosImportBatchDestinati
     var inspectorPresentationCount = 0
     var errors: [String] = []
     var rebuildIndexValues: [Bool] = []
+    var publicationCount = 0
+
+    func publishCommittedPhotosImport() { publicationCount += 1 }
 
     func isCurrentPhotosImportBatch(_ operationID: UUID) -> Bool {
         operationID == currentOperationID
@@ -89,13 +92,35 @@ final class PhotosImportBatchCoordinatorTests: XCTestCase {
 
         _ = coordinator.insert(item(), ordinal: 0)
         _ = coordinator.insert(item(), ordinal: 1)
+        coordinator.publishCommitted()
+        XCTAssertEqual(destination.publicationCount, 1, "committed photos publish before finish")
         XCTAssertEqual(destination.refreshCount, 0)
-        coordinator.finish()
+        XCTAssertTrue(coordinator.finish())
 
         XCTAssertEqual(destination.refreshCount, 1)
         XCTAssertEqual(destination.openedAssets, [first])
         XCTAssertEqual(destination.inspectorPresentationCount, 1)
         XCTAssertFalse(coordinator.isBatchActive)
+    }
+
+    func testLivePublicationIsThrottledAndDeliversATrailingPublication() async throws {
+        let destination = PhotosImportBatchDestinationFake()
+        let coordinator = PhotosImportBatchCoordinator(
+            destination: destination, publishInterval: .milliseconds(100))
+        coordinator.begin(
+            operationID: destination.currentOperationID, totalCount: 3,
+            packageWasEmpty: false, packageAvailable: true
+        )
+
+        coordinator.publishCommitted()
+        coordinator.publishCommitted()
+        coordinator.publishCommitted()
+        XCTAssertEqual(destination.publicationCount, 1)
+
+        try await pollUntil("the trailing publication") { destination.publicationCount == 2 }
+        coordinator.finish()
+        coordinator.publishCommitted()
+        XCTAssertEqual(destination.publicationCount, 2, "a finished batch publishes nothing")
     }
 
     func testAsyncInsertionUsesTheSameOutcomeMappingAndBatchState() async {

@@ -15,6 +15,9 @@ struct LibraryGridCell: View {
     let isActive: Bool
     let edge: Double
     var style = Style.captioned
+    /// Set for photos that arrive during an import, whose pixels fade in over the loading cell.
+    var fadesInThumbnail = false
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
     /// The VoiceOver label for a touch cell: the photo's name plus the state the badges
     /// show visually, so rating and flag are spoken with the photo they belong to rather
@@ -136,8 +139,15 @@ struct LibraryGridCell: View {
             .contentShape(Rectangle())
     }
 
-    @ViewBuilder
     private var thumbnail: some View {
+        thumbnailContent
+            .animation(
+                fadesInThumbnail && !accessibilityReduceMotion ? .easeIn(duration: 0.3) : nil,
+                value: item.thumbnail != nil)
+    }
+
+    @ViewBuilder
+    private var thumbnailContent: some View {
         if let thumbnail = item.thumbnail {
             Image(decorative: thumbnail, scale: 1)
                 .resizable()
@@ -146,6 +156,7 @@ struct LibraryGridCell: View {
                 .aspectRatio(contentMode: .fill)
                 .frame(width: CGFloat(edge), height: CGFloat(edge))
                 .clipped()
+                .transition(.opacity)
         } else if item.asset.thumbnailState == .failed {
             Rectangle()
                 .fill(Color.secondary.opacity(0.12))
@@ -193,6 +204,28 @@ struct LibraryGridCell: View {
         }
         .font(.caption2.weight(.semibold))
         .frame(minWidth: 14)
+    }
+}
+
+/// The loading cell for a photo that is still importing. It is not a photo: it takes no taps,
+/// selection or menu, and VoiceOver names it as importing.
+struct LibraryImportSkeletonCell: View {
+    let name: String
+    let edge: Double
+    let style: LibraryGridCell.Style
+
+    static func accessibilityLabel(name: String) -> String { "Importing \(name)" }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Rectangle()
+                .fill(Color.secondary.opacity(0.12))
+                .overlay { ProgressView().controlSize(.small) }
+                .frame(width: CGFloat(edge), height: CGFloat(edge))
+                .clipShape(RoundedRectangle(cornerRadius: style == .captioned ? 6 : 0))
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Self.accessibilityLabel(name: name))
     }
 }
 

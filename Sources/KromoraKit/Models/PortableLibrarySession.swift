@@ -2014,6 +2014,21 @@ final class PortableLibrarySession {
         return result
     }
 
+    /// Publishes a running batch's commits to the live index, so the Library can show them before
+    /// the batch ends. The delta is drained: a later removal cannot be undone by the batch end.
+    func publishPendingImportEntries() {
+        guard pendingImportIndexDelta != .empty else { return }
+        let catalog = importCatalog
+        do {
+            _ = try applyIndexDelta(pendingImportIndexDelta)
+            pendingImportIndexDelta = .empty
+        } catch {
+            reportIndexWriteFailure(error)
+        }
+        // The batch's own catalog already contains these commits.
+        importCatalog = catalog
+    }
+
     func finishImportBatch() {
         importCatalog = nil
         asyncImportCatalog = nil

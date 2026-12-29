@@ -52,6 +52,8 @@ struct LibraryGridView: View {
     var body: some View {
         let _ = RenderDiagnostics.noteGridBody()
         let entries = collection.thumbnailEntries
+        let pending = viewModel.photosImportCoordinator.pendingItems
+        let isBlank = entries.isEmpty && pending.isEmpty
         let activeAnchor = LibraryGridScrollAnchor.resolvedID(
             current: anchoredAssetID, persistedRaw: persistedAnchorAssetIDRaw)
 
@@ -62,10 +64,10 @@ struct LibraryGridView: View {
             LibraryImportProgressBar(viewModel: viewModel)
             HStack(spacing: 0) {
                 GeometryReader { geometry in
-                    if entries.isEmpty, let emptyMessage {
+                    if isBlank, let emptyMessage {
                         LibraryEmptyMessageView(message: emptyMessage, action: onEmptyMessageAction)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else if entries.isEmpty {
+                    } else if isBlank {
                         LibraryEmptyState(collection: collection, viewModel: viewModel)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
@@ -80,6 +82,11 @@ struct LibraryGridView: View {
                             entries: entries)
                         let rowHeight = CGFloat(layout.rowHeight(for: metrics))
                         let spacing = CGFloat(layout.spacing)
+                        let pendingRows = stride(from: 0, to: pending.count, by: metrics.columns)
+                            .map { start in
+                                Array(pending[start..<min(pending.count, start + metrics.columns)])
+                            }
+                        let pendingHeight = Double(pendingRows.count) * pitch
                         let visibleIDs = visibleThumbnailIDs(
                             entries: entries,
                             width: contentWidth,
@@ -95,6 +102,18 @@ struct LibraryGridView: View {
                                 // pane's hosting view re-invalidate its constraints until AppKit aborted
                                 // (see the Library grid note in docs/architecture/engineering.md).
                                 LazyVStack(alignment: .leading, spacing: spacing) {
+                                    ForEach(pendingRows, id: \.first?.ordinal) { row in
+                                        HStack(alignment: .top, spacing: spacing) {
+                                            ForEach(row) { item in
+                                                LibraryImportSkeletonCell(
+                                                    name: item.name, edge: metrics.cellEdge,
+                                                    style: style.cellStyle)
+                                            }
+                                        }
+                                        .frame(
+                                            maxWidth: .infinity, minHeight: rowHeight,
+                                            maxHeight: rowHeight, alignment: .topLeading)
+                                    }
                                     ForEach(rows) { row in
                                         LibraryGridRow(
                                             indices: row.indices,
@@ -144,7 +163,7 @@ struct LibraryGridView: View {
                                 let top = max(
                                     0,
                                     scroll.contentOffset.y + scroll.contentInsets.top
-                                        - contentPadding)
+                                        - contentPadding - pendingHeight)
                                 let row = Int(top / pitch)
                                 let index = min(entries.count - 1, max(0, row * metrics.columns))
                                 return entries.isEmpty ? nil : entries[index].id
@@ -160,6 +179,12 @@ struct LibraryGridView: View {
                             // appearance is enough. Reconciling on every entries change would
                             // snap the viewport to a row boundary as pages and imports arrive.
                             .onAppear {
+                                restorePersistedAnchor(
+                                    entries: entries, columns: metrics.columns, proxy: proxy)
+                            }
+                            // Skeletons alone can mount the ScrollView before any photo exists.
+                            .onChange(of: entries.isEmpty) { _, isEmpty in
+                                guard !isEmpty, !hasCompletedAnchorRestore else { return }
                                 restorePersistedAnchor(
                                     entries: entries, columns: metrics.columns, proxy: proxy)
                             }
@@ -375,6 +400,12 @@ private struct LibraryImportProgressBar: View {
     let viewModel: AppViewModel
 
     var body: some View {
+        #if os(iOS)
+            // There is no status bar here, so every Photos import shows its progress.
+            if let progress = viewModel.photosImportCoordinator.progress {
+                photosProgress(progress)
+            }
+        #endif
         if let progress = viewModel.libraryPresentation.importProgress, progress.total > 1 {
             HStack(spacing: 10) {
                 ProgressView(value: progress.fraction)
@@ -406,6 +437,28 @@ private struct LibraryImportProgressBar: View {
             Divider()
         }
     }
+
+    #if os(iOS)
+        @ViewBuilder
+        private func photosProgress(_ progress: PhotosImportProgress) -> some View {
+            HStack(spacing: 10) {
+                ProgressView(value: progress.fraction)
+                    .frame(maxWidth: 160)
+                Text("Importing \(progress.processed) of \(progress.total)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Button("Cancel") { viewModel.photosImportCoordinator.cancel() }
+                    .frame(minHeight: 44)
+                    .accessibilityLabel("Cancel Photos import")
+            }
+            .padding(.horizontal, 16)
+            .background(KromoraTheme.secondaryChrome)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("photos-import-progress")
+            Divider()
+        }
+    #endif
 }
 
 /// Resolves the persisted Library grid photo to the row that should sit at the top of
@@ -496,7 +549,9 @@ private struct LibraryGridRow: View {
                         isSelected: collection.selection.selectedIDs.contains(item.id),
                         isActive: collection.selection.activeID == item.id,
                         edge: cellEdge,
-                        style: cellStyle
+                        style: cellStyle,
+                        fadesInThumbnail: viewModel.photosImportCoordinator.arrivedAssetIDs
+                            .contains(item.id)
                     )
                     .frame(width: CGFloat(cellEdge))
                     .onAppear {

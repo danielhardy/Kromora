@@ -216,6 +216,9 @@ final class LibraryBrowsingCoordinator {
         collection.onVisibleIDsPublished = { [weak self] ids in self?.visibleIDsPublished(ids) }
     }
 
+    /// Called after a window is published or merged, and when a merge fails.
+    var onWindowPublished: (() -> Void)?
+
     func reloadPortableCollection() throws { try reloadPortableWindow(pageIndex: 0) }
 
     /// Rebuild the disposable index from package membership, then republish the first page. This
@@ -299,6 +302,7 @@ final class LibraryBrowsingCoordinator {
             kind: .merge,
             apply: { [weak self] in try self?.mergeCommittedImports() },
             onFailure: { [weak self] error in
+                self?.onWindowPublished?()
                 self?.destination?.presentLibraryError(
                     "The imported photos could not be added to the library: "
                         + error.localizedDescription)
@@ -371,6 +375,7 @@ final class LibraryBrowsingCoordinator {
         destination.showLibraryGridIfActive()
         collection.beginThumbnailDemand()
         if pageIndex == 0 { admitHintsAgainstPublishedIndex() }
+        onWindowPublished?()
     }
 
     /// Fold assets committed by a running import into the loaded window. Unlike
@@ -399,6 +404,7 @@ final class LibraryBrowsingCoordinator {
         )
         syncPortableSelection()
         destination.showLibraryGridIfActive()
+        onWindowPublished?()
     }
 
     /// Supplies the opened library to a coordinator composed before the package was open.

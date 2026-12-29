@@ -37,6 +37,19 @@ struct PhotosImportProgress: Equatable, Sendable {
     }
 }
 
+/// A confirmed photo that the Library shows as a loading skeleton. Presentation only: it is never
+/// written to the package and is not a library asset.
+struct PhotosImportPendingItem: Identifiable, Equatable, Sendable {
+    let ordinal: Int
+    let name: String
+    /// The grid asset once the package committed this photo. The skeleton stays until a window
+    /// containing that commit is published, so the Library never shows a gap between the two.
+    var assetID: PhotoAssetID?
+    var isPublished = false
+
+    var id: Int { ordinal }
+}
+
 /// The value that crosses the Photos picker/UI boundary. The picker item itself stays inside the
 /// provider so the import workflow can be exercised with a deterministic test provider.
 struct PhotosImportSelection: Equatable, Sendable {
@@ -440,11 +453,14 @@ protocol PhotosImportDestination: AnyObject {
         _ item: ImageCollection.PhotoImportItem, ordinal: Int
     ) -> PhotosImportInsertionOutcome
     func recordPhotosImportFailureDestination(name: String, ordinal: Int?, reason: String)
+    /// A photo was committed; make it visible without waiting for the batch to finish.
+    func publishPhotosImportCommits()
     func finishPhotosImportDestination(summary: ImportOutcomeSummary)
 }
 
 extension PhotosImportDestination {
     var packageImportDoesNotNeedDigest: Bool { false }
+    func publishPhotosImportCommits() {}
 }
 
 /// Optional asynchronous destination hook used by package mode. The compatibility destination
@@ -486,6 +502,10 @@ final class PhotosImportCoordinator {
     private(set) var progress: PhotosImportProgress?
     private(set) var failures: [PhotosImportFailure] = []
     private(set) var wasCancelled = false
+    /// Confirmed photos not yet visible in the Library, in import order.
+    private(set) var pendingItems: [PhotosImportPendingItem] = []
+    /// Photos this import committed, whose thumbnails fade in as they arrive.
+    private(set) var arrivedAssetIDs: Set<PhotoAssetID> = []
 
     weak var destination: (any PhotosImportDestination)?
     private var task: Task<Void, Never>?
@@ -510,6 +530,10 @@ final class PhotosImportCoordinator {
         wasCancelled = false
 
         let selections = PhotosImportNaming.resolve(selections, provider: provider)
+        pendingItems = selections.map {
+            PhotosImportPendingItem(ordinal: $0.ordinal, name: $0.name ?? "Photo \($0.ordinal + 1)")
+        }
+        arrivedAssetIDs = []
         begin(totalCount: selections.count)
 
         task = Task { @MainActor [weak self] in
@@ -721,6 +745,7 @@ final class PhotosImportCoordinator {
         let outcome = outcome ?? .failed("The import destination is no longer available.")
         progress = self.progress ?? progress
         progress.processed += 1
+        settle(ordinal: ordinal, outcome: outcome)
         switch outcome {
         case .inserted:
             progress.imported += 1
@@ -752,7 +777,9 @@ final class PhotosImportCoordinator {
         updatePhase(.inserting, name: name)
         progress = self.progress ?? progress
         progress.processed += 1
-        switch outcome ?? .failed("The import destination is no longer available.") {
+        let outcome = outcome ?? .failed("The import destination is no longer available.")
+        settle(ordinal: ordinal, outcome: outcome)
+        switch outcome {
         case .inserted: progress.imported += 1
         case .duplicate: progress.duplicates += 1
         case .failed(let reason):
@@ -785,6 +812,7 @@ final class PhotosImportCoordinator {
         outcome: PhotosImportFailureOutcome = .failed
     ) {
         guard var progress else { return }
+        if let ordinal { pendingItems.removeAll { $0.ordinal == ordinal } }
         failures.append(PhotosImportFailure(ordinal: ordinal ?? progress.processed, name: name, reason: reason))
         destination?.recordPhotosImportFailureDestination(
             name: name, ordinal: ordinal, reason: reason
@@ -809,8 +837,40 @@ final class PhotosImportCoordinator {
         recordFailure(name: name, ordinal: ordinal, reason: reason, outcome: .skipped)
     }
 
+    /// An inserted photo keeps its skeleton until the grid publishes it; every other outcome
+    /// removes the skeleton at once.
+    private func settle(ordinal: Int, outcome: PhotosImportInsertionOutcome) {
+        let index = pendingItems.firstIndex { $0.ordinal == ordinal }
+        guard case .inserted(let id) = outcome else {
+            if let index { pendingItems.remove(at: index) }
+            return
+        }
+        let assetID = PhotoAssetID(rawValue: id)
+        if let index { pendingItems[index].assetID = assetID }
+        arrivedAssetIDs.insert(assetID)
+        destination?.publishPhotosImportCommits()
+    }
+
+    /// Committed photos are now queryable; the next published window shows them.
+    func markCommittedPendingItemsPublished() {
+        for index in pendingItems.indices where pendingItems[index].assetID != nil {
+            pendingItems[index].isPublished = true
+        }
+    }
+
+    /// A Library window was published: skeletons of photos it can show go away.
+    func removePublishedPendingItems() {
+        guard pendingItems.contains(where: \.isPublished) else { return }
+        pendingItems.removeAll(where: \.isPublished)
+    }
+
+    func removeAllPendingItems() {
+        pendingItems = []
+    }
+
     func finish(cancelled: Bool, operationID: UUID? = nil) {
         if let operationID, !isCurrent(operationID) { return }
+        pendingItems.removeAll { $0.assetID == nil }
         guard let progress else {
             destination?.finishPhotosImportDestination(
                 summary: ImportOutcomeSummary(total: 0, cancelled: cancelled)
@@ -835,6 +895,7 @@ final class PhotosImportCoordinator {
 
     func cancel() {
         activeTransferID = nil
+        pendingItems.removeAll { $0.assetID == nil }
         task?.cancel()
     }
 
@@ -846,6 +907,7 @@ final class PhotosImportCoordinator {
         task = nil
         destination = nil
         progress = nil
+        pendingItems = []
         onProgress?(nil)
     }
 

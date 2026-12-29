@@ -2,7 +2,7 @@ import Foundation
 
 /// Narrow application boundary for the presentation bridge around a streamed Photos package
 /// import. Package writes remain in `LibraryImportCoordinator`; this owner only sequences their
-/// results with one collection refresh and the initial editor handoff.
+/// results with live grid publication, one final refresh and the initial editor handoff.
 @MainActor
 protocol PhotosImportBatchDestination: AnyObject {
     func isCurrentPhotosImportBatch(_ operationID: UUID) -> Bool
@@ -15,6 +15,8 @@ protocol PhotosImportBatchDestination: AnyObject {
     func writePhotosImportFileAsync(name: String, fileURL: URL, rebuildIndex: Bool)
         async throws -> PortablePackageImportResult
     func refreshPhotosImportCollection() throws
+    /// Makes photos committed so far queryable and merges them into the Library grid.
+    func publishCommittedPhotosImport()
     func openPhotosImportAsset(_ assetID: PortablePhotoAssetID)
     func presentPhotosImportInspector()
     func reportPhotosImportBatchError(_ message: String)
@@ -34,17 +36,23 @@ final class PhotosImportBatchCoordinator {
     weak var destination: (any PhotosImportBatchDestination)?
     private var batch: Batch?
     private var didPresentInspector = false
+    private let publishInterval: Duration
+    private var lastPublication: ContinuousClock.Instant?
+    private var trailingPublication: Task<Void, Never>?
 
-    init(destination: (any PhotosImportBatchDestination)? = nil) {
+    init(
+        destination: (any PhotosImportBatchDestination)? = nil,
+        publishInterval: Duration = LibraryImportCoordinator.liveMergeInterval
+    ) {
         self.destination = destination
+        self.publishInterval = publishInterval
     }
 
     var isBatchActive: Bool { batch != nil }
 
     func begin(operationID: UUID, totalCount: Int, packageWasEmpty: Bool, packageAvailable: Bool) {
         _ = totalCount
-        batch = nil
-        didPresentInspector = false
+        reset()
         guard packageAvailable else { return }
         batch = Batch(operationID: operationID, packageWasEmpty: packageWasEmpty)
     }
@@ -88,26 +96,54 @@ final class PhotosImportBatchCoordinator {
         }
     }
 
-    func finish() {
-        guard let finishingBatch = batch else {
-            reset()
+    /// Publishes committed photos to the grid: at once when the last publication is old enough,
+    /// otherwise once at the end of the interval, so a fast batch is folded in a few times a second.
+    func publishCommitted() {
+        guard let batch, isCurrent(batch), trailingPublication == nil else { return }
+        let now = ContinuousClock.now
+        let elapsed = lastPublication.map { $0.duration(to: now) }
+        guard let elapsed, elapsed < publishInterval else {
+            publishNow()
             return
         }
+        let delay = publishInterval - elapsed
+        trailingPublication = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            self.trailingPublication = nil
+            if let batch = self.batch, self.isCurrent(batch) { self.publishNow() }
+        }
+    }
+
+    private func publishNow() {
+        lastPublication = ContinuousClock.now
+        destination?.publishCommittedPhotosImport()
+    }
+
+    /// Returns whether the collection was refreshed with the batch's photos.
+    @discardableResult
+    func finish() -> Bool {
+        guard let finishingBatch = batch else {
+            reset()
+            return false
+        }
         defer { reset() }
-        guard isCurrent(finishingBatch) else { return }
-        guard finishingBatch.needsRefresh else { return }
+        guard isCurrent(finishingBatch) else { return false }
+        guard finishingBatch.needsRefresh else { return false }
         do {
             try destination?.refreshPhotosImportCollection()
-            guard isCurrent(finishingBatch) else { return }
+            guard isCurrent(finishingBatch) else { return false }
             if finishingBatch.packageWasEmpty, let assetID = finishingBatch.firstAssetID {
                 destination?.openPhotosImportAsset(assetID)
                 presentInspectorOnce()
             }
+            return true
         } catch {
             destination?.reportPhotosImportBatchError(
                 "Kromora could not refresh the library after Photos import: "
                     + error.localizedDescription
             )
+            return false
         }
     }
 
@@ -191,6 +227,9 @@ final class PhotosImportBatchCoordinator {
     }
 
     private func reset() {
+        trailingPublication?.cancel()
+        trailingPublication = nil
+        lastPublication = nil
         batch = nil
         didPresentInspector = false
     }

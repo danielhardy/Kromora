@@ -84,6 +84,10 @@ final class LibraryImportCoordinator {
         )
     }
 
+    func publishPendingImportEntries() {
+        package?.publishPendingImportEntries()
+    }
+
     func finishImportBatch() {
         package?.finishImportBatch()
     }

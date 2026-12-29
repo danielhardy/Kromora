@@ -651,6 +651,8 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
     /// Bridges streamed Photos package results to one deferred collection refresh and source
     /// handoff. Package writes and collection/document ownership remain with their coordinators.
     private let photosImportBatchCoordinator = PhotosImportBatchCoordinator()
+    /// Selection when the Photos import began; a later choice keeps the first photo from opening.
+    @ObservationIgnored private var photosImportOpenFence: ImportOpenFence?
     private var bestEffortFrameStoreFlushTask: Task<Void, Never>?
     /// Replaces cache flush work in lifecycle tests so they can hold each store independently.
     var frameStoreFlushOperationsForTesting: FrameStoreFlushOperations?
@@ -1215,6 +1217,9 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
             self?.photosImportCoordinator.start(selections: selections, provider: provider)
         }
         self.photosImportBatchCoordinator.destination = self
+        self.libraryBrowsingCoordinator.onWindowPublished = { [weak self] in
+            self?.photosImportCoordinator.removePublishedPendingItems()
+        }
         self.photosImportCoordinator.onStatus = { [weak self] message in
             self?.statusMessage = message
         }
@@ -2858,6 +2863,7 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
             packageWasEmpty: collection.items.isEmpty,
             packageAvailable: portableLibrary != nil
         )
+        photosImportOpenFence = importOpenFence()
         guard requirePortableLibrary() else { return }
     }
 
@@ -2916,12 +2922,31 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
 
     func refreshPhotosImportCollection() throws {
         libraryImportCoordinator.finishImportBatch()
+        mergePhotosImportIntoLibrary()
+    }
+
+    func publishPhotosImportCommits() {
+        photosImportBatchCoordinator.publishCommitted()
+    }
+
+    func publishCommittedPhotosImport() {
+        libraryImportCoordinator.publishPendingImportEntries()
+        mergePhotosImportIntoLibrary()
+    }
+
+    /// A merge rather than a reload, so cells already shown keep their thumbnails.
+    private func mergePhotosImportIntoLibrary() {
         previewAdmissionCoordinator.cancelAdjacentPreviewPrefetch()
-        publishPhotosImportCollectionReload()
+        photosImportCoordinator.markCommittedPendingItemsPublished()
+        libraryBrowsingCoordinator.publishMergedImports()
     }
 
     func openPhotosImportAsset(_ assetID: PortablePhotoAssetID) {
-        openPortableAsset(assetID)
+        if let fence = photosImportOpenFence {
+            openImportedAsset(assetID, ifUnchangedSince: fence)
+        } else {
+            openPortableAsset(assetID)
+        }
     }
 
     func presentPhotosImportInspector() {
@@ -2940,7 +2965,9 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
 
     func finishPhotosImportDestination(summary: ImportOutcomeSummary) {
         _ = summary
-        photosImportBatchCoordinator.finish()
+        if !photosImportBatchCoordinator.finish() {
+            photosImportCoordinator.removeAllPendingItems()
+        }
     }
 
     // MARK: - Removable media import

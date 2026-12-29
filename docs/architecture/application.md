@@ -228,8 +228,11 @@ Open, folders, Photos, and removable media. It owns the replaceable import gener
 worker handle, progress observation task, and progress publication; starting or adopting a newer
 operation cancels the previous worker and fences its late callbacks. Its command surface is limited
 to the package session's import and batch-finish entry points. `PhotosImportBatchCoordinator` owns
-only the streamed Photos batch snapshot, insertion-result mapping, first accepted asset, and the
-once-per-batch refresh/source/inspector decision. It calls back through the narrow
+only the streamed Photos batch snapshot, insertion-result mapping, first accepted asset, throttled
+live publication of committed photos, and the final refresh/source/inspector decision.
+`PhotosImportCoordinator` holds the pending items the Library draws as loading skeletons; an item
+leaves once a published window can show its photo, or at once on a duplicate, skip, failure, or
+cancel. The batch coordinator calls back through the narrow
 `PhotosImportBatchDestination` protocol; it stores neither the app model nor a package session or
 import worker. `AppViewModel` adapts that protocol to the existing library import and
 collection/editor presentation boundaries. Worker cancellation is cooperative and shutdown cancels
