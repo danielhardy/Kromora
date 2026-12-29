@@ -21,6 +21,7 @@
         @State private var isFiltering = false
         @State private var isSearching = false
         @State private var isWide = false
+        @FocusState private var isSearchFieldFocused: Bool
 
         /// The floating bar's height and margin, which the last grid row scrolls clear of.
         private static let filterBarInset: Double = 76
@@ -73,8 +74,10 @@
             }
             // A search keyboard must not turn a tall window into a wide one.
             .ignoresSafeArea(.keyboard)
+            // Kromora's own row, not `searchable`: on iPhone the system field takes the bottom of
+            // the screen, which belongs to the floating bar.
             .safeAreaBar(edge: .top, spacing: 0) {
-                if showsFilterRow { filterRow }
+                if showsSearchRow { searchRow }
             }
             .navigationTitle(
                 state.isSelectionMode
@@ -82,9 +85,6 @@
                         for: viewModel.collection.selectedAssetIDs.count) : ""
             )
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $searchText, isPresented: $isSearching, prompt: "Search photos")
-            // A button in the top bar, so the bottom of the screen is the floating bar's.
-            .searchToolbarBehavior(.minimize)
             .onChange(of: searchText) { _, newText in
                 viewModel.setPortableSearch(newText)
             }
@@ -188,7 +188,12 @@
                     .accessibilityValue(sortDescription(viewModel.libraryPresentation.query.sort))
                 }
             }
-            DefaultToolbarItem(kind: .search, placement: .topBarTrailing)
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Search", systemImage: "magnifyingglass") {
+                    isSearching = true
+                    isSearchFieldFocused = true
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) { importMenu }
         }
 
@@ -304,47 +309,80 @@
                 || query.facets.isActive
         }
 
-        /// Under the search field while searching, and for as long as a filter narrows the grid.
-        private var showsFilterRow: Bool {
-            !state.isSelectionMode && (isSearching || isFiltering || hasSheetFilters)
+        /// Open while searching, and for as long as a search or a filter narrows the grid.
+        private var showsSearchRow: Bool {
+            !state.isSelectionMode
+                && (isSearching || isFiltering || hasSheetFilters || !searchText.isEmpty)
         }
 
-        private var filterRow: some View {
-            HStack(spacing: 12) {
-                Button(
-                    "Filters",
-                    systemImage: hasSheetFilters
-                        ? "line.3.horizontal.decrease.circle.fill"
-                        : "line.3.horizontal.decrease.circle"
-                ) {
-                    isFiltering = true
-                }
-                .buttonStyle(.bordered)
-                .frame(minHeight: 44)
-                // A popover in a wide window, a sheet in a narrow one.
-                .popover(isPresented: $isFiltering) {
-                    filterPanel
-                        .frame(idealWidth: 380, idealHeight: 560)
-                        .presentationDetents([.medium, .large])
+        private var searchRow: some View {
+            VStack(spacing: 4) {
+                HStack(spacing: 8) {
+                    searchField
+                    Button {
+                        isSearchFieldFocused = false
+                        isFiltering = true
+                    } label: {
+                        Image(
+                            systemName: hasSheetFilters
+                                ? "line.3.horizontal.decrease.circle.fill"
+                                : "line.3.horizontal.decrease.circle"
+                        )
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Filters")
+                    // A popover in a wide window, a sheet in a narrow one.
+                    .popover(isPresented: $isFiltering) {
+                        filterPanel
+                            .frame(idealWidth: 380, idealHeight: 560)
+                            .presentationDetents([.medium, .large])
+                    }
+                    Button {
+                        searchText = ""
+                        isSearching = false
+                    } label: {
+                        Image(systemName: "xmark")
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Close search")
                 }
                 if hasSheetFilters {
-                    Text(
-                        viewModel.libraryPresentation.query.activeFilterDescriptions
-                            .joined(separator: ", ")
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    Spacer(minLength: 0)
-                    Button("Clear", action: showAllPhotos)
-                        .frame(minHeight: 44)
-                        .accessibilityLabel("Clear all filters")
-                } else {
-                    Spacer(minLength: 0)
+                    HStack {
+                        Text(
+                            viewModel.libraryPresentation.query.activeFilterDescriptions
+                                .joined(separator: ", ")
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        Spacer(minLength: 8)
+                        Button("Clear", action: showAllPhotos)
+                            .frame(minHeight: 44)
+                            .accessibilityLabel("Clear all filters")
+                    }
                 }
             }
+            .tint(.primary)
             .padding(.horizontal, 16)
             .padding(.vertical, 4)
+        }
+
+        private var searchField: some View {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                TextField("Search photos", text: $searchText)
+                    .focused($isSearchFieldFocused)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.search)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .background(.quaternary, in: Capsule())
         }
 
         private var filterPanel: some View {

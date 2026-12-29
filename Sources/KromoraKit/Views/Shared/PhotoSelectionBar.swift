@@ -74,7 +74,10 @@ struct PhotoSelectionBar: View {
             } label: {
                 label("Rate", symbol: "star")
             }
+            .tint(.primary)
             .disabled(!actions.isEnabled(.rate))
+            // A tinted menu does not dim its label by itself.
+            .opacity(actions.isEnabled(.rate) ? 1 : 0.35)
             .accessibilityIdentifier("library-selection-rate")
             button(
                 "Export", symbol: "square.and.arrow.up", enabled: actions.isEnabled(.export),
@@ -143,6 +146,7 @@ struct PhotoSelectionBar: View {
         } label: {
             label("More", symbol: "ellipsis")
         }
+        .tint(.primary)
         .accessibilityIdentifier("library-selection-more")
     }
 

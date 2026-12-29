@@ -71,7 +71,8 @@ struct LibraryEmptyMessageView: View {
                     .foregroundStyle(.secondary)
             }
             Button(message.actionTitle, action: action)
-                .neutralActionButton()
+                .buttonStyle(.bordered)
+                .tint(KromoraTheme.primaryAccent)
                 .padding(.top, 4)
         }
         .multilineTextAlignment(.center)

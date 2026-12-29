@@ -99,6 +99,20 @@ final class KromoraMobileShellSmokeTests: XCTestCase {
         XCTAssertFalse(app.buttons[Shell.cancelSelectionButton].exists)
     }
 
+    func testSearchOpensFromTheTopBarWithFilters() throws {
+        XCTAssertTrue(app.staticTexts[Shell.emptyStateTitle].waitForExistence(timeout: 30))
+        app.buttons["Search"].tap()
+        let field = app.textFields["Search photos"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "Search offers a field.")
+        attachScreenshot(named: "search-\(formFactor)")
+        app.buttons["Filters"].tap()
+        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 5), "Filters open from search.")
+        attachScreenshot(named: "filters-\(formFactor)")
+        app.buttons["Done"].tap()
+        app.buttons["Close search"].tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+    }
+
     func testLibraryMenuOffersLibrariesSortAndSettings() throws {
         XCTAssertTrue(app.staticTexts[Shell.emptyStateTitle].waitForExistence(timeout: 30))
         XCTAssertFalse(app.alerts.firstMatch.exists, "A launch error alert must not cover the library.")
