@@ -2,6 +2,11 @@
     import PhotosUI
     import SwiftUI
 
+    enum MobileStage: Equatable {
+        case library
+        case edit
+    }
+
     /// The application scene shared by the iPhone and iPad launcher. The bundle declares a single
     /// scene, so one process has one window and one writable workspace.
     @MainActor
