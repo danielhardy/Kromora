@@ -193,6 +193,26 @@ final class ImageCollectionPresentationModel {
             asset.thumbnailState = .notRequested
         }
 
+        /// Take over the pixels of the cell this item replaces in a window reload, so a photo on
+        /// screen does not return to the placeholder while it is decoded again. The edit revision,
+        /// stored-frame tag and live geometry describe those pixels, so they move with them.
+        /// Ignored when the source behind the id has changed.
+        @MainActor func adoptPresentedPixels(from previous: Item) {
+            guard previous.thumbnail != nil,
+                  previous.asset.source.portableIdentity == asset.source.portableIdentity
+            else { return }
+            displayedThumbnail = previous.displayedThumbnail
+            originalThumbnail = previous.originalThumbnail
+            editedThumbnailImage = previous.editedThumbnailImage
+            editedThumbnailUsesFallback = previous.editedThumbnailUsesFallback
+            storedEditedFrameMetadata = previous.storedEditedFrameMetadata
+            editedThumbnailRevision = previous.editedThumbnailRevision
+            presentedCrop = previous.presentedCrop
+            presentedRotation = previous.presentedRotation
+            hasLivePresentedGeometry = previous.hasLivePresentedGeometry
+            asset.thumbnailState = .ready
+        }
+
         /// Open Image… historically presents selected files without their extensions. Keep that
         /// presentation-only convention separate from the package's durable source filename.
         func setDisplayNameOverride(_ name: String?) {
@@ -675,9 +695,18 @@ final class ImageCollectionPresentationModel {
         // that set. Preserve actual demand rather than excluding every prepared neighbor.
         let priorDemand = thumbnailDemandPriorities.filter { thumbnailDemandIDs.contains($0.key) }
         let priorVisible = visibleEditedThumbnailIDs
+        // Only cells with restored demand keep pixels; anything else would have no release path.
+        let onScreen = Set(priorVisible).union(priorDemand.keys)
+        let priorItems = Dictionary(
+            items.filter { onScreen.contains($0.id) }.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first })
         cancelThumbnailWork()
         stopMetadataLoading()
-        items = assets.map { Item(asset: $0) }
+        items = assets.map { asset in
+            let item = Item(asset: asset)
+            if let previous = priorItems[asset.id] { item.adoptPresentedPixels(from: previous) }
+            return item
+        }
         if let presentationChangeLedger {
             items.forEach { $0.presentationChangeLedger = presentationChangeLedger }
         }

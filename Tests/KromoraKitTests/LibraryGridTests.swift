@@ -879,6 +879,40 @@ final class LibraryGridTests: TempDirectoryTestCase {
         window.contentView = nil
     }
 
+    /// KRMA-1495: closing search republishes the window with new cells. A photo already on screen
+    /// must keep its pixels while the reload runs, however slowly its decode would finish.
+    func testPortableWindowReloadKeepsThePixelsOfPhotosOnScreen() async throws {
+        let image = try Fixtures.makeCGImage(width: 64, height: 48)
+        let gate = LibraryGridThumbnailGate(image: image)
+        let collection = ImageCollection(originalThumbnailProvider: { _, _, _, _, _, _, _ in
+            await gate.load()
+        })
+        let assets = (0..<2).map {
+            PhotoAsset(url: tempDirectory.appendingPathComponent("search-\($0).jpg"))
+        }
+        func publish(_ query: LibraryQuery) {
+            collection.loadPortableWindow(
+                assets: assets, totalCount: 2, pageIndex: 0, pageSize: 2, query: query)
+        }
+        publish(.all)
+        collection.requestVisibleThumbnails(for: assets.map(\.id))
+        try await waitForThumbnails(in: collection, ids: assets.map(\.id))
+
+        await gate.hold()
+        var search = LibraryQuery.all
+        search.searchText = "s"
+        publish(search)
+        publish(.all)
+
+        XCTAssertEqual(collection.items.map(\.id), assets.map(\.id))
+        XCTAssertTrue(
+            collection.items.allSatisfy { $0.thumbnail != nil },
+            "a reload must not blank cells that were showing their photo")
+        XCTAssertTrue(collection.items.allSatisfy { $0.asset.thumbnailState == .ready })
+        await gate.release()
+        await collection.shutdown()
+    }
+
     /// Restoring the persisted anchor belongs to mounting the grid. A page appended while the
     /// user is between two rows must not pull the viewport back to a row boundary.
     func testAppendingAPageKeepsTheScrollOffset() throws {
@@ -948,6 +982,28 @@ private actor LibraryGridThumbnailProviderCalls {
 
     func record() {
         count += 1
+    }
+}
+
+/// Returns `image` at once until held, then stalls every load until released.
+private actor LibraryGridThumbnailGate {
+    private let image: CGImage
+    private var isHeld = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    init(image: CGImage) { self.image = image }
+
+    func load() async -> sending CGImage? {
+        if isHeld { await withCheckedContinuation { waiters.append($0) } }
+        return image
+    }
+
+    func hold() { isHeld = true }
+
+    func release() {
+        isHeld = false
+        waiters.forEach { $0.resume() }
+        waiters.removeAll()
     }
 }
 

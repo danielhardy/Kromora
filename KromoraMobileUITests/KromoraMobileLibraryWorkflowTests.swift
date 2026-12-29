@@ -287,6 +287,26 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         add(attachment)
     }
 
+    /// The spread between the strongest and weakest channel at the middle of an element.
+    private func centerChroma(of element: XCUIElement) throws -> Int {
+        let image = try XCTUnwrap(element.screenshot().image.cgImage)
+        var pixel = [UInt8](repeating: 0, count: 4)
+        try pixel.withUnsafeMutableBytes { bytes in
+            let context = try XCTUnwrap(
+                CGContext(
+                    data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                    bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            let middle = CGRect(
+                x: image.width / 2, y: image.height / 2, width: 1, height: 1)
+            context.draw(
+                try XCTUnwrap(image.cropping(to: middle)),
+                in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        let channels = pixel.prefix(3).map(Int.init)
+        return (channels.max() ?? 0) - (channels.min() ?? 0)
+    }
+
     private func fixtureJPEG(color: UIColor) throws -> Data {
         let size = CGSize(width: 640, height: 480)
         // Scale 1 keeps the fixture 640 × 480 pixels on every device.
@@ -1851,6 +1871,11 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             for: NSPredicate(format: "exists == false"), on: app.keyboards.firstMatch,
             "Closing search puts the keyboard away.")
         XCTAssertTrue(first.waitForExistence(timeout: 10))
+        // The placeholder is grey; both fixtures are saturated.
+        for cell in [first, second] {
+            XCTAssertGreaterThan(
+                try centerChroma(of: cell), 60, "Closing search leaves the thumbnails showing.")
+        }
 
         app.typeKey("e", modifierFlags: [])
         let editor = element("mobile-photo-editor")
