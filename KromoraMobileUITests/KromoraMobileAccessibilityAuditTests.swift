@@ -188,6 +188,8 @@ final class KromoraMobileAccessibilityAuditTests: XCTestCase {
                     || $0.identifier.hasPrefix("mobile-library-collection-")
                     || $0.identifier == "retouch-hint" || $0.identifier.hasPrefix("look-tile-")
                     || $0.frame.width == 72 && $0.frame.height > 64
+                    // The Library menu's title, on the system's translucent bar.
+                    || $0.label == "Library" && $0.frame.maxY < 120
                     // The curve region's readout title, truncated beside its value at large text.
                     || $0.label == "Shadows" && $0.frame.width < 20
             } ?? true

@@ -590,30 +590,41 @@ declares one scene, so the two coincide, and the notification stream reaches the
 macOS activation does. Lease suspension/reacquisition semantics per policy live in
 [`storage.md`](storage.md); physical suspension and protected-data behaviour remain B5-03.
 
-### iOS launcher and Library shell (P1-06, P2-06)
+### iOS launcher and shell
 
 The iPhone and iPad launcher is `KromoraMobile/KromoraApp.swift`, a launcher of the same size and shape as the Mac
 one. It adapts two public types from `KromoraKit/Platform/iOS/` (each file is wholly inside `#if os(iOS)`):
 
 - `KromoraMobileAppDelegate` creates the process's one `AppLaunch` in `init`, the counterpart of `KromoraAppDelegate`.
-  `AppLaunch` takes `NativeServices.platform`: on iOS the Files picker and the `UIApplication` lifecycle
-  (P2-13) are real, while sheets, export delivery and review prompts stay fail-closed until their tickets land.
-- `KromoraMobileScene` is a single `WindowGroup` showing `MobileLibraryShellView`, an adaptive `NavigationSplitView`:
-  a collection list beside the Library on a regular width, a stack on a compact one. The shell calls
+  `AppLaunch` takes `NativeServices.platform`.
+- `KromoraMobileScene` is a single dark `WindowGroup` showing `MobileLibraryShellView`. The shell calls
   `AppLaunch.open()` on mount, so the default package opens behind the first window exactly as on the Mac.
+  It owns the sheets for welcome, settings, import review, removable media, batch export and denied
+  Photos access.
 
-The detail is the shared Mac Library, not a mobile copy: `LibraryGridView` (grid, rows, cells, empty state,
-import progress), `LibraryFacetSidebar` (a trailing column on the Mac, a sheet at a compact width), the
-`LibraryFilterControls` from `CullingBarView.swift`, and `LibraryContextMenuItems` all compile for both
-platforms with only their AppKit pieces fenced — the click/drag surface and context-click retarget stay
-Mac-only in their own files, and iOS cells use taps plus a selection mode whose Cancel restores the entry
-selection by stable asset ID (`AppViewModel.restoreLibrarySelection`). Grid selection crosses the boundary
-as `EventModifiers`. Culling *mutations* are not in the iOS header (P2-17); filters, facets, search, and
-sort are. The grid anchors its scroll position to a stable asset ID persisted in scene storage, so
-rotation, resizing, and remounting restore the same photo to the top of the viewport. The bundle declares
-one scene (`UIApplicationSupportsMultipleScenes = false`), so a second iPad window cannot start a second
-writer. `PackageSettingsTests.testMacOnlyViewFilesMatchTheRecordedInventory` lists every `Views/` file
-that is still Mac-only as a whole, with its reason, checked in both directions.
+The app has two places and no sidebar or separate review screen:
+
+- `MobileLibraryView`: a preview of the selected photo over the grid (beside it in a wide window), a
+  floating All / Picks / Rejected bar with Select, and menus for libraries, sorting and import. The grid
+  is the shared `LibraryGridView` with the compact `LibraryGridStyle`. `LibraryPreviewModel` renders a
+  bounded, edit-aware preview per tap without opening an editing session.
+- `MobileEditorView`: the photo, one dial and the tool strip. Every control writes through the same
+  `AppViewModel` bindings as the Mac, so there is no second edit model. It owns the canvas gestures and
+  the Retouch and mask touch surfaces.
+
+Both arrange themselves from the window's size alone (`LibraryWindowLayout`, `EditorWindowLayout`), never
+from the device, and keep the grid and canvas at one place in the view tree so rotation and resizing keep
+scroll position, selection, tool, zoom and open mask. Editor chrome stops scaling text at `.xxxLarge`,
+because its rows sit at fixed heights under a photo that must not move; sheets, Info, Settings and the
+Library follow every text size. The bundle declares one scene
+(`UIApplicationSupportsMultipleScenes = false`), so a second iPad window cannot start a second writer.
+
+### Shared views
+
+`Views/Shared/` holds the controls built for the redesign. They compile for macOS and iOS, expose no
+UIKit or AppKit types, and take size and density as values. The Mac app does not use them yet; its
+redesign starts from them. `PackageSettingsTests.testMacOnlyViewFilesMatchTheRecordedInventory` lists
+every `Views/` file that is still Mac-only as a whole, with its reason, checked in both directions.
 
 New durable model files must not import `AppKit`, `SwiftUI`, or `Combine`. If a value needs a
 platform representation, add a named adapter or presentation bridge at the platform boundary.

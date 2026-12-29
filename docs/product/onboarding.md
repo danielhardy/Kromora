@@ -13,7 +13,8 @@ the sample photos when the open library is empty; otherwise it uses the existing
 Dismissing the welcome sets the flag again.
 
 On iPhone and iPad the welcome offers import from Photos, import from Files, the sample photos,
-or an empty library; there is no tour. A library with no photos also offers a card or drive. Once
+or an empty library; there is no tour. Dismissing the welcome by swiping starts with the library as
+it is. A library with no photos repeats those choices on screen and adds a card or drive. Once
 it has photos, a one-time tip says that holding a photo rates, picks or rejects it. Settings holds
 Libraries and storage, Export library, Show photo names, the mask overlay, Draw with Apple Pencil
 only, Show welcome again, and About. Settings and the welcome are centered sheets on iPad. The
