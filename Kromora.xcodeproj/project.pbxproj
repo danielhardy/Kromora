@@ -158,7 +158,6 @@
 				OriginalPresentationLifecycleTests.swift,
 				OriginalPresentationOrderingTests.swift,
 				PackageSettingsTests.swift,
-				WorkspaceCommandHostTests.swift,
 				"PerformanceBaselines/photo-analysis.json",
 				PersonSignalWarmingTests.swift,
 				PhotoAnalysisPerformanceTests.swift,
@@ -230,6 +229,7 @@
 				UnbundledActivationTests.swift,
 				WarmNavigationProfileBenchmark.swift,
 				WarmReopenPresentationTests.swift,
+				WorkspaceCommandHostTests.swift,
 				XcodeProjectInvariantTests.swift,
 			);
 			target = A7940000000000000000004A /* KromoraPortableTests */;
