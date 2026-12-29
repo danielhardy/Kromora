@@ -160,9 +160,15 @@ actor ThumbnailFrameStore {
     /// (the pre-P2-05 behavior) and tier-bounded on iOS; see `ThumbnailStorageBudget`.
     private var storageBudget: ThumbnailStorageBudget
     /// Last-use order of live packed keys within this session, for budget eviction. A write or a
-    /// successful read counts as use; keys never touched this session sort oldest.
+    /// successful read counts as use; keys never touched this session sort oldest. While no packed
+    /// cap is active, only the most recently used keys are kept (see `recordAccess`), and a
+    /// forgotten key sorts with the never-touched ones.
     private var accessSequenceByKey: [String: UInt64] = [:]
     private var nextAccessSequence: UInt64 = 0
+    /// Keys the uncapped tracker is pruned back to once it holds twice as many. The default exceeds
+    /// every platform entry cap, so a cap installed later still finds the order it needs.
+    private let uncappedAccessCapacity: Int
+    var trackedAccessKeyCount: Int { accessSequenceByKey.count }
     private let placeholderSweepJobID = ImageWorkScheduler.JobID(
         "placeholder-thumbnail-sweep-\(UUID().uuidString)"
     )
@@ -203,12 +209,14 @@ actor ThumbnailFrameStore {
     init(
         directory: URL, workScheduler: ImageWorkScheduler? = nil,
         storageBudget: ThumbnailStorageBudget = .platform,
-        flushTimer: ThumbnailFrameStoreFlushTimer = .init()
+        flushTimer: ThumbnailFrameStoreFlushTimer = .init(),
+        uncappedAccessCapacity: Int = 8_192
     ) {
         self.directory = directory
         self.workScheduler = workScheduler
         self.storageBudget = storageBudget
         self.flushTimer = flushTimer
+        self.uncappedAccessCapacity = max(1, uncappedAccessCapacity)
     }
 
     nonisolated static func packageDirectory(for packageURL: URL) -> URL {
@@ -526,6 +534,16 @@ actor ThumbnailFrameStore {
     private func recordAccess(forKey key: String) {
         nextAccessSequence &+= 1
         accessSequenceByKey[key] = nextAccessSequence
+        pruneUncappedAccessOrder()
+    }
+
+    /// Without a packed cap nothing prunes the map through eviction, so bound it here. Pruning at
+    /// twice the capacity keeps the sort's cost amortized across many accesses.
+    private func pruneUncappedAccessOrder() {
+        guard !storageBudget.hasPackedCap,
+              accessSequenceByKey.count > uncappedAccessCapacity * 2 else { return }
+        let newestForgotten = accessSequenceByKey.values.sorted(by: >)[uncappedAccessCapacity]
+        accessSequenceByKey = accessSequenceByKey.filter { $0.value > newestForgotten }
     }
 
     /// Oldest-use-first eviction until the live index fits `storageBudget`. Deterministic:

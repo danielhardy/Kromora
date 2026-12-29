@@ -211,6 +211,36 @@ final class ThumbnailDemandBudgetTests: TempDirectoryTestCase {
         XCTAssertNotNil(newestSurvivorHit)
     }
 
+    func testUncappedAccessTrackingIsBoundedAndKeepsRecentOrder() async throws {
+        let directory = tempDirectory.appendingPathComponent("retention-uncapped-tracking")
+        let store = ThumbnailFrameStore(
+            directory: directory,
+            storageBudget: ThumbnailStorageBudget(
+                memoryCacheMaxEntries: 0, memoryCacheMaxCostBytes: 0,
+                packedMaxLiveEntries: 0, packedMaxLiveBytes: 0),
+            uncappedAccessCapacity: 2)
+        let identities = (0..<8).map { FrameFixtures.identity(content: "uncapped-\($0)") }
+        for identity in identities {
+            await store.enqueueWrite(
+                try thumbnailFrame(identity: identity, kind: .editedThumbnail480))
+            let tracked = await store.trackedAccessKeyCount
+            XCTAssertLessThanOrEqual(tracked, 4)
+        }
+        await store.flush()
+
+        await store.updateStorageBudget(
+            ThumbnailStorageBudget(
+                memoryCacheMaxEntries: 0, memoryCacheMaxCostBytes: 0,
+                packedMaxLiveEntries: 2, packedMaxLiveBytes: 0))
+        _ = await store.trimCleanCache()
+        for identity in identities[6...] {
+            let hit = await store.read(.edited, for: identity)
+            XCTAssertNotNil(hit)
+        }
+        let liveEntries = await store.liveEntryCount
+        XCTAssertEqual(liveEntries, 2)
+    }
+
     func testTrimExemptsRecordsStillPendingAWrite() async throws {
         let directory = tempDirectory.appendingPathComponent("retention-pending")
         let store = ThumbnailFrameStore(
