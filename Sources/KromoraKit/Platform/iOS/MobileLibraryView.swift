@@ -146,7 +146,9 @@
                                 .font(.subheadline.weight(isCurrent ? .semibold : .regular))
                                 .foregroundStyle(isCurrent ? Color(white: 0.08) : .primary)
                                 .lineLimit(1)
-                                .padding(.horizontal, 16)
+                                // A sideways phone's grid column is narrow.
+                                .fixedSize()
+                                .padding(.horizontal, 12)
                                 .frame(minHeight: 44)
                                 .background {
                                     if isCurrent { Capsule().fill(.white.opacity(0.95)) }
@@ -167,7 +169,7 @@
                     } label: {
                         Text("Select")
                             .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 18)
+                            .padding(.horizontal, 14)
                             .frame(minHeight: 52)
                             .background(.regularMaterial, in: Capsule())
                     }
