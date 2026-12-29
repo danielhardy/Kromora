@@ -641,7 +641,7 @@ private struct LibraryEmptyState: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 360)
                 HStack {
-                    Button("Import photos…") { viewModel.openImageDialog() }
+                    importButton
                         .buttonStyle(.borderedProminent)
                         .disabled(!viewModel.canImportIntoPortableLibrary)
                     Button("Try sample library") {
@@ -654,5 +654,14 @@ private struct LibraryEmptyState: View {
         }
         .foregroundStyle(.secondary)
         .accessibilityElement(children: .combine)
+    }
+
+    /// People expect the Photos app on iPhone and iPad; Files has its own toolbar entry there.
+    private var importButton: some View {
+        #if os(iOS)
+            Button("Import from Photos") { viewModel.importFromPhotos() }
+        #else
+            Button("Import photos…") { viewModel.openImageDialog() }
+        #endif
     }
 }
