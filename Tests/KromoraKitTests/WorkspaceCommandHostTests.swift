@@ -119,6 +119,34 @@ final class WorkspaceCommandHostTests: TempDirectoryTestCase {
         XCTAssertTrue(viewModel.collection.items.isEmpty)
     }
 
+    func testPartiallyFailedDropImportsNothing() async throws {
+        let viewModel = makeViewModel()
+        let url = try Fixtures.writeGradientPNG(
+            width: 16, height: 12, named: "good.png", in: tempDirectory)
+        let good = NSItemProvider()
+        good.registerFileRepresentation(
+            forTypeIdentifier: UTType.png.identifier, visibility: .all
+        ) { completion in
+            completion(url, false, nil)
+            return nil
+        }
+        let failing = NSItemProvider()
+        failing.suggestedName = "broken"
+        failing.registerFileRepresentation(
+            forTypeIdentifier: UTType.jpeg.identifier, visibility: .all
+        ) { completion in
+            completion(nil, false, CocoaError(.fileReadNoPermission))
+            return nil
+        }
+
+        XCTAssertTrue(viewModel.handleDrop(providers: [good, failing]))
+        try await waitUntil("the drop failure to be reported") {
+            viewModel.statusMessage.hasPrefix("Photos drop")
+        }
+        XCTAssertTrue(viewModel.statusMessage.contains("1 failed"))
+        XCTAssertTrue(viewModel.collection.items.isEmpty)
+    }
+
     func testADroppedImageIsImported() async throws {
         let viewModel = makeViewModel()
         let url = try Fixtures.writeGradientPNG(

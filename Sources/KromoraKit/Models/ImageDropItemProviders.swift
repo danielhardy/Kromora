@@ -112,7 +112,13 @@ extension AppViewModel {
         if !plan.images.isEmpty {
             let images = plan.images
             importDroppedItems { directory in
-                await ImageDrop.receive(providers: images, into: directory)
+                let received = await ImageDrop.receive(providers: images, into: directory)
+                // A provider-backed drop is one user action. Do not import a partial subset when
+                // any item failed; the shared coordinator reports the failures and purges staging.
+                guard received.failures.isEmpty else {
+                    return ImageDrop.PromiseReceiveResult(urls: [], failures: received.failures)
+                }
+                return received
             }
         } else if let folder = plan.folder {
             _ = folder.loadInPlaceFileRepresentation(
