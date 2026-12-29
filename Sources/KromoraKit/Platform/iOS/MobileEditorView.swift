@@ -2,12 +2,6 @@
     import SwiftUI
     import UIKit
 
-    enum MobileStage: Equatable {
-        case library
-        case review
-        case edit
-    }
-
     /// The tools along the bottom of the editor. Crop is a workspace over the current tool, so it is
     /// never the selected one.
     private enum MobileEditTool: String, CaseIterable, Identifiable {
@@ -34,13 +28,10 @@
         }
     }
 
-    /// Review and Edit share the one active document and preview owned by AppViewModel. The stage only
-    /// changes navigation chrome; it never creates a second session or edit model.
+    /// The editor over the one active document and preview owned by AppViewModel.
     @MainActor
-    struct MobileReviewEditorView: View {
+    struct MobileEditorView: View {
         let viewModel: AppViewModel
-        @Binding var stage: MobileStage
-        let toggleSidebar: () -> Void
         let onBack: () -> Void
         @State private var curveState = ToneCurvePanelState()
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -50,7 +41,9 @@
         @State private var arbiter = CanvasTouchArbiter()
         @State private var isCanvasInteracting = false
         @State private var viewportSize = CGSize.zero
-        @State private var isInfoPresented = false
+        @State private var isInfoPresented: Bool
+        /// The Library's Info opened the editor only to show this, so closing it goes back.
+        @State private var returnsAfterInformation: Bool
         @State private var tool: MobileEditTool = .light
         /// The open mask, its selected part and its sheet, which rotation and resizing keep.
         @State private var maskState = MaskEditorState()
@@ -69,6 +62,13 @@
         /// Room for the corner handles. The photo and the crop overlay take the same inset, which
         /// keeps the frame registered with the pixels it crops.
         private static let cropHandleMargin: CGFloat = 12
+
+        init(viewModel: AppViewModel, showsInformation: Bool, onBack: @escaping () -> Void) {
+            self.viewModel = viewModel
+            self.onBack = onBack
+            _isInfoPresented = State(initialValue: showsInformation)
+            _returnsAfterInformation = State(initialValue: showsInformation)
+        }
 
         private var canvasState: CanvasInteractionState { viewModel.canvasState }
         private var maskingState: MaskInteractionState { viewModel.maskInteractionState }
@@ -90,7 +90,7 @@
                 isRegularSizeClass: horizontalSizeClass == .regular)
             // Crop, mask and retouch overlays work on one photo, so those tools show one.
             let editsOnCanvas = canvasState.isCropToolActive
-                || (stage == .edit && (tool == .masks || tool == .retouch))
+                || tool == .masks || tool == .retouch
             return ReviewPaneLayout(
                 canvasSize: size,
                 isSplit: viewModel.isSideBySideVisible && !editsOnCanvas
@@ -137,19 +137,12 @@
             GeometryReader { geometry in
                 let layout = EditorWindowLayout(size: geometry.size)
                 // Where the window has a column for it, information takes that instead of a sheet.
-                let docksInformation = stage == .edit
-                    ? layout.arrangement != .stacked : layout.arrangement == .sideBySide
+                let docksInformation = layout.arrangement != .stacked
                 let histogramDemand = HistogramDemand(
-                    showsEditor: stage == .edit,
-                    showsInformation: isInfoPresented || (stage == .review && docksInformation),
+                    showsEditor: true,
+                    showsInformation: isInfoPresented,
                     isInBackground: scenePhase == .background)
-                Group {
-                    if stage == .edit {
-                        editor(size: geometry.size, layout: layout)
-                    } else {
-                        reviewWorkspace(layout)
-                    }
-                }
+                editor(size: geometry.size, layout: layout)
                 .onChange(of: histogramDemand.isVisible, initial: true) { _, isVisible in
                     viewModel.inspectorState.isHistogramVisible = isVisible
                 }
@@ -166,7 +159,7 @@
                 .modifier(SelectiveCopySheetModifier(viewModel: viewModel))
                 .modifier(MobileMaskSheet(
                     viewModel: viewModel, state: maskState,
-                    isShown: stage == .edit && tool == .masks
+                    isShown: tool == .masks
                         && layout.arrangement == .stacked && !canvasState.isCropToolActive))
                 .onChange(of: viewModel.document.localAdjustments.flatMap(\.components).map(\.id)) {
                     maskState.adoptNewParts(in: viewModel)
@@ -175,10 +168,10 @@
                 .sheet(
                     isPresented: Binding(
                         get: { isInfoPresented && !docksInformation },
-                        set: { if !$0 && !docksInformation { isInfoPresented = false } }
+                        set: { if !$0 && !docksInformation { closeInformation() } }
                     )
                 ) {
-                    photoInformation(onClose: { isInfoPresented = false })
+                    photoInformation(onClose: closeInformation)
                         .presentationDetents([.medium, .large])
                 }
                 // The item form hands the captured request to the sheet itself. A separate optional
@@ -212,19 +205,6 @@
                 }
                 .sheet(item: $detailTool) { item in
                     detailSheet(item)
-                }
-                .onChange(of: stage) {
-                    // The editor always opens on Light.
-                    isInfoPresented = false
-                    tool = .light
-                    curveState.tab = .basic
-                    colorState.tab = .basic
-                    retouchState.isNudging = false
-                    detailTool = nil
-                    comparison.dismiss(in: viewModel)
-                    viewModel.cancelWhiteBalanceSampling()
-                    updateMaskingWorkspace()
-                    updateRetouchArming()
                 }
                 .onChange(of: tool) {
                     viewModel.cancelWhiteBalanceSampling()
@@ -272,77 +252,6 @@
             // Full height: a medium detent truncates the omitted-edits warning.
             LookSaveSheet(coordinator: viewModel.lookSave)
                 .presentationDetents([.large])
-        }
-
-        private func reviewWorkspace(_ workspace: EditorWindowLayout) -> some View {
-            let roomy = workspace.arrangement == .sideBySide
-            return HStack(spacing: 0) {
-                VStack(spacing: 0) {
-                    canvas.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    if roomy { filmstrip }
-                }
-                if roomy {
-                    photoInformation(onClose: nil)
-                        .frame(width: 300)
-                        .frame(maxHeight: .infinity)
-                }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if !roomy {
-                    Button("Photo information", systemImage: "info.circle") {
-                        isInfoPresented = true
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .padding(12)
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(action: onBack) {
-                        Label("Library", systemImage: "chevron.backward")
-                    }
-                    .accessibilityHint("Returns to the Library with your selection preserved")
-                }
-                if horizontalSizeClass == .regular {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button("Toggle Library Sidebar", systemImage: "sidebar.left", action: toggleSidebar)
-                            .accessibilityIdentifier("mobile-toggle-sidebar")
-                    }
-                }
-                ToolbarItem(placement: .principal) {
-                    Text("Review").font(.headline)
-                }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button("Previous Photo", systemImage: "chevron.left") {
-                        moveSelection(by: -1)
-                    }
-                    .disabled(!viewModel.collection.hasPreviousSelection)
-                    Button("Next Photo", systemImage: "chevron.right") {
-                        moveSelection(by: 1)
-                    }
-                    .disabled(!viewModel.collection.hasNextSelection)
-                    Button {
-                        comparison.toggle(in: viewModel)
-                    } label: {
-                        Label(
-                            showsOriginal ? "Show Edited" : "Show Original",
-                            systemImage: "circle.lefthalf.filled"
-                        )
-                    }
-                    .accessibilityIdentifier("mobile-review-before-after")
-                    .accessibilityHint("Shows the original photo without changing edits")
-                    Button {
-                        comparison.toggleSideBySide(in: viewModel)
-                    } label: {
-                        Label("Side by Side", systemImage: "rectangle.split.2x1")
-                    }
-                    .disabled(viewportSize.width < ReviewPaneLayout.minimumSideBySideWidth(isRegularSizeClass: horizontalSizeClass == .regular))
-                    .accessibilityIdentifier("mobile-review-side-by-side")
-                    Button("Edit Photo", systemImage: "slider.horizontal.3") {
-                        stage = .edit
-                    }
-                }
-            }
         }
 
         // MARK: - Stacked editor
@@ -420,7 +329,7 @@
                             .scrollBounceBehavior(.basedOnSize)
                             .accessibilityIdentifier("mobile-crop-workspace")
                         } else if isInfoPresented {
-                            photoInformation(onClose: { isInfoPresented = false })
+                            photoInformation(onClose: closeInformation)
                         } else if wide {
                             sidePanel
                         } else {
@@ -434,8 +343,13 @@
             .toolbar(.hidden, for: .navigationBar)
         }
 
-        private func photoInformation(onClose: (() -> Void)?) -> some View {
+        private func photoInformation(onClose: @escaping () -> Void) -> some View {
             PhotoInfoView(viewModel: viewModel, histogramHeight: 118, onClose: onClose)
+        }
+
+        private func closeInformation() {
+            isInfoPresented = false
+            if returnsAfterInformation { onBack() }
         }
 
         private var sidePanel: some View {
@@ -509,6 +423,7 @@
                     ForEach(MobileEditTool.allCases) { item in
                         Button {
                             isInfoPresented = false
+                            returnsAfterInformation = false
                             if item == .crop {
                                 viewModel.cancelWhiteBalanceSampling()
                                 viewModel.beginCrop()
@@ -535,10 +450,6 @@
             HStack(spacing: 4) {
                 headerButton("Library", systemImage: "chevron.backward", action: onBack)
                     .accessibilityHint("Returns to the Library with your selection preserved")
-                if horizontalSizeClass == .regular {
-                    headerButton("Toggle Library Sidebar", systemImage: "sidebar.left", action: toggleSidebar)
-                        .accessibilityIdentifier("mobile-toggle-sidebar")
-                }
                 headerButton("Undo", systemImage: "arrow.uturn.backward") { viewModel.undo() }
                     .disabled(!viewModel.canUndo)
                     .accessibilityIdentifier("mobile-edit-undo")
@@ -556,7 +467,7 @@
                 Spacer(minLength: 0)
                 compareButton
                     .contextMenu {
-                        if !showsHistogram {
+                        if canSplit {
                             Button("Side by Side", systemImage: "rectangle.split.2x1") {
                                 comparison.toggleSideBySide(in: viewModel)
                             }
@@ -566,6 +477,11 @@
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 8)
+        }
+
+        private var canSplit: Bool {
+            viewportSize.width >= ReviewPaneLayout.minimumSideBySideWidth(
+                isRegularSizeClass: horizontalSizeClass == .regular)
         }
 
         private func headerButton(
@@ -875,6 +791,7 @@
                     ForEach(MobileEditTool.allCases) { item in
                         Button {
                             isInfoPresented = false
+                            returnsAfterInformation = false
                             if item == .crop {
                                 viewModel.cancelWhiteBalanceSampling()
                                 viewModel.beginCrop()
@@ -1013,13 +930,9 @@
             .navigationBarBackButtonHidden(true)
             // In Crop the canvas is only a container, so VoiceOver reaches the crop frame.
             .accessibilityElement(children: canvasState.isCropToolActive ? .contain : .ignore)
-            .accessibilityIdentifier(
-                stage == .review ? "mobile-photo-review" : "mobile-photo-editor"
-            )
+            .accessibilityIdentifier("mobile-photo-editor")
             .accessibilityLabel(
-                canvasState.isCropToolActive
-                    ? "Crop canvas"
-                    : stage == .review ? "Photo review canvas" : "Photo editing canvas"
+                canvasState.isCropToolActive ? "Crop canvas" : "Photo editing canvas"
             )
             .accessibilityValue(canvasAccessibilityValue)
             // Crop turns zooming and swiping off.
@@ -1052,7 +965,7 @@
 
         /// A selected color part takes taps on the photo as samples.
         private var samplesMaskColor: Bool {
-            stage == .edit && tool == .masks && !canvasState.isCropToolActive && !showsOriginal
+            tool == .masks && !canvasState.isCropToolActive && !showsOriginal
                 && maskState.colorSamplingPart(in: viewModel) != nil
         }
 
@@ -1067,13 +980,13 @@
         }
 
         private var picksMixerColor: Bool {
-            stage == .edit && tool == .color && colorState.tab == .mixer
+            tool == .color && colorState.tab == .mixer
                 && !canvasState.isCropToolActive && !viewModel.whiteBalance.isSampling
                 && !showsOriginal
         }
 
         private var showsRetouch: Bool {
-            stage == .edit && tool == .retouch && showsCanvas && !canvasState.isCropToolActive
+            tool == .retouch && showsCanvas && !canvasState.isCropToolActive
                 && !showsOriginal && viewModel.sourceSize != .zero
         }
 
@@ -1113,13 +1026,13 @@
 
         /// Painting works for as long as Retouch is open.
         private func updateRetouchArming() {
-            let arms = stage == .edit && tool == .retouch && !canvasState.isCropToolActive
+            let arms = tool == .retouch && !canvasState.isCropToolActive
             guard arms != viewModel.retouchInteractionState.isArmed else { return }
             viewModel.retouchWorkflow.setArmed(arms)
         }
 
         private func showsMaskOverlays(in layout: ReviewPaneLayout) -> Bool {
-            stage == .edit && tool == .masks && showsCanvas && !layout.isSplit
+            tool == .masks && showsCanvas && !layout.isSplit
                 && !canvasState.isCropToolActive && !showsOriginal
         }
 
@@ -1180,7 +1093,7 @@
         }
 
         private func updateMaskingWorkspace() {
-            guard stage == .edit, tool == .masks else {
+            guard tool == .masks else {
                 viewModel.cancelMaskGesture()
                 viewModel.closeMaskingWorkspace()
                 return
@@ -1193,7 +1106,7 @@
         private func comparisonSurface(
             _ surface: PreviewSurface, label: String, paneSize: CGSize
         ) -> some View {
-            // Side by side is a Review presentation, so there is never a crop margin or overlay.
+            // Side by side is a comparison, so there is never a crop margin or overlay.
             ComparisonPanel(label: label) {
                 PreviewSurfaceView(
                     surface: surface,

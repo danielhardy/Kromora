@@ -1,7 +1,7 @@
 import Foundation
 
 /// Actions offered by the photo context menu in the Library grid and the Edit filmstrip.
-enum LibraryContextAction: Equatable, Sendable {
+enum LibraryContextAction: Hashable, Sendable {
     case openInEdit
     case copyImage
     case copyEditSettings

@@ -1,20 +1,17 @@
-import SwiftUI
 import XCTest
 
 @testable import KromoraKit
 
 /// The iPhone and iPad Library shell state (KRMA-1310, P2-06). The shell view itself is
 /// iOS-only and is exercised on the simulators; this covers the navigation state the
-/// shell and the shared grid agree on: quick-filter collections, the compact column,
+/// shell and the shared grid agree on: quick-filter collections, the full grid switch,
 /// and the touch selection-mode snapshot used for cancellation.
 @MainActor
 final class LibraryShellStateTests: XCTestCase {
-    func testTheShellOpensOnTheLibraryItselfAtACompactWidth() {
+    func testTheShellOpensOnAllPhotosWithThePreview() {
         let state = LibraryShellState()
         XCTAssertEqual(state.selection, .allPhotos)
-        XCTAssertEqual(
-            state.compactColumn, .detail,
-            "A compact width opens on the Library, not the collection list.")
+        XCTAssertFalse(state.showsFullGrid)
     }
 
     func testEveryCollectionHasADistinctTitleSymbolAndFlagFilter() {
@@ -43,17 +40,6 @@ final class LibraryShellStateTests: XCTestCase {
         let applied = LibraryShellState.Collection.picks.applying(to: filter)
         XCTAssertEqual(applied.flag, .picks)
         XCTAssertEqual(applied.rating, .minimum(3), "Rating survives a collection change.")
-    }
-
-    func testSelectionAndColumnChangeIndependentlyOfAnyLibrary() {
-        let state = LibraryShellState()
-        state.selection = .picks
-        state.compactColumn = .sidebar
-        XCTAssertEqual(state.selection, .picks)
-        XCTAssertEqual(state.compactColumn, .sidebar)
-        state.selection = nil
-        XCTAssertNil(
-            state.selection, "Deselecting is a layout change; the detail falls back to All Photos.")
     }
 
     /// Selection cancellation, at the state level the simulator UI test drives: entering

@@ -162,17 +162,25 @@ struct LibraryGridLayout: Sendable, Equatable {
     let maximumCellEdge: Double
     let spacing: Double
     let prefetchRows: Int
+    /// Space under each thumbnail; zero where nothing is written under a photo.
+    let captionHeight: Double
+    /// A set column count, for grids that choose columns by window shape rather than cell size.
+    let fixedColumns: Int?
 
     init(
         minimumCellEdge: Double = 200,
         maximumCellEdge: Double = 300,
         spacing: Double = 12,
-        prefetchRows: Int = 2
+        prefetchRows: Int = 2,
+        captionHeight: Double = LibraryGridLayout.captionBlock,
+        fixedColumns: Int? = nil
     ) {
         self.minimumCellEdge = max(1, minimumCellEdge)
         self.maximumCellEdge = max(self.minimumCellEdge, maximumCellEdge)
         self.spacing = max(0, spacing)
         self.prefetchRows = max(0, prefetchRows)
+        self.captionHeight = max(0, captionHeight)
+        self.fixedColumns = fixedColumns.map { max(1, $0) }
     }
 
     /// Fit as many columns as keep every cell at least `minimumCellEdge`, then divide the row
@@ -181,13 +189,18 @@ struct LibraryGridLayout: Sendable, Equatable {
     /// width the single column shrinks to fit.
     func metrics(for width: Double) -> Metrics {
         let available = max(0, width)
-        let columns = max(1, Int(((available + spacing) / (minimumCellEdge + spacing)).rounded(.down)))
+        let columns =
+            fixedColumns
+            ?? max(1, Int(((available + spacing) / (minimumCellEdge + spacing)).rounded(.down)))
         let stretched = (available - spacing * Double(columns - 1)) / Double(columns)
+        if fixedColumns != nil {
+            return Metrics(columns: columns, cellEdge: max(1, stretched))
+        }
         return Metrics(columns: columns, cellEdge: min(maximumCellEdge, max(1, stretched)))
     }
 
     func rowHeight(for metrics: Metrics) -> Double {
-        metrics.cellEdge + Self.captionBlock
+        metrics.cellEdge + captionHeight
     }
 
     /// The row containing an item index. The grid anchors its scroll position to a stable

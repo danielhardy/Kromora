@@ -7,18 +7,16 @@ import XCTest
 /// The suite launches the real `KromoraMobile` app on whichever simulator the destination
 /// names and asserts observable shell state: the shared Library grid opens the default
 /// library behind the window (an empty library shows the grid's empty state, not a
-/// placeholder), the collection list drives the flag filter, selection mode can be
-/// entered and cancelled, and rotation/resizing only rearranges the split. It runs on a
-/// phone and on an iPad with the same code, branching only where the layout differs (a
-/// compact width is a navigation stack, a regular width shows the sidebar beside the
-/// detail). The simulator container starts with no library, which is the point: opening
+/// placeholder), the floating bar drives the flag filter, selection mode can be
+/// entered and cancelled, and rotation/resizing only rearranges the Library. It runs on a
+/// phone and on an iPad with the same code. The simulator container starts with no library, which is the point: opening
 /// creates the default package there and nothing outside the container is touched.
 @MainActor
 final class KromoraMobileShellSmokeTests: XCTestCase {
     private enum Shell {
         static let emptyStateTitle = "No photos in this library"
         static let importButton = "Import photos…"
-        static let collections = ["All Photos", "Picks", "Rejected"]
+        static let collections = ["allPhotos", "picks", "rejected"]
         static let selectButton = "Select photos"
         static let cancelSelectionButton = "Cancel selection"
         static let doneSelectionButton = "Done selecting"
@@ -58,32 +56,14 @@ final class KromoraMobileShellSmokeTests: XCTestCase {
         XCTAssertTrue(app.staticTexts[Shell.emptyStateTitle].waitForExistence(timeout: 30))
         XCTAssertFalse(app.alerts.firstMatch.exists, "A launch error alert must not cover the library.")
 
-        if isPad {
-            // The system may initially collapse the split-view sidebar.
-            let showSidebar = app.buttons["Show Sidebar"]
-            if showSidebar.exists { showSidebar.tap() }
-            for title in Shell.collections {
-                XCTAssertTrue(
-                    app.staticTexts[title].waitForExistence(timeout: 5),
-                    "\(title) must be listed in the iPad sidebar.")
-            }
-        } else {
-            // A compact width opens on the Library; the collection list is one Back away.
-            let back = app.navigationBars.buttons.element(boundBy: 0)
+        for title in Shell.collections {
             XCTAssertTrue(
-                back.waitForExistence(timeout: 5),
-                "A compact width must offer a way back to the list.")
-            back.tap()
-            for title in Shell.collections {
-                XCTAssertTrue(
-                    app.staticTexts[title].waitForExistence(timeout: 5),
-                    "\(title) must be listed in the collection list.")
-            }
-            attachScreenshot(named: "collections-\(formFactor)")
+                app.buttons["mobile-library-collection-\(title)"].waitForExistence(timeout: 5),
+                "\(title) must be offered in the floating bar.")
         }
 
-        // Selecting a collection retitles the detail: it is a real flag filter now.
-        app.staticTexts["Picks"].tap()
+        // Selecting a collection retitles the Library: it is a real flag filter now.
+        app.buttons["mobile-library-collection-picks"].tap()
         XCTAssertTrue(app.navigationBars["Picks"].waitForExistence(timeout: 5))
         XCTAssertTrue(
             app.staticTexts[Shell.emptyStateTitle].exists,

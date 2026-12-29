@@ -35,8 +35,8 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             "Files import should add the generated fixture to the library.")
         XCTAssertFalse(app.alerts.firstMatch.exists, "Import must not present an error alert.")
 
-        choose("Pick", from: "Flag", on: photo)
-        choose("4 Stars", from: "Rating", on: photo)
+        choose("Pick", on: photo)
+        choose("4 Stars", on: photo)
         let culled = gridElement(
             containing: ["kromora-ui-test-import", "rated 4 of 5", "picked"])
         XCTAssertTrue(
@@ -68,24 +68,22 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         app.launch()
         let firstPhoto = gridElement(containing: ["kromora-ui-test-import-1"])
         XCTAssertTrue(firstPhoto.waitForExistence(timeout: 30), "First fixture should import.")
-        choose("Pick", from: "Flag", on: firstPhoto)
-        choose("4 Stars", from: "Rating", on: firstPhoto)
+        choose("Pick", on: firstPhoto)
+        choose("4 Stars", on: firstPhoto)
 
         let firstGridItem = gridElement(containing: ["rated 4 of 5", "picked"])
         XCTAssertTrue(
             firstGridItem.waitForExistence(timeout: 10), "Culling state should remain visible.")
         firstGridItem.tap()
-        XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
-        let review = element("mobile-photo-review")
-        XCTAssertTrue(review.waitForExistence(timeout: 10))
-        let initialState = try XCTUnwrap(review.value as? String)
+        assertPreviewShows("kromora-ui-test-import-1")
+        openPhotoInEditor()
+        let initialState = try XCTUnwrap(element("mobile-photo-editor").value as? String)
         XCTAssertTrue(
-            initialState.contains("asset "), "Review exposes the selected asset identity.")
+            initialState.contains("asset "), "The editor exposes the selected asset identity.")
         XCTAssertEqual(value(after: "revision ", in: initialState), "0", "Nothing is edited yet.")
         XCTAssertEqual(value(after: "exposure ", in: initialState), "0.0")
         let firstAsset = try XCTUnwrap(value(after: "asset ", in: initialState))
 
-        openPhotoInEditor()
         let initialEditorState = try XCTUnwrap(element("mobile-photo-editor").value as? String)
         XCTAssertFalse(app.buttons["mobile-edit-undo"].isEnabled)
         XCTAssertFalse(app.buttons["mobile-edit-redo"].isEnabled)
@@ -176,37 +174,19 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             containing: ["kromora-ui-test-import-1", "rated 4 of 5", "picked"])
         XCTAssertTrue(persisted.waitForExistence(timeout: 30), "Culling state survives relaunch.")
         persisted.tap()
-        XCTAssertTrue(app.buttons["Edit Photo"].waitForExistence(timeout: 10))
-        let reopenedReview = element("mobile-photo-review")
-        wait(
-            for: NSPredicate(format: "value CONTAINS %@", firstAsset), on: reopenedReview,
-            "Relaunch restores the selected asset.")
+        assertPreviewShows("kromora-ui-test-import-1")
         XCTAssertFalse(app.alerts.firstMatch.exists, "Relaunch must not present an error alert.")
-
-        wait(
-            for: NSPredicate(format: "value CONTAINS %@", "saved edit \(savedEdit),"),
-            on: reopenedReview, "Relaunch restores the same saved revision.")
-        let relaunchedState = try XCTUnwrap(reopenedReview.value as? String)
-        XCTAssertEqual(value(after: "exposure ", in: relaunchedState), editedExposure)
-        let relaunchedRevision = try XCTUnwrap(value(after: "revision ", in: relaunchedState))
-
-        app.buttons["mobile-review-before-after"].tap()
-        wait(
-            for: NSPredicate(format: "value CONTAINS %@", "Original"), on: reopenedReview,
-            "Compare presents the original frame.")
-        app.buttons["mobile-review-before-after"].tap()
-        wait(
-            for: NSPredicate(format: "value CONTAINS %@", "Edited"), on: reopenedReview,
-            "Compare returns to the edited frame.")
         openPhotoInEditor()
         let reopenedEditor = element("mobile-photo-editor")
         wait(
-            for: NSPredicate(format: "value CONTAINS %@", "exposure \(editedExposure),"),
-            on: reopenedEditor, "Compare leaves the edit value alone.")
-        let comparedState = try XCTUnwrap(reopenedEditor.value as? String)
-        XCTAssertEqual(value(after: "asset ", in: comparedState), firstAsset)
-        XCTAssertEqual(value(after: "revision ", in: comparedState), relaunchedRevision)
-        XCTAssertEqual(value(after: "saved edit ", in: comparedState), savedEdit)
+            for: NSPredicate(format: "value CONTAINS %@", "saved edit \(savedEdit),"),
+            on: reopenedEditor, "Relaunch restores the same saved revision.")
+        let relaunchedState = try XCTUnwrap(reopenedEditor.value as? String)
+        XCTAssertEqual(value(after: "asset ", in: relaunchedState), firstAsset)
+        XCTAssertEqual(value(after: "exposure ", in: relaunchedState), editedExposure)
+        let relaunchedRevision = try XCTUnwrap(value(after: "revision ", in: relaunchedState))
+        XCTAssertTrue(
+            app.buttons["mobile-editor-compare"].exists, "Compare is available in the editor.")
         chooseShareAction("Export Photo")
         let prepare = app.buttons["Prepare"]
         XCTAssertTrue(prepare.waitForExistence(timeout: 10))
@@ -244,7 +224,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         return text[range.upperBound...].split(separator: ",", maxSplits: 1).first.map(String.init)
     }
 
-    func testLibraryReviewEditAndBackRestoresSelection() throws {
+    func testLibraryPreviewEditAndBackRestoresSelection() throws {
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 48))
         let image = renderer.image { context in
             UIColor.systemIndigo.setFill()
@@ -260,61 +240,36 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         let photo = gridElement(containing: ["kromora-ui-test-import"])
         XCTAssertTrue(photo.waitForExistence(timeout: 30))
         photo.tap()
-        let edit = app.buttons["Edit Photo"]
+        assertPreviewShows("kromora-ui-test-import")
+        attachScreenshot(named: "library-preview")
+
+        app.buttons["Show Full Grid"].tap()
+        XCTAssertTrue(element("library-preview").waitForNonExistence(timeout: 5))
+        attachScreenshot(named: "library-full-grid")
+        app.buttons["Show Preview"].tap()
+        assertPreviewShows("kromora-ui-test-import")
+
+        photo.press(forDuration: 1)
+        XCTAssertTrue(app.collectionViews.buttons["Edit"].waitForExistence(timeout: 5))
+        attachScreenshot(named: "library-hold-menu")
+        app.collectionViews.buttons["Info"].tap()
         XCTAssertTrue(
-            edit.waitForExistence(timeout: 10),
-            "Opening a photo enters Review and exposes the Edit action.")
-        let information = app.buttons["Photo information"]
-        XCTAssertTrue(information.exists, "Review exposes current-photo information.")
-        information.tap()
-        XCTAssertTrue(
-            app.descendants(matching: .any)["review-photo-information"]
-                .waitForExistence(timeout: 5),
-            "The Info pane presents metadata and the current histogram state.")
+            element("review-photo-information").waitForExistence(timeout: 10),
+            "Info presents metadata and the current histogram state.")
         XCTAssertTrue(
             element("Current photo color histogram").waitForExistence(timeout: 10),
             "Opening Information computes the histogram of the current photo.")
         app.buttons["info-close"].tap()
+        XCTAssertTrue(
+            photo.waitForExistence(timeout: 10), "Closing Info returns to the Library.")
+
+        openPhotoInEditor()
         defer { XCUIDevice.shared.orientation = .portrait }
         XCUIDevice.shared.orientation = .landscapeLeft
-        let sideBySide = app.buttons["mobile-review-side-by-side"]
-        XCTAssertTrue(sideBySide.waitForExistence(timeout: 5))
-        let canvas = element("mobile-photo-review")
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            XCTAssertTrue(sideBySide.isEnabled, "A landscape iPad canvas is wide enough to split.")
-        }
-        if sideBySide.isEnabled {
-            sideBySide.tap()
-            wait(
-                for: NSPredicate(format: "value CONTAINS %@", "side by side"), on: canvas,
-                "Sufficient canvas width presents Original and Edited together.")
-        }
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            XCTAssertTrue(
-                app.buttons["mobile-filmstrip-0"].waitForExistence(timeout: 5),
-                "Rotation preserves the regular-width filmstrip and selected photo.")
-            XCTAssertTrue(
-                app.descendants(matching: .any)["review-photo-information"].exists,
-                "Rotation preserves the current Info and histogram pane.")
-            attachScreenshot(named: "workspace-review-landscape")
-        }
-        let comparison = app.buttons["mobile-review-before-after"]
-        XCTAssertTrue(comparison.exists, "Review always exposes the single-photo comparison.")
-        comparison.tap()
-        wait(
-            for: NSPredicate(format: "value CONTAINS %@", ", Original, "), on: canvas,
-            "Before/after switches the presented frame without leaving Review.")
-        XCTAssertTrue(app.buttons["Show Edited"].exists)
-        openPhotoInEditor()
-        XCTAssertTrue(
-            app.buttons["mobile-tool-light"].waitForExistence(timeout: 10),
-            "Review hands off to Edit without opening another document.")
-        wait(
-            for: NSPredicate(format: "value CONTAINS %@", ", Edited, "),
-            on: element("mobile-photo-editor"),
-            "Leaving Review dismisses the comparison, so Edit shows the edited photo.")
+        XCTAssertTrue(app.buttons["mobile-tool-light"].waitForExistence(timeout: 10))
         attachScreenshot(named: "workspace-edit-landscape-light")
         if UIDevice.current.userInterfaceIdiom == .pad {
+            XCTAssertTrue(app.buttons["mobile-filmstrip-0"].waitForExistence(timeout: 5))
             let compare = app.buttons["mobile-editor-compare"]
             compare.press(forDuration: 1.2)
             let split = app.buttons["Side by Side"]
@@ -330,20 +285,15 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
                 for: NSPredicate(format: "value CONTAINS %@", ", Edited, "),
                 on: element("mobile-photo-editor"),
                 "A tap on compare returns to the single edited photo.")
-            app.buttons["mobile-tool-color"].tap()
-            attachScreenshot(named: "workspace-edit-landscape-color")
-            app.buttons["mobile-tool-light"].tap()
-            XCUIDevice.shared.orientation = .portrait
-            XCTAssertTrue(app.buttons["mobile-tool-light"].waitForExistence(timeout: 5))
-            attachScreenshot(named: "workspace-edit-portrait")
         }
 
-        let back = app.buttons["Library"]
-        XCTAssertTrue(back.waitForExistence(timeout: 5))
-        back.tap()
+        app.buttons["Library"].tap()
         XCTAssertTrue(
             photo.waitForExistence(timeout: 10),
             "Returning from Edit restores the selected photo in the Library.")
+        XCTAssertTrue(photo.isSelected)
+        assertPreviewShows("kromora-ui-test-import")
+        attachScreenshot(named: "library-preview-landscape")
     }
 
     func testEditorHistogramOpensInformationWithHistoryAndVirtualCopies() throws {
@@ -1035,7 +985,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
 
     /// Two generated photos: swipe and buttons step between them, a zoomed photo keeps the drag,
     /// rotation keeps the photo and zoom, and Edit and back keep the same selection.
-    func testReviewNavigationGesturesAndRotation() throws {
+    func testPreviewFollowsTapsAndEditorNavigationSurvivesRotation() throws {
         let library = ["-kromora-ui-test-library", UUID().uuidString]
         for (index, color) in [UIColor.systemIndigo, UIColor.systemOrange].enumerated() {
             let size = CGSize(width: 640, height: 480)
@@ -1056,65 +1006,55 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         }
         defer { XCUIDevice.shared.orientation = .portrait }
 
-        let librarySidebar = app.descendants(matching: .any)["mobile-library-collection-allPhotos"]
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            let showSidebar = app.buttons["Show Sidebar"]
-            if showSidebar.exists { showSidebar.tap() }
-            XCTAssertTrue(librarySidebar.waitForExistence(timeout: 5))
+        let one = gridElement(containing: ["kromora-ui-test-import-1"])
+        let firstName = "kromora-ui-test-import-1"
+        // Each launch imports one fixture numbered 1, so the two are told apart by position.
+        let photos = app.descendants(matching: .any).matching(
+            NSPredicate(
+                format: "label CONTAINS %@ AND NOT identifier BEGINSWITH %@",
+                "kromora-ui-test-import", "library-preview"))
+        XCTAssertTrue(one.waitForExistence(timeout: 10))
+        let secondName = try XCTUnwrap(
+            photos.allElementsBoundByIndex.map(\.label)
+                .map { String($0.prefix { $0 != "," }) }.first { $0 != firstName })
+        let two = gridElement(containing: [secondName])
+        for _ in 0..<2 {
+            two.tap()
+            one.tap()
         }
-        gridElement(containing: ["kromora-ui-test-import"]).tap()
-        let canvas = element("mobile-photo-review")
-        XCTAssertTrue(canvas.waitForExistence(timeout: 10))
-        let next = app.buttons["Next Photo"]
-        let previous = app.buttons["Previous Photo"]
+        two.tap()
+        assertPreviewShows(secondName)
+        one.tap()
+        assertPreviewShows(firstName)
+
+        openPhotoInEditor()
+        let canvas = element("mobile-photo-editor")
         let fitted = NSPredicate(format: "value ENDSWITH %@", ", Fit")
         wait(for: fitted, on: canvas, "The opened photo should be presented at Fit.")
-        XCTAssertFalse(previous.isEnabled, "The first photo has no predecessor.")
-        XCTAssertTrue(next.isEnabled)
+        let firstAsset = try XCTUnwrap(value(after: "asset ", in: canvas.value as? String ?? ""))
 
         canvas.swipeLeft()
-        wait(for: NSPredicate(format: "isEnabled == true"), on: previous, "A swipe steps forward.")
-        XCTAssertFalse(next.isEnabled, "The second photo is the last one.")
-        previous.tap()
-        wait(for: NSPredicate(format: "isEnabled == false"), on: previous, "Previous steps back.")
+        wait(
+            for: NSPredicate(format: "NOT value CONTAINS %@", firstAsset), on: canvas,
+            "A swipe steps forward.")
+        canvas.swipeRight()
+        wait(
+            for: NSPredicate(format: "value CONTAINS %@", firstAsset), on: canvas,
+            "A swipe back returns.")
 
         wait(for: fitted, on: canvas, "The photo is presented again.")
         canvas.doubleTap()
         let zoomed = NSPredicate(format: "value ENDSWITH %@", "of Fit")
         wait(for: zoomed, on: canvas, "A double tap inspects the photo.")
-        canvas.swipeLeft()
-        XCTAssertFalse(previous.isEnabled, "A drag over a zoomed photo pans instead of stepping.")
 
         XCUIDevice.shared.orientation = .landscapeLeft
         wait(for: zoomed, on: canvas, "Rotation keeps the photo and its zoom.")
-        XCTAssertFalse(previous.isEnabled, "Rotation keeps the selection.")
-
-        openPhotoInEditor()
-        let editor = element("mobile-photo-editor")
-        wait(for: zoomed, on: editor, "The Edit transition keeps the photo and its zoom.")
-        editor.doubleTap()
-        wait(for: fitted, on: editor, "A double tap fits the whole photo.")
-        editor.doubleTap()
-        wait(for: zoomed, on: editor, "Inspect zooms the editor canvas.")
-
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            chooseTool("Color")
-            let sidebar = app.buttons["mobile-toggle-sidebar"]
-            XCTAssertTrue(sidebar.waitForExistence(timeout: 5))
-            sidebar.tap()
-            wait(for: zoomed, on: editor, "Showing the sidebar keeps zoom and selection.")
-            XCTAssertTrue(app.buttons["Color"].isSelected)
-            sidebar.tap()
-            wait(for: zoomed, on: editor, "Hiding the sidebar keeps zoom and selection.")
-            XCTAssertTrue(app.buttons["Color"].isSelected)
-        }
+        canvas.doubleTap()
+        wait(for: fitted, on: canvas, "A double tap fits the whole photo.")
 
         app.buttons["Library"].tap()
-        XCTAssertTrue(
-            gridElement(containing: ["kromora-ui-test-import"]).waitForExistence(timeout: 10))
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            XCTAssertTrue(librarySidebar.waitForExistence(timeout: 5), "Returning restores the Library sidebar.")
-        }
+        XCTAssertTrue(one.waitForExistence(timeout: 10))
+        XCTAssertTrue(one.isSelected, "The selection survives the editor.")
         XCTAssertFalse(app.alerts.firstMatch.exists, "Navigation must not present an error.")
     }
 
@@ -1714,18 +1654,22 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             NSCompoundPredicate(
                 andPredicateWithSubpredicates: fragments.map {
                     NSPredicate(format: "label CONTAINS %@", $0)
-                })
+                } + [NSPredicate(format: "NOT identifier BEGINSWITH %@", "library-preview")])
         ).firstMatch
     }
 
-    private func choose(_ action: String, from menu: String, on photo: XCUIElement) {
+    private func choose(_ action: String, on photo: XCUIElement) {
         photo.press(forDuration: 1)
-        let menuButton = app.buttons[menu]
-        XCTAssertTrue(menuButton.waitForExistence(timeout: 5), "Missing context menu \(menu)")
-        menuButton.tap()
-        // The culling bar has its own Pick button, so look only inside the presented menu.
+        // The preview row has its own Pick button, so look only inside the presented menu.
         let actionButton = app.collectionViews.buttons[action]
         XCTAssertTrue(actionButton.waitForExistence(timeout: 5), "Missing action \(action)")
         actionButton.tap()
+    }
+
+    private func assertPreviewShows(_ name: String) {
+        let preview = element("library-preview")
+        wait(
+            for: NSPredicate(format: "label BEGINSWITH %@ AND value == %@", name, "Ready"),
+            on: preview, "The preview shows the tapped photo.")
     }
 }

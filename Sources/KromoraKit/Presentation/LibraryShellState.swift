@@ -1,18 +1,17 @@
 import Observation
-import SwiftUI
 
 /// Navigation state of the iPhone and iPad Library shell (P2-06).
 ///
 /// Layout and touch-selection state live here; the library, its query, and its selection
-/// authority stay in `AppViewModel`/`ImageCollection`. The sidebar collections are quick
-/// flag filters over the same `LibraryFilter` the grid header edits, so the sidebar and
-/// the header can never disagree about which photos are shown. Rotation and iPad window
-/// resizing change only `compactColumn`'s presentation: the selection, the query, and
-/// the scroll anchor (in the grid, by stable asset ID) are untouched by the shell.
+/// authority stay in `AppViewModel`/`ImageCollection`. The All, Picks and Rejected
+/// collections are quick flag filters over the same `LibraryFilter` the filter sheet edits,
+/// so the two can never disagree about which photos are shown. Rotation and iPad window
+/// resizing leave the selection, the query and the scroll anchor (in the grid, by stable
+/// asset ID) untouched.
 @MainActor
 @Observable
 final class LibraryShellState {
-    /// The sidebar quick filters. Each maps to one `LibraryFlagFilter` value; the rating,
+    /// The quick filters. Each maps to one `LibraryFlagFilter` value; the rating,
     /// facet, search, and sort dimensions of the query are not the sidebar's to reset.
     enum Collection: String, CaseIterable, Identifiable {
         case allPhotos
@@ -67,9 +66,8 @@ final class LibraryShellState {
     }
 
     var selection: Collection? = .allPhotos
-    /// The column a compact width (iPhone, or a narrow iPad window) presents. It opens on the Library
-    /// itself; the collection list is one Back away.
-    var compactColumn: NavigationSplitViewColumn = .detail
+    /// The grid fills the window, without the preview.
+    var showsFullGrid = false
 
     /// The selection active when touch selection mode was entered, held so Cancel can
     /// put it back by stable asset ID. `nil` outside selection mode.

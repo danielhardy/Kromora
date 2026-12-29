@@ -123,6 +123,7 @@
 				LibraryIDLookupPerformanceTests.swift,
 				LibraryOpenTests.swift,
 				LibraryPhotoPromiseTests.swift,
+				LibraryPreviewPlanTests.swift,
 				LibraryScaleRegressionPerformanceTests.swift,
 				LibraryScanPerformanceTests.swift,
 				LibrarySelectAllTests.swift,

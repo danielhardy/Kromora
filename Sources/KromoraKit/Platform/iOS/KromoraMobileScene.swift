@@ -20,16 +20,13 @@
         }
     }
 
-    /// The adaptive Library (P2-06): the shared Mac grid, facet sidebar, and filter
-    /// controls in a `NavigationSplitView` — a collection list beside the grid on a
-    /// regular width, a navigation stack on a compact one. This view is layout and
-    /// touch glue only: the grid, query, selection, and deletion owners are the shared
-    /// ones, and the mobile editor surface that an open hands off to arrives in P3.
+    /// The two places of the mobile app: the Library and the editor. This view is layout and
+    /// touch glue only: the grid, query, selection, and deletion owners are the shared ones.
     ///
     /// Opening the library is this shell's job now: mounting it calls `AppLaunch.open()`
     /// once, which builds the one composition root and starts the package open behind
-    /// the window, exactly as the Mac root does. Rotating or resizing only rearranges
-    /// the split; the grid stays mounted, so its scroll anchor and selection survive.
+    /// the window, exactly as the Mac root does. Rotating or resizing only rearranges the
+    /// Library; the grid stays mounted, so its scroll anchor and selection survive.
     @MainActor
     struct MobileLibraryShellView: View {
         /// The process-wide composition root, held so the shell and the grid share one owner.
@@ -40,27 +37,14 @@
         @State private var isManagingLibraries = false
         @State private var isChoosingFiles = false
         @State private var mobileStage: MobileStage = .library
-        @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
-        @State private var libraryColumnVisibility: NavigationSplitViewVisibility = .automatic
+        @State private var editorShowsInformation = false
         @State private var batchExportPresentation: BatchExportPresentation?
         #if DEBUG
             @State private var didRunUITestImport = false
         #endif
 
         var body: some View {
-            @Bindable var state = state
-            NavigationSplitView(
-                columnVisibility: $columnVisibility, preferredCompactColumn: $state.compactColumn
-            ) {
-                List(LibraryShellState.Collection.allCases, selection: $state.selection) {
-                    collection in
-                    NavigationLink(value: collection) {
-                        Label(collection.title, systemImage: collection.symbol)
-                    }
-                    .accessibilityIdentifier("mobile-library-collection-\(collection.rawValue)")
-                }
-                .navigationTitle("Library")
-            } detail: {
+            NavigationStack {
                 if let viewModel = launch.viewModel {
                     libraryDetail(viewModel: viewModel)
                         .id(ObjectIdentifier(viewModel))
@@ -96,23 +80,6 @@
                 } else {
                     ProgressView("Opening library…")
                         .task { launch.open() }
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        isManagingLibraries = true
-                    } label: {
-                        Label("Manage Libraries", systemImage: "books.vertical")
-                    }
-                }
-            }
-            .onChange(of: mobileStage) { previous, current in
-                if previous == .library && current != .library {
-                    libraryColumnVisibility = columnVisibility
-                    columnVisibility = .detailOnly
-                } else if current == .library && previous != .library {
-                    columnVisibility = libraryColumnVisibility
                 }
             }
             // Another library has its own composition and selection; it opens on its grid.
@@ -215,72 +182,33 @@
 
         @ViewBuilder
         private func libraryDetail(viewModel: AppViewModel) -> some View {
-            @Bindable var state = state
             Group {
                 switch mobileStage {
                 case .library:
-                    LibraryGridView(
-                        collection: viewModel.collection,
-                        viewModel: viewModel,
-                        onOpen: { assetID in
-                            viewModel.openLibraryImageForEditing(assetID: assetID)
-                            // A refused open reports its own error and stays in the Library.
-                            guard viewModel.navigation.isEdit,
-                                viewModel.collection.selectedItem?.id == assetID
-                            else { return }
-                            mobileStage = .review
+                    MobileLibraryView(
+                        viewModel: viewModel, state: state, searchText: $searchText,
+                        onOpen: { open($0, viewModel: viewModel) },
+                        onInfo: { open($0, viewModel: viewModel, showsInformation: true) },
+                        onExportSelection: {
+                            batchExportPresentation = BatchExportPresentation(
+                                request: viewModel.selectedBatchExportRequest)
                         },
-                        isSelectionMode: state.isSelectionMode
-                    )
-                    .navigationTitle((state.selection ?? .allPhotos).title)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .searchable(text: $searchText, prompt: "Search photos")
-                    .onChange(of: searchText) { _, newText in
-                        viewModel.setPortableSearch(newText)
-                    }
-                    .toolbar {
-                        selectionModeToolbar(viewModel: viewModel)
-                        sortToolbar(viewModel: viewModel)
-                        ToolbarItem(placement: .primaryAction) {
-                            Button {
-                                viewModel.importFromPhotos()
-                            } label: {
-                                Label("Import from Photos", systemImage: "photo.badge.plus")
-                            }
-                            .disabled(!viewModel.canImportIntoPortableLibrary)
-                        }
-                        ToolbarItem(placement: .primaryAction) {
-                            Menu {
-                                Button("Choose Folder…", systemImage: "folder") {
-                                    isChoosingFiles = true
-                                }
-                                Button("Refresh Removable Media", systemImage: "externaldrive") {
-                                    viewModel.refreshRemovableMedia()
-                                }
-                                .disabled(!viewModel.canImportIntoPortableLibrary)
-                            } label: {
-                                Label("Import from Files", systemImage: "folder.badge.plus")
-                            }
-                            .disabled(!viewModel.canImportIntoPortableLibrary)
-                        }
-                    }
-                case .review, .edit:
-                    MobileReviewEditorView(viewModel: viewModel, stage: $mobileStage, toggleSidebar: {
-                        columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
-                    }) {
+                        onChooseFiles: { isChoosingFiles = true },
+                        onManageLibraries: { isManagingLibraries = true })
+                case .edit:
+                    MobileEditorView(
+                        viewModel: viewModel, showsInformation: editorShowsInformation
+                    ) {
                         returnToLibrary(viewModel: viewModel)
                     }
                 }
             }
-            // The sidebar stays usable beside Review and Edit on a regular width, so these observe
-            // from the always-mounted container: choosing a collection shows its grid.
             .onChange(of: state.selection) { _, newSelection in
                 guard let newSelection else { return }
                 applyCollection(newSelection, viewModel: viewModel)
-                if mobileStage != .library { returnToLibrary(viewModel: viewModel) }
             }
             .onChange(of: viewModel.libraryPresentation.query.filter.flag) { _, flag in
-                // The header's flag picker and the sidebar are two views of one filter.
+                // The filter sheet's flag picker and the floating bar are two views of one filter.
                 state.selection = LibraryShellState.Collection(flagFilter: flag)
             }
             .alert(
@@ -320,6 +248,18 @@
             }
         }
 
+        private func open(
+            _ assetID: PhotoAssetID, viewModel: AppViewModel, showsInformation: Bool = false
+        ) {
+            viewModel.openLibraryImageForEditing(assetID: assetID)
+            // A refused open reports its own error and stays in the Library.
+            guard viewModel.navigation.isEdit,
+                viewModel.collection.selectedItem?.id == assetID
+            else { return }
+            editorShowsInformation = showsInformation
+            mobileStage = .edit
+        }
+
         private func returnToLibrary(viewModel: AppViewModel) {
             _ = viewModel.navigate(to: .grid)
             mobileStage = .library
@@ -339,7 +279,7 @@
             )
         }
 
-        /// The sidebar collections are quick flag filters over the portable query; without
+        /// The collections are quick flag filters over the portable query; without
         /// a bound package they set the collection's own filter, as the header does.
         private func applyCollection(
             _ collection: LibraryShellState.Collection, viewModel: AppViewModel
@@ -350,82 +290,6 @@
                     collection.applying(to: viewModel.libraryPresentation.query.filter))
             } else {
                 collectionModel.setFilter(collection.applying(to: collectionModel.filter))
-            }
-        }
-
-        @ToolbarContentBuilder
-        private func selectionModeToolbar(viewModel: AppViewModel) -> some ToolbarContent {
-            if state.isSelectionMode {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Export Selection", systemImage: "square.and.arrow.up") {
-                        batchExportPresentation = BatchExportPresentation(
-                            request: viewModel.selectedBatchExportRequest)
-                    }
-                    .disabled(viewModel.isExporting || viewModel.collection.selectedAssetIDs.isEmpty)
-                    .accessibilityIdentifier("mobile-batch-export")
-                }
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", role: .destructive) {
-                        if let snapshot = state.cancelSelectionMode() {
-                            viewModel.restoreLibrarySelection(snapshot)
-                        }
-                    }
-                    .accessibilityLabel("Cancel selection")
-                    .accessibilityHint("Leave selection mode and restore the previous selection")
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { state.endSelectionMode() }
-                        .accessibilityLabel("Done selecting")
-                }
-            } else {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Select") {
-                        state.beginSelectionMode(current: viewModel.collection.selection)
-                    }
-                    .accessibilityLabel("Select photos")
-                    .accessibilityHint("Show selection controls: tap photos to add or remove them")
-                }
-            }
-        }
-
-        @ToolbarContentBuilder
-        private func sortToolbar(viewModel: AppViewModel) -> some ToolbarContent {
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    sortOption(
-                        "Name", sort: .displayNameAscending, viewModel: viewModel)
-                    sortOption(
-                        "Newest Capture", sort: .captureDateDescending, viewModel: viewModel)
-                    sortOption(
-                        "Highest Rated", sort: .ratingDescending, viewModel: viewModel)
-                } label: {
-                    Label("Sort", systemImage: "arrow.up.arrow.down")
-                }
-                .accessibilityLabel("Sort order")
-                .accessibilityValue(sortDescription(viewModel.libraryPresentation.query.sort))
-            }
-        }
-
-        @ViewBuilder
-        private func sortOption(
-            _ title: String, sort: LibraryQuerySort, viewModel: AppViewModel
-        ) -> some View {
-            let isCurrent = viewModel.libraryPresentation.query.sort == sort
-            Button {
-                viewModel.setPortableSort(sort)
-            } label: {
-                Label(title, systemImage: isCurrent ? "checkmark" : "")
-            }
-            .accessibilityLabel(title)
-            .accessibilityValue(isCurrent ? "Selected" : "Not selected")
-        }
-
-        private func sortDescription(_ sort: LibraryQuerySort) -> String {
-            switch sort {
-            case .displayNameAscending: "Name"
-            case .captureDateDescending: "Newest Capture"
-            case .ratingDescending: "Highest Rated"
-            default: "\(sort.key.rawValue), \(sort.direction.rawValue)"
             }
         }
     }

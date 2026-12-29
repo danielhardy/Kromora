@@ -434,7 +434,7 @@ final class EditedThumbnailCoordinator {
         }
     }
 
-    private static func sourceRequest(for item: ImageCollection.Item) -> ImageSource.Request? {
+    static func sourceRequest(for item: ImageCollection.Item) -> ImageSource.Request? {
         if let url = item.url {
             return ImageSource.Request(
                 url: url, nativeExtent: item.thumbnailNativeExtent,

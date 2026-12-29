@@ -22,9 +22,13 @@ struct LibraryGridView: View {
     /// replacing it. The Mac grid never sets this — its Command/Shift clicks carry the
     /// modifiers directly — so the flag defaults off and Mac interaction is unchanged.
     var isSelectionMode = false
+    /// Cell size, caption space and chrome. The default is the Mac grid.
+    var style = LibraryGridStyle.standard
+    /// Touch only: the hold menu's Info action.
+    var onInfo: (PhotoAssetID) -> Void = { _ in }
 
-    private let layout = LibraryGridLayout()
-    private let contentPadding: Double = 16
+    private var layout: LibraryGridLayout { style.layout }
+    private var contentPadding: Double { style.contentPadding }
     @SceneStorage("libraryFacetSidebarPresented") private var isFacetSidebarPresented = false
     /// Scroll anchor: the stable ID of the first photo in the topmost visible row. Only
     /// changes when the viewport crosses a row boundary, so scrolling inside a row never
@@ -47,41 +51,9 @@ struct LibraryGridView: View {
             current: anchoredAssetID, persistedRaw: persistedAnchorAssetIDRaw)
 
         return VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                CullingBarView(viewModel: viewModel, collection: collection)
-                Divider()
-                    .frame(height: 28)
-                if collection.isPortableWindowed {
-                    LibraryFacetToolbarControls(
-                        viewModel: viewModel, isSidebarPresented: $isFacetSidebarPresented)
-                    Divider()
-                        .frame(height: 28)
-                }
-                Button(role: .destructive) {
-                    viewModel.requestDeleteSelectedLibraryItems()
-                } label: {
-                    Label("Delete", systemImage: "trash")
-                }
-                .neutralActionButton()
-                .help("Remove the selected photo(s) from the Library (Delete)")
-                #if os(macOS)
-                    .accessibilityHint(
-                        "Move managed originals to the macOS Trash; keep referenced originals"
-                    )
-                #else
-                    .accessibilityHint(
-                        "Move managed originals to Recently Deleted; keep referenced originals"
-                    )
-                #endif
-                // `deletionCandidates` copies asset names for the confirmation sheet. The
-                // button only needs to know whether a selection exists.
-                .disabled(
-                    collection.selection.selectedIDs.isEmpty && collection.selection.activeID == nil
-                )
-                .padding(.horizontal, 12)
+            if style.showsHeader {
+                header
             }
-            .background(KromoraTheme.secondaryChrome)
-            Divider()
             LibraryImportProgressBar(viewModel: viewModel)
             HStack(spacing: 0) {
                 GeometryReader { geometry in
@@ -128,6 +100,8 @@ struct LibraryGridView: View {
                                             onSelect: select(id:flags:),
                                             onOpen: onOpen,
                                             isSelectionMode: isSelectionMode,
+                                            cellStyle: style.cellStyle,
+                                            onInfo: onInfo,
                                             viewModel: viewModel,
                                             onAppearIndex: {
                                                 viewModel.loadMorePortableIfNeeded(currentIndex: $0)
@@ -136,6 +110,7 @@ struct LibraryGridView: View {
                                     }
                                 }
                                 .padding(CGFloat(contentPadding))
+                                .padding(.bottom, CGFloat(style.bottomInset))
                                 .frame(
                                     maxWidth: .infinity,
                                     minHeight: geometry.size.height,
@@ -237,6 +212,45 @@ struct LibraryGridView: View {
                     .padding(12)
             }
         }
+    }
+
+    @ViewBuilder
+    private var header: some View {
+        HStack(spacing: 0) {
+            CullingBarView(viewModel: viewModel, collection: collection)
+            Divider()
+                .frame(height: 28)
+            if collection.isPortableWindowed {
+                LibraryFacetToolbarControls(
+                    viewModel: viewModel, isSidebarPresented: $isFacetSidebarPresented)
+                Divider()
+                    .frame(height: 28)
+            }
+            Button(role: .destructive) {
+                viewModel.requestDeleteSelectedLibraryItems()
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+            .neutralActionButton()
+            .help("Remove the selected photo(s) from the Library (Delete)")
+            #if os(macOS)
+                .accessibilityHint(
+                    "Move managed originals to the macOS Trash; keep referenced originals"
+                )
+            #else
+                .accessibilityHint(
+                    "Move managed originals to Recently Deleted; keep referenced originals"
+                )
+            #endif
+            // `deletionCandidates` copies asset names for the confirmation sheet. The
+            // button only needs to know whether a selection exists.
+            .disabled(
+                collection.selection.selectedIDs.isEmpty && collection.selection.activeID == nil
+            )
+            .padding(.horizontal, 12)
+        }
+        .background(KromoraTheme.secondaryChrome)
+        Divider()
     }
 
     private func restorePersistedAnchor(
@@ -445,6 +459,8 @@ private struct LibraryGridRow: View {
     let onSelect: (PhotoAssetID, EventModifiers) -> Void
     let onOpen: (PhotoAssetID) -> Void
     var isSelectionMode = false
+    var cellStyle = LibraryGridCell.Style.captioned
+    var onInfo: (PhotoAssetID) -> Void = { _ in }
     let viewModel: AppViewModel
     var onAppearIndex: ((Int) -> Void)? = nil
 
@@ -458,7 +474,8 @@ private struct LibraryGridRow: View {
                         settings: settings,
                         isSelected: collection.selection.selectedIDs.contains(item.id),
                         isActive: collection.selection.activeID == item.id,
-                        edge: cellEdge
+                        edge: cellEdge,
+                        style: cellStyle
                     )
                     .frame(width: CGFloat(cellEdge))
                     .onAppear {
@@ -520,18 +537,26 @@ private struct LibraryGridRow: View {
                         }
                     #endif
                     #if os(iOS)
-                        // A normal touch opens Review after selecting the stable asset ID.
+                        // A touch selects, which updates the preview; Edit opens the editor.
                         // Selection mode keeps the explicit multi-select toggle behavior.
                         .onTapGesture {
-                            if isSelectionMode {
-                                onSelect(item.id, [.command])
-                            } else {
-                                onOpen(item.id)
-                            }
+                            onSelect(item.id, isSelectionMode ? [.command] : [])
                         }
+                        .contextMenu {
+                            PhotoActionMenu(
+                                viewModel: viewModel, photoID: item.id,
+                                onEdit: { onOpen(item.id) }, onInfo: { onInfo(item.id) })
+                        }
+                        .accessibilityAction {
+                            onSelect(item.id, isSelectionMode ? [.command] : [])
+                        }
+                        .accessibilityAction(named: "Edit") { onOpen(item.id) }
+                    #else
+                        .contextMenu {
+                            LibraryContextMenuItems(viewModel: viewModel, photoID: item.id)
+                        }
+                        .accessibilityAction { onOpen(item.id) }
                     #endif
-                    .contextMenu { LibraryContextMenuItems(viewModel: viewModel, photoID: item.id) }
-                    .accessibilityAction { onOpen(item.id) }
                     .accessibilityAddTraits(
                         collection.selection.selectedIDs.contains(item.id) ? .isSelected : []
                     )
@@ -539,7 +564,8 @@ private struct LibraryGridRow: View {
                         .accessibilityHint("Double-click to edit")
                     #else
                         .accessibilityHint(
-                            isSelectionMode ? "Tap to toggle selection" : "Tap to review this photo"
+                            isSelectionMode
+                                ? "Tap to toggle selection" : "Tap to preview this photo"
                         )
                         .accessibilityLabel(
                             LibraryGridCell.accessibilityLabel(
@@ -600,146 +626,5 @@ private struct LibraryEmptyState: View {
         }
         .foregroundStyle(.secondary)
         .accessibilityElement(children: .combine)
-    }
-}
-
-struct LibraryGridCell: View {
-    @Bindable var item: ImageCollection.Item
-    let settings: KromoraSettings
-    let isSelected: Bool
-    let isActive: Bool
-    let edge: Double
-
-    /// The VoiceOver label for a touch cell: the photo's name plus the state the badges
-    /// show visually, so rating and flag are spoken with the photo they belong to rather
-    /// than as loose elements. Pure so the simulator tests can pin the wording.
-    static func accessibilityLabel(
-        displayName: String,
-        rating: Int,
-        flag: PhotoFlag,
-        isSelected: Bool,
-        isActive: Bool,
-        isSelectionMode: Bool
-    ) -> String {
-        var parts = [displayName]
-        if rating > 0 { parts.append("rated \(rating) of 5") }
-        switch flag {
-        case .pick: parts.append("picked")
-        case .reject: parts.append("rejected")
-        case .none: break
-        }
-        if isActive {
-            parts.append("current photo")
-        } else if isSelected {
-            parts.append("selected")
-        }
-        if isSelectionMode {
-            parts.append(isSelected ? "tap to deselect" : "tap to select")
-        }
-        return parts.joined(separator: ", ")
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            thumbnail
-                .frame(width: CGFloat(edge), height: CGFloat(edge))
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                .opacity(item.asset.flag == .reject ? 0.35 : 1)
-                .overlay(alignment: .topLeading) {
-                    if item.asset.flag == .reject {
-                        Label("Rejected", systemImage: "xmark.circle.fill")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 4)
-                            .background(.red.opacity(0.9), in: Capsule())
-                            .padding(7)
-                    }
-                }
-                .overlay {
-                    if isActive || isSelected {
-                        RoundedRectangle(cornerRadius: 6)
-                            .strokeBorder(
-                                isActive
-                                    ? KromoraTheme.primaryAccent
-                                    : KromoraTheme.primaryAccent.opacity(0.7),
-                                lineWidth: isActive ? 3 : 2
-                            )
-                    }
-                }
-
-            HStack(spacing: 5) {
-                if settings.showPhotoNames {
-                    Text(item.displayName)
-                        .font(.caption)
-                        .foregroundStyle(isActive ? .primary : .secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .accessibilityLabel(item.displayName)
-                }
-                Spacer(minLength: 0)
-                stateBadges
-            }
-        }
-        .contentShape(Rectangle())
-    }
-
-    @ViewBuilder
-    private var thumbnail: some View {
-        if let thumbnail = item.thumbnail {
-            Image(decorative: thumbnail, scale: 1)
-                .resizable()
-                // Cells are uniform squares like the filmstrip's: every raster fills and clips,
-                // so the arrival of original or edited pixels never changes the layout.
-                .aspectRatio(contentMode: .fill)
-                .frame(width: CGFloat(edge), height: CGFloat(edge))
-                .clipped()
-        } else if item.asset.thumbnailState == .failed {
-            Rectangle()
-                .fill(Color.secondary.opacity(0.12))
-                .overlay {
-                    Image(systemName: "photo.badge.exclamationmark")
-                        .font(.title2)
-                        .foregroundStyle(.secondary)
-                }
-        } else {
-            Rectangle()
-                .fill(Color.secondary.opacity(0.12))
-                .overlay {
-                    if item.asset.thumbnailState == .loading {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Image(systemName: "photo")
-                            .font(.title2)
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-        }
-    }
-
-    private var stateBadges: some View {
-        HStack(spacing: 5) {
-            if item.asset.rating > 0 {
-                HStack(spacing: 2) {
-                    Image(systemName: "star.fill")
-                    Text("\(item.asset.rating)")
-                }
-                .foregroundStyle(.yellow)
-                .accessibilityLabel("Rating \(item.asset.rating) of 5")
-            }
-            switch item.asset.flag {
-            case .pick:
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-            case .reject:
-                Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(.red)
-            case .none:
-                EmptyView()
-            }
-        }
-        .font(.caption2.weight(.semibold))
-        .frame(minWidth: 14)
     }
 }
