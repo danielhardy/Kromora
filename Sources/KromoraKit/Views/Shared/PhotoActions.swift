@@ -104,6 +104,8 @@ struct PhotoActionMenu: View {
             ForEach(sections[0]) { button($0) }
         }
         .controlGroupStyle(.palette)
+        // A palette otherwise stays open after a choice.
+        .menuActionDismissBehavior(.enabled)
         ForEach(Array(sections.dropFirst().enumerated()), id: \.offset) { _, section in
             Section {
                 ForEach(section) { button($0) }

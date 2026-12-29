@@ -65,11 +65,14 @@
                 Button("Manage Libraries", systemImage: "books.vertical", action: onManageLibraries)
             }
             .searchable(text: $searchText, prompt: "Search photos")
+            // A button in the top bar, so the bottom of the screen is the floating bar's.
+            .searchToolbarBehavior(.minimize)
             .onChange(of: searchText) { _, newText in
                 viewModel.setPortableSearch(newText)
             }
             .toolbar {
                 selectionToolbar
+                DefaultToolbarItem(kind: .search, placement: .topBarTrailing)
                 ToolbarItemGroup(placement: .primaryAction) {
                     if state.showsFullGrid {
                         Button("Show Preview", systemImage: "rectangle.grid.1x2") {
