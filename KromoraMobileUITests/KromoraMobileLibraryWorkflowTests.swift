@@ -581,6 +581,15 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             "A tap on a circle selects it.")
         XCTAssertFalse(element("retouch-circle-spot-3").exists, "Selecting paints nothing.")
 
+        // Turned sideways, the selection and its actions move beside the photo.
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(first.waitForExistence(timeout: 10), "Rotating keeps the circles.")
+        XCTAssertTrue(app.buttons["retouch-next-source"].waitForExistence(timeout: 5))
+        attachScreenshot(named: "retouch-landscape")
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+
         app.buttons["retouch-tool-red-eye"].tap()
         XCTAssertTrue(app.staticTexts["Tap an eye to fix it"].waitForExistence(timeout: 5))
         XCTAssertFalse(first.exists, "Red Eye shows the eyes.")
