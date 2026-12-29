@@ -103,6 +103,8 @@ struct FilmstripView: View {
             .contextMenu { LibraryContextMenuItems(viewModel: viewModel, photoID: item.id) }
         #else
             .accessibilityIdentifier("mobile-filmstrip-\(index)")
+            // UIKit does not take the thumbnail's own label up into the button.
+            .accessibilityLabel(item.displayName)
         #endif
         // Use the source ID for navigation scrolling; the collection keeps the reservation ID
         // internally so this cell can be replaced in place.

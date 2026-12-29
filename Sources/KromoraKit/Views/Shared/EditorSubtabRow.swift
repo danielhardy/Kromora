@@ -35,8 +35,10 @@ where Tab: Hashable & CaseIterable & RawRepresentable, Tab.RawValue == String,
                         .foregroundStyle(
                             isHighlighted(tab)
                                 ? KromoraTheme.primaryAccent : isSelected ? Color.primary : .secondary)
-                        .padding(.horizontal, 10)
-                        .frame(minWidth: 56, minHeight: 44)
+                        .lineLimit(1)
+                        // Narrow enough for three tabs and Reset in the 300 pt panel.
+                        .padding(.horizontal, 7)
+                        .frame(minWidth: 48, minHeight: 44)
                         .overlay(alignment: .bottom) {
                             if isSelected {
                                 Rectangle().fill(KromoraTheme.primaryAccent).frame(height: 2)

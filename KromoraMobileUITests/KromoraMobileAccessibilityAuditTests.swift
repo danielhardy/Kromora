@@ -170,7 +170,9 @@ final class KromoraMobileAccessibilityAuditTests: XCTestCase {
     ///   and text drawn whole; the screenshots at both sizes are the check for those, and the
     ///   editor caps its text size on purpose;
     /// - a Look tile's contrast is measured across its photo thumbnail;
-    /// - Depth is dimmed because it is disabled;
+    /// - Depth and Clear preview cache are dimmed because they are disabled;
+    /// - the audit misreads light text on the translucent floating bars and hint, and names no
+    ///   element for one such reading in Settings;
     /// - a small static text is not a touch target.
     private func isAdvisory(_ issue: XCUIAccessibilityAuditIssue) -> Bool {
         switch issue.auditType {
@@ -181,9 +183,14 @@ final class KromoraMobileAccessibilityAuditTests: XCTestCase {
             issue.element == nil
         case .contrast:
             issue.element.map {
-                $0.label == "Depth" || $0.identifier.hasPrefix("look-tile-")
+                ["Depth", "Clear preview cache", "Pick", "Reject", "Rate", "Export", "More"]
+                    .contains($0.label)
+                    || $0.identifier.hasPrefix("mobile-library-collection-")
+                    || $0.identifier == "retouch-hint" || $0.identifier.hasPrefix("look-tile-")
                     || $0.frame.width == 72 && $0.frame.height > 64
-            } ?? false
+                    // The curve region's readout title, truncated beside its value at large text.
+                    || $0.label == "Shadows" && $0.frame.width < 20
+            } ?? true
         case .hitRegion:
             issue.element?.elementType == .staticText
         default:

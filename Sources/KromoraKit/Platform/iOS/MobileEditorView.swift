@@ -231,8 +231,13 @@
             .onGeometryChange(for: CGFloat.self) {
                 $0.frame(in: .global).maxY
             } action: {
-                visibleBottom = $0
+                // A sheet's keyboard is not the editor's, and redrawing under it drops its focus.
+                if !isCoveredBySheet { visibleBottom = $0 }
             }
+        }
+
+        private var isCoveredBySheet: Bool {
+            detailTool != nil || exportPresentation != nil || viewModel.lookSave.isSheetPresented
         }
 
         private var lookSaveSheet: some View {
