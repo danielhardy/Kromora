@@ -1,12 +1,12 @@
-#if os(macOS)
 import SwiftUI
 
-// The File menu and the notifications it posts. These live in KromoraKit rather
+// The menus and the notifications they post, shared by the Mac menu bar and the iPad one. These live in KromoraKit rather
 // than beside `@main` so the executable target stays a thin entry point (and so
 // the menu can be exercised from tests).
 
 // MARK: - Commands
 
+#if os(macOS)
 /// Command-Z / Shift-Command-Z. A modified menu key equivalent fires even while a text field is
 /// editing, so the menu action decides: a field editor undoes its own text, anything else undoes
 /// the photo edit through the existing notifications.
@@ -27,8 +27,10 @@ enum UndoRedoRouting {
         )
     }
 }
+#endif
 
-/// Kromora's File menu, replacing SwiftUI's default "New" group.
+/// Kromora's menus, replacing SwiftUI's default "New" group. On iPad they also give the hardware
+/// keyboard its shortcuts and the list shown while Command is held.
 ///
 /// One of two entry points KromoraKit exposes to the executable (the other is
 /// `ContentView`). Commands that need a photo or selection run through the focused
@@ -40,42 +42,52 @@ public struct KromoraCommands: Commands {
     @FocusedValue(\.keyboardRouter) private var keyboardRouter
     @FocusedValue(\.keyboardContext) private var keyboardContext
     @FocusedValue(\.menuAvailability) private var availability
+    @FocusedValue(\.keyboardSuspension) private var suspension
 
     public init(settings: KromoraSettings = KromoraSettings()) {
         _settings = Bindable(wrappedValue: settings)
     }
 
     public var body: some Commands {
-        CommandGroup(replacing: .appInfo) {
-            Button("About Kromora") { openWindow(id: KromoraAboutView.windowID) }
-        }
+        #if os(macOS)
+            CommandGroup(replacing: .appInfo) {
+                Button("About Kromora") { openWindow(id: KromoraAboutView.windowID) }
+            }
+        #endif
 
         // These editor commands belong in AppKit's View menu, with Enter Full Screen.
         CommandGroup(replacing: .sidebar) {
-            Toggle("Show Photo Names", isOn: $settings.showPhotoNames)
-                .accessibilityLabel("Show Photo Names")
+            #if os(macOS)
+                Toggle("Show Photo Names", isOn: $settings.showPhotoNames)
+                    .accessibilityLabel("Show Photo Names")
 
-            Divider()
+                Divider()
+            #endif
 
             keyboardItems(.view)
 
             Button("Reset Rotation") { post(.resetRotation) }
                 .accessibilityLabel("Reset Rotation")
+                .disabled(isPhotoHidden)
 
-            Button(settings.showClippingAlerts ? "Hide Clipping Alerts" : "Show Clipping Alerts") {
-                settings.showClippingAlerts.toggle()
-            }
-            .accessibilityLabel(
-                settings.showClippingAlerts ? "Hide Clipping Alerts" : "Show Clipping Alerts"
-            )
+            #if os(macOS)
+                Button(settings.showClippingAlerts ? "Hide Clipping Alerts" : "Show Clipping Alerts") {
+                    settings.showClippingAlerts.toggle()
+                }
+                .accessibilityLabel(
+                    settings.showClippingAlerts ? "Hide Clipping Alerts" : "Show Clipping Alerts"
+                )
+            #endif
 
             Button("Info Inspector") { post(.toggleInspector) }
                 .keyboardShortcut("i", modifiers: .command)
                 .accessibilityLabel("Info Inspector")
+                .disabled(isPhotoHidden)
 
             Divider()
 
             Button("Keyboard Shortcuts…") { post(.showKeyboardShortcuts) }
+                .disabled(isSuspended)
         }
 
         CommandMenu("Photo") { keyboardItems(.photo) }
@@ -86,29 +98,76 @@ public struct KromoraCommands: Commands {
         // text to undo while the photo has none, so photo `canUndo` is not the whole answer. The
         // titles follow the focused window's action name.
         CommandGroup(replacing: .undoRedo) {
-            Button(availability?.undoTitle ?? "Undo") { UndoRedoRouting.perform(.undo, in: NSApp.keyWindow) }
-                .keyboardShortcut("z", modifiers: [.command])
-            Button(availability?.redoTitle ?? "Redo") { UndoRedoRouting.perform(.redo, in: NSApp.keyWindow) }
-                .keyboardShortcut("z", modifiers: [.command, .shift])
+            Button(availability?.undoTitle ?? "Undo") {
+                #if os(macOS)
+                    UndoRedoRouting.perform(.undo, in: NSApp.keyWindow)
+                #else
+                    PadHistoryRouting.perform(.undo)
+                #endif
+            }
+            .keyboardShortcut("z", modifiers: [.command])
+            .disabled(suspension == .covered)
+            Button(availability?.redoTitle ?? "Redo") {
+                #if os(macOS)
+                    UndoRedoRouting.perform(.redo, in: NSApp.keyWindow)
+                #else
+                    PadHistoryRouting.perform(.redo)
+                #endif
+            }
+            .keyboardShortcut("z", modifiers: [.command, .shift])
+            .disabled(suspension == .covered)
         }
 
+        // The Mac's surface takes Command-C/V/A through the standard Edit commands. iPad has no
+        // such hook, so these replace them and hand a focused text field its own action back.
+        #if os(iOS)
+            CommandGroup(replacing: .pasteboard) {
+                Button("Cut") { _ = TextEntryResponder.send(.cut) }
+                    .keyboardShortcut("x", modifiers: .command)
+                    .disabled(suspension != .textEntry)
+                Button("Copy") {
+                    if !TextEntryResponder.send(.copy) { run(.selectiveCopy) }
+                }
+                .keyboardShortcut("c", modifiers: .command)
+                .disabled(suspension != .textEntry && !isEnabled(.selectiveCopy))
+                Button("Paste") {
+                    if !TextEntryResponder.send(.paste) { run(.pasteEdits) }
+                }
+                .keyboardShortcut("v", modifiers: .command)
+                .disabled(suspension != .textEntry && !isEnabled(.pasteEdits))
+                Button("Select All") {
+                    if !TextEntryResponder.send(.selectAll) { keyboardRouter?.selectAllInGrid() }
+                }
+                .keyboardShortcut("a", modifiers: .command)
+                .disabled(suspension != .textEntry && keyboardContext?.isGrid != true)
+            }
+        #endif
+
         CommandGroup(replacing: .newItem) {
-            Button("Export Library…") { openWindow(id: LocalLibraryManagerView.windowID) }
-                .disabled(!MenuCommandAvailability.isTransferAvailable(availability))
-            Button("Import Library…") { openWindow(id: LocalLibraryManagerView.windowID) }
-                .disabled(!MenuCommandAvailability.isTransferAvailable(availability))
-            Button("Manage Libraries…") { openWindow(id: LocalLibraryManagerView.windowID) }
+            #if os(macOS)
+                Button("Export Library…") { openWindow(id: LocalLibraryManagerView.windowID) }
+                    .disabled(!MenuCommandAvailability.isTransferAvailable(availability))
+                Button("Import Library…") { openWindow(id: LocalLibraryManagerView.windowID) }
+                    .disabled(!MenuCommandAvailability.isTransferAvailable(availability))
+                Button("Manage Libraries…") { openWindow(id: LocalLibraryManagerView.windowID) }
+            #else
+                Button("Manage Libraries…") { post(.manageLibraries) }
+                    .disabled(isSuspended)
+            #endif
             Divider()
 
             Button("Open Image…") { post(.openImage) }
                 .keyboardShortcut("o")
                 .disabled(!MenuCommandAvailability.isLibraryReady(availability))
 
-            Button("Choose Look Folder…") { post(.chooseLookFolder) }
-                .keyboardShortcut("l", modifiers: [.command, .shift])
+            #if os(macOS)
+                Button("Choose Look Folder…") { post(.chooseLookFolder) }
+                    .keyboardShortcut("l", modifiers: [.command, .shift])
+            #endif
 
             Button("Import Look…") { post(.importLook) }
                 .keyboardShortcut("l", modifiers: [.command, .option])
+                .disabled(isSuspended)
 
             Divider()
 
@@ -159,8 +218,10 @@ public struct KromoraCommands: Commands {
 
             Divider()
 
-            Button("Derive Look from JPG…") { post(.deriveRecipe) }
-                .keyboardShortcut("d")
+            #if os(macOS)
+                Button("Derive Look from JPG…") { post(.deriveRecipe) }
+                    .keyboardShortcut("d")
+            #endif
 
             Button("Save as Look/LUT…") { run(.saveLook) }
                 .disabled(!isEnabled(.saveLook))
@@ -171,13 +232,16 @@ public struct KromoraCommands: Commands {
                 .keyboardShortcut("s")
                 .disabled(!isEnabled(.export))
 
-            Button("Edit in External Editor…") { run(.editInExternalEditor) }
-                .keyboardShortcut("e", modifiers: [.command, .option])
-                .disabled(!isEnabled(.editInExternalEditor))
+            // iPad offers the original bundle from inside Export.
+            #if os(macOS)
+                Button("Edit in External Editor…") { run(.editInExternalEditor) }
+                    .keyboardShortcut("e", modifiers: [.command, .option])
+                    .disabled(!isEnabled(.editInExternalEditor))
 
-            Button("Export Original + Settings Bundle…") { run(.exportOriginalWithSettings) }
-                .keyboardShortcut("b", modifiers: [.command, .option])
-                .disabled(!isEnabled(.exportOriginalWithSettings))
+                Button("Export Original + Settings Bundle…") { run(.exportOriginalWithSettings) }
+                    .keyboardShortcut("b", modifiers: [.command, .option])
+                    .disabled(!isEnabled(.exportOriginalWithSettings))
+            #endif
         }
     }
 
@@ -202,6 +266,19 @@ public struct KromoraCommands: Commands {
 
     private func isEnabled(_ command: MenuCommand) -> Bool {
         availability?.isEnabled(command) ?? false
+    }
+
+    /// Commands with no availability of their own still stay off while a field or sheet has the
+    /// keyboard. Always false on the Mac, where AppKit decides.
+    private var isSuspended: Bool { suspension != nil }
+
+    /// iPad only: no editor photo on screen for a command to change.
+    private var isPhotoHidden: Bool {
+        #if os(macOS)
+            false
+        #else
+            keyboardContext?.hasImage != true
+        #endif
     }
 
     private func post(_ name: Notification.Name) {
@@ -260,9 +337,11 @@ private struct FileMenuCommandReceiver: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: .redoEdit)) { _ in
                 viewModel.redo()
             }
-            .onReceive(NotificationCenter.default.publisher(for: .deriveRecipe)) { _ in
-                viewModel.presentRecipeExtractor()
-            }
+            #if os(macOS)
+                .onReceive(NotificationCenter.default.publisher(for: .deriveRecipe)) { _ in
+                    viewModel.presentRecipeExtractor()
+                }
+            #endif
     }
 }
 
@@ -286,9 +365,11 @@ private struct ViewMenuCommandReceivers: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: .resetRotation)) { _ in
                 viewModel.resetRotation()
             }
-            .onReceive(NotificationCenter.default.publisher(for: .toggleInspector)) { _ in
-                viewModel.toggleInspector()
-            }
+            // iPad's Info belongs to the editor's own views, so its shell receives this one.
+            #if os(macOS)
+                .onReceive(NotificationCenter.default.publisher(for: .toggleInspector)) { _ in
+                    viewModel.toggleInspector()
+                }
+            #endif
     }
 }
-#endif

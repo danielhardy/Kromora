@@ -17,6 +17,8 @@
         let onSwitchLibrary: (UUID) -> Void
         let onManageLibraries: () -> Void
         let onSettings: () -> Void
+        /// Whether the filter panel is up.
+        let onCoveredChange: (Bool) -> Void
         @State private var preview: LibraryPreviewModel
         @State private var isFiltering = false
         @State private var isSearching = false
@@ -34,7 +36,8 @@
             onOpen: @escaping (PhotoAssetID) -> Void, onInfo: @escaping (PhotoAssetID) -> Void,
             onExportSelection: @escaping () -> Void, onChooseFiles: @escaping () -> Void,
             libraries: MobileLibraryList, onSwitchLibrary: @escaping (UUID) -> Void,
-            onManageLibraries: @escaping () -> Void, onSettings: @escaping () -> Void
+            onManageLibraries: @escaping () -> Void, onSettings: @escaping () -> Void,
+            onCoveredChange: @escaping (Bool) -> Void
         ) {
             self.viewModel = viewModel
             self.state = state
@@ -47,6 +50,7 @@
             self.onSwitchLibrary = onSwitchLibrary
             self.onManageLibraries = onManageLibraries
             self.onSettings = onSettings
+            self.onCoveredChange = onCoveredChange
             _preview = State(
                 initialValue: LibraryPreviewModel { [weak viewModel] id in
                     await viewModel?.libraryPreviewPlan(for: id)
@@ -62,6 +66,9 @@
             }
             .navigationBarTitleDisplayMode(.inline)
             .modifier(SelectiveCopySheetModifier(viewModel: viewModel))
+            .onChange(of: isFiltering, initial: true) { _, isFiltering in
+                onCoveredChange(isFiltering)
+            }
         }
 
         /// A library with no photos at all, as opposed to one a search or filter narrows to none.

@@ -57,12 +57,19 @@ struct KeyboardContext: Equatable, Sendable {
     var brushMaskToolActive = false
     var canAutoAdjust = false
 
+    /// `showsLibrary` is set by a host whose workspace is not `navigation` (the mobile shell).
+    /// Under its Library the photo left open in the editor is hidden, so nothing may act on it.
     @MainActor
-    init(_ vm: AppViewModel) {
+    init(_ vm: AppViewModel, showsLibrary: Bool? = nil) {
+        if showsLibrary == true {
+            collectionActive = vm.collection.isActive
+            isGrid = true
+            return
+        }
         hasImage = vm.sourceImage != nil
         collectionActive = vm.collection.isActive
-        isGrid = vm.navigation.isGrid
-        isEdit = vm.navigation.isEdit
+        isGrid = showsLibrary == nil && vm.navigation.isGrid
+        isEdit = showsLibrary == false || vm.navigation.isEdit
         cropActive = vm.isCropToolActive
         retouchActive = vm.isRetouchCanvasActive
         maskingActive = vm.inspectorState.isMaskingWorkspacePresented
@@ -87,6 +94,8 @@ struct KeyboardContext: Equatable, Sendable {
 @MainActor
 final class KeyboardCommandRouter {
     private weak var viewModel: AppViewModel?
+    /// Set where the workspace and tools belong to the views rather than the view model.
+    weak var host: (any KeyboardCommandHost)?
     /// Tracks the Backslash key-down independently of modifier flags on key-up. A modifier pressed
     /// during the hold can change the key-up's flags, but the temporary Original presentation must
     /// still end.
@@ -101,9 +110,13 @@ final class KeyboardCommandRouter {
     /// Runs a File-menu command that needs a photo or selection. The menu disables the item via
     /// `MenuCommandAvailability`; the guard keeps a stale menu from acting on nothing.
     func perform(_ command: MenuCommand) {
-        guard let vm = viewModel, MenuCommandAvailability(vm).isEnabled(command) else { return }
+        guard let vm = viewModel else { return }
+        host?.prepareForCommand()
+        guard MenuCommandAvailability(vm, showsLibrary: host?.showsLibrary).isEnabled(command)
+        else { return }
         switch command {
-        case .export: vm.exportDialog()
+        case .export:
+            if let host { host.export() } else { vm.exportDialog() }
         case .editInExternalEditor: vm.editInExternalEditor()
         case .exportOriginalWithSettings: vm.exportOriginalWithSettings()
         case .resetPhoto: vm.resetPhoto()
@@ -132,6 +145,7 @@ final class KeyboardCommandRouter {
         // equivalent still reaches this router, so claim it as an intentional no-op rather than
         // let the unclaimed key fall back to the alert sound.
         if Self.isModalPresented(vm) { return true }
+        host?.prepareForCommand()
 
         switch input.key {
         case .arrow(let arrow):
@@ -155,6 +169,13 @@ final class KeyboardCommandRouter {
             || vm.isRemovableMediaSelectorPresented
             || vm.isPhotosPickerPresented
             || vm.isSelectiveCopyDialogPresented
+    }
+
+    /// Command-A, which the Mac's surface takes as the standard Select All.
+    func selectAllInGrid() {
+        guard let vm = viewModel, !Self.isModalPresented(vm) else { return }
+        host?.prepareForCommand()
+        if vm.navigation.isGrid { vm.selectAllInGrid() }
     }
 
     // MARK: - Command-modified gestures
@@ -283,13 +304,12 @@ final class KeyboardCommandRouter {
                   vm.maskInteractionState.activeTool != .selection {
             vm.setMaskTool(.selection)
         } else if vm.inspectorState.isMaskingWorkspacePresented {
-            vm.closeMaskingWorkspace()
+            if let host { host.closeCanvasTool() } else { vm.closeMaskingWorkspace() }
         } else if vm.isRetouchCanvasActive {
-            vm.retouchWorkflow.setArmed(false)
-            vm.inspectorState.select(.info)
+            leaveRetouch(vm)
         } else if vm.navigation.isEdit {
             // No submode left to dismiss: Escape leaves Edit for the Library.
-            _ = vm.navigate(to: .grid)
+            showLibrary(vm)
         }
         // Anywhere else, nothing to cancel is an intentional no-op, still claimed.
         return true
@@ -326,7 +346,7 @@ final class KeyboardCommandRouter {
         if vm.isCropToolActive {
             vm.commitCrop()
         } else if vm.navigation.isGrid {
-            vm.openLibraryImageForEditing()
+            if let host { host.showEditor() } else { vm.openLibraryImageForEditing() }
         }
         return true
     }
@@ -342,7 +362,9 @@ final class KeyboardCommandRouter {
         guard input.isDown, let command = KeyboardShortcutCatalog.command(for: input) else {
             return false
         }
-        if command.isAvailable(in: KeyboardContext(vm)) { execute(command, vm: vm) }
+        if command.isAvailable(in: KeyboardContext(vm, showsLibrary: host?.showsLibrary)) {
+            execute(command, vm: vm)
+        }
         return true
     }
 
@@ -356,15 +378,18 @@ final class KeyboardCommandRouter {
         case .toggleCrop: vm.toggleCropTool()
         case .toggleRetouch:
             if vm.isRetouchCanvasActive {
-                vm.retouchWorkflow.setArmed(false)
-                vm.inspectorState.select(.info)
+                leaveRetouch(vm)
+            } else if let host {
+                host.openRetouch()
             } else {
                 vm.retouchWorkflow.setArmed(true)
             }
-        case .showLibrary: _ = vm.navigate(to: .grid)
+        case .showLibrary: showLibrary(vm)
         case .showEdit:
             if vm.inspectorState.isMaskingWorkspacePresented {
                 vm.setMaskTool(.erase)
+            } else if let host {
+                host.showEditor()
             } else {
                 _ = vm.navigate(to: .edit)
             }
@@ -379,6 +404,19 @@ final class KeyboardCommandRouter {
         case .toggleComparison: _ = vm.toggleSideBySide()
         case .step(let increase, let feather):
             handleBracket(increase: increase, shift: feather, vm: vm)
+        }
+    }
+
+    private func showLibrary(_ vm: AppViewModel) {
+        if let host { host.showLibrary() } else { _ = vm.navigate(to: .grid) }
+    }
+
+    private func leaveRetouch(_ vm: AppViewModel) {
+        if let host {
+            host.closeCanvasTool()
+        } else {
+            vm.retouchWorkflow.setArmed(false)
+            vm.inspectorState.select(.info)
         }
     }
 

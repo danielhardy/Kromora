@@ -71,6 +71,8 @@ struct KeyboardShortcutSpec: Identifiable, Equatable {
     let keys: String
     let area: String
     let delivery: Delivery
+    /// True where the operation exists only on the Mac, so iPad leaves it out entirely.
+    var isMacOnly = false
     var id: String { action }
 }
 
@@ -87,11 +89,13 @@ struct KeyboardMenuBinding: Identifiable {
 enum KeyboardShortcutCatalog {
     private static func menuKey(
         _ action: String, _ menu: KeyboardShortcutSpec.Menu, _ key: KeyEquivalent,
-        modifiers: EventModifiers = [], _ command: KeyboardCommand, area: String, display: String
+        modifiers: EventModifiers = [], _ command: KeyboardCommand, area: String, display: String,
+        isMacOnly: Bool = false
     ) -> KeyboardShortcutSpec {
         KeyboardShortcutSpec(
             action: action, keys: display, area: area,
-            delivery: .menuKey(menu, key: key, modifiers: modifiers, command: command)
+            delivery: .menuKey(menu, key: key, modifiers: modifiers, command: command),
+            isMacOnly: isMacOnly
         )
     }
 
@@ -138,7 +142,8 @@ enum KeyboardShortcutCatalog {
             delivery: .surface([KeyInput(.space), KeyInput(.character("\\"), modifiers: .command)])
         ),
         menuKey("Toggle comparison", .view, "v", .toggleComparison, area: "Edit", display: "V"),
-        menuKey("Toggle capture information overlay", .view, "i", .toggleCaptureOverlay, area: "Edit", display: "I"),
+        menuKey("Toggle capture information overlay", .view, "i", .toggleCaptureOverlay, area: "Edit", display: "I",
+            isMacOnly: true),
         .init(
             action: "Export selected photos or active photo", keys: "⌘S", area: "Library and Edit",
             delivery: .standardMenu
@@ -161,9 +166,21 @@ enum KeyboardShortcutCatalog {
         .init(action: "Nudge selected mask", keys: "← → ↑ ↓ (⇧ to accelerate)", area: "Masks", delivery: .surface(leftArrowKeys + upDownKeys))
     ]
 
+    /// What iPad offers: the Mac catalog without the operations it does not have.
+    static let onPad = all.filter { !$0.isMacOnly }
+
+    /// The entries this platform offers, for its menus and reference sheet.
+    static var offered: [KeyboardShortcutSpec] {
+        #if os(macOS)
+            all
+        #else
+            onPad
+        #endif
+    }
+
     /// Every menu-bar plain-key item, in menu order.
     static func menuItems(in menu: KeyboardShortcutSpec.Menu) -> [KeyboardMenuBinding] {
-        all.compactMap { spec in
+        offered.compactMap { spec in
             guard case .menuKey(let owner, let key, let modifiers, let command) = spec.delivery,
                   owner == menu else { return nil }
             return KeyboardMenuBinding(title: spec.action, key: key, modifiers: modifiers, command: command)

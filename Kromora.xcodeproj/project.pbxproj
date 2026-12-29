@@ -158,6 +158,7 @@
 				OriginalPresentationLifecycleTests.swift,
 				OriginalPresentationOrderingTests.swift,
 				PackageSettingsTests.swift,
+				WorkspaceCommandHostTests.swift,
 				"PerformanceBaselines/photo-analysis.json",
 				PersonSignalWarmingTests.swift,
 				PhotoAnalysisPerformanceTests.swift,

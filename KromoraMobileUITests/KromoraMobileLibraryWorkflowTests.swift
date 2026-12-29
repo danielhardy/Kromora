@@ -1692,6 +1692,68 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
     }
 
+    /// Hardware keys on iPad: shortcuts reach the current photo, and a focused text field keeps
+    /// its keys. Escape and held-modifier taps are not covered here: XCTest delivers neither.
+    func testPadKeyboardShortcutsAndTextEntry() throws {
+        try XCTSkipUnless(
+            UIDevice.current.userInterfaceIdiom == .pad, "Keyboard shortcuts are checked on iPad.")
+        let size = CGSize(width: 640, height: 480)
+        var arguments = ["-kromora-ui-test-library", UUID().uuidString]
+        for color in [UIColor.systemIndigo, UIColor.systemOrange] {
+            let image = UIGraphicsImageRenderer(size: size).image { context in
+                color.setFill()
+                context.fill(CGRect(origin: .zero, size: size))
+            }
+            let jpeg = try XCTUnwrap(image.jpegData(compressionQuality: 0.9))
+            arguments += ["-kromora-ui-test-import-jpeg", jpeg.base64EncodedString()]
+        }
+        app.launchArguments = arguments
+        app.launch()
+
+        let first = gridElement(containing: ["kromora-ui-test-import-1"])
+        let second = gridElement(containing: ["kromora-ui-test-import-2"])
+        XCTAssertTrue(second.waitForExistence(timeout: 30))
+        first.tap()
+        app.typeKey("5", modifierFlags: [])
+        wait(
+            for: NSPredicate(format: "label CONTAINS %@", "rated 5 of 5"), on: first,
+            "A digit rates the selected photo.")
+
+        app.typeKey(.rightArrow, modifierFlags: [])
+        wait(
+            for: NSPredicate(format: "label CONTAINS %@", "current photo"), on: second,
+            "Right arrow selects the next photo.")
+
+        app.buttons["Search"].tap()
+        let search = app.textFields["Search photos"]
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+        // P is Pick, and is in both names, so the grid keeps showing them.
+        app.typeKey("p", modifierFlags: [])
+        wait(
+            for: NSPredicate(format: "value == %@", "p"), on: search,
+            "A focused field keeps the letter.")
+        XCTAssertFalse(second.label.contains("picked"), "No shortcut fires while typing.")
+        app.buttons["Close search"].tap()
+        wait(
+            for: NSPredicate(format: "exists == false"), on: app.keyboards.firstMatch,
+            "Closing search puts the keyboard away.")
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+
+        app.typeKey("e", modifierFlags: [])
+        let editor = element("mobile-photo-editor")
+        XCTAssertTrue(editor.waitForExistence(timeout: 10), "E opens the selected photo.")
+        app.typeKey("c", modifierFlags: [])
+        let crop = element("mobile-crop-workspace")
+        XCTAssertTrue(crop.waitForExistence(timeout: 10), "C starts cropping.")
+        // XCTest's Escape never reaches the app on the simulator, so the crop is closed by touch.
+        app.buttons["crop-cancel"].tap()
+        wait(for: NSPredicate(format: "exists == false"), on: crop, "Cancel closes the crop.")
+        app.typeKey("g", modifierFlags: [])
+        XCTAssertTrue(
+            app.buttons["Edit Photo"].waitForExistence(timeout: 10), "G returns to the Library.")
+    }
+
     /// Selects a library photo when supplied, then enters its editor through the app action.
     @discardableResult
     private func openPhotoInEditor(_ photo: XCUIElement? = nil) -> XCUIElement {

@@ -170,7 +170,9 @@ final class KromoraMobileShellSmokeTests: XCTestCase {
 
         XCUIDevice.shared.orientation = .portrait
         XCTAssertTrue(app.staticTexts[Shell.emptyStateTitle].waitForExistence(timeout: 10))
-        XCTAssertEqual(app.windows.count, 1, "One process has one window.")
+        // One scene. On iPad, UIKit also adds its input window behind the first responder that
+        // takes hardware arrow keys (`KeyboardPressView`); an iPhone without a keyboard has none.
+        XCTAssertEqual(app.windows.count, isPad ? 2 : 1, "One process has one window.")
     }
 
     private var formFactor: String { isPad ? "ipad" : "phone" }

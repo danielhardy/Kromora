@@ -57,12 +57,13 @@ struct MenuCommandAvailability: Equatable, Sendable {
         self.redoActionName = redoActionName
     }
 
+    /// `showsLibrary` is the mobile shell's workspace (see `KeyboardContext`).
     @MainActor
-    init(_ vm: AppViewModel) {
+    init(_ vm: AppViewModel, showsLibrary: Bool? = nil) {
         let selection = vm.collection.selection
         self.init(
-            hasPhoto: vm.sourceImage != nil,
-            isGrid: vm.navigation.isGrid,
+            hasPhoto: showsLibrary != true && vm.sourceImage != nil,
+            isGrid: showsLibrary ?? vm.navigation.isGrid,
             selectionCount: selection.selectedIDs.isEmpty
                 ? (selection.activeID == nil ? 0 : 1) : selection.selectedIDs.count,
             canPaste: vm.canPasteEdits,

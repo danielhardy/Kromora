@@ -358,6 +358,17 @@ struct LibraryGridView: View {
     }
 }
 
+extension LibraryGridView {
+    /// Shift extends a range and Command toggles, as on the Mac. In selection mode a bare tap
+    /// toggles, since there is no key to hold.
+    static func touchModifiers(
+        _ held: EventModifiers, isSelectionMode: Bool
+    ) -> EventModifiers {
+        let meaningful = held.intersection([.command, .shift])
+        return meaningful.isEmpty && isSelectionMode ? .command : meaningful
+    }
+}
+
 /// Non-blocking progress for a multi-photo package import, shown above the grid while photos
 /// arrive. The status bar keeps its text; this makes the running import hard to miss.
 private struct LibraryImportProgressBar: View {
@@ -549,9 +560,15 @@ private struct LibraryGridRow: View {
                     #if os(iOS)
                         // A touch selects, which updates the preview; Edit opens the editor.
                         // Selection mode keeps the explicit multi-select toggle behavior.
-                        .onTapGesture {
-                            onSelect(item.id, isSelectionMode ? [.command] : [])
-                        }
+                        .gesture(
+                            ModifierTapGesture {
+                                onSelect(
+                                    item.id,
+                                    LibraryGridView.touchModifiers(
+                                        $0, isSelectionMode: isSelectionMode))
+                            }
+                        )
+                        .hoverEffect(.highlight)
                         .contextMenu {
                             PhotoActionMenu(
                                 viewModel: viewModel, photoID: item.id,

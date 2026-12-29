@@ -38,6 +38,7 @@ extension Notification.Name {
     static let applyAutoAdjustment = Notification.Name("Kromora.applyAutoAdjustment")
     /// Notification used by the View menu command to clear a committed rotation.
     static let resetRotation = Notification.Name("Kromora.resetRotation")
+    static let manageLibraries = Notification.Name("Kromora.manageLibraries")
     static let toggleInspector = Notification.Name("Kromora.toggleInspector")
     static let showKeyboardShortcuts = Notification.Name("Kromora.showKeyboardShortcuts")
     static let toggleCaptureMetadataOverlay = Notification.Name(

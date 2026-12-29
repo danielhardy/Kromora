@@ -66,6 +66,7 @@ struct EditorToolStrip: View {
                 .foregroundStyle(isSelected ? KromoraTheme.primaryAccent : .secondary)
                 .frame(minWidth: axis == .horizontal ? 60 : columnWidth, minHeight: 52)
                 .contentShape(Rectangle())
+                .pointerHighlight()
             }
             .buttonStyle(.plain)
             .accessibilityShowsLargeContentViewer()

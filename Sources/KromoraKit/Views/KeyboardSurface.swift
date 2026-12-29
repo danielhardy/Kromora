@@ -16,16 +16,6 @@ import SwiftUI
 //  * Command-C, Command-V and Command-A use the standard Edit-menu commands (`onCopyCommand`,
 //    `onCommand`), so a focused text field keeps ordinary copy, paste and select-all.
 
-/// The router that menu-bar commands call, published per scene so `KromoraCommands` can reach the
-/// window's view model from outside the view hierarchy.
-extension FocusedValues {
-    @Entry var keyboardRouter: KeyboardCommandRouter?
-    /// Editor state that decides menu enablement; published alongside the router.
-    @Entry var keyboardContext: KeyboardContext?
-    /// File/Edit command enablement and Undo/Redo titles for the focused window.
-    @Entry var menuAvailability: MenuCommandAvailability?
-}
-
 struct KeyboardSurface: ViewModifier {
     let router: KeyboardCommandRouter
     let viewModel: AppViewModel

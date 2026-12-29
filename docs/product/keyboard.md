@@ -7,6 +7,16 @@ Expected behavior of every keyboard shortcut in each focus state. Rows come from
 `KeyboardShortcutCatalogTests` fails when this table and the catalog disagree, so add a row here
 whenever a shortcut is added.
 
+## iPad
+
+iPad uses the same catalog and names. Operations it does not have are left out rather than disabled
+(`KeyboardShortcutCatalog.onPad` omits the capture information overlay; the menus also omit the
+Mac's windows, external editor, Look folder and Derive Look). No shortcut reaches the photo while a
+text field is being edited or a sheet is up, and Command-X/C/V/A, Undo and Redo then act on the
+field. In the Library, commands that would change the photo left open in the editor are off.
+Command and Shift taps add to or extend the selection. A drop takes images and folders; anything
+else is refused.
+
 ## Checking a change by hand
 
 Open a library with several photos, put focus in each state below, and press the key. The result

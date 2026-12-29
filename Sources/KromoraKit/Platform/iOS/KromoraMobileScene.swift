@@ -2,11 +2,6 @@
     import PhotosUI
     import SwiftUI
 
-    enum MobileStage: Equatable {
-        case library
-        case edit
-    }
-
     /// The application scene shared by the iPhone and iPad launcher. The bundle declares a single
     /// scene, so one process has one window and one writable workspace.
     @MainActor
@@ -22,6 +17,7 @@
                 MobileLibraryShellView(launch: delegate.launch)
                     .preferredColorScheme(.dark)
             }
+            .commands { KromoraCommands() }
         }
     }
 
@@ -53,8 +49,9 @@
         @State private var searchText = ""
         @State private var photosSelection: [PhotosPickerItem] = []
         @State private var isChoosingFiles = false
-        @State private var mobileStage: MobileStage = .library
-        @State private var editorShowsInformation = false
+        @State private var workspace = MobileWorkspaceModel()
+        @State private var isShowingShortcuts = false
+        @State private var isDropTargeted = false
         @State private var batchExportPresentation: BatchExportPresentation?
         @State private var libraries = MobileLibraryList()
         /// The settings sheet's starting path; `nil` while it is closed.
@@ -71,7 +68,13 @@
             NavigationStack {
                 if let viewModel = launch.viewModel {
                     libraryDetail(viewModel: viewModel)
+                        .modifier(
+                            MobileKeyboardSurface(
+                                viewModel: viewModel, workspace: workspace,
+                                isShellCovered: isCovered(viewModel))
+                        )
                         .id(ObjectIdentifier(viewModel))
+                        .modifier(MenuCommandReceivers(viewModel: viewModel))
                         .photosPicker(
                             isPresented: Binding(
                                 get: { viewModel.isPhotosPickerPresented },
@@ -108,8 +111,20 @@
             }
             // Another library has its own composition and selection; it opens on its grid.
             .onChange(of: launch.viewModel.map(ObjectIdentifier.init)) { _, _ in
-                mobileStage = .library
                 libraries.load(from: launch.localLibraryRegistry)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .toggleInspector)) { _ in
+                workspace.toggleInformation()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .showKeyboardShortcuts)) { _ in
+                isShowingShortcuts = true
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .manageLibraries)) { _ in
+                settingsSheet = SettingsPresentation(path: [.libraries(exportsOnArrival: false)])
+            }
+            .sheet(isPresented: $isShowingShortcuts) {
+                KeyboardShortcutReferenceView()
+                    .presentationDetents([.medium, .large])
             }
             .sheet(
                 item: $settingsSheet,
@@ -213,6 +228,13 @@
             }
         }
 
+        /// The sheets this shell presents, during which shortcuts must not reach the photo.
+        private func isCovered(_ viewModel: AppViewModel) -> Bool {
+            settingsSheet != nil || isShowingWelcome || isShowingShortcuts || isChoosingFiles
+                || batchExportPresentation != nil || reviewIsPresented.wrappedValue
+                || accessDeniedIsPresented.wrappedValue
+        }
+
         /// Runs what the welcome asked for. Dismissing it any other way starts empty.
         private func finishWelcome() {
             FirstRunOnboarding.markWelcomeSeen()
@@ -276,12 +298,12 @@
         @ViewBuilder
         private func libraryDetail(viewModel: AppViewModel) -> some View {
             Group {
-                switch mobileStage {
+                switch workspace.stage {
                 case .library:
                     MobileLibraryView(
                         viewModel: viewModel, state: state, searchText: $searchText,
-                        onOpen: { open($0, viewModel: viewModel) },
-                        onInfo: { open($0, viewModel: viewModel, showsInformation: true) },
+                        onOpen: { workspace.open($0) },
+                        onInfo: { workspace.open($0, showsInformation: true) },
                         onExportSelection: {
                             batchExportPresentation = BatchExportPresentation(
                                 request: viewModel.exportTargetRequest)
@@ -293,14 +315,34 @@
                             settingsSheet = SettingsPresentation(
                                 path: [.libraries(exportsOnArrival: false)])
                         },
-                        onSettings: { settingsSheet = SettingsPresentation(path: []) })
+                        onSettings: { settingsSheet = SettingsPresentation(path: []) },
+                        onCoveredChange: { workspace.libraryIsCovered = $0 })
                     .task { libraries.load(from: launch.localLibraryRegistry) }
                 case .edit:
                     MobileEditorView(
-                        viewModel: viewModel, showsInformation: editorShowsInformation
+                        viewModel: viewModel, workspace: workspace
                     ) {
-                        returnToLibrary(viewModel: viewModel)
+                        workspace.showLibrary()
                     }
+                }
+            }
+            .onAppear {
+                workspace.bind(viewModel)
+                workspace.exportSelection = {
+                    batchExportPresentation = BatchExportPresentation(
+                        request: viewModel.exportTargetRequest)
+                }
+            }
+            // Images and folders, the same as Files import; anything else is refused.
+            .onDrop(of: ImageDrop.providerTypes, isTargeted: $isDropTargeted) { providers in
+                !isCovered(viewModel) && viewModel.handleDrop(providers: providers)
+            }
+            .overlay {
+                if isDropTargeted {
+                    Rectangle()
+                        .strokeBorder(KromoraTheme.primaryAccent, lineWidth: 3)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
                 }
             }
             .onChange(of: state.selection) { _, newSelection in
@@ -357,23 +399,6 @@
                         launch.replacementError ?? "Could not open this library."
                 }
             }
-        }
-
-        private func open(
-            _ assetID: PhotoAssetID, viewModel: AppViewModel, showsInformation: Bool = false
-        ) {
-            viewModel.openLibraryImageForEditing(assetID: assetID)
-            // A refused open reports its own error and stays in the Library.
-            guard viewModel.navigation.isEdit,
-                viewModel.collection.selectedItem?.id == assetID
-            else { return }
-            editorShowsInformation = showsInformation
-            mobileStage = .edit
-        }
-
-        private func returnToLibrary(viewModel: AppViewModel) {
-            _ = viewModel.navigate(to: .grid)
-            mobileStage = .library
         }
 
         private var reviewIsPresented: Binding<Bool> {

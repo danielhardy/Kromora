@@ -6,6 +6,7 @@
     @MainActor
     struct MobileEditorView: View {
         let viewModel: AppViewModel
+        let workspace: MobileWorkspaceModel
         let onBack: () -> Void
         @State private var curveState = ToneCurvePanelState()
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -42,11 +43,15 @@
         /// The dial and item row under a value's readout, less some room above the keyboard.
         private static let belowReadoutHeight: CGFloat = 80
 
-        init(viewModel: AppViewModel, showsInformation: Bool, onBack: @escaping () -> Void) {
+        init(
+            viewModel: AppViewModel, workspace: MobileWorkspaceModel,
+            onBack: @escaping () -> Void
+        ) {
             self.viewModel = viewModel
+            self.workspace = workspace
             self.onBack = onBack
-            _isInfoPresented = State(initialValue: showsInformation)
-            _returnsAfterInformation = State(initialValue: showsInformation)
+            _isInfoPresented = State(initialValue: workspace.editorShowsInformation)
+            _returnsAfterInformation = State(initialValue: workspace.editorShowsInformation)
         }
 
         private var canvasState: CanvasInteractionState { viewModel.canvasState }
@@ -187,6 +192,16 @@
                 .sheet(item: $detailTool) { item in
                     detailSheet(item)
                 }
+                .onChange(of: workspace.editorRequest, initial: true) { _, request in
+                    perform(request)
+                }
+                // Information docked in a column leaves the photo in reach; a sheet does not.
+                .onChange(
+                    of: isCoveredBySheet || (isInfoPresented && !docksInformation),
+                    initial: true
+                ) { _, isCovered in
+                    workspace.editorIsCovered = isCovered
+                }
                 .onChange(of: tool) {
                     viewModel.cancelWhiteBalanceSampling()
                     updateMaskingWorkspace()
@@ -217,6 +232,8 @@
                     updateRetouchArming()
                 }
                 .onDisappear {
+                    workspace.editorIsCovered = false
+                    workspace.editorRequest = nil
                     viewModel.retouchWorkflow.setArmed(false)
                     viewModel.closeMaskingWorkspace()
                     comparison.dismiss(in: viewModel)
@@ -234,6 +251,29 @@
                 // A sheet's keyboard is not the editor's, and redrawing under it drops its focus.
                 if !isCoveredBySheet { visibleBottom = $0 }
             }
+        }
+
+        /// What a keyboard command asks of state only this view holds.
+        private func perform(_ request: MobileWorkspaceModel.EditorRequest?) {
+            guard let request else { return }
+            workspace.editorRequest = nil
+            switch request {
+            case .openRetouch:
+                tool = .retouch
+            case .closeCanvasTool:
+                if tool == .masks || tool == .retouch { tool = .light }
+            case .export:
+                presentExport()
+            case .toggleInformation:
+                isInfoPresented.toggle()
+                returnsAfterInformation = false
+            }
+        }
+
+        private func presentExport() {
+            // Capture before the sheet suspends this view. Later selection, edits or Looks
+            // cannot alter the admitted render.
+            exportPresentation = viewModel.exportSingleRequest.map(ExportPresentation.init)
         }
 
         private var isCoveredBySheet: Bool {
@@ -490,6 +530,7 @@
                     .font(.system(size: 19))
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
+                    .pointerHighlight()
             }
         }
 
@@ -502,6 +543,7 @@
                     .foregroundStyle(showsOriginal ? KromoraTheme.primaryAccent : .primary)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
+                    .pointerHighlight()
             }
             .buttonStyle(
                 HoldButtonStyle { isHeld in
@@ -517,9 +559,7 @@
         private var shareMenu: some View {
             Menu {
                 Button("Export Photo", systemImage: "square.and.arrow.up") {
-                    // Capture before the sheet suspends this view. Later selection, edits or Looks
-                    // cannot alter the admitted render.
-                    exportPresentation = viewModel.exportSingleRequest.map(ExportPresentation.init)
+                    presentExport()
                 }
                 .disabled(viewModel.exportSingleRequest == nil || viewModel.isExporting)
                 .accessibilityIdentifier("mobile-single-image-export")
@@ -536,6 +576,7 @@
                     .foregroundStyle(KromoraTheme.primaryAccent)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
+                    .pointerHighlight()
             }
             .accessibilityLabel("Share")
             .accessibilityIdentifier("mobile-editor-share")
