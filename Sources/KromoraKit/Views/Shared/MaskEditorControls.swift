@@ -75,8 +75,7 @@ struct MaskEditorControls: View {
     private var side: some View {
         if case .options(let target, _) = state.presentation {
             MaskOptionsView(
-                viewModel: viewModel, state: state, target: target, actionColumns: 3,
-                showsPencilOnly: offersPencilOnly)
+                viewModel: viewModel, state: state, target: target, actionColumns: 3)
         } else if case .chooser(let target) = state.presentation {
             MaskChooser(viewModel: viewModel, state: state, target: target, columns: 3)
         } else {

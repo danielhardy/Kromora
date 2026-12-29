@@ -53,6 +53,64 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertFalse(app.alerts.firstMatch.exists, "Relaunch must not present an error alert.")
     }
 
+    func testWelcomeEmptyLibrarySamplesAndSettings() throws {
+        app.launchArguments = [
+            "-kromora-ui-test-library", UUID().uuidString, "-kromora-ui-test-welcome",
+        ]
+        app.launch()
+        let startEmpty = app.buttons["welcome.startEmpty"]
+        XCTAssertTrue(startEmpty.waitForExistence(timeout: 30), "A fresh install is welcomed.")
+        XCTAssertTrue(app.buttons["Import from Photos"].isEnabled)
+        XCTAssertTrue(app.buttons["From Files"].isEnabled)
+        XCTAssertTrue(app.buttons["Try 3 Samples"].isEnabled)
+        attachScreenshot("welcome")
+
+        startEmpty.tap()
+        XCTAssertTrue(app.staticTexts["Your library is empty"].waitForExistence(timeout: 10))
+        for name in ["Import from Photos", "From Files", "Card or Drive"] {
+            XCTAssertTrue(app.buttons[name].isHittable, "Missing \(name).")
+        }
+        attachScreenshot("empty-library")
+
+        app.buttons["Try 3 sample photos"].tap()
+        XCTAssertTrue(
+            gridElement(containing: ["DSC01979"]).waitForExistence(timeout: 60),
+            "The samples should arrive in the grid.")
+        let tip = app.staticTexts["Hold a photo to rate, pick or reject it."]
+        XCTAssertTrue(tip.waitForExistence(timeout: 10))
+        attachScreenshot("first-photos")
+        app.buttons["Dismiss tip"].tap()
+        XCTAssertTrue(tip.waitForNonExistence(timeout: 5))
+
+        app.buttons["mobile-library-menu"].tap()
+        app.buttons["Settings"].tap()
+        let pencil = app.switches["Draw with Apple Pencil only"]
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        attachScreenshot("settings")
+
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Libraries and storage"))
+            .firstMatch.tap()
+        let clear = app.buttons["Clear preview cache"]
+        XCTAssertTrue(app.navigationBars["Libraries and storage"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Export this library"].waitForExistence(timeout: 5))
+        attachScreenshot("libraries")
+        if !clear.isHittable { app.swipeUp() }
+        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        if clear.isEnabled { clear.tap() }
+        app.navigationBars["Libraries and storage"].buttons.element(boundBy: 0).tap()
+
+        if !pencil.isHittable { app.swipeUp() }
+        XCTAssertTrue(pencil.waitForExistence(timeout: 5), "Pencil only is a setting.")
+        let again = app.buttons["Show welcome again"]
+        if !again.isHittable { app.swipeUp() }
+        again.tap()
+        XCTAssertTrue(startEmpty.waitForExistence(timeout: 10), "Settings replays the welcome.")
+        startEmpty.tap()
+        XCTAssertTrue(
+            gridElement(containing: ["DSC01979"]).waitForExistence(timeout: 10),
+            "Clearing the cache and replaying the welcome keep the photos.")
+    }
+
     func testImportCullEditUndoRedoSwitchRelaunchCompareAndExport() throws {
         let library = ["-kromora-ui-test-library", UUID().uuidString]
         // Muted colors leave headroom, so a brighter export is measurable. The first fixture's
@@ -205,6 +263,13 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertEqual(value(after: "revision ", in: output), relaunchedRevision)
         XCTAssertFalse(
             app.alerts.firstMatch.exists, "The workflow must not present an error alert.")
+    }
+
+    private func attachScreenshot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     private func fixtureJPEG(color: UIColor) throws -> Data {

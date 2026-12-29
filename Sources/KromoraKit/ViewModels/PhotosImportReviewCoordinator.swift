@@ -30,6 +30,9 @@ final class PhotosImportReviewCoordinator {
     var hidesInLibrary = false
     var isPresented = false
     private(set) var presentationID = UUID()
+    /// A selection held because Photos access is off, for a host that explains it.
+    private(set) var isAccessDenied = false
+    private var deniedRequest: (selections: [PhotosImportSelection], provider: any PhotosImportProviding)?
 
     /// Loads the open library's content hashes off the main actor. Nil when no library is open,
     /// in which case nothing is tagged.
@@ -53,6 +56,32 @@ final class PhotosImportReviewCoordinator {
     func beginAfterAuthorization(selections: [PhotosImportSelection], provider: any PhotosImportProviding) async {
         await provider.prepareForNaming()
         begin(selections: selections, provider: provider)
+    }
+
+    /// Like `beginAfterAuthorization`, but holds the selection when Photos access is off: every
+    /// original would fail to transfer, so the host says why and offers a retry instead.
+    func beginRequiringAccess(
+        selections: [PhotosImportSelection], provider: any PhotosImportProviding
+    ) async {
+        await provider.prepareForNaming()
+        guard !provider.isAccessDenied else {
+            deniedRequest = (selections, provider)
+            isAccessDenied = true
+            return
+        }
+        dismissAccessDenied()
+        begin(selections: selections, provider: provider)
+    }
+
+    func retryDeniedRequest() async {
+        guard let deniedRequest else { return }
+        await beginRequiringAccess(
+            selections: deniedRequest.selections, provider: deniedRequest.provider)
+    }
+
+    func dismissAccessDenied() {
+        deniedRequest = nil
+        isAccessDenied = false
     }
 
     func begin(selections: [PhotosImportSelection], provider: any PhotosImportProviding) {
@@ -105,6 +134,7 @@ final class PhotosImportReviewCoordinator {
     }
 
     func shutdown() {
+        dismissAccessDenied()
         close()
         onImport = nil
         libraryMatcherLoader = nil

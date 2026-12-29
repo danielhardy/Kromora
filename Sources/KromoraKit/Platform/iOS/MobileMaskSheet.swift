@@ -27,7 +27,7 @@
             case .options(let target, _):
                 ScrollView {
                     MaskOptionsView(
-                        viewModel: viewModel, state: state, target: target, showsPencilOnly: true
+                        viewModel: viewModel, state: state, target: target
                     )
                     .padding(16)
                 }

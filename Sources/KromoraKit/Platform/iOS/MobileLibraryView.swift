@@ -21,10 +21,13 @@
         @State private var isFiltering = false
         @State private var isSearching = false
         @State private var isWide = false
+        @AppStorage(FirstRunOnboarding.hasDismissedHoldTipKey) private var hasDismissedHoldTip =
+            false
         @FocusState private var isSearchFieldFocused: Bool
 
         /// The floating bar's height and margin, which the last grid row scrolls clear of.
         private static let filterBarInset: Double = 76
+        private static let holdTipInset: Double = 60
 
         init(
             viewModel: AppViewModel, state: LibraryShellState, searchText: Binding<String>,
@@ -51,6 +54,41 @@
         }
 
         var body: some View {
+            Group {
+                if showsEmptyLibrary { emptyLibrary } else { browser }
+            }
+            .onChange(of: searchText) { _, newText in
+                viewModel.setPortableSearch(newText)
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .modifier(SelectiveCopySheetModifier(viewModel: viewModel))
+        }
+
+        /// A library with no photos at all, as opposed to one a search or filter narrows to none.
+        private var showsEmptyLibrary: Bool {
+            viewModel.libraryOpen.state == .ready && viewModel.collection.items.isEmpty
+                && !viewModel.libraryPresentation.query.hasActiveFilters && searchText.isEmpty
+                && viewModel.libraryPresentation.importProgress == nil && !state.isSelectionMode
+        }
+
+        private var emptyLibrary: some View {
+            EmptyLibraryContents(
+                canImport: viewModel.canImportIntoPortableLibrary,
+                onPhotos: { viewModel.importFromPhotos() },
+                onFiles: onChooseFiles,
+                onCardOrDrive: { viewModel.refreshRemovableMedia() },
+                onSamples: { viewModel.openImages(urls: StarterSampleLibrary.urls) }
+            )
+            .navigationTitle("")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { libraryMenu }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Settings", systemImage: "slider.horizontal.3", action: onSettings)
+                }
+            }
+        }
+
+        private var browser: some View {
             GeometryReader { geometry in
                 let window = LibraryWindowLayout(
                     size: geometry.size, showsFullGrid: state.showsFullGrid)
@@ -84,10 +122,6 @@
                     ? PhotoSelectionActions.title(
                         for: viewModel.collection.selectedAssetIDs.count) : ""
             )
-            .navigationBarTitleDisplayMode(.inline)
-            .onChange(of: searchText) { _, newText in
-                viewModel.setPortableSearch(newText)
-            }
             .toolbar {
                 if state.isSelectionMode {
                     selectionToolbar
@@ -95,7 +129,6 @@
                     libraryToolbar
                 }
             }
-            .modifier(SelectiveCopySheetModifier(viewModel: viewModel))
         }
 
         /// The active photo, or the first shown where the selection is filtered away.
@@ -137,7 +170,9 @@
                 viewModel: viewModel,
                 onOpen: onOpen,
                 isSelectionMode: state.isSelectionMode,
-                style: .compact(columns: window.columns, bottomInset: Self.filterBarInset),
+                style: .compact(
+                    columns: window.columns,
+                    bottomInset: Self.filterBarInset + (showsHoldTip ? Self.holdTipInset : 0)),
                 onInfo: onInfo,
                 onExport: { _ in onExportSelection() },
                 emptyMessage: LibraryEmptyMessage(query: viewModel.libraryPresentation.query),
@@ -159,13 +194,44 @@
             if state.isSelectionMode {
                 PhotoSelectionBar(viewModel: viewModel, onExport: onExportSelection)
             } else {
-                LibraryFilterBar(
-                    selection: state.selection,
-                    onChoose: { state.selection = $0 },
-                    onSelectPhotos: {
-                        state.beginSelectionMode(current: viewModel.collection.selection)
-                    })
+                VStack(spacing: 8) {
+                    if showsHoldTip { holdTip }
+                    LibraryFilterBar(
+                        selection: state.selection,
+                        onChoose: { state.selection = $0 },
+                        onSelectPhotos: {
+                            state.beginSelectionMode(current: viewModel.collection.selection)
+                        })
+                }
             }
+        }
+
+        private var showsHoldTip: Bool {
+            !hasDismissedHoldTip && !state.isSelectionMode
+                && !viewModel.collection.items.isEmpty
+        }
+
+        private var holdTip: some View {
+            HStack(spacing: 8) {
+                Text("Hold a photo to rate, pick or reject it.")
+                    .font(.subheadline.weight(.semibold))
+                Spacer(minLength: 0)
+                Button {
+                    hasDismissedHoldTip = true
+                } label: {
+                    Image(systemName: "xmark")
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss tip")
+            }
+            .foregroundStyle(Color(white: 0.08))
+            .padding(.leading, 16)
+            .padding(.trailing, 4)
+            .frame(maxWidth: 420)
+            .background(KromoraTheme.primaryAccent, in: RoundedRectangle(cornerRadius: 16))
+            .padding(.horizontal, 16)
         }
 
         // MARK: - Toolbar

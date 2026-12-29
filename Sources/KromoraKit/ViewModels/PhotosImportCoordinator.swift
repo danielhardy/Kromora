@@ -56,6 +56,9 @@ protocol PhotosImportProviding: AnyObject {
     /// not authorize PhotoKit, so a lookup made before the first grant cannot see the original
     /// filename. The default does nothing.
     func prepareForNaming() async
+    /// Whether Photos access is off, so originals cannot be read. Meaningful after
+    /// `prepareForNaming` has asked.
+    var isAccessDenied: Bool { get }
     func originalFilename(for selection: PhotosImportSelection) -> String?
     /// The asset's capture date, used to name items whose original filename is unavailable.
     func captureDate(for selection: PhotosImportSelection) -> Date?
@@ -84,6 +87,7 @@ protocol FileBackedPhotosImportProviding: PhotosImportProviding {}
 
 extension PhotosImportProviding {
     func prepareForNaming() async {}
+    var isAccessDenied: Bool { false }
     func captureDate(for selection: PhotosImportSelection) -> Date? { nil }
     func transferData(
         for selection: PhotosImportSelection,
@@ -126,6 +130,11 @@ final class PhotosPickerImportProvider: FileBackedPhotosImportProviding {
         // flags as mismatched. This runs only after the user chose items to import, so the prompt
         // stays scoped to the Photos import feature (KRMA-991, KRMA-1331).
         _ = await Self.photoKitStatus()
+    }
+
+    var isAccessDenied: Bool {
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        return status == .denied || status == .restricted
     }
 
     func originalFilename(for selection: PhotosImportSelection) -> String? {

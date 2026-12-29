@@ -162,8 +162,6 @@ struct MaskOptionsView: View {
     let state: MaskEditorState
     let target: MaskTarget
     var actionColumns = 5
-    /// Offered on a brush part where there is a touch screen that a Pencil also draws on.
-    var showsPencilOnly = false
 
     var body: some View {
         if let options = MaskOptions(target, in: viewModel) {
@@ -200,12 +198,6 @@ struct MaskOptionsView: View {
             toggle("Invert", isOn: options.isInverted) { options.setInverted($0, in: viewModel) }
             toggle("Show only this in the overlay", isOn: options.isSolo) { _ in
                 options.toggleSolo(in: viewModel)
-            }
-            if showsPencilOnly && options.isBrushPart {
-                toggle(
-                    "Draw with Apple Pencil only", isOn: viewModel.settings.pencilOnlyDrawing
-                ) { viewModel.settings.pencilOnlyDrawing = $0 }
-                .accessibilityHint("When enabled, fingers pan and zoom the photo")
             }
             LazyVGrid(
                 columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: actionColumns),

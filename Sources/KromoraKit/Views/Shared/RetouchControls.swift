@@ -281,13 +281,6 @@ struct RetouchControls: View {
             if isEyes {
                 Button("Add Eye at Center", systemImage: "plus.circle") { workflow.addEye() }
             }
-            if offersPencilOnly {
-                Toggle(
-                    "Draw with Apple Pencil Only",
-                    isOn: Binding(
-                        get: { viewModel.settings.pencilOnlyDrawing },
-                        set: { viewModel.settings.pencilOnlyDrawing = $0 }))
-            }
             Divider()
             Button("Reset All Retouch", systemImage: "arrow.counterclockwise", role: .destructive) {
                 state.isNudging = false

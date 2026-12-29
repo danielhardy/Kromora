@@ -14,8 +14,8 @@ import XCTest
 @MainActor
 final class KromoraMobileShellSmokeTests: XCTestCase {
     private enum Shell {
-        static let emptyStateTitle = "No photos in this library"
-        static let importButton = "Import photos…"
+        static let emptyStateTitle = "Your library is empty"
+        static let importButton = "Import from Photos"
         static let collections = ["allPhotos", "picks", "rejected"]
         static let selectButton = "Select photos"
         static let cancelSelectionButton = "Cancel selection"
@@ -30,6 +30,8 @@ final class KromoraMobileShellSmokeTests: XCTestCase {
         try await super.setUp()
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
+        // The first-run welcome is tested in the workflow suite.
+        app.launchArguments = ["-hasSeenWelcome", "YES"]
         app.launch()
     }
 
@@ -52,8 +54,25 @@ final class KromoraMobileShellSmokeTests: XCTestCase {
         attachScreenshot(named: "library-empty-\(formFactor)")
     }
 
+    /// The filters, Select and search belong to a library with photos, so these tests relaunch
+    /// into a throwaway library holding one.
+    private func launchWithOnePhoto() throws {
+        app.terminate()
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 48)).image {
+            UIColor.systemTeal.setFill()
+            $0.fill(CGRect(x: 0, y: 0, width: 64, height: 48))
+        }
+        let jpeg = try XCTUnwrap(image.jpegData(compressionQuality: 0.9))
+        app.launchArguments = [
+            "-kromora-ui-test-library", UUID().uuidString,
+            "-kromora-ui-test-import-jpeg", jpeg.base64EncodedString(),
+        ]
+        app.launch()
+        XCTAssertTrue(app.buttons[Shell.selectButton].waitForExistence(timeout: 30))
+    }
+
     func testCollectionsDriveTheGridFilterAtThisWidth() throws {
-        XCTAssertTrue(app.staticTexts[Shell.emptyStateTitle].waitForExistence(timeout: 30))
+        try launchWithOnePhoto()
         XCTAssertFalse(app.alerts.firstMatch.exists, "A launch error alert must not cover the library.")
 
         for title in Shell.collections {
@@ -70,13 +89,13 @@ final class KromoraMobileShellSmokeTests: XCTestCase {
         app.buttons["mobile-library-collection-rejected"].tap()
         XCTAssertTrue(app.staticTexts["Nothing rejected"].waitForExistence(timeout: 5))
         app.buttons["Show All Photos"].tap()
-        XCTAssertTrue(app.staticTexts[Shell.emptyStateTitle].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Nothing rejected"].waitForNonExistence(timeout: 5))
         picks.tap()
         attachScreenshot(named: "picks-\(formFactor)")
     }
 
     func testSelectionModeCanBeEnteredAndCancelled() throws {
-        XCTAssertTrue(app.staticTexts[Shell.emptyStateTitle].waitForExistence(timeout: 30))
+        try launchWithOnePhoto()
         XCTAssertFalse(app.alerts.firstMatch.exists, "A launch error alert must not intercept selection.")
 
         let select = app.buttons[Shell.selectButton]
@@ -100,7 +119,7 @@ final class KromoraMobileShellSmokeTests: XCTestCase {
     }
 
     func testSearchOpensFromTheTopBarWithFilters() throws {
-        XCTAssertTrue(app.staticTexts[Shell.emptyStateTitle].waitForExistence(timeout: 30))
+        try launchWithOnePhoto()
         app.buttons["Search"].tap()
         let field = app.textFields["Search photos"]
         XCTAssertTrue(field.waitForExistence(timeout: 5), "Search offers a field.")

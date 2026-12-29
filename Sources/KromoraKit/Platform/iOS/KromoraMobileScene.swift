@@ -25,6 +25,19 @@
         }
     }
 
+    private struct SettingsPresentation: Identifiable {
+        let id = UUID()
+        let path: [MobileSettingsPage]
+    }
+
+    extension View {
+        /// A centered sheet at phone width on iPad; a narrow window shows it full width.
+        fileprivate func phoneWidthSheet() -> some View {
+            frame(idealWidth: 390, idealHeight: 844)
+                .presentationSizing(.fitted)
+        }
+    }
+
     /// The two places of the mobile app: the Library and the editor. This view is layout and
     /// touch glue only: the grid, query, selection, and deletion owners are the shared ones.
     ///
@@ -39,13 +52,17 @@
         @State private var state = LibraryShellState()
         @State private var searchText = ""
         @State private var photosSelection: [PhotosPickerItem] = []
-        @State private var isManagingLibraries = false
         @State private var isChoosingFiles = false
         @State private var mobileStage: MobileStage = .library
         @State private var editorShowsInformation = false
         @State private var batchExportPresentation: BatchExportPresentation?
         @State private var libraries = MobileLibraryList()
-        @State private var isShowingSettings = false
+        /// The settings sheet's starting path; `nil` while it is closed.
+        @State private var settingsSheet: SettingsPresentation?
+        @State private var isShowingWelcome = false
+        @State private var welcomeChoice: MobileWelcomeChoice?
+        @State private var wantsWelcomeAgain = false
+        @State private var wantsFilesAfterAccessSheet = false
         #if DEBUG
             @State private var didRunUITestImport = false
         #endif
@@ -75,7 +92,7 @@
                             }
                             let provider = PhotosPickerImportProvider(items: selection)
                             Task {
-                                await viewModel.photosImportReview.beginAfterAuthorization(
+                                await viewModel.photosImportReview.beginRequiringAccess(
                                     selections: selections, provider: provider
                                 )
                             }
@@ -94,9 +111,48 @@
                 mobileStage = .library
                 libraries.load(from: launch.localLibraryRegistry)
             }
-            .sheet(isPresented: $isShowingSettings) {
+            .sheet(
+                item: $settingsSheet,
+                // Creating, renaming and deleting happen in the sheet; the menu reads them after.
+                onDismiss: {
+                    libraries.load(from: launch.localLibraryRegistry)
+                    if wantsWelcomeAgain {
+                        wantsWelcomeAgain = false
+                        isShowingWelcome = true
+                    }
+                }
+            ) { presentation in
+                MobileSettingsSheet(launch: launch, path: presentation.path) {
+                    wantsWelcomeAgain = true
+                }
+                .phoneWidthSheet()
+            }
+            .sheet(isPresented: $isShowingWelcome, onDismiss: finishWelcome) {
+                MobileWelcomeView(
+                    canImport: launch.viewModel?.canImportIntoPortableLibrary == true
+                ) { choice in
+                    welcomeChoice = choice
+                    isShowingWelcome = false
+                }
+                .phoneWidthSheet()
+            }
+            .sheet(
+                isPresented: accessDeniedIsPresented,
+                onDismiss: {
+                    if wantsFilesAfterAccessSheet {
+                        wantsFilesAfterAccessSheet = false
+                        isChoosingFiles = true
+                    }
+                }
+            ) {
                 if let viewModel = launch.viewModel {
-                    MobileSettingsSheet(settings: viewModel.settings)
+                    MobilePhotosAccessSheet(
+                        onRetry: { Task { await viewModel.photosImportReview.retryDeniedRequest() } },
+                        onChooseFiles: {
+                            wantsFilesAfterAccessSheet = true
+                            viewModel.photosImportReview.dismissAccessDenied()
+                        },
+                        onCancel: { viewModel.photosImportReview.dismissAccessDenied() })
                 }
             }
             .sheet(item: $batchExportPresentation) { presentation in
@@ -110,15 +166,14 @@
                     .presentationDetents([.medium, .large])
                 }
             }
+            .task {
+                guard FirstRunOnboarding.shouldPresentWelcome() else { return }
+                launch.open()
+                await launch.waitForLibraryOpen()
+                isShowingWelcome = true
+            }
             .task(id: launch.viewModel.map(ObjectIdentifier.init)) {
                 await offerInterruptedExport()
-            }
-            .sheet(
-                isPresented: $isManagingLibraries,
-                // Creating, renaming and deleting happen in the sheet; the menu reads them after.
-                onDismiss: { libraries.load(from: launch.localLibraryRegistry) }
-            ) {
-                LocalLibraryManagerView(launch: launch)
             }
             .fileImporter(
                 isPresented: $isChoosingFiles,
@@ -156,6 +211,27 @@
                     .presentationDetents([.medium, .large])
                 }
             }
+        }
+
+        /// Runs what the welcome asked for. Dismissing it any other way starts empty.
+        private func finishWelcome() {
+            FirstRunOnboarding.markWelcomeSeen()
+            let choice = welcomeChoice
+            welcomeChoice = nil
+            guard let viewModel = launch.viewModel else { return }
+            switch choice {
+            case .photos: viewModel.importFromPhotos()
+            case .files: isChoosingFiles = true
+            case .samples: viewModel.openImages(urls: StarterSampleLibrary.urls)
+            case .empty, nil: break
+            }
+        }
+
+        private var accessDeniedIsPresented: Binding<Bool> {
+            Binding(
+                get: { launch.viewModel?.photosImportReview.isAccessDenied ?? false },
+                set: { if !$0 { launch.viewModel?.photosImportReview.dismissAccessDenied() } }
+            )
         }
 
         /// Shows an export an earlier launch did not finish, once its library is open.
@@ -213,8 +289,11 @@
                         onChooseFiles: { isChoosingFiles = true },
                         libraries: libraries,
                         onSwitchLibrary: { switchLibrary(to: $0, from: viewModel) },
-                        onManageLibraries: { isManagingLibraries = true },
-                        onSettings: { isShowingSettings = true })
+                        onManageLibraries: {
+                            settingsSheet = SettingsPresentation(
+                                path: [.libraries(exportsOnArrival: false)])
+                        },
+                        onSettings: { settingsSheet = SettingsPresentation(path: []) })
                     .task { libraries.load(from: launch.localLibraryRegistry) }
                 case .edit:
                     MobileEditorView(

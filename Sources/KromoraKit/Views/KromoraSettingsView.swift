@@ -41,13 +41,7 @@ public struct KromoraSettingsView: View {
             }
             ColorPicker(
                 "Overlay color",
-                selection: Binding(
-                    get: { settings.maskOverlayAppearance.color.color },
-                    set: { color in
-                        if let value = MaskOverlayColor(color) {
-                            settings.maskOverlayAppearance.color = value
-                        }
-                    }),
+                selection: $settings.maskOverlayColorSelection,
                 supportsOpacity: false
             )
             .disabled(settings.maskOverlayAppearance.inspection == .grayscale)
