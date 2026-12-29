@@ -486,6 +486,39 @@ final class RenderPipelineTests: TempDirectoryTestCase {
                           "healed center value \(value) should track the flat destination/exterior tone (~200)")
     }
 
+    func testEyeCorrectionLeavesPixelsOutsideTheEllipseUnchanged() throws {
+        let width = 200, height = 160
+        let image = CIImage(color: CIColor(red: 0.6, green: 0.5, blue: 0.4))
+            .cropped(to: CGRect(x: 0, y: 0, width: width, height: height))
+        let baseline = try Pixels.bytes(of: image)
+        // Off-center, so a flipped or misplaced mask cannot pass.
+        let center = CGPoint(x: 0.3, y: 0.25)
+        let radius = 0.1
+        for kind in [EyeKind.human, .pet] {
+            let eye = EyeCorrection(kind: kind, center: center, radiusX: radius, radiusY: radius,
+                                    pupilSize: 100, darken: 50)
+            let result = RetouchRenderer.apply(
+                RetouchSettings(eyes: [eye]), to: image,
+                sourceSize: image.extent.size, maskRenderer: LocalMaskRenderer()
+            )
+            XCTAssertEqual(result.extent, image.extent)
+            let bytes = try Pixels.bytes(of: result)
+            let centerX = Int(center.x * Double(width)), centerY = Int(center.y * Double(height))
+            let outsideRadius = radius * Double(width) + 1
+            var changedOutside = 0
+            for y in 0..<height { for x in 0..<width {
+                guard hypot(Double(x - centerX), Double(y - centerY)) > outsideRadius else { continue }
+                let i = (y * width + x) * 4
+                if (0..<4).contains(where: { abs(Int(bytes[i + $0]) - Int(baseline[i + $0])) > 1 }) {
+                    changedOutside += 1
+                }
+            }}
+            XCTAssertEqual(changedOutside, 0, "\(kind) eye correction changed pixels outside the ellipse")
+            let i = (centerY * width + centerX) * 4
+            XCTAssertLessThan(Int(bytes[i]), Int(baseline[i]) - 10, "\(kind) eye center must darken")
+        }
+    }
+
     func testRetouchRecipeStaysInOrientedSourceSpaceAcrossGeometry() throws {
         let source = try decodedSource()
         let spot = RetouchSpot(

@@ -173,14 +173,12 @@ enum RetouchRenderer {
         gradient.setValue(CIVector(cgPoint: center), forKey: "inputCenter")
         gradient.setValue(innerX, forKey: "inputRadius0")
         gradient.setValue(max(innerX + 0.5, radiusX), forKey: "inputRadius1")
-        gradient.setValue(CIColor.white, forKey: "inputColor0")
-        gradient.setValue(CIColor.black, forKey: "inputColor1")
-        let base = gradient.outputImage?.cropped(to: extent) ?? CIImage(color: .black).cropped(to: extent)
-        let scaled = base.transformed(by: CGAffineTransform(translationX: 0, y: center.y)
+        // `retouchMembraneApply` reads coverage from alpha alone, so the falloff must live there.
+        gradient.setValue(CIColor(red: 1, green: 1, blue: 1, alpha: opacity), forKey: "inputColor0")
+        gradient.setValue(CIColor.clear, forKey: "inputColor1")
+        let base = gradient.outputImage?.cropped(to: extent) ?? CIImage.empty()
+        return base.transformed(by: CGAffineTransform(translationX: 0, y: center.y)
             .scaledBy(x: 1, y: innerX / innerY).translatedBy(x: 0, y: -center.y)).cropped(to: extent)
-        return scaled.applyingFilter("CIColorMatrix", parameters: [
-            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: opacity)
-        ]).cropped(to: extent)
     }
 
     private static func blend(_ effect: CIImage, over input: CIImage, mask: CIImage, bounds: CGRect) -> CIImage {
