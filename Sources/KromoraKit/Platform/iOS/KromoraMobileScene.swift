@@ -333,6 +333,7 @@
                         request: viewModel.exportTargetRequest)
                 }
             }
+            .modifier(MobileClipboardNotice(clipboard: viewModel.editClipboardWorkflow))
             // Images and folders, the same as Files import; anything else is refused.
             .onDrop(of: ImageDrop.providerTypes, isTargeted: $isDropTargeted) { providers in
                 !isCovered(viewModel) && viewModel.handleDrop(providers: providers)

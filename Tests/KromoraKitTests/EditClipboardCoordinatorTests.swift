@@ -428,4 +428,63 @@ final class EditClipboardCoordinatorTests: TempDirectoryTestCase {
         XCTAssertTrue(destination.persisted.isEmpty)
         XCTAssertTrue(destination.status.contains("skipped 1"), destination.status)
     }
+
+    func testCopyRaisesANewNoticeEachTime() throws {
+        let (workflow, destination, _) = makeWorkflow()
+        workflow.copyAllEdits()
+        let first = try XCTUnwrap(workflow.notice)
+        XCTAssertEqual(first.message, destination.status)
+        XCTAssertFalse(first.isFailure)
+
+        workflow.copyAllEdits()
+        let second = try XCTUnwrap(workflow.notice)
+        XCTAssertNotEqual(second.id, first.id)
+
+        workflow.dismissNotice(id: first.id)
+        XCTAssertEqual(workflow.notice, second, "a late dismissal keeps the newer notice")
+        workflow.dismissNotice(id: second.id)
+        XCTAssertNil(workflow.notice)
+    }
+
+    func testPasteNoticeCountsChangedPhotosAndNamesSkippedOnes() async throws {
+        let (workflow, destination, _) = makeWorkflow()
+        destination.clipboardDocument.light.exposure = 0.6
+        workflow.copyAllEdits()
+        let changed = [reference("one.png"), reference("two.png")]
+        let corrupt = reference("source.png")
+        destination.durableBases[corrupt.assetID] = EditDocumentLoadResult(
+            document: EditDocument(), found: false, status: .corrupt("bad json"))
+        destination.clipboardHasCopySource = false
+        destination.clipboardActiveDestinationIsRAW = nil
+        destination.clipboardSelectedTargets =
+            changed.map { EditClipboardTarget(sourceReference: $0, isRAW: false) }
+            + [EditClipboardTarget(sourceReference: corrupt, isRAW: false, displayName: "Beach.png")]
+
+        workflow.pasteEdits()
+        await workflow.waitForPendingPaste()
+
+        let notice = try XCTUnwrap(workflow.notice)
+        XCTAssertEqual(
+            notice.message,
+            "Pasted edits to 2 photos; retouch sources resolve per photo; "
+                + "skipped 1 whose saved edit could not be read: Beach.png")
+        XCTAssertTrue(notice.isFailure)
+        XCTAssertTrue(destination.status.hasSuffix(": source.png"), destination.status)
+    }
+
+    func testPasteNoticeSaysWhenNoPhotoChanged() async throws {
+        let (workflow, destination, _) = makeWorkflow()
+        workflow.copyAllEdits()
+        destination.clipboardHasCopySource = false
+        destination.clipboardActiveDestinationIsRAW = nil
+        destination.clipboardSelectedTargets = [
+            EditClipboardTarget(sourceReference: reference("same.png"), isRAW: false)
+        ]
+
+        workflow.pasteEdits()
+        await workflow.waitForPendingPaste()
+
+        XCTAssertEqual(workflow.notice?.message, "No photos changed")
+        XCTAssertEqual(workflow.notice?.isFailure, false)
+    }
 }

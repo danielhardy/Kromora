@@ -5081,7 +5081,8 @@ extension AppViewModel: EditClipboardDestination {
                     assetID: item.id, portableIdentity: persistencePortableIdentity(for: item),
                     url: item.url
                 ),
-                isRAW: isRAW
+                isRAW: isRAW,
+                displayName: item.displayName
             )
         }
         // Package-selected photos outside the loaded window paste by file URL; none is decoded.
@@ -5090,7 +5091,8 @@ extension AppViewModel: EditClipboardDestination {
             targets.append(EditClipboardTarget(
                 sourceReference: EditSourceReference(
                     assetID: asset.id, portableIdentity: asset.source.portableIdentity, url: asset.url),
-                isRAW: isRAW
+                isRAW: isRAW,
+                displayName: asset.displayName
             ))
         }
         return targets

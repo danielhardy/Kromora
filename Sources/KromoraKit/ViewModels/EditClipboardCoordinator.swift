@@ -5,6 +5,17 @@ import Observation
 struct EditClipboardTarget: Sendable {
     let sourceReference: EditSourceReference
     let isRAW: Bool
+    /// The name the user knows the photo by. A package original's file name is not one.
+    var displayName: String? = nil
+}
+
+/// The latest copy or paste result, for interfaces that have no status bar.
+struct EditClipboardNotice: Equatable, Sendable, Identifiable {
+    /// Advances with every result, so repeating an action is shown again.
+    let id: Int
+    let message: String
+    /// Set when something could not be read, which must stay up until dismissed.
+    let isFailure: Bool
 }
 
 /// The published document and application side effects stay at the composition root. The active
@@ -51,6 +62,8 @@ final class EditClipboardCoordinator {
     var selectiveCopyCategories: Set<EditClipboardPayload.Category>
     /// The photo the open dialog copies from. `nil` means the open photo's live document.
     private(set) var selectiveCopySource: (reference: EditSourceReference, name: String)?
+    private(set) var notice: EditClipboardNotice?
+    @ObservationIgnored private var noticeCount = 0
 
     @ObservationIgnored weak var destination: (any EditClipboardDestination)?
     @ObservationIgnored private let editor: EditorDocumentCoordinator
@@ -74,7 +87,7 @@ final class EditClipboardCoordinator {
     func presentSelectiveCopyDialog() {
         guard let destination else { return }
         guard destination.clipboardHasCopySource else {
-            destination.setClipboardStatus("Open an image first")
+            report("Open an image first")
             return
         }
         selectiveCopySource = nil
@@ -107,7 +120,7 @@ final class EditClipboardCoordinator {
         }
         guard destination.clipboardHasCopySource else {
             isSelectiveCopyDialogPresented = false
-            destination.setClipboardStatus("Open an image first")
+            report("Open an image first")
             return
         }
         settings.lastCopyCategories = selectiveCopyCategories
@@ -117,7 +130,20 @@ final class EditClipboardCoordinator {
             from: destination.clipboardActiveSourceReference)
         isSelectiveCopyDialogPresented = false
         let summary = categorySummary(allCategories: "all edits")
-        destination.setClipboardStatus("Copied \(summary) from \(destination.clipboardSourceName)")
+        report("Copied \(summary) from \(destination.clipboardSourceName)")
+    }
+
+    func dismissNotice(id: Int) {
+        if notice?.id == id { notice = nil }
+    }
+
+    /// The status text goes to the destination; `noticeMessage` replaces it where the notice
+    /// has to say more than the status does.
+    private func report(_ status: String, noticeMessage: String? = nil, isFailure: Bool = false) {
+        noticeCount += 1
+        notice = EditClipboardNotice(
+            id: noticeCount, message: noticeMessage ?? status, isFailure: isFailure)
+        destination?.setClipboardStatus(status)
     }
 
     func cancelSelectiveCopy() {
@@ -129,14 +155,14 @@ final class EditClipboardCoordinator {
     func copyAllEdits() {
         guard let destination else { return }
         guard destination.clipboardHasCopySource else {
-            destination.setClipboardStatus("Open an image first")
+            report("Open an image first")
             return
         }
         cancelPendingCopy()
         copy(
             document: destination.clipboardDocument, categories: Set(EditClipboardPayload.Category.allCases),
             from: destination.clipboardActiveSourceReference)
-        destination.setClipboardStatus("Copied all edits from \(destination.clipboardSourceName)")
+        report("Copied all edits from \(destination.clipboardSourceName)")
     }
 
     /// Copies the durable edit of a photo that is not the open one (the context-menu source).
@@ -152,7 +178,7 @@ final class EditClipboardCoordinator {
         cancelPendingCopy()
         if destination.clipboardActiveSourceReference == reference, destination.clipboardHasCopySource {
             copy(document: destination.clipboardDocument, categories: categories, from: reference)
-            destination.setClipboardStatus("Copied \(categorySummary(categories, allCategories: "all edits")) from \(name)")
+            report("Copied \(categorySummary(categories, allCategories: "all edits")) from \(name)")
             return
         }
         copyTask = Task { @MainActor [weak self] in
@@ -163,10 +189,10 @@ final class EditClipboardCoordinator {
             switch result.status {
             case .ready, .relinked:
                 self.copy(document: result.document, categories: categories, from: reference)
-                destination.setClipboardStatus(
+                report(
                     "Copied \(self.categorySummary(categories, allCategories: "all edits")) from \(name)")
             default:
-                destination.setClipboardStatus("Could not read the edits of \(name)")
+                report("Could not read the edits of \(name)", isFailure: true)
             }
         }
     }
@@ -198,18 +224,18 @@ final class EditClipboardCoordinator {
     func pasteEdits() {
         guard let destination else { return }
         guard let clipboard else {
-            destination.setClipboardStatus("Copy edits first")
+            report("Copy edits first")
             return
         }
         let targets = destination.clipboardSelectedTargets
         if targets.isEmpty {
             guard let isRAW = destination.clipboardActiveDestinationIsRAW else {
-                destination.setClipboardStatus("Open an image first")
+                report("Open an image first")
                 return
             }
             destination.endUndoGrouping()
             applyToActiveDocument(clipboard, isRAW: isRAW, destination: destination)
-            destination.setClipboardStatus(pasteCompletionMessage(photoCount: 1))
+            report(pasteCompletionMessage(photoCount: 1))
             return
         }
 
@@ -229,14 +255,14 @@ final class EditClipboardCoordinator {
         }
         pasteTask = Task { [weak self] in
             var pasted = pastedCount
-            var skipped: [String] = []
+            var skipped: [EditClipboardTarget] = []
             for target in deferred {
                 guard let self, let destination = self.destination else { return }
                 let reference = target.sourceReference
                 let result = await destination.loadClipboardBase(for: reference)
                 guard !Task.isCancelled else { return }
                 guard result.isUsableForPrefetch else {
-                    skipped.append(reference.url?.lastPathComponent ?? reference.assetID.description)
+                    skipped.append(target)
                     continue
                 }
                 // A session may have appeared (or the photo become active) while the read was
@@ -292,14 +318,24 @@ final class EditClipboardCoordinator {
     }
 
     private func finishPaste(
-        pastedCount: Int, skipped: [String], destination: any EditClipboardDestination
+        pastedCount: Int, skipped: [EditClipboardTarget], destination: any EditClipboardDestination
     ) {
-        var message = pasteCompletionMessage(photoCount: pastedCount)
-        if !skipped.isEmpty {
-            message += "; skipped \(skipped.count) whose saved edit could not be read: "
-                + skipped.joined(separator: ", ")
+        let completion = pasteCompletionMessage(photoCount: pastedCount)
+        func withSkipped(_ message: String, name: (EditClipboardTarget) -> String) -> String {
+            guard !skipped.isEmpty else { return message }
+            return message + "; skipped \(skipped.count) whose saved edit could not be read: "
+                + skipped.map(name).joined(separator: ", ")
         }
-        destination.setClipboardStatus(message)
+        func fileName(_ target: EditClipboardTarget) -> String {
+            let reference = target.sourceReference
+            return reference.url?.lastPathComponent ?? reference.assetID.description
+        }
+        report(
+            withSkipped(completion, name: fileName),
+            noticeMessage: withSkipped(pastedCount > 0 ? completion : "No photos changed") {
+                $0.displayName ?? fileName($0)
+            },
+            isFailure: !skipped.isEmpty)
         destination.flushClipboardPersistence()
     }
 
