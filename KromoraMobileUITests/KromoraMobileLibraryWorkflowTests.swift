@@ -60,9 +60,9 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         app.launch()
         let startEmpty = app.buttons["welcome.startEmpty"]
         XCTAssertTrue(startEmpty.waitForExistence(timeout: 30), "A fresh install is welcomed.")
-        XCTAssertTrue(app.buttons["Import from Photos"].isEnabled)
-        XCTAssertTrue(app.buttons["From Files"].isEnabled)
-        XCTAssertTrue(app.buttons["Try 3 Samples"].isEnabled)
+        for choice in ["welcome.photos", "welcome.files", "welcome.samples"] {
+            XCTAssertTrue(app.buttons[choice].isEnabled, "Missing \(choice).")
+        }
         attachScreenshot("welcome")
 
         startEmpty.tap()
@@ -83,7 +83,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(tip.waitForNonExistence(timeout: 5))
 
         app.buttons["mobile-library-menu"].tap()
-        app.buttons["Settings"].tap()
+        app.collectionViews.buttons["Settings"].tap()
         let pencil = app.switches["Draw with Apple Pencil only"]
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
         attachScreenshot("settings")

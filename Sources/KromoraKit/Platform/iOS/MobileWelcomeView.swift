@@ -101,15 +101,18 @@
                         Label("Import from Photos", systemImage: "photo.on.rectangle")
                     }
                     .buttonStyle(FirstRunButtonStyle(isProminent: true))
+                    .accessibilityIdentifier("welcome.photos")
                     HStack(spacing: 10) {
                         Button {
                             onChoose(.files)
                         } label: {
                             Label("From Files", systemImage: "folder")
                         }
+                        .accessibilityIdentifier("welcome.files")
                         Button("Try \(StarterSampleLibrary.urls.count) Samples") {
                             onChoose(.samples)
                         }
+                        .accessibilityIdentifier("welcome.samples")
                     }
                     .buttonStyle(FirstRunButtonStyle())
                 }

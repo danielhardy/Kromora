@@ -5,7 +5,7 @@ This project is managed with DispatchGraph: markdown issues, YAML boards, and an
 ## Agent setup
 
 - Supported agents: cursor, claude, opencode, codex, pi.
-- Default claim actor: `codex`.
+- Default claim actor: `claude`.
 - AI-created tickets may start in `ready` only when they have a meaningful objective, acceptance criteria, complete context, and no unresolved dependencies; otherwise they stay in `backlog`.
 - Skip permission prompts on pickup for: cursor, claude, opencode, codex, pi.
 - Pickup is enabled (`dg pickup`) with runner `claude` (model `sonnet`).

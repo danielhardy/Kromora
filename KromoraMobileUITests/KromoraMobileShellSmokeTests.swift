@@ -145,7 +145,7 @@ final class KromoraMobileShellSmokeTests: XCTestCase {
             app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Sort by"))
                 .firstMatch.exists, "Sort by is in the menu.")
         attachScreenshot(named: "library-menu-\(formFactor)")
-        app.buttons["Settings"].tap()
+        app.collectionViews.buttons["Settings"].tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
         app.buttons["Done"].tap()
     }

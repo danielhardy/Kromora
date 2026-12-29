@@ -26,7 +26,7 @@ git:
     conflict_runner: off
 agents:
   claim_ttl_minutes: 60
-  default_actor: codex
+  default_actor: claude
   supported:
     - cursor
     - claude
