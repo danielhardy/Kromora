@@ -1430,6 +1430,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         let graph = element("tone-curve-graph")
         XCTAssertTrue(graph.waitForExistence(timeout: 5))
         XCTAssertEqual(canvas.frame, photoFrame, "The photo does not move between Basic and Curve.")
+        XCTAssertEqual(graph.frame.width, graph.frame.height, accuracy: 1, "The plot is square.")
         let points = app.buttons.matching(NSPredicate(format: "label == %@", "Tone curve point"))
         XCTAssertEqual(points.count, 2)
         // The plot is inset sixteen points from the graph edge.
@@ -1510,6 +1511,7 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         app.buttons["editor-tab-curve"].tap()
         XCTAssertTrue(graph.waitForExistence(timeout: 5))
+        XCTAssertEqual(graph.frame.width, graph.frame.height, accuracy: 1, "The plot is square.")
         let graphTop = graph.frame.minY
         graph.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.4)).press(
             forDuration: 0.05,

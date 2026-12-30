@@ -18,6 +18,8 @@ struct ToneCurveDrag {
     private var documentAtStart: EditDocument?
 
     var isActive: Bool { state != nil }
+    /// False for a press that missed the curve.
+    var holdsPoint: Bool { if case .point = state { true } else { false } }
 
     /// `location` and `plotSize` are in the plot's coordinates, without the graph's inset.
     /// Returns the input of the held point, or `nil` when the press holds none.

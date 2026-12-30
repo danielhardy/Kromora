@@ -381,7 +381,7 @@
                                 ToneCurveGraph(
                                     viewModel: viewModel, state: curveState, drawsScrim: true
                                 )
-                                .frame(maxHeight: 250)
+                                .frame(maxWidth: curveOverlaySide, maxHeight: curveOverlaySide)
                             }
                         }
                         .overlay(alignment: .bottomTrailing) {
@@ -497,7 +497,7 @@
             ) {
                 if tool == .light && curveState.tab == .curve {
                     lightTabs(showsVisibility: false)
-                    panelCurve
+                    panelCurve(maxSide: .infinity)
                 } else if tool == .color && colorState.tab != .basic {
                     colorTabs
                     if colorState.tab == .mixer {
@@ -693,7 +693,8 @@
                                     if curveState.tab == .basic {
                                         dialControls
                                     } else if isSide {
-                                        panelCurve
+                                        // A short window keeps room for the controls under it.
+                                        panelCurve(maxSide: 220)
                                     } else {
                                         ToneCurveControls(viewModel: viewModel, state: curveState)
                                     }
@@ -844,11 +845,14 @@
             }
         }
 
+        /// The square curve over a stacked photo, larger where the window has room.
+        private var curveOverlaySide: CGFloat { horizontalSizeClass == .regular ? 360 : 280 }
+
         /// The curve in a side column, above its controls.
-        private var panelCurve: some View {
+        private func panelCurve(maxSide: CGFloat) -> some View {
             VStack(spacing: 4) {
                 ToneCurveGraph(viewModel: viewModel, state: curveState)
-                    .frame(height: 220)
+                    .frame(maxWidth: maxSide, maxHeight: maxSide)
                 ToneCurveControls(viewModel: viewModel, state: curveState, wraps: true)
             }
         }

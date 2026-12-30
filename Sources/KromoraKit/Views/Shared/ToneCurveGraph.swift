@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// The touch tone curve: the plot over the photo or in a panel, with point handles or region split
-/// handles. Only the drawn curve and its handles take touches, so a swipe anywhere else on the graph
-/// reaches whatever scrolls behind it.
+/// The touch tone curve: a square plot over the photo or in a panel, with point handles or region
+/// split handles. Over the photo, the scrim, grid and histogram fade while a handle is dragged. Only
+/// the drawn curve and its handles take touches, so a swipe anywhere else on the graph reaches
+/// whatever scrolls behind it.
 struct ToneCurveGraph: View {
     let viewModel: AppViewModel
     @Bindable var state: ToneCurvePanelState
@@ -16,9 +17,15 @@ struct ToneCurveGraph: View {
     @State private var splitStart: Double?
     // Gesture state also resets when the system cancels a drag, which reports no end.
     @GestureState private var isDragActive = false
+    @GestureState private var isDragMoving = false
 
     /// Keeps the end handles and split handles inside the graph.
     static let plotInset: CGFloat = 16
+
+    /// Only a moving handle fades the graph, so a tap or an ignored press does not flash it.
+    private var isFaded: Bool {
+        drawsScrim && isDragMoving && (pointDrag.holdsPoint || splitDrag.isActive)
+    }
 
     private var curve: LightToneCurve { viewModel.document.light.toneCurve(for: state.channel) }
     private var parametric: ParametricToneCurve { viewModel.document.light.parametricCurve }
@@ -27,6 +34,9 @@ struct ToneCurveGraph: View {
         GeometryReader { geometry in
             let size = geometry.size
             ZStack {
+                backdrop
+                    .opacity(isFaded ? 0.15 : 1)
+                    .accessibilityHidden(true)
                 canvas
                     .accessibilityHidden(true)
                 Color.clear
@@ -41,14 +51,17 @@ struct ToneCurveGraph: View {
                 SpatialTapGesture(count: 2)
                     .onEnded { doubleTap(at: $0.location, size: size) })
         }
+        .aspectRatio(1, contentMode: .fit)
         // Without a scrim this shape takes no touches, so a panel still scrolls from it.
         .background {
             if drawsScrim {
                 // Over the photo it takes every other touch, so the photo never pans or zooms.
                 Rectangle().fill(.black.opacity(0.58))
+                    .opacity(isFaded ? 0.1 : 1)
             }
         }
         .contentShape(Rectangle())
+        .animation(.easeInOut(duration: 0.15), value: isFaded)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(
             state.showsRegions ? "Tone curve regions" : "\(state.channel.rawValue) tone curve")
@@ -117,6 +130,9 @@ struct ToneCurveGraph: View {
     private func dragGesture(size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .updating($isDragActive) { _, active, _ in active = true }
+            .updating($isDragMoving) { value, moving, _ in
+                if value.translation != .zero { moving = true }
+            }
             .onChanged { value in
                 if state.showsRegions {
                     dragSplit(value, size: size)
@@ -194,7 +210,8 @@ struct ToneCurveGraph: View {
         state.showsRegions ? KromoraTheme.primaryAccent : state.channel.curveColor
     }
 
-    private var canvas: some View {
+    /// The histogram, grid and identity line, which fade out of the way of a drag.
+    private var backdrop: some View {
         let luma = viewModel.info.histogram?.normalized(.luma) ?? []
         return Canvas { context, size in
             let plot = plot(in: size)
@@ -227,6 +244,12 @@ struct ToneCurveGraph: View {
             identity.move(to: CGPoint(x: plot.minX, y: plot.maxY))
             identity.addLine(to: CGPoint(x: plot.maxX, y: plot.minY))
             context.stroke(identity, with: .color(.white.opacity(0.3)), lineWidth: 1)
+        }
+    }
+
+    private var canvas: some View {
+        Canvas { context, size in
+            let plot = plot(in: size)
 
             if state.showsRegions {
                 for region in ToneCurveRegion.allCases {
@@ -243,6 +266,12 @@ struct ToneCurveGraph: View {
                 }
             }
 
+            // Keeps the curve readable over a bright photo once the scrim has faded.
+            if isFaded {
+                context.stroke(
+                    drawnCurve(in: size), with: .color(.black.opacity(0.5)),
+                    style: StrokeStyle(lineWidth: 4.5))
+            }
             context.stroke(
                 drawnCurve(in: size), with: .color(channelColor),
                 style: StrokeStyle(lineWidth: 2.5))
