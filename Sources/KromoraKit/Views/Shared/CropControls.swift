@@ -248,46 +248,72 @@ struct CropControls: View {
         }
     }
 
+    // A row wider than a narrow column would widen everything above it too, so these wrap.
     private var dialItemRow: some View {
-        HStack(spacing: 4) {
-            ForEach(CropDialItem.allCases, id: \.self) { item in
-                let control = AdjustmentValue.crop(item, in: viewModel)
-                chip(item.rawValue, isSelected: dialItem == item, isChanged: control.isChanged) {
-                    dialItem = item
-                }
-                .accessibilityLabel(
-                    item == .straighten ? "Straighten" : "\(item.rawValue) perspective")
-                .accessibilityValue(control.isChanged ? control.readout : "")
-                .accessibilityIdentifier("crop-item-\(item.rawValue.lowercased())")
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) { dialItemChips() }
+            HStack(spacing: 0) { dialItemChips(padding: 6) }
+            VStack(spacing: 4) { dialItemChips() }
+        }
+    }
+
+    private func dialItemChips(padding: CGFloat = 12) -> some View {
+        ForEach(CropDialItem.allCases, id: \.self) { item in
+            let control = AdjustmentValue.crop(item, in: viewModel)
+            chip(
+                item.rawValue, isSelected: dialItem == item, isChanged: control.isChanged,
+                padding: padding
+            ) {
+                dialItem = item
             }
+            .accessibilityLabel(
+                item == .straighten ? "Straighten" : "\(item.rawValue) perspective")
+            .accessibilityValue(control.isChanged ? control.readout : "")
+            .accessibilityIdentifier("crop-item-\(item.rawValue.lowercased())")
         }
     }
 
     private var transformRow: some View {
-        HStack(spacing: 4) {
-            iconButton("Rotate 90 degrees counterclockwise", systemImage: "rotate.left") {
-                viewModel.rotateCounterClockwise()
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) {
+                turnButtons
+                orientationButtons
             }
-            iconButton("Rotate 90 degrees clockwise", systemImage: "rotate.right") {
-                viewModel.rotateClockwise()
+            VStack(spacing: 4) {
+                HStack(spacing: 4) { turnButtons }
+                HStack(spacing: 4) { orientationButtons }
             }
-            iconButton(
-                "Flip horizontal", systemImage: "flip.horizontal", isOn: state.cropFlipHorizontal
-            ) { viewModel.toggleCropFlip(horizontal: true) }
-            .accessibilityValue(state.cropFlipHorizontal ? "On" : "Off")
-            iconButton(
-                "Flip vertical", systemImage: "flip.horizontal", rotation: .degrees(90),
-                isOn: state.cropFlipVertical
-            ) { viewModel.toggleCropFlip(horizontal: false) }
-            .accessibilityValue(state.cropFlipVertical ? "On" : "Off")
-            if state.cropAspectRatio.supportsOrientationSelection {
-                orientationButton(
-                    .landscape, "Landscape",
-                    systemImage: CropInspectorView.landscapeOrientationSymbol)
-                orientationButton(
-                    .portrait, "Portrait",
-                    systemImage: CropInspectorView.portraitOrientationSymbol)
-            }
+        }
+    }
+
+    @ViewBuilder
+    private var turnButtons: some View {
+        iconButton("Rotate 90 degrees counterclockwise", systemImage: "rotate.left") {
+            viewModel.rotateCounterClockwise()
+        }
+        iconButton("Rotate 90 degrees clockwise", systemImage: "rotate.right") {
+            viewModel.rotateClockwise()
+        }
+        iconButton(
+            "Flip horizontal", systemImage: "flip.horizontal", isOn: state.cropFlipHorizontal
+        ) { viewModel.toggleCropFlip(horizontal: true) }
+        .accessibilityValue(state.cropFlipHorizontal ? "On" : "Off")
+        iconButton(
+            "Flip vertical", systemImage: "flip.horizontal", rotation: .degrees(90),
+            isOn: state.cropFlipVertical
+        ) { viewModel.toggleCropFlip(horizontal: false) }
+        .accessibilityValue(state.cropFlipVertical ? "On" : "Off")
+    }
+
+    @ViewBuilder
+    private var orientationButtons: some View {
+        if state.cropAspectRatio.supportsOrientationSelection {
+            orientationButton(
+                .landscape, "Landscape",
+                systemImage: CropInspectorView.landscapeOrientationSymbol)
+            orientationButton(
+                .portrait, "Portrait",
+                systemImage: CropInspectorView.portraitOrientationSymbol)
         }
     }
 
@@ -303,7 +329,8 @@ struct CropControls: View {
     }
 
     private func chip(
-        _ title: String, isSelected: Bool, isChanged: Bool = false, action: @escaping () -> Void
+        _ title: String, isSelected: Bool, isChanged: Bool = false, padding: CGFloat = 12,
+        action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Text(title)
@@ -313,7 +340,7 @@ struct CropControls: View {
                         ? Color.primary : isChanged ? KromoraTheme.primaryAccent : .secondary)
                 .lineLimit(1)
                 .fixedSize()
-                .padding(.horizontal, 12)
+                .padding(.horizontal, padding)
                 .frame(minWidth: 44, minHeight: 44)
                 .background(isSelected ? Color.secondary.opacity(0.22) : .clear, in: Capsule())
                 .contentShape(Capsule())

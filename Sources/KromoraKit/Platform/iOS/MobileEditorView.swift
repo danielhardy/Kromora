@@ -357,7 +357,7 @@
             return HStack(spacing: 0) {
                 VStack(spacing: 0) {
                     if cropping {
-                        if !side { CropActionBar(viewModel: viewModel) }
+                        if !side { cropActionBar }
                     } else if !isFullScreen {
                         editorHeader(showsHistogram: !wide)
                             .transition(chromeTransition(.top))
@@ -431,7 +431,7 @@
                     HStack(spacing: 0) {
                         VStack(spacing: 0) {
                             if cropping {
-                                CropActionBar(viewModel: viewModel)
+                                cropActionBar
                                 ScrollView {
                                     CropControls(viewModel: viewModel, wraps: true)
                                         .padding(.horizontal, 12)
@@ -460,6 +460,13 @@
             .toolbar(.hidden, for: .navigationBar)
             .statusBarHidden(isFullScreen)
             .persistentSystemOverlays(isFullScreen ? .hidden : .automatic)
+        }
+
+        /// The bar and the header move clear of an iPad window's controls, which sit in the top
+        /// leading corner and would cover Cancel or Library.
+        private var cropActionBar: some View {
+            CropActionBar(viewModel: viewModel)
+                .containerCornerOffset(.leading, sizeToFit: true)
         }
 
         private func chromeTransition(_ edge: Edge) -> AnyTransition {
@@ -585,7 +592,7 @@
                         height: 34,
                         showInformation: { isInfoPresented = true }
                     )
-                    .frame(width: 128)
+                    .frame(maxWidth: 128)
                 }
                 Spacer(minLength: 0)
                 compareButton
@@ -600,6 +607,7 @@
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 8)
+            .containerCornerOffset(.leading, sizeToFit: true)
         }
 
         private var canSplit: Bool {

@@ -342,7 +342,7 @@ scripts/ci-mobile.sh affected Suite ...   # inner loop: named portable suites, p
   plan. `test` runs the audit first unless `KROMORA_MOBILE_SKIP_AUDIT=1`.
 - **Limits and exit codes.** Each `xcodebuild` runs under a wall clock
   (`KROMORA_MOBILE_BUILD_TIMEOUT` 1800 s, `KROMORA_MOBILE_TEST_TIMEOUT` 2400 s,
-  `KROMORA_MOBILE_SMOKE_TIMEOUT` 1200 s, `KROMORA_MOBILE_AUDIT_TIMEOUT` 1800 s) because a
+  `KROMORA_MOBILE_SMOKE_TIMEOUT` 1800 s, `KROMORA_MOBILE_AUDIT_TIMEOUT` 1800 s) because a
   synchronous simulator stall is not interrupted by test timeouts (KRMA-1311); there is no
   automatic retry. Exit 0 is a pass, 1 a failed build/test/check, 2 usage, and 3 an incomplete
   gate (missing destination/runtime/model, timeout, zero executed tests, or a missing result

@@ -1593,6 +1593,204 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         }
     }
 
+    func testLooksAndCropStayReachableInLandscape() throws {
+        launchWithOnePhoto()
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        checkLooks(layout: "landscape")
+        checkCrop(layout: "landscape")
+    }
+
+    /// Needs Windowed Apps (Settings > Multitasking & Gestures), which the test cannot assume.
+    func testLooksAndCropStayReachableInANarrowPadWindow() throws {
+        try XCTSkipUnless(
+            UIDevice.current.userInterfaceIdiom == .pad, "Windows are resized on iPad.")
+        launchWithOnePhoto()
+        let window = app.windows.firstMatch
+        let fullWidth = window.frame.width
+        dragCorner(of: window, by: 440 - fullWidth)
+        // The size outlives the launch, so later tests get the full screen back.
+        // Not `defer`, which a failed assertion skips.
+        addTeardownBlock { @MainActor in self.dragCorner(of: window, by: fullWidth) }
+        try XCTSkipUnless(
+            window.frame.width < 700,
+            "Windowed Apps is off, so the window stayed \(window.frame.width) points wide.")
+        attachScreenshot(named: "narrow-window-editor")
+        assertClearOfWindowControls(app.buttons["Library"], in: window)
+        checkLooks(layout: "narrow-window")
+        checkCrop(layout: "narrow-window")
+        chooseTool("Crop")
+        assertClearOfWindowControls(app.buttons["crop-cancel"], in: window)
+        let crop = app.buttons["Crop"]
+        tap(app.buttons["crop-cancel"], until: { crop.exists }, "Cancel closes the crop.")
+    }
+
+    private func dragCorner(of window: XCUIElement, by width: CGFloat) {
+        let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+            .withOffset(CGVector(dx: -4, dy: -4))
+        corner.press(
+            forDuration: 0.3, thenDragTo: corner.withOffset(CGVector(dx: width, dy: 0)),
+            withVelocity: .slow, thenHoldForDuration: 0.3)
+    }
+
+    /// iPadOS draws its window controls over roughly the first 60 points of a window's top row.
+    private func assertClearOfWindowControls(_ control: XCUIElement, in window: XCUIElement) {
+        XCTAssertGreaterThanOrEqual(
+            control.frame.minX - window.frame.minX, 60,
+            "\(control.label) is covered by the window controls.")
+    }
+
+    private func launchWithOnePhoto() {
+        let size = CGSize(width: 640, height: 480)
+        let image = UIGraphicsImageRenderer(size: size).image { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+        app.launchArguments = [
+            "-kromora-ui-test-library", UUID().uuidString,
+            "-kromora-ui-test-import-jpeg",
+            image.jpegData(compressionQuality: 0.9)?.base64EncodedString() ?? "",
+        ]
+        app.launch()
+        openPhotoInEditor(gridElement(containing: ["kromora-ui-test-import"]))
+    }
+
+    private func checkLooks(layout: String) {
+        chooseTool("Looks")
+        let original = app.buttons["look-tile-original"]
+        XCTAssertTrue(original.waitForExistence(timeout: 10))
+        XCTAssertEqual(original.label, "Original")
+        let starter = app.buttons
+            .matching(NSPredicate(format: "label ENDSWITH %@", ", Starter Look, read-only"))
+            .firstMatch
+        XCTAssertTrue(starter.waitForExistence(timeout: 10), "Starter Looks are named.")
+        assertReachable(original, "Original tile")
+        assertReachable(starter, "A starter Look tile")
+        attachScreenshot(named: "\(layout)-looks")
+        let more = app.buttons["look-more"]
+        reveal(more, scrollingAt: original.frame.midX)
+        assertReachable(more, "More")
+        XCTAssertEqual(more.label, "More Looks")
+        more.tap()
+        XCTAssertTrue(app.textFields["Search looks"].waitForExistence(timeout: 10))
+        assertReachable(app.buttons["Import Look"], "Import Look")
+        assertReachable(app.buttons["Save current edit as Look"], "Save current edit as Look")
+        attachScreenshot(named: "\(layout)-looks-browser")
+        // The list under the search field is short sideways, so choose a Look by scrolling it.
+        let list = app.collectionViews.firstMatch
+        let row = list.buttons
+            .matching(NSPredicate(format: "label CONTAINS %@", "Starter Look"))
+            .firstMatch
+        for _ in 0..<4 where !(row.exists && list.frame.contains(row.frame)) {
+            list.swipeUp(velocity: .slow)
+        }
+        assertReachable(row, "A starter Look in the browser")
+        attachScreenshot(named: "\(layout)-looks-browser-scrolled")
+        app.buttons["Done"].tap()
+        XCTAssertTrue(original.waitForExistence(timeout: 5))
+    }
+
+    private func checkCrop(layout: String) {
+        chooseTool("Crop")
+        let workspace = app.scrollViews["mobile-crop-workspace"]
+        XCTAssertTrue(workspace.waitForExistence(timeout: 10))
+        attachScreenshot(named: "\(layout)-crop")
+        XCTAssertEqual(element("mobile-crop-overlay").label, "Crop frame")
+        for id in ["crop-cancel", "crop-reset", "crop-done"] {
+            assertReachable(app.buttons[id], id)
+        }
+        // Done ends the column: a row that is too wide stretches the scroll view's own frame, and
+        // spills past both sides alike. The window controls move Cancel, so it marks no edge.
+        func check(_ control: XCUIElement, _ name: String) {
+            reveal(control, scrollingAt: workspace.frame.midX, within: workspace)
+            assertReachable(control, name)
+            XCTAssertLessThanOrEqual(
+                control.frame.maxX, app.buttons["crop-done"].frame.maxX + 4,
+                "\(name) is inside the column.")
+        }
+        check(app.buttons["editor-value-crop.straighten"], "Straighten value")
+        for ratio in ["original", "freeform", "1:1", "16:9", "custom"] {
+            let chip = app.buttons["crop-ratio-\(ratio)"]
+            revealInRow(chip, in: workspace)
+            check(chip, "crop-ratio-\(ratio)")
+            XCTAssertTrue(chip.label.hasSuffix(" crop ratio"), "Ratio is named: \(chip.label)")
+        }
+        // A ratio with an orientation adds the two widest controls to the column.
+        let wide = app.buttons["crop-ratio-16:9"]
+        revealInRow(wide, in: workspace)
+        tap(wide, until: { wide.isSelected }, "16:9 is chosen.")
+        for (id, label) in [
+            ("straighten", "Straighten"), ("vertical", "Vertical perspective"),
+            ("horizontal", "Horizontal perspective"),
+        ] {
+            let chip = app.buttons["crop-item-\(id)"]
+            check(chip, label)
+            XCTAssertEqual(chip.label, label)
+        }
+        for name in [
+            "Rotate 90 degrees counterclockwise", "Rotate 90 degrees clockwise",
+            "Flip horizontal", "Flip vertical", "Landscape", "Portrait",
+        ] {
+            check(app.buttons[name], name)
+        }
+        attachScreenshot(named: "\(layout)-crop-scrolled")
+        let crop = app.buttons["Crop"]
+        tap(app.buttons["crop-cancel"], until: { crop.exists }, "Cancel closes the crop.")
+    }
+
+    /// The simulator now and then drops a tap on a side column, so one more is allowed.
+    private func tap(_ control: XCUIElement, until done: () -> Bool, _ message: String) {
+        for _ in 0..<2 {
+            control.tap()
+            for _ in 0..<10 {
+                if done() { return }
+                Thread.sleep(forTimeInterval: 0.5)
+            }
+        }
+        XCTFail(message)
+    }
+
+    private func assertReachable(_ control: XCUIElement, _ name: String) {
+        XCTAssertTrue(control.waitForExistence(timeout: 10), "Missing \(name).")
+        XCTAssertTrue(control.isHittable, "\(name) is reachable.")
+    }
+
+    /// Scrolls a panel vertically until the control's center is in view; one a lazy grid has not
+    /// built yet is below. Reading a scrolled-off control's hittability is itself a failure, so
+    /// this reads its frame.
+    private func reveal(
+        _ control: XCUIElement, scrollingAt x: CGFloat, within container: XCUIElement? = nil
+    ) {
+        let bounds = container?.frame ?? app.windows.firstMatch.frame
+        for _ in 0..<6 {
+            let centerY = control.exists ? control.frame.midY : .infinity
+            if centerY >= bounds.minY, centerY <= bounds.maxY { return }
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            let reach = bounds.height * 0.3 * (centerY > bounds.maxY ? 1 : -1)
+            origin.withOffset(CGVector(dx: x, dy: bounds.midY + reach)).press(
+                forDuration: 0.05,
+                thenDragTo: origin.withOffset(CGVector(dx: x, dy: bounds.midY - reach)),
+                withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+    }
+
+    /// Swipes a ratio strip either way until the chip is inside it. A panel that wraps its
+    /// ratios has nothing to swipe.
+    private func revealInRow(_ chip: XCUIElement, in container: XCUIElement) {
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        for _ in 0..<6 {
+            let bounds = container.frame
+            let frame = chip.frame
+            if frame.minX >= bounds.minX, frame.maxX <= bounds.maxX { return }
+            let y = app.buttons["crop-ratio-original"].frame.midY
+            let reach = bounds.width * 0.3 * (frame.maxX > bounds.maxX ? 1 : -1)
+            origin.withOffset(CGVector(dx: bounds.midX + reach, dy: y)).press(
+                forDuration: 0.05,
+                thenDragTo: origin.withOffset(CGVector(dx: bounds.midX - reach, dy: y)),
+                withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+    }
+
     func testBundledLookAppliesAtAnIntensityAndResets() throws {
         let size = CGSize(width: 640, height: 480)
         let image = UIGraphicsImageRenderer(size: size).image { context in

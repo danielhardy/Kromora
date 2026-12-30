@@ -57,7 +57,7 @@
 # missing result bundle). An incomplete gate is not a pass and is reported distinctly.
 #
 # Wall-clock limits (seconds, per xcodebuild invocation): KROMORA_MOBILE_BUILD_TIMEOUT (1800),
-# KROMORA_MOBILE_TEST_TIMEOUT (2400), KROMORA_MOBILE_SMOKE_TIMEOUT (1200),
+# KROMORA_MOBILE_TEST_TIMEOUT (2400), KROMORA_MOBILE_SMOKE_TIMEOUT (1800),
 # KROMORA_MOBILE_AUDIT_TIMEOUT (1800). A simulator test can stall synchronously past the test
 # plan's own timeouts (KRMA-1311), so the limit is enforced around xcodebuild itself and expiry
 # is exit 3, never a silent retry.
@@ -130,7 +130,7 @@ phone_model="${KROMORA_PHONE_MODEL:-iPhone 17 Pro}"
 pad_model="${KROMORA_PAD_MODEL:-iPad Pro 13-inch (M5)}"
 build_timeout="${KROMORA_MOBILE_BUILD_TIMEOUT:-1800}"
 test_timeout="${KROMORA_MOBILE_TEST_TIMEOUT:-2400}"
-smoke_timeout="${KROMORA_MOBILE_SMOKE_TIMEOUT:-1200}"
+smoke_timeout="${KROMORA_MOBILE_SMOKE_TIMEOUT:-1800}"
 audit_timeout="${KROMORA_MOBILE_AUDIT_TIMEOUT:-1800}"
 boot_timeout=300
 
