@@ -299,15 +299,23 @@ struct MaskPartControls: View {
                 }
             }
             .padding(.horizontal, showsValueList ? 0 : 14)
-            if !controls.isEmpty { values(controls, isBrush: isBrush) }
+            // Pencil-only also stops finger drags on gradient handles, so the gradient tools say
+            // so too.
+            let showsPencil = offersPencilOnly && viewModel.settings.pencilOnlyDrawing
+                && (isBrush || interaction.activeTool == .linear
+                    || interaction.activeTool == .radial)
+            if !controls.isEmpty {
+                values(controls, showsPencil: showsPencil)
+            } else if showsPencil {
+                pencilChip
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
-    private func values(_ controls: [AdjustmentValue], isBrush: Bool) -> some View {
+    private func values(_ controls: [AdjustmentValue], showsPencil: Bool) -> some View {
         let selection = Bindable(state).partSelection
-        let showsPencil = isBrush && offersPencilOnly && viewModel.settings.pencilOnlyDrawing
         if showsValueList {
             EditorValueList(controls: controls, selection: selection) {
                 EmptyView()

@@ -178,6 +178,12 @@ final class MaskingWorkflowCoordinator {
     private var smartMaskCreationTask: Task<Void, Never>?
     private(set) var smartMaskRetryContext: SmartMaskRetryContext?
     private var personSignalWarmingTask: Task<Void, Never>?
+    /// A gradient creation that was waiting when the gesture in flight began.
+    private enum PendingGradient {
+        case linear(LocalAdjustmentLayer)
+        case radial
+    }
+    private var creationBehindGesture: PendingGradient?
 
     private let analysis: any MaskAnalysisProviding
     weak var destination: (any MaskingWorkflowDestination)?
@@ -1060,6 +1066,14 @@ final class MaskingWorkflowCoordinator {
     ) {
         guard let destination, interactionState.activeTool != .selection else { return }
         let clamped = NormalizedMaskPoint.clampedToUnitSquare(point)
+        creationBehindGesture =
+            if interactionState.linearCreationPending {
+                interactionState.draftLayer.map(PendingGradient.linear)
+            } else if interactionState.radialCreationPending {
+                .radial
+            } else {
+                nil
+            }
 
         let layer: LocalAdjustmentLayer
         if let draft = interactionState.draftLayer,
@@ -1323,6 +1337,7 @@ final class MaskingWorkflowCoordinator {
             return
         }
         guard var committed = interactionState.draftLayer else { return }
+        creationBehindGesture = nil
         if interactionState.activeTool == .brush || interactionState.activeTool == .erase,
            let componentIndex = committed.targetComponentIndex(
                selected: interactionState.selectedComponentID),
@@ -1356,7 +1371,24 @@ final class MaskingWorkflowCoordinator {
         destination.endPreviewInteraction()
     }
 
+    /// Drops a stroke the photographer did not mean to make, such as the first finger of a pinch
+    /// or a stray tap. Unlike `cancelMaskGesture`, a gradient that was waiting for its first drag
+    /// keeps waiting.
+    func interruptMaskGesture() {
+        let creation = creationBehindGesture
+        cancelMaskGesture()
+        switch creation {
+        case .linear(let layer):
+            interactionState.beginPendingCreation(layer, tool: .linear)
+        case .radial:
+            interactionState.markRadialCreationPending()
+        case nil:
+            break
+        }
+    }
+
     func cancelMaskGesture() {
+        creationBehindGesture = nil
         guard interactionState.hasDraft, let destination else { return }
         let selectedID = interactionState.selectedLayerID
         let previousSelection = interactionState.selectionBeforePendingCreation

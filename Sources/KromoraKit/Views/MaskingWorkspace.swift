@@ -739,16 +739,7 @@ private struct LiveBrushStroke: Equatable {
 /// remains responsible for mask pixels; these guides give gradient/brush authors immediate handles
 /// without putting pointer-frequency geometry into AppViewModel's published document.
 struct MaskCanvasOverlay: View {
-    /// How close a press must land to take hold of a handle: 44 pt across under a finger or
-    /// Pencil, pointer-sized on the Mac. Knobs are the rotation and radial center handles; guides
-    /// are the linear bars and the radial edge handles.
-    #if os(iOS)
-        private static let knobHitRadius: CGFloat = 22
-        private static let guideHitRadius: CGFloat = 22
-    #else
-        private static let knobHitRadius: CGFloat = 16
-        private static let guideHitRadius: CGFloat = 14
-    #endif
+    private static let handles = MaskHandleHitTesting.platform
 
     let viewModel: AppViewModel
     let maskingState: MaskInteractionState
@@ -1003,7 +994,8 @@ struct MaskCanvasOverlay: View {
             maskingState.updateHoverPoint(nil)
             maskingState.updateLinearHover(nil)
         case .cancelled:
-            if isDrawing { viewModel.cancelMaskGesture() }
+            // A second finger or the Pencil took over; a gradient not yet drawn stays pending.
+            if isDrawing { viewModel.interruptMaskGesture() }
             isDrawing = false
             gestureStartViewportPoint = nil
             lastPanPoint = nil
@@ -1085,9 +1077,19 @@ struct MaskCanvasOverlay: View {
                 }
             }
             if !maskingState.isSpacePanning, isDrawing {
+                let createsGradient =
+                    maskingState.activeLinearHandle == .creation
+                    || maskingState.activeRadialHandle == .creation
+                if createsGradient, let start = gestureStartViewportPoint,
+                    let end = event.actualSamples.last?.point,
+                    Self.handles.isStrayTap(from: start, to: end)
+                {
+                    viewModel.interruptMaskGesture()
+                } else {
+                    viewModel.endMaskGesture()
+                }
                 isDrawing = false
                 gestureStartViewportPoint = nil
-                viewModel.endMaskGesture()
             }
         }
     }
@@ -1404,10 +1406,9 @@ struct MaskCanvasOverlay: View {
         let direction = CGPoint(x: dx / length, y: dy / length)
         let normal = CGPoint(x: -direction.y, y: direction.x)
         let center = CGPoint(x: (start.x + end.x) * 0.5, y: (start.y + end.y) * 0.5)
-        let halfBarLength = min(
-            max(transform.viewportSize.width, transform.viewportSize.height) * 0.12, 64)
-        let rotationHandle = CGPoint(
-            x: center.x + normal.x * 34, y: center.y + normal.y * 34)
+        let halfBarLength = MaskHandleHitTesting.linearBarHalfLength(in: transform.viewportSize)
+        let rotationHandle = MaskHandleHitTesting.linearRotationHandle(
+            center: center, normal: normal)
         let opacity = maskingState.activeTool == .linear ? 1.0 : 0.6
 
         func isEmphasized(_ handle: MaskInteractionState.LinearHandle) -> Bool {
@@ -1459,8 +1460,11 @@ struct MaskCanvasOverlay: View {
         let active = maskingState.activeRadialHandle
 
         func ellipse(scale: Double) -> Path {
-            let points = radialGuidePoints(
-                definition: definition, scale: scale, transform: transform)
+            let points = (0...64).compactMap { step in
+                MaskHandleHitTesting.radialGuidePoint(
+                    definition: definition, parameter: Double(step) / 64 * 2 * .pi,
+                    scale: scale, transform: transform)
+            }
             return Path { path in
                 guard let first = points.first else { return }
                 path.move(to: first)
@@ -1477,7 +1481,7 @@ struct MaskCanvasOverlay: View {
                 in: &context)
         }
 
-        let (top, rotationHandle) = radialRotationHandle(
+        let (top, rotationHandle) = MaskHandleHitTesting.radialRotationHandle(
             definition: definition, center: center, transform: transform)
         strokeGuide(
             Path { path in
@@ -1490,14 +1494,14 @@ struct MaskCanvasOverlay: View {
             (.pi, .horizontalRadius), (.pi * 1.5, .verticalRadius),
         ]
         for (parameter, handle) in sides {
-            if let point = radialGuidePoint(
+            if let point = MaskHandleHitTesting.radialGuidePoint(
                 definition: definition, parameter: parameter, scale: 1, transform: transform)
             {
                 drawKnob(at: point, emphasized: active == handle, opacity: opacity, in: &context)
             }
         }
         for parameter in [Double.pi / 4, .pi * 3 / 4, .pi * 5 / 4, .pi * 7 / 4] {
-            if let point = radialGuidePoint(
+            if let point = MaskHandleHitTesting.radialGuidePoint(
                 definition: definition, parameter: parameter, scale: 1, transform: transform)
             {
                 drawKnob(
@@ -1506,7 +1510,7 @@ struct MaskCanvasOverlay: View {
             }
         }
         if definition.feather > 0,
-            let inner = radialGuidePoint(
+            let inner = MaskHandleHitTesting.radialGuidePoint(
                 definition: definition, parameter: 0, scale: innerScale, transform: transform)
         {
             drawKnob(
@@ -1567,83 +1571,13 @@ struct MaskCanvasOverlay: View {
     private func linearHandle(
         at viewportPoint: CGPoint, transform: CanvasMaskTransform
     ) -> MaskInteractionState.LinearHandle? {
-        guard !maskingState.linearCreationPending else { return nil }
-        guard let layer = activeLayer,
+        guard !maskingState.linearCreationPending,
+            let layer = activeLayer,
             let index = layer.targetComponentIndex(selected: maskingState.selectedComponentID),
-            case .linear(let definition) = layer.components[index].source,
-            let zero = transform.viewportPoint(forSourceNormalized: definition.zeroStrengthPoint),
-            let full = transform.viewportPoint(forSourceNormalized: definition.fullStrengthPoint)
+            case .linear(let definition) = layer.components[index].source
         else { return nil }
-
-        let center = CGPoint(x: (zero.x + full.x) * 0.5, y: (zero.y + full.y) * 0.5)
-        let dx = full.x - zero.x
-        let dy = full.y - zero.y
-        let length = max(hypot(dx, dy), 0.001)
-        let normal = CGPoint(x: -dy / length, y: dx / length)
-        let halfBarLength = min(
-            max(transform.viewportSize.width, transform.viewportSize.height) * 0.12, 64)
-        let rotation = CGPoint(x: center.x + normal.x * 34, y: center.y + normal.y * 34)
-        let bars = [
-            (MaskInteractionState.LinearHandle.zeroStrength, zero),
-            (.center, center),
-            (.fullStrength, full),
-        ]
-
-        if distance(viewportPoint, rotation) <= Self.knobHitRadius { return .rotation }
-        let hits = bars.compactMap {
-            handle, bar -> (handle: MaskInteractionState.LinearHandle, distance: CGFloat)? in
-            let first = CGPoint(
-                x: bar.x - normal.x * halfBarLength,
-                y: bar.y - normal.y * halfBarLength)
-            let second = CGPoint(
-                x: bar.x + normal.x * halfBarLength,
-                y: bar.y + normal.y * halfBarLength)
-            let distance = distanceToSegment(viewportPoint, first, second)
-            return distance <= Self.guideHitRadius ? (handle, distance) : nil
-        }
-        return hits.min { $0.distance < $1.distance }?.handle
-    }
-
-    private func radialGuidePoints(
-        definition: RadialGradientDefinition,
-        scale: Double,
-        transform: CanvasMaskTransform
-    ) -> [CGPoint] {
-        (0...64).compactMap { step in
-            radialGuidePoint(
-                definition: definition, parameter: Double(step) / 64 * 2 * .pi,
-                scale: scale, transform: transform)
-        }
-    }
-
-    private func radialGuidePoint(
-        definition: RadialGradientDefinition,
-        parameter: Double,
-        scale: Double,
-        transform: CanvasMaskTransform
-    ) -> CGPoint? {
-        let sourcePoint = RadialGradientMaskMath.point(
-            parameter, horizontalRadius: definition.horizontalRadius * scale,
-            verticalRadius: definition.verticalRadius * scale, center: definition.center,
-            rotation: definition.rotation, sourceSize: transform.sourceSize)
-        return transform.viewportPoint(forSourceNormalized: sourcePoint)
-    }
-
-    private func radialRotationHandle(
-        definition: RadialGradientDefinition,
-        center: CGPoint,
-        transform: CanvasMaskTransform
-    ) -> (top: CGPoint?, handle: CGPoint) {
-        let top = radialGuidePoint(
-            definition: definition, parameter: -.pi / 2, scale: 1, transform: transform)
-        guard let top else {
-            return (nil, CGPoint(x: center.x, y: center.y - 30))
-        }
-        let dx = top.x - center.x
-        let dy = top.y - center.y
-        let length = max(hypot(dx, dy), 0.001)
-        let handle = CGPoint(x: top.x + dx / length * 30, y: top.y + dy / length * 30)
-        return (top, handle)
+        return Self.handles.linearHandle(
+            at: viewportPoint, definition: definition, transform: transform)
     }
 
     private func radialHandle(
@@ -1652,63 +1586,10 @@ struct MaskCanvasOverlay: View {
         guard !maskingState.radialCreationPending,
             let layer = activeLayer,
             let index = layer.targetComponentIndex(selected: maskingState.selectedComponentID),
-            case .radial(let definition) = layer.components[index].source,
-            let center = transform.viewportPoint(forSourceNormalized: definition.center)
+            case .radial(let definition) = layer.components[index].source
         else { return nil }
-
-        let rotation = radialRotationHandle(
-            definition: definition, center: center, transform: transform
-        ).handle
-        if distance(viewportPoint, rotation) <= Self.knobHitRadius { return .rotation }
-        if distance(viewportPoint, center) <= Self.knobHitRadius { return .center }
-
-        let cardinals: [(MaskInteractionState.RadialHandle, Double)] = [
-            (.horizontalRadius, 0), (.verticalRadius, .pi / 2),
-            (.horizontalRadius, .pi), (.verticalRadius, .pi * 1.5),
-        ]
-        for (handle, parameter) in cardinals {
-            if let candidate = radialGuidePoint(
-                definition: definition, parameter: parameter, scale: 1, transform: transform),
-                distance(viewportPoint, candidate) <= Self.guideHitRadius
-            {
-                return handle
-            }
-        }
-
-        for parameter in [
-            Double.pi / 4, Double.pi * 3 / 4,
-            Double.pi * 5 / 4, Double.pi * 7 / 4,
-        ] {
-            if let candidate = radialGuidePoint(
-                definition: definition, parameter: parameter, scale: 1, transform: transform),
-                distance(viewportPoint, candidate) <= Self.guideHitRadius
-            {
-                return .corner
-            }
-        }
-        if definition.feather > 0,
-            let inner = radialGuidePoint(
-                definition: definition, parameter: 0,
-                scale: max(0, 1 - definition.feather), transform: transform),
-            distance(viewportPoint, inner) <= Self.guideHitRadius
-        {
-            return .innerBoundary
-        }
-        return nil
-    }
-
-    private func distance(_ lhs: CGPoint, _ rhs: CGPoint) -> CGFloat {
-        hypot(lhs.x - rhs.x, lhs.y - rhs.y)
-    }
-
-    private func distanceToSegment(_ point: CGPoint, _ start: CGPoint, _ end: CGPoint) -> CGFloat {
-        let dx = end.x - start.x
-        let dy = end.y - start.y
-        let lengthSquared = dx * dx + dy * dy
-        guard lengthSquared > 0 else { return distance(point, start) }
-        let t = min(
-            max(((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared, 0), 1)
-        return distance(point, CGPoint(x: start.x + t * dx, y: start.y + t * dy))
+        return Self.handles.radialHandle(
+            at: viewportPoint, definition: definition, transform: transform)
     }
 }
 

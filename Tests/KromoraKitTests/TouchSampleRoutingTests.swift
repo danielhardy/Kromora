@@ -68,9 +68,9 @@ final class TouchSampleRoutingTests: XCTestCase {
                 [touch],
                 with: FakeEvent(coalesced: [FakeTouch(x: 1), FakeTouch(x: 2), FakeTouch(x: 3)]))
 
-            guard events.count == 2, case .dragged(let dragged) = events[0],
-                case .ended(let last) = events[1]
-            else { return XCTFail("expected a drag, then an end") }
+            guard events.count == 3, case .dragged(let dragged) = events[0],
+                case .ended(let last) = events[1], case .exited = events[2]
+            else { return XCTFail("expected a drag, an end, then an exit") }
             XCTAssertEqual(dragged.map(\.point.x), [1, 2])
             XCTAssertEqual(last?.point.x, 3)
             XCTAssertNil(last?.pressure)
@@ -92,8 +92,9 @@ final class TouchSampleRoutingTests: XCTestCase {
             view.touchesCancelled([first], with: FakeEvent())
             view.touchesBegan([FakeTouch(x: 1)], with: FakeEvent())
 
-            guard events.count == 3, case .cancelled = events[1], case .began = events[2]
-            else { return XCTFail("expected began, cancelled, began") }
+            guard events.count == 4, case .cancelled = events[1], case .exited = events[2],
+                case .began = events[3]
+            else { return XCTFail("expected began, cancelled, exited, began") }
         }
 
         func testDisabledSurfaceStaysQuietForTheRestOfTheStroke() {

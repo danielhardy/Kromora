@@ -94,6 +94,8 @@
             let actual = samples(for: activeTouch, in: event, includePredicted: false)
             if actual.count > 1 { send(.dragged(Array(actual.dropLast())), event) }
             send(.ended(actual.last), event)
+            // A lifted finger hovers over nothing, so no handle stays highlighted.
+            send(.exited, event)
         }
 
         override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -111,6 +113,7 @@
             guard activeTouch != nil else { return }
             activeTouch = nil
             send(.cancelled, event)
+            send(.exited, event)
         }
 
         private func removeFingers(_ touches: Set<UITouch>, _ event: UIEvent?) {

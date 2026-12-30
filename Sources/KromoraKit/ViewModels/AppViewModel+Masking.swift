@@ -170,6 +170,7 @@ extension AppViewModel {
     func endMaskGesture() { maskingWorkflow.endMaskGesture() }
 
     func cancelMaskGesture() { maskingWorkflow.cancelMaskGesture() }
+    func interruptMaskGesture() { maskingWorkflow.interruptMaskGesture() }
 
     func restoreMaskSelection() { maskingWorkflow.restoreMaskSelection() }
 
