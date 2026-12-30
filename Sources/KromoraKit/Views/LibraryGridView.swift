@@ -31,6 +31,8 @@ struct LibraryGridView: View {
     /// Replaces the empty state where the host knows why nothing is shown.
     var emptyMessage: LibraryEmptyMessage?
     var onEmptyMessageAction: () -> Void = {}
+    /// Only the touch grid records taps here.
+    @State private var doubleTap = LibraryDoubleTap()
 
     private var layout: LibraryGridLayout { style.layout }
     private var contentPadding: Double { style.contentPadding }
@@ -130,6 +132,7 @@ struct LibraryGridView: View {
                                             cellStyle: style.cellStyle,
                                             onInfo: onInfo,
                                             onExport: onExport,
+                                            onTouchTap: touchTap(id:held:),
                                             viewModel: viewModel,
                                             onAppearIndex: {
                                                 viewModel.loadMorePortableIfNeeded(currentIndex: $0)
@@ -366,6 +369,14 @@ struct LibraryGridView: View {
         }
     }
 
+    /// Selects at once, and opens when this tap completes a double tap.
+    private func touchTap(id: PhotoAssetID, held: EventModifiers) {
+        select(id: id, flags: Self.touchModifiers(held, isSelectionMode: isSelectionMode))
+        // Selection mode and Command or Shift clicks build a selection; they never open.
+        let canOpen = !isSelectionMode && held.isDisjoint(with: [.command, .shift])
+        if doubleTap.completes(on: id, at: .now, canOpen: canOpen) { onOpen(id) }
+    }
+
     private func select(id: PhotoAssetID, flags: EventModifiers) {
         // Resolve at delivery time: an import can replace the browsing window between taps.
         guard let index = collection.items.firstIndex(where: { $0.id == id }) else { return }
@@ -391,6 +402,30 @@ extension LibraryGridView {
     ) -> EventModifiers {
         let meaningful = held.intersection([.command, .shift])
         return meaningful.isEmpty && isSelectionMode ? .command : meaningful
+    }
+}
+
+/// Recognizes a double tap from the grid's single taps, so a single tap never waits to learn
+/// whether a second follows. Only consecutive taps on one photo count: a recognizer per cell
+/// would also pair two taps with another photo tapped between them.
+struct LibraryDoubleTap {
+    static let interval: Duration = .milliseconds(400)
+
+    private var previous: (id: PhotoAssetID, at: ContinuousClock.Instant)?
+
+    mutating func completes(
+        on id: PhotoAssetID, at instant: ContinuousClock.Instant, canOpen: Bool
+    ) -> Bool {
+        guard canOpen else {
+            previous = nil
+            return false
+        }
+        if let previous, previous.id == id, previous.at.duration(to: instant) <= Self.interval {
+            self.previous = nil
+            return true
+        }
+        previous = (id, instant)
+        return false
     }
 }
 
@@ -535,6 +570,8 @@ private struct LibraryGridRow: View {
     var cellStyle = LibraryGridCell.Style.captioned
     var onInfo: (PhotoAssetID) -> Void = { _ in }
     var onExport: ((PhotoAssetID) -> Void)?
+    /// Touch only: a tap on a cell, which selects and may open.
+    var onTouchTap: (PhotoAssetID, EventModifiers) -> Void = { _, _ in }
     let viewModel: AppViewModel
     var onAppearIndex: ((Int) -> Void)? = nil
 
@@ -613,16 +650,9 @@ private struct LibraryGridRow: View {
                         }
                     #endif
                     #if os(iOS)
-                        // A touch selects, which updates the preview; Edit opens the editor.
+                        // A touch selects, which updates the preview; a double tap opens Edit.
                         // Selection mode keeps the explicit multi-select toggle behavior.
-                        .gesture(
-                            ModifierTapGesture {
-                                onSelect(
-                                    item.id,
-                                    LibraryGridView.touchModifiers(
-                                        $0, isSelectionMode: isSelectionMode))
-                            }
-                        )
+                        .gesture(ModifierTapGesture { onTouchTap(item.id, $0) })
                         .hoverEffect(.highlight)
                         .contextMenu {
                             PhotoActionMenu(

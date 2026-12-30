@@ -439,6 +439,49 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         attachScreenshot(named: "library-preview-landscape")
     }
 
+    func testDoubleTapOpensEditAndHoldingThePreviewShowsPhotoActions() throws {
+        let first = try fixtureJPEG(color: .systemTeal)
+        let second = try fixtureJPEG(color: .systemOrange)
+        app.launchArguments = [
+            "-kromora-ui-test-library", UUID().uuidString,
+            "-kromora-ui-test-import-jpeg", first.base64EncodedString(),
+            "-kromora-ui-test-import-jpeg", second.base64EncodedString(),
+        ]
+        app.launch()
+        let photo = gridElement(containing: ["kromora-ui-test-import-2"])
+        XCTAssertTrue(photo.waitForExistence(timeout: 30))
+
+        photo.doubleTap()
+        XCTAssertTrue(
+            element("mobile-photo-editor").waitForExistence(timeout: 10),
+            "A double tap opens Edit.")
+        app.buttons["Library"].tap()
+        XCTAssertTrue(photo.waitForExistence(timeout: 10))
+        XCTAssertTrue(photo.isSelected, "The double-tapped photo is the one that opened.")
+        assertPreviewShows("kromora-ui-test-import-2")
+
+        let preview = element("library-preview")
+        preview.press(forDuration: 1)
+        for action in ["1 Star", "Pick", "Reject", "Info", "Edit", "Copy Edits…", "Share…"] {
+            XCTAssertTrue(
+                app.collectionViews.buttons[action].waitForExistence(timeout: 5),
+                "The preview's hold menu is missing \(action).")
+        }
+        attachScreenshot(named: "library-preview-hold-menu")
+        app.collectionViews.buttons["Pick"].tap()
+        XCTAssertTrue(
+            gridElement(containing: ["kromora-ui-test-import-2", "picked"])
+                .waitForExistence(timeout: 10),
+            "The action applies to the previewed photo.")
+
+        app.buttons["Select photos"].tap()
+        photo.doubleTap()
+        XCTAssertTrue(app.buttons["Done selecting"].exists)
+        XCTAssertFalse(
+            element("mobile-photo-editor").waitForExistence(timeout: 3),
+            "In selection mode, two quick taps only toggle selection.")
+    }
+
     func testEditorHistogramOpensInformationWithHistoryAndVirtualCopies() throws {
         let jpeg = try fixtureJPEG(color: .systemTeal)
         app.launchArguments = [
@@ -1158,26 +1201,28 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         }
         defer { XCUIDevice.shared.orientation = .portrait }
 
-        let one = gridElement(containing: ["kromora-ui-test-import-1"])
-        let firstName = "kromora-ui-test-import-1"
-        // Each launch imports one fixture numbered 1, so the two are told apart by position.
+        // Each launch imports one fixture numbered 1, so both cells carry the same name and
+        // are told apart by position.
         let photos = app.descendants(matching: .any).matching(
             NSPredicate(
                 format: "label CONTAINS %@ AND NOT identifier BEGINSWITH %@",
                 "kromora-ui-test-import", "library-preview"))
-        XCTAssertTrue(one.waitForExistence(timeout: 10))
-        let secondName = try XCTUnwrap(
-            photos.allElementsBoundByIndex.map(\.label)
-                .map { String($0.prefix { $0 != "," }) }.first { $0 != firstName })
-        let two = gridElement(containing: [secondName])
+        let one = photos.element(boundBy: 0)
+        let two = photos.element(boundBy: 1)
+        XCTAssertTrue(two.waitForExistence(timeout: 10))
+        // Quick alternating taps only select: a double tap needs the same photo twice running.
         for _ in 0..<2 {
             two.tap()
             one.tap()
         }
         two.tap()
-        assertPreviewShows(secondName)
+        XCTAssertTrue(two.isSelected)
+        XCTAssertFalse(one.isSelected)
+        assertPreviewShows("kromora-ui-test-import-1")
         one.tap()
-        assertPreviewShows(firstName)
+        XCTAssertTrue(one.isSelected)
+        XCTAssertFalse(two.isSelected)
+        assertPreviewShows("kromora-ui-test-import-1")
 
         openPhotoInEditor()
         let canvas = element("mobile-photo-editor")
@@ -1604,7 +1649,8 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         let origin = app.coordinate(withNormalizedOffset: .zero)
         // Asking a scrolled-off tile whether it is hittable is itself a failure, so read its frame.
         for _ in 0..<8
-        where !(saved.exists
+        where
+            !(saved.exists
             && app.frame.contains(CGPoint(x: saved.frame.midX, y: saved.frame.midY)))
         {
             origin.withOffset(CGVector(dx: app.frame.midX + reach - 90, dy: strip)).press(

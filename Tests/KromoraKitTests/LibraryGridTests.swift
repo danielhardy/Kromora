@@ -35,6 +35,26 @@ final class LibraryGridTests: TempDirectoryTestCase {
         XCTAssertEqual(layout.metrics(for: 624).cellEdge, 200)
     }
 
+    func testDoubleTapNeedsTwoQuickConsecutiveTapsOnOnePhoto() {
+        let one = PhotoAssetID(rawValue: "one")
+        let two = PhotoAssetID(rawValue: "two")
+        let start = ContinuousClock.now
+        var taps = LibraryDoubleTap()
+        func tap(_ id: PhotoAssetID, _ milliseconds: Int, canOpen: Bool = true) -> Bool {
+            taps.completes(
+                on: id, at: start.advanced(by: .milliseconds(milliseconds)), canOpen: canOpen)
+        }
+
+        XCTAssertFalse(tap(one, 0))
+        XCTAssertTrue(tap(one, 200))
+        XCTAssertFalse(tap(one, 300), "A third tap starts over.")
+        XCTAssertFalse(tap(one, 900), "A slow second tap only selects.")
+        XCTAssertFalse(tap(two, 1_000))
+        XCTAssertFalse(tap(one, 1_100), "Another photo between breaks the pair.")
+        XCTAssertFalse(tap(one, 1_200, canOpen: false))
+        XCTAssertFalse(tap(one, 1_300), "A selecting tap is not half of a double tap.")
+    }
+
     func testNarrowAndDegenerateWidthsKeepOneColumn() {
         let layout = LibraryGridLayout()
         XCTAssertEqual(layout.metrics(for: 0).columns, 1)
@@ -1002,7 +1022,7 @@ private actor LibraryGridThumbnailGate {
 
     func release() {
         isHeld = false
-        waiters.forEach { $0.resume() }
+        for waiter in waiters { waiter.resume() }
         waiters.removeAll()
     }
 }

@@ -162,6 +162,15 @@
                     .onChange(of: item.id, initial: true) {
                         viewModel.collection.requestThumbnail(for: item.id)
                     }
+                    // The same hold menu as the photo's grid cell.
+                    .contextMenu {
+                        PhotoActionMenu(
+                            viewModel: viewModel, photoID: item.id,
+                            onExport: { onExportSelection() },
+                            onEdit: { onOpen(item.id) }, onInfo: { onInfo(item.id) })
+                    }
+                    .accessibilityAction(named: "Edit") { onOpen(item.id) }
+                    .accessibilityHint("Touch and hold for photo actions")
                 PhotoRatingRow(
                     name: item.displayName, rating: item.asset.rating, flag: item.asset.flag,
                     // Selection mode rates the whole selection from its own bar.
