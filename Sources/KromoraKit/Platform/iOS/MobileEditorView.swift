@@ -240,6 +240,7 @@
                     if isSampling { detailTool = nil }
                 }
                 .onChange(of: viewModel.activeAssetID) { _, _ in
+                    viewModel.autoLook.dismissAutoResult()
                     comparison.endHold(in: viewModel)
                     maskState.photoChanged(in: viewModel)
                     detailTool = nil

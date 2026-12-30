@@ -429,6 +429,10 @@ final class AutoAdjustmentTests: TempDirectoryTestCase {
         state.publishAuto(.completed("Auto applied"), progress: nil)
         state.discardAutoCompletion()
         XCTAssertNil(state.unreadOutcome)
+
+        state.publishAuto(.completed("Auto applied"), progress: nil)
+        state.dismissAutoResult() // The mobile editor calls this when the active photo changes.
+        XCTAssertNil(state.unreadOutcome)
     }
 
     func testAppliedAutoPersistsAndReopens() async throws {
