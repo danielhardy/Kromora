@@ -192,6 +192,7 @@ final class EditHistoryCoordinatorTests: XCTestCase {
                 currentDocument: { host.document },
                 endUndoGrouping: { host.events.append("endGrouping") },
                 flushPersistence: { await host.flush() },
+                holdPersistence: { _ in await host.flush() },
                 persistCurrentDocument: { host.persistCurrentDocumentCount += 1 },
                 adoptRestoredRevision: { document, current, _, _ in
                     host.adopted.append((document, current))
@@ -267,6 +268,8 @@ final class EditHistoryCoordinatorTests: XCTestCase {
         XCTAssertEqual(host.document, newerDocument)
         XCTAssertTrue(host.adopted.isEmpty)
         XCTAssertEqual(host.persistCurrentDocumentCount, 1)
+        let restored = await store.current
+        XCTAssertEqual(restored, 2)
     }
 
     func testDurableNavigationSelectsNothingAfterAnEditMadeBeforeSelection() async throws {
@@ -662,6 +665,8 @@ final class EditHistoryCoordinatorTests: XCTestCase {
         host.reference = referenceB
         await task?.value
 
+        let calls = await store.calls
+        XCTAssertFalse(calls.contains("select"))
         XCTAssertTrue(host.adopted.isEmpty)
         XCTAssertEqual(coordinator.currentRevision, 2)
     }

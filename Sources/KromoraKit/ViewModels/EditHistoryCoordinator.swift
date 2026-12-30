@@ -53,6 +53,13 @@ final class EditHistoryCoordinator {
         /// Wait for pending edits to reach the package. `false` aborts the operation silently; the
         /// persistence coordinator reports its own failure.
         var flushPersistence: @MainActor () async -> Bool
+        /// Flush pending edits, then park later saves of this photo until `releasePersistence`, so
+        /// nothing commits against a revision pointer that is being moved. `false` holds nothing.
+        var holdPersistence: @MainActor (EditSourceReference) async -> Bool
+        /// Resume the parked saves. Safe to call without a hold.
+        var releasePersistence: @MainActor (EditSourceReference) -> Void = { _ in }
+        /// Whether an accepted edit of this photo has not reached the package yet.
+        var hasPendingEdit: @MainActor (EditSourceReference) -> Bool = { _ in false }
         /// Requeue the latest live document after a durable selection raced a newer edit.
         var persistCurrentDocument: @MainActor () -> Void = {}
         var isDurableNavigationCurrent:
@@ -181,6 +188,48 @@ final class EditHistoryCoordinator {
         return false
     }
 
+    private static let unsavedNavigationMessage =
+        "Could not navigate edit history: pending edits could not be saved"
+
+    /// Flush and park saves ahead of a revision selection; the caller releases.
+    private func hold(_ reference: EditSourceReference) async -> Bool {
+        if await environment.holdPersistence(reference) { return true }
+        if isCurrent(reference) {
+            failure = Failure(reference: reference, message: Self.unsavedNavigationMessage)
+        }
+        return false
+    }
+
+    /// Whether the photo is still selected and unedited since `document` was captured.
+    private func isUndisturbed(_ reference: EditSourceReference, document: EditDocument) -> Bool {
+        environment.activeSourceReference() == reference && environment.currentDocument() == document
+            && !environment.hasPendingEdit(reference)
+    }
+
+    /// Select `revision` while the photo's saves are parked. An edit or photo switch made during
+    /// the selection wins: the pointer goes back to `previousRevision` before the parked edit is
+    /// saved, so it neither prunes later revisions nor leaves the stored document behind the
+    /// resident one. Returns `true` when the selection stands.
+    private func select(
+        _ revision: UInt64, replacing previousRevision: UInt64,
+        for reference: EditSourceReference, document: EditDocument
+    ) async throws -> Bool {
+        try await store.selectRevision(revision, for: reference)
+        if isUndisturbed(reference, document: document) { return true }
+        do {
+            try await store.selectRevision(previousRevision, for: reference)
+        } catch {
+            // Reported even after a photo switch: the stored pointer is now ahead of the session.
+            report("Could not navigate edit history: \(error.localizedDescription)", for: reference)
+            return false
+        }
+        environment.releasePersistence(reference)
+        if environment.activeSourceReference() == reference { environment.persistCurrentDocument() }
+        _ = await environment.flushPersistence()
+        refresh()
+        return false
+    }
+
     private func report(_ message: String, for reference: EditSourceReference) {
         failure = Failure(reference: reference, message: message)
         environment.reportStatus(message)
@@ -237,8 +286,8 @@ final class EditHistoryCoordinator {
         guard let reference = environment.activeSourceReference() else { return nil }
         return spawnWrite { [self, store, environment] in
             guard revision != currentRevision else { return }
-            let abandoned = "Could not navigate edit history: pending edits could not be saved"
-            guard await flush(for: reference, abandoning: abandoned) else { return }
+            guard await hold(reference) else { return }
+            defer { environment.releasePersistence(reference) }
             let documentBeforeSelection = environment.currentDocument()
             refreshGeneration &+= 1
             do {
@@ -247,20 +296,15 @@ final class EditHistoryCoordinator {
                 let previousRevision = try await store.currentRevision(for: reference)
                 // An edit or photo switch since the flush wins: select nothing, so nothing branches.
                 guard previousRevision != revision,
-                    environment.activeSourceReference() == reference,
-                    environment.currentDocument() == documentBeforeSelection
+                    isUndisturbed(reference, document: documentBeforeSelection)
                 else {
                     refresh()
                     return
                 }
-                try await store.selectRevision(revision, for: reference)
-                guard isCurrent(reference) else { return }
-                guard environment.currentDocument() == documentBeforeSelection else {
-                    environment.persistCurrentDocument()
-                    _ = await environment.flushPersistence()
-                    refresh()
-                    return
-                }
+                guard try await select(
+                    revision, replacing: previousRevision, for: reference,
+                    document: documentBeforeSelection
+                ), isCurrent(reference) else { return }
                 currentRevision = revision
                 environment.adoptRestoredRevision(
                     value.document, environment.currentDocument(), previousRevision, revision
@@ -284,9 +328,8 @@ final class EditHistoryCoordinator {
         guard !isShutDown, let reference = environment.activeSourceReference() else { return nil }
         return spawnWrite { [self, store, environment] in
             guard environment.isDurableNavigationCurrent(revision, direction) else { return }
-            guard await flush(
-                for: reference, abandoning: "Could not navigate edit history: pending edits could not be saved"
-            ) else { return }
+            guard await hold(reference) else { return }
+            defer { environment.releasePersistence(reference) }
             guard environment.isDurableNavigationCurrent(revision, direction) else { return }
             let documentBeforeSelection = environment.currentDocument()
             refreshGeneration &+= 1
@@ -294,8 +337,7 @@ final class EditHistoryCoordinator {
                 // Read the target from the package: right after a photo switch the cached list can
                 // still be empty or belong to the other photo.
                 let stored = try await store.historySnapshot(for: reference)
-                guard environment.activeSourceReference() == reference,
-                    environment.currentDocument() == documentBeforeSelection,
+                guard isUndisturbed(reference, document: documentBeforeSelection),
                     environment.isDurableNavigationCurrent(revision, direction)
                 else {
                     refresh()
@@ -306,14 +348,10 @@ final class EditHistoryCoordinator {
                     refresh()
                     return
                 }
-                try await store.selectRevision(revision, for: reference)
-                guard isCurrent(reference) else { return }
-                guard environment.currentDocument() == documentBeforeSelection else {
-                    environment.persistCurrentDocument()
-                    _ = await environment.flushPersistence()
-                    refresh()
-                    return
-                }
+                guard try await select(
+                    revision, replacing: stored.currentRevision, for: reference,
+                    document: documentBeforeSelection
+                ), isCurrent(reference) else { return }
                 currentRevision = revision
                 environment.adoptNavigatedRevision(value.document, direction)
                 refresh()

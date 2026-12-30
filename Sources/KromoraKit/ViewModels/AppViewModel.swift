@@ -344,6 +344,12 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
                 guard let persistence = self?.persistence else { return false }
                 return await persistence.flush() == .success
             },
+            holdPersistence: { [weak self] in
+                guard let persistence = self?.persistence else { return false }
+                return await persistence.hold($0.assetID)
+            },
+            releasePersistence: { [weak self] in self?.persistence.release($0.assetID) },
+            hasPendingEdit: { [weak self] in self?.persistence.isDirty($0.assetID) == true },
             persistCurrentDocument: { [weak self] in self?.saveActiveDocument(force: true) },
             isDurableNavigationCurrent: { [weak self] revision, direction in
                 self?.editorDocument.isDurableNavigationCurrent(revision, direction: direction) == true

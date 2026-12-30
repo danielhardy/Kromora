@@ -78,6 +78,8 @@ final class EditPersistenceCoordinator {
     private var lastRecoveryReport = EditIntentReplayReport()
     /// Recovery conflicts retained from the last replay pass, by editor asset ID where known.
     private var retainedConflicts: [EditIntentConflict] = []
+    /// Assets whose saves are parked, with the workers waiting on each.
+    private var holds: [PhotoAssetID: [CheckedContinuation<Void, Never>]] = [:]
 
     /// Lifecycle admission (KRMA-1324): while the app is backgrounded or writer ownership
     /// is unverified, accepted snapshots are still recorded by `enqueue` — an accepted edit
@@ -127,6 +129,22 @@ final class EditPersistenceCoordinator {
             return .conflict
         }
         return .acknowledged
+    }
+
+    /// Drain this asset, then park its later saves until `release`. Snapshots are still accepted
+    /// while held; a worker that reaches one waits, so `flush()` cannot report it saved early.
+    /// Returns `false`, holding nothing, if the drain fails. Holds do not nest.
+    func hold(_ assetID: PhotoAssetID) async -> Bool {
+        repeat {
+            guard await flush() == .success else { return false }
+            // No suspension between this check and the hold, so no save of the asset is in flight.
+        } while pending[assetID] != nil
+        holds[assetID] = []
+        return true
+    }
+
+    func release(_ assetID: PhotoAssetID) {
+        holds.removeValue(forKey: assetID)?.forEach { $0.resume() }
     }
 
     /// Queue the newest value for an asset. The latest snapshot wins, while a force request (used
@@ -276,6 +294,10 @@ final class EditPersistenceCoordinator {
             let snapshot = pending[assetID]
         {
             guard !Task.isCancelled else { return .cancelled }
+            if holds[assetID] != nil {
+                await withCheckedContinuation { holds[assetID]?.append($0) }
+                continue
+            }
             if let conflictMessage = snapshot.conflictMessage {
                 return .failure(conflictMessage)
             }

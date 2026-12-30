@@ -90,6 +90,7 @@ final class SnapshotCurrentRevisionTests: TempDirectoryTestCase {
                 currentDocument: { host.document },
                 endUndoGrouping: {},
                 flushPersistence: { await host.flush() },
+                holdPersistence: { _ in await host.flush() },
                 adoptRestoredRevision: { _, _, _, _ in host.adoptCount += 1 },
                 adoptNavigatedRevision: { _, _ in },
                 reportStatus: { _ in }
