@@ -37,6 +37,44 @@ final class MaskDiscoveryTests: XCTestCase {
         XCTAssertNil(state.request)
     }
 
+    func testDismissedPresentationKeepsAWaitingRequest() {
+        let state = MaskDiscoveryState()
+        let id = state.begin(title: "Subject", now: 0)
+        state.presentationDisappeared()
+        XCTAssertEqual(state.request?.id, id)
+        XCTAssertEqual(state.request?.phase, .waiting)
+
+        state.resolve(id, reference: reference())
+        XCTAssertNil(state.request, "nothing is mounted to play the reveal")
+
+        let failed = state.begin(title: "Subject", now: 1)
+        state.end(failed, now: 2)
+        XCTAssertNil(state.request)
+
+        state.presentationAppeared()
+        let shown = state.begin(title: "Subject", now: 3)
+        state.resolve(shown, reference: reference())
+        XCTAssertEqual(state.request?.phase, .resolved(reference()))
+        state.presentationDisappeared()
+        XCTAssertNil(state.request)
+    }
+
+    func testOnlyAFailedVisionRequestReasonIsReplacedWithPlainWording() {
+        let raw = VisionSemanticMaskError.requestFailed("Failed to create espresso context")
+        XCTAssertEqual(
+            MaskingWorkflowCoordinator.smartMaskErrorMessage(
+                raw, target: .subject, hidesProviderReason: true),
+            "Subject mask unavailable: this photo could not be analyzed. Try again.")
+        XCTAssertEqual(
+            MaskingWorkflowCoordinator.smartMaskErrorMessage(
+                raw, target: .subject, hidesProviderReason: false),
+            "Subject mask unavailable: Vision mask request failed: Failed to create espresso context.")
+        XCTAssertEqual(
+            MaskingWorkflowCoordinator.smartMaskErrorMessage(
+                VisionSemanticMaskError.noFaceDetected, target: .face, hidesProviderReason: true),
+            "Face mask unavailable: Vision did not detect a face.")
+    }
+
     func testQuickAndLongOperationsHaveBoundedEnvelopes() {
         XCTAssertEqual(MaskDiscoveryTiming.waitingOpacity(elapsed: 0), 0)
         for elapsed in [0.001, 0.1, 1, 30, 90, 3_600] {

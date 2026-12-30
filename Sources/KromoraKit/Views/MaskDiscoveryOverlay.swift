@@ -73,7 +73,14 @@ struct MaskDiscoveryOverlay: View {
                 if !Task.isCancelled { state.finish(request.id) }
             }
         }
-        .onDisappear { state.reset() }
+        .onAppear { state.presentationAppeared() }
+        .onDisappear {
+            #if os(macOS)
+                state.reset()
+            #else
+                state.presentationDisappeared()
+            #endif
+        }
     }
 
     @concurrent private static func prepareRaster(_ pixels: NormalizedMask) async throws

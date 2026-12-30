@@ -20,6 +20,8 @@ final class MaskDiscoveryState {
     }
 
     private(set) var request: Request?
+    /// Set while no canvas overlay is there to play a conclusion and clear the request.
+    @ObservationIgnored private var isPresentationDismissed = false
 
     @discardableResult
     func begin(title: String, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> UUID {
@@ -30,11 +32,13 @@ final class MaskDiscoveryState {
 
     func resolve(_ id: UUID, reference: RegionMaskReference) {
         guard request?.id == id, request?.phase == .waiting else { return }
+        guard !isPresentationDismissed else { return reset() }
         request?.phase = .resolved(reference)
     }
 
     func end(_ id: UUID, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         guard request?.id == id, request?.phase == .waiting else { return }
+        guard !isPresentationDismissed else { return reset() }
         request?.phase = .ending(now)
     }
 
@@ -44,6 +48,16 @@ final class MaskDiscoveryState {
     }
 
     func reset() { request = nil }
+
+    func presentationAppeared() { isPresentationDismissed = false }
+
+    /// The overlay unmounted while the analysis may still be running. A waiting request stays, so
+    /// the Masks panel keeps offering progress and Cancel; a conclusion with nothing to play it is
+    /// dropped.
+    func presentationDisappeared() {
+        isPresentationDismissed = true
+        if request?.phase != .waiting { reset() }
+    }
 }
 
 /// Monotonic, duration-independent choreography. Long waits settle into a quieter breathing

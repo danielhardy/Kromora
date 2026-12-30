@@ -1481,6 +1481,29 @@ final class MaskingWorkspaceTests: TempDirectoryTestCase {
         XCTAssertEqual(state.notice, "Finding the subject was cancelled. Nothing was added.")
     }
 
+    func testAnAnalysisStaysCancellableAfterTheCanvasOverlayUnmounts() async throws {
+        let imageURL = try Fixtures.writeGradientPNG(
+            width: 16, height: 12, named: "unmount-find.png", in: tempDirectory)
+        let viewModel = makeAppViewModel(
+            engine: FakeRenderEngine(),
+            photoAnalysisCoordinator: PhotoAnalysisCoordinator(
+                maskStore: MaskStore(directory: tempDirectory.appendingPathComponent("masks")),
+                maskProvider: NeverFinishingMaskProvider(), stages: [:]))
+        viewModel.openImage(url: imageURL)
+        try await waitUntil("the photo to load") { viewModel.maskingSource != nil }
+        let state = MaskEditorState()
+        state.photoChanged(in: viewModel)
+        state.add(.subject, to: .newMask, in: viewModel)
+
+        // What the iOS overlay does when Original is held or another panel is chosen.
+        viewModel.maskingWorkflow.discoveryState.presentationDisappeared()
+
+        XCTAssertEqual(viewModel.maskingWorkflow.discoveryState.request?.phase, .waiting)
+        state.cancelFinding(in: viewModel)
+        XCTAssertNil(viewModel.maskingWorkflow.discoveryState.request)
+        XCTAssertTrue(viewModel.visibleMaskLayers.isEmpty)
+    }
+
     func testBrushValuesShapeTheNextStrokeWithoutAnEdit() async throws {
         let viewModel = try await makeViewModelWithPhoto()
         let undoDepth = viewModel.undoDepth

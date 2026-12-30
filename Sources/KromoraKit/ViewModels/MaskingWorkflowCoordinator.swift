@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import OSLog
 import SwiftUI
 
 /// The creation actions exposed by the persistent masking workspace. A layer is created with a
@@ -172,6 +173,9 @@ protocol MaskingWorkflowDestination: AnyObject {
 /// `AppViewModel`'s wider publisher.
 @MainActor
 final class MaskingWorkflowCoordinator {
+    private nonisolated static let log = Logger(
+        subsystem: "com.kromora.app", category: "masking")
+
     let interactionState = MaskInteractionState()
     let discoveryState = MaskDiscoveryState()
 
@@ -628,6 +632,27 @@ final class MaskingWorkflowCoordinator {
     }
 
     private func userFacingSmartMaskError(_ error: Error, target: SemanticTarget) -> String {
+        #if os(iOS)
+            let hidesProviderReason = true
+        #else
+            let hidesProviderReason = false
+        #endif
+        return Self.smartMaskErrorMessage(
+            error, target: target, hidesProviderReason: hidesProviderReason)
+    }
+
+    /// A failed Vision request carries a framework string such as "Failed to create espresso
+    /// context", which means nothing to a photographer. iOS replaces it and logs the original.
+    static func smartMaskErrorMessage(
+        _ error: Error, target: SemanticTarget, hidesProviderReason: Bool
+    ) -> String {
+        if hidesProviderReason,
+            case VisionSemanticMaskError.requestFailed(let reason) = error
+        {
+            log.error("Smart mask request failed: \(reason, privacy: .public)")
+            return "\(target.rawValue.capitalized) mask unavailable: "
+                + "this photo could not be analyzed. Try again."
+        }
         if let localized = error as? LocalizedError, let description = localized.errorDescription,
            !description.isEmpty {
             let reason = description.hasSuffix(".") ? description : description + "."
