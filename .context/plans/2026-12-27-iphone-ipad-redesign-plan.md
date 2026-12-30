@@ -91,7 +91,7 @@ disappear. The middle column is what this plan assumes.
 | Reset all Retouch, and when the circles show | A More menu at the end of the Heal / Clone / Red Eye row | 6d |
 | Previous / next eye, eye center values | Tap an eye on the photo; drag to move it; VoiceOver move actions | 6d |
 | Draw with Apple Pencil only | A switch in the brush part's options in 6c, moved to Settings in step 8. It covers masks and Retouch | 6c, 8 |
-| Fit / Inspect buttons | Double-tap and pinch, plus VoiceOver actions | 2 |
+| Fit / Inspect buttons | Pinch, plus VoiceOver actions. Double-tap toggles full screen with the photo at fit (KRMA-1506); in Masks and Retouch it still fits or inspects | 2 |
 | Sharpening, noise, vignette and grain details | Effects shows the main amounts; a More item opens today's rows | 2 |
 | Curve region split values | Drag the split handles; tap a value to type it | 3 |
 | Crop rotate, flip and perspective | Same dial, chosen from the item row | 6 |

@@ -694,16 +694,13 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertFalse(first.exists)
         canvas.doubleTap()
         wait(
-            for: NSPredicate(format: "value ENDSWITH %@", ", Fit"), on: canvas,
-            "A double tap fits the zoomed photo.")
-        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
+            for: NSPredicate(
+                format: "value CONTAINS %@ AND value ENDSWITH %@", "Full screen", ", Fit"),
+            on: canvas, "Outside Retouch a double tap goes full screen at Fit.")
+        canvas.doubleTap()
         wait(
-            for: NSPredicate(format: "value CONTAINS %@", "of Fit"), on: canvas,
-            "Outside Retouch a double tap zooms again.")
-        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
-        wait(
-            for: NSPredicate(format: "value ENDSWITH %@", ", Fit"), on: canvas,
-            "The photo returns to Fit.")
+            for: NSPredicate(format: "NOT value CONTAINS %@", "Full screen"), on: canvas,
+            "A second double tap restores the controls.")
 
         chooseTool("Retouch")
         XCTAssertTrue(first.waitForExistence(timeout: 10))
@@ -886,9 +883,12 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             "Deleting the mask removes its stroke.")
 
         chooseTool("Light")
-        // The canvas is still zoomed from above, where a drag pans.
+        // The canvas is still zoomed from above, where a drag pans. Full screen and back fits it.
+        canvas.doubleTap()
+        wait(for: NSPredicate(format: "value CONTAINS %@", "Full screen"), on: canvas, "Entered.")
         canvas.doubleTap()
         wait(for: NSPredicate(format: "value ENDSWITH %@", ", Fit"), on: canvas, "Fitted.")
+        XCTAssertTrue(app.buttons["mobile-edit-undo"].waitForExistence(timeout: 5))
         canvas.swipeRight()
         chooseTool("Masks")
         wait(
@@ -1236,19 +1236,88 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
             "A swipe back returns.")
 
         wait(for: fitted, on: canvas, "The photo is presented again.")
-        canvas.doubleTap()
+        canvas.pinch(withScale: 2, velocity: 1)
         let zoomed = NSPredicate(format: "value ENDSWITH %@", "of Fit")
-        wait(for: zoomed, on: canvas, "A double tap inspects the photo.")
+        wait(for: zoomed, on: canvas, "A pinch inspects the photo.")
 
         XCUIDevice.shared.orientation = .landscapeLeft
         wait(for: zoomed, on: canvas, "Rotation keeps the photo and its zoom.")
         canvas.doubleTap()
         wait(for: fitted, on: canvas, "A double tap fits the whole photo.")
+        canvas.swipeLeft()
+        wait(
+            for: NSPredicate(
+                format: "NOT value CONTAINS %@ AND value CONTAINS %@", firstAsset, "Full screen"),
+            on: canvas, "A swipe at Fit still steps forward in full screen.")
+        canvas.swipeRight()
+        wait(for: NSPredicate(format: "value CONTAINS %@", firstAsset), on: canvas, "Back again.")
+        canvas.doubleTap()
+        wait(
+            for: NSPredicate(format: "NOT value CONTAINS %@", "Full screen"), on: canvas,
+            "The controls come back.")
 
         app.buttons["Library"].tap()
         XCTAssertTrue(one.waitForExistence(timeout: 10))
         XCTAssertTrue(one.isSelected, "The selection survives the editor.")
         XCTAssertFalse(app.alerts.firstMatch.exists, "Navigation must not present an error.")
+    }
+
+    /// Double tap slides the controls away over a fitted photo and brings them back to the same
+    /// selection without writing an edit. Crop keeps its controls.
+    func testDoubleTapEntersFullScreenFromAZoomedPhotoAndLeaves() throws {
+        let jpeg = try fixtureJPEG(color: UIColor(red: 0.2, green: 0.3, blue: 0.4, alpha: 1))
+        app.launchArguments = [
+            "-kromora-ui-test-library", UUID().uuidString,
+            "-kromora-ui-test-import-jpeg", jpeg.base64EncodedString(),
+        ]
+        app.launch()
+        openPhotoInEditor(gridElement(containing: ["kromora-ui-test-import"]))
+        chooseTool("Effects")
+        let item = app.buttons["editor-control-effects.texture"]
+        XCTAssertTrue(item.waitForExistence(timeout: 10))
+        item.tap()
+        let value = app.buttons["editor-value-effects.texture"]
+        XCTAssertTrue(value.waitForExistence(timeout: 5))
+
+        let canvas = element("mobile-photo-editor")
+        let fitted = NSPredicate(format: "value ENDSWITH %@", ", Fit")
+        wait(for: fitted, on: canvas, "Fitted.")
+        let savedEdit = try XCTUnwrap(
+            self.value(after: "saved edit ", in: canvas.value as? String ?? ""))
+        let framedHeight = canvas.frame.height
+        canvas.pinch(withScale: 2, velocity: 1)
+        wait(for: NSPredicate(format: "value ENDSWITH %@", "of Fit"), on: canvas, "Zoomed.")
+
+        let fullScreen = NSPredicate(
+            format: "value CONTAINS %@ AND value ENDSWITH %@", "Full screen", ", Fit")
+        canvas.doubleTap()
+        wait(for: fullScreen, on: canvas, "A double tap goes full screen at Fit.")
+        XCTAssertTrue(app.buttons["mobile-edit-undo"].waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Effects"].exists, "The tool strip is away.")
+        XCTAssertFalse(value.exists, "The panel is away.")
+        XCTAssertGreaterThan(canvas.frame.height, framedHeight)
+        attachScreenshot(named: "editor-full-screen")
+
+        canvas.pinch(withScale: 2, velocity: 1)
+        wait(
+            for: NSPredicate(format: "value ENDSWITH %@", "of Fit"), on: canvas,
+            "A pinch still zooms in full screen.")
+        canvas.doubleTap()
+        wait(for: fitted, on: canvas, "Leaving fits the photo.")
+        XCTAssertTrue(app.buttons["mobile-edit-undo"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Effects"].isSelected, "The same tool returns.")
+        XCTAssertTrue(value.waitForExistence(timeout: 5), "The same control is selected.")
+        XCTAssertEqual(
+            canvas.frame.height, framedHeight, accuracy: 1,
+            "The canvas, and its VoiceOver frame, return to their size.")
+        XCTAssertFalse(app.buttons["mobile-edit-undo"].isEnabled, "No edit was written.")
+        XCTAssertEqual(
+            self.value(after: "saved edit ", in: canvas.value as? String ?? ""), savedEdit)
+
+        chooseTool("Crop")
+        XCTAssertTrue(element("mobile-crop-overlay").waitForExistence(timeout: 10))
+        element("mobile-crop-overlay").doubleTap()
+        XCTAssertTrue(element("mobile-crop-overlay").exists, "Crop keeps its controls.")
     }
 
     /// The panel picker must take taps while the canvas is live, and an exact value left

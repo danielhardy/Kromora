@@ -23,6 +23,9 @@
         /// The Library's Info opened the editor only to show this, so closing it goes back.
         @State private var returnsAfterInformation: Bool
         @State private var tool: EditorTool = .light
+        /// The controls are slid away and the photo has the screen. Everything they return to is
+        /// held by this view, so hiding them loses nothing.
+        @State private var isFullScreen = false
         /// The open mask, its selected part and its sheet, which rotation and resizing keep.
         @State private var maskState = MaskEditorState()
         @State private var selectedAdjustments: [EditorTool: String] = [:]
@@ -84,7 +87,8 @@
             let minimumWidth = ReviewPaneLayout.minimumSideBySideWidth(
                 isRegularSizeClass: horizontalSizeClass == .regular)
             // Crop, mask and retouch overlays work on one photo, so those tools show one.
-            let editsOnCanvas = canvasState.isCropToolActive
+            let editsOnCanvas =
+                canvasState.isCropToolActive
                 || tool == .masks || tool == .retouch
             return ReviewPaneLayout(
                 canvasSize: size,
@@ -100,6 +104,7 @@
                 paneLayout(viewportSize).isSplit
                 ? "Original and Edited side by side" : showsOriginal ? "Original" : "Edited"
             let zoom = canvasState.navigation.zoomAccessibilityValue
+            let presentation = isFullScreen ? "\(frames), Full screen" : frames
             #if DEBUG
                 if MobileUITestLaunch.current != nil, let assetID = viewModel.activeAssetID {
                     let maskStrokeCount = viewModel.document.localAdjustments
@@ -115,7 +120,7 @@
                     // revision, which survives a relaunch.
                     return [
                         photoName,
-                        frames,
+                        presentation,
                         "asset \(assetID)",
                         "revision \(viewModel.editedThumbnailDocumentRevision(for: assetID))",
                         "mask strokes \(maskStrokeCount)",
@@ -126,7 +131,7 @@
                     ].joined(separator: ", ")
                 }
             #endif
-            return "\(photoName), \(frames), \(zoom)"
+            return "\(photoName), \(presentation), \(zoom)"
         }
 
         var body: some View {
@@ -139,134 +144,140 @@
                     showsInformation: isInfoPresented,
                     isInBackground: scenePhase == .background)
                 editor(size: geometry.size, layout: layout)
-                .onChange(of: histogramDemand.isVisible, initial: true) { _, isVisible in
-                    viewModel.inspectorState.isHistogramVisible = isVisible
-                }
-                .background(KromoraTheme.canvasBackground)
-                .sheet(
-                    isPresented: Binding(
-                        // The Look browser is itself a sheet, and presents this from there.
-                        get: { viewModel.lookSave.isSheetPresented && detailTool != .looks },
-                        set: { if !$0 && detailTool != .looks { viewModel.dismissSaveLook() } }
+                    .onChange(of: histogramDemand.isVisible, initial: true) { _, isVisible in
+                        viewModel.inspectorState.isHistogramVisible = isVisible
+                    }
+                    .background(KromoraTheme.canvasBackground)
+                    .sheet(
+                        isPresented: Binding(
+                            // The Look browser is itself a sheet, and presents this from there.
+                            get: { viewModel.lookSave.isSheetPresented && detailTool != .looks },
+                            set: { if !$0 && detailTool != .looks { viewModel.dismissSaveLook() } }
+                        )
+                    ) {
+                        lookSaveSheet
+                    }
+                    .modifier(SelectiveCopySheetModifier(viewModel: viewModel))
+                    .modifier(
+                        MobileMaskSheet(
+                            viewModel: viewModel, state: maskState,
+                            isShown: tool == .masks
+                                && layout.arrangement == .stacked && !canvasState.isCropToolActive)
                     )
-                ) {
-                    lookSaveSheet
-                }
-                .modifier(SelectiveCopySheetModifier(viewModel: viewModel))
-                .modifier(MobileMaskSheet(
-                    viewModel: viewModel, state: maskState,
-                    isShown: tool == .masks
-                        && layout.arrangement == .stacked && !canvasState.isCropToolActive))
-                .onChange(of: viewModel.document.localAdjustments.flatMap(\.components).map(\.id)) {
-                    maskState.adoptNewParts(in: viewModel)
-                }
-                // Rotating into a docked layout dismisses the sheet without closing information.
-                .sheet(
-                    isPresented: Binding(
-                        get: { isInfoPresented && !docksInformation },
-                        set: { if !$0 && !docksInformation { closeInformation() } }
-                    )
-                ) {
-                    photoInformation(onClose: closeInformation)
+                    .onChange(
+                        of: viewModel.document.localAdjustments.flatMap(\.components).map(\.id)
+                    ) {
+                        maskState.adoptNewParts(in: viewModel)
+                    }
+                    // Rotating into a docked layout dismisses the sheet without closing information.
+                    .sheet(
+                        isPresented: Binding(
+                            get: { isInfoPresented && !docksInformation },
+                            set: { if !$0 && !docksInformation { closeInformation() } }
+                        )
+                    ) {
+                        photoInformation(onClose: closeInformation)
+                            .presentationDetents([.medium, .large])
+                            // Solid, so the small secondary text keeps its contrast over any photo.
+                            .presentationBackground(KromoraTheme.inspectorChrome)
+                    }
+                    // The item form hands the captured request to the sheet itself. A separate optional
+                    // that only the content closure reads presents blank the first time.
+                    .sheet(item: $exportPresentation) { presentation in
+                        let request = presentation.request
+                        MobileSingleExportSheet(
+                            request: request,
+                            initialFormat: viewModel.export.lastUsedFormat,
+                            initialQuality: viewModel.export.lastUsedQuality,
+                            initialFilenamePolicy: viewModel.export.lastUsedFilenamePolicy,
+                            prepare: { options, fileName in
+                                await viewModel.exportWorkflow.stageSingleExport(
+                                    request: request, options: options, fileName: fileName
+                                )
+                            },
+                            cancelStagedExport: {
+                                viewModel.exportWorkflow.discardStagedSingleExport()
+                            },
+                            deliverToPhotos: { staged in
+                                try await viewModel.exportWorkflow
+                                    .deliverStagedSingleExportToPhotos(staged)
+                            },
+                            finishDelivery: { staged, completed, error in
+                                viewModel.exportWorkflow.finishStagedSingleExport(
+                                    staged, completed: completed, error: error
+                                )
+                            }
+                        )
                         .presentationDetents([.medium, .large])
-                        // Solid, so the small secondary text keeps its contrast over any photo.
-                        .presentationBackground(KromoraTheme.inspectorChrome)
-                }
-                // The item form hands the captured request to the sheet itself. A separate optional
-                // that only the content closure reads presents blank the first time.
-                .sheet(item: $exportPresentation) { presentation in
-                    let request = presentation.request
-                    MobileSingleExportSheet(
-                        request: request,
-                        initialFormat: viewModel.export.lastUsedFormat,
-                        initialQuality: viewModel.export.lastUsedQuality,
-                        initialFilenamePolicy: viewModel.export.lastUsedFilenamePolicy,
-                        prepare: { options, fileName in
-                            await viewModel.exportWorkflow.stageSingleExport(
-                                request: request, options: options, fileName: fileName
-                            )
-                        },
-                        cancelStagedExport: {
-                            viewModel.exportWorkflow.discardStagedSingleExport()
-                        },
-                        deliverToPhotos: { staged in
-                            try await viewModel.exportWorkflow
-                                .deliverStagedSingleExportToPhotos(staged)
-                        },
-                        finishDelivery: { staged, completed, error in
-                            viewModel.exportWorkflow.finishStagedSingleExport(
-                                staged, completed: completed, error: error
-                            )
-                        }
-                    )
-                    .presentationDetents([.medium, .large])
-                }
-                .sheet(item: $detailTool) { item in
-                    detailSheet(item)
-                }
-                .onChange(of: workspace.editorRequest, initial: true) { _, request in
-                    perform(request)
-                }
-                // Information docked in a column leaves the photo in reach; a sheet does not.
-                .onChange(
-                    of: isCoveredBySheet || (isInfoPresented && !docksInformation),
-                    initial: true
-                ) { _, isCovered in
-                    workspace.editorIsCovered = isCovered
-                }
-                .onChange(of: tool) {
-                    viewModel.autoLook.dismissAutoResult()
-                    comparison.endHold(in: viewModel)
-                    viewModel.cancelWhiteBalanceSampling()
-                    updateMaskingWorkspace()
-                    updateRetouchArming()
-                }
-                .onChange(of: scenePhase) { _, phase in
-                    if phase != .active { comparison.endHold(in: viewModel) }
-                }
-                // Crop disarms the brush, and Retouch takes it up again afterwards.
-                .onChange(of: canvasState.isCropToolActive) {
-                    viewModel.autoLook.dismissAutoResult()
-                    comparison.endHold(in: viewModel)
-                    updateRetouchArming()
-                }
-                .onChange(of: colorState.tab) {
-                    viewModel.autoLook.dismissAutoResult()
-                    viewModel.cancelWhiteBalanceSampling()
-                }
-                .onChange(of: curveState.tab) { viewModel.autoLook.dismissAutoResult() }
-                // Sampling needs the photo, which the sheet covers.
-                .onChange(of: viewModel.whiteBalance.isSampling) { _, isSampling in
-                    if isSampling { detailTool = nil }
-                }
-                .onChange(of: viewModel.activeAssetID) { _, _ in
-                    viewModel.autoLook.dismissAutoResult()
-                    comparison.endHold(in: viewModel)
-                    maskState.photoChanged(in: viewModel)
-                    detailTool = nil
-                    curveState.pointIndex = nil
-                    retouchState.isNudging = false
-                    viewModel.retouchWorkflow.cancelGesture()
-                    viewModel.cancelMaskGesture()
-                    updateMaskingWorkspace()
-                }
-                .onChange(of: viewModel.isLoading) { wasLoading, isLoading in
-                    if wasLoading, !isLoading { updateMaskingWorkspace() }
-                }
-                .onAppear {
-                    maskState.photoChanged(in: viewModel)
-                    updateMaskingWorkspace()
-                    updateRetouchArming()
-                }
-                .onDisappear {
-                    workspace.editorIsCovered = false
-                    workspace.editorRequest = nil
-                    viewModel.retouchWorkflow.setArmed(false)
-                    viewModel.closeMaskingWorkspace()
-                    comparison.dismiss(in: viewModel)
-                    viewModel.cancelWhiteBalanceSampling()
-                    viewModel.inspectorState.isHistogramVisible = false
-                }
+                    }
+                    .sheet(item: $detailTool) { item in
+                        detailSheet(item)
+                    }
+                    .onChange(of: workspace.editorRequest, initial: true) { _, request in
+                        perform(request)
+                    }
+                    // Information docked in a column leaves the photo in reach; a sheet does not.
+                    .onChange(
+                        of: isCoveredBySheet || (isInfoPresented && !docksInformation),
+                        initial: true
+                    ) { _, isCovered in
+                        workspace.editorIsCovered = isCovered
+                    }
+                    .onChange(of: tool) {
+                        viewModel.autoLook.dismissAutoResult()
+                        comparison.endHold(in: viewModel)
+                        viewModel.cancelWhiteBalanceSampling()
+                        updateMaskingWorkspace()
+                        updateRetouchArming()
+                    }
+                    .onChange(of: scenePhase) { _, phase in
+                        if phase != .active { comparison.endHold(in: viewModel) }
+                    }
+                    // Crop disarms the brush, and Retouch takes it up again afterwards.
+                    .onChange(of: canvasState.isCropToolActive) {
+                        viewModel.autoLook.dismissAutoResult()
+                        comparison.endHold(in: viewModel)
+                        updateRetouchArming()
+                    }
+                    .onChange(of: colorState.tab) {
+                        viewModel.autoLook.dismissAutoResult()
+                        viewModel.cancelWhiteBalanceSampling()
+                    }
+                    .onChange(of: curveState.tab) { viewModel.autoLook.dismissAutoResult() }
+                    // Sampling needs the photo, which the sheet covers.
+                    .onChange(of: viewModel.whiteBalance.isSampling) { _, isSampling in
+                        if isSampling { detailTool = nil }
+                    }
+                    // A keyboard command can open a tool that needs its controls.
+                    .modifier(LeaveFullScreen(isAllowed: allowsFullScreen) { setFullScreen(false) })
+                    .onChange(of: viewModel.activeAssetID) { _, _ in
+                        viewModel.autoLook.dismissAutoResult()
+                        comparison.endHold(in: viewModel)
+                        maskState.photoChanged(in: viewModel)
+                        detailTool = nil
+                        curveState.pointIndex = nil
+                        retouchState.isNudging = false
+                        viewModel.retouchWorkflow.cancelGesture()
+                        viewModel.cancelMaskGesture()
+                        updateMaskingWorkspace()
+                    }
+                    .onChange(of: viewModel.isLoading) { wasLoading, isLoading in
+                        if wasLoading, !isLoading { updateMaskingWorkspace() }
+                    }
+                    .onAppear {
+                        maskState.photoChanged(in: viewModel)
+                        updateMaskingWorkspace()
+                        updateRetouchArming()
+                    }
+                    .onDisappear {
+                        workspace.editorIsCovered = false
+                        workspace.editorRequest = nil
+                        viewModel.retouchWorkflow.setArmed(false)
+                        viewModel.closeMaskingWorkspace()
+                        comparison.dismiss(in: viewModel)
+                        viewModel.cancelWhiteBalanceSampling()
+                        viewModel.inspectorState.isHistogramVisible = false
+                    }
             }
             // The keyboard must not change the window arrangement while a value field is active:
             // replacing the controls would discard the field and its uncommitted entry.
@@ -292,7 +303,13 @@
             case .export:
                 presentExport()
             case .toggleInformation:
-                isInfoPresented.toggle()
+                // Full screen hides information, so asking for it there brings it back.
+                if isFullScreen {
+                    setFullScreen(false)
+                    isInfoPresented = true
+                } else {
+                    isInfoPresented.toggle()
+                }
                 returnsAfterInformation = false
             }
         }
@@ -339,12 +356,15 @@
                     size.height - toolRowHeight - 144))
             return HStack(spacing: 0) {
                 VStack(spacing: 0) {
-                    if !cropping {
+                    if cropping {
+                        if !side { CropActionBar(viewModel: viewModel) }
+                    } else if !isFullScreen {
                         editorHeader(showsHistogram: !wide)
-                    } else if !side {
-                        CropActionBar(viewModel: viewModel)
+                            .transition(chromeTransition(.top))
                     }
                     canvas.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        // Sliding the controls away is motion enough; this keeps the photo still.
+                        .transaction { if reduceMotion { $0.animation = nil } }
                         .overlay(alignment: .top) {
                             EditorAutoStatus(viewModel: viewModel).padding(8)
                         }
@@ -357,73 +377,106 @@
                         }
                         // Outside the canvas and its gestures, so curve touches never pan or zoom.
                         .overlay(alignment: .bottom) {
-                            if !side && showsCurveOverlay {
+                            if !side && showsCurveOverlay && !isFullScreen {
                                 ToneCurveGraph(
-                                    viewModel: viewModel, state: curveState, drawsScrim: true)
-                                    .frame(maxHeight: 250)
+                                    viewModel: viewModel, state: curveState, drawsScrim: true
+                                )
+                                .frame(maxHeight: 250)
                             }
                         }
                         .overlay(alignment: .bottomTrailing) {
                             if !side && !cropping && tool == .masks
-                                && !viewModel.visibleMaskLayers.isEmpty {
+                                && !viewModel.visibleMaskLayers.isEmpty
+                            {
                                 MaskOverlayToggle(viewModel: viewModel, showsTitle: true)
                                     .padding(8)
                             }
                         }
-                    if wide && !cropping {
+                    if wide && !cropping && !isFullScreen {
                         filmstrip
+                            .transition(chromeTransition(.bottom))
                     }
-                    if !side {
-                        editorControls(height: controlsHeight + (cropping ? toolRowHeight : 0))
-                            .frame(maxWidth: 700)
-                            .frame(maxWidth: .infinity)
-                            // Raised over the photo while a value is typed, so the editor keeps
-                            // its arrangement and the open field stays. Only the readout has to
-                            // clear the keyboard, which leaves more of the photo in view.
-                            .background(KromoraTheme.canvasBackground)
-                            .offset(
-                                y: -max(
-                                    0, controlsBottom - visibleBottom - Self.belowReadoutHeight))
-                            .onGeometryChange(for: CGFloat.self) {
-                                $0.frame(in: .global).maxY
-                            } action: {
-                                controlsBottom = $0
-                            }
-                            .zIndex(1)
-                        if !cropping {
-                            editorToolStrip(.horizontal)
+                    if !side && !isFullScreen {
+                        VStack(spacing: 0) {
+                            editorControls(height: controlsHeight + (cropping ? toolRowHeight : 0))
                                 .frame(maxWidth: 700)
-                                .frame(height: toolRowHeight)
                                 .frame(maxWidth: .infinity)
+                                // Raised over the photo while a value is typed, so the editor
+                                // keeps its arrangement and the open field stays. Only the readout
+                                // has to clear the keyboard, which leaves more of the photo in view.
+                                .background(KromoraTheme.canvasBackground)
+                                .offset(
+                                    y: -max(
+                                        0,
+                                        controlsBottom - visibleBottom - Self.belowReadoutHeight)
+                                )
+                                .onGeometryChange(for: CGFloat.self) {
+                                    $0.frame(in: .global).maxY
+                                } action: {
+                                    controlsBottom = $0
+                                }
+                                .zIndex(1)
+                            if !cropping {
+                                editorToolStrip(.horizontal)
+                                    .frame(maxWidth: 700)
+                                    .frame(height: toolRowHeight)
+                                    .frame(maxWidth: .infinity)
+                            }
                         }
+                        .zIndex(1)
+                        .transition(chromeTransition(.bottom))
                     }
                 }
-                if side {
-                    VStack(spacing: 0) {
-                        if cropping {
-                            CropActionBar(viewModel: viewModel)
-                            ScrollView {
-                                CropControls(viewModel: viewModel, wraps: true)
-                                    .padding(.horizontal, 12)
+                if side && !isFullScreen {
+                    HStack(spacing: 0) {
+                        VStack(spacing: 0) {
+                            if cropping {
+                                CropActionBar(viewModel: viewModel)
+                                ScrollView {
+                                    CropControls(viewModel: viewModel, wraps: true)
+                                        .padding(.horizontal, 12)
+                                }
+                                .scrollBounceBehavior(.basedOnSize)
+                                .accessibilityIdentifier("mobile-crop-workspace")
+                            } else if isInfoPresented {
+                                photoInformation(onClose: closeInformation)
+                            } else if wide {
+                                sidePanel
+                            } else {
+                                editorControls(height: max(140, size.height), alignment: .top)
                             }
-                            .scrollBounceBehavior(.basedOnSize)
-                            .accessibilityIdentifier("mobile-crop-workspace")
-                        } else if isInfoPresented {
-                            photoInformation(onClose: closeInformation)
-                        } else if wide {
-                            sidePanel
-                        } else {
-                            editorControls(height: max(140, size.height), alignment: .top)
+                        }
+                        .frame(width: wide ? 300 : min(300, size.width * 0.36))
+                        if !cropping {
+                            editorToolStrip(.vertical, columnWidth: wide ? 72 : 68)
                         }
                     }
-                    .frame(width: wide ? 300 : min(300, size.width * 0.36))
-                    if !cropping { editorToolStrip(.vertical, columnWidth: wide ? 72 : 68) }
+                    .transition(chromeTransition(.trailing))
                 }
             }
             // The editor's rows have fixed heights under a photo that must not move, so its text
             // stops growing where they still fit. Sheets, Info and Settings follow every size.
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .toolbar(.hidden, for: .navigationBar)
+            .statusBarHidden(isFullScreen)
+            .persistentSystemOverlays(isFullScreen ? .hidden : .automatic)
+        }
+
+        private func chromeTransition(_ edge: Edge) -> AnyTransition {
+            reduceMotion ? .opacity : .move(edge: edge).combined(with: .opacity)
+        }
+
+        /// Crop, masks, retouch and white balance sampling work on the photo with their controls.
+        private var allowsFullScreen: Bool {
+            tool != .masks && tool != .retouch && !canvasState.isCropToolActive
+                && !viewModel.whiteBalance.isSampling
+        }
+
+        /// Entering and leaving both fit the whole photo. Neither touches the edit.
+        private func setFullScreen(_ fullScreen: Bool) {
+            guard fullScreen != isFullScreen else { return }
+            withAnimation(.easeInOut(duration: 0.25)) { isFullScreen = fullScreen }
+            viewModel.fitCanvas()
         }
 
         private func photoInformation(onClose: @escaping () -> Void) -> some View {
@@ -436,52 +489,57 @@
         }
 
         private var sidePanel: some View {
-            EditorSidePanel(histogram: viewModel.info.histogram,
-                            isHistogramLoading: viewModel.info.isHistogramLoading,
-                            showInformation: { isInfoPresented = true }) {
-                    if tool == .light && curveState.tab == .curve {
-                        lightTabs(showsVisibility: false)
-                        panelCurve
-                    } else if tool == .color && colorState.tab != .basic {
-                        colorTabs
-                        if colorState.tab == .mixer {
-                            ColorMixerEditor(viewModel: viewModel, state: colorState, wraps: true)
-                            ColorMixerHint()
-                        } else {
-                            ColorGradingEditor(
-                                viewModel: viewModel, state: colorState, wheelDiameter: 84,
-                                isNarrow: true)
-                        }
-                    } else if tool == .light || tool == .color || tool == .effects {
-                        if tool == .light { lightTabs(showsVisibility: false) }
-                        if tool == .color { colorTabs }
-                        EditorAdjustmentPanel(
-                            viewModel: viewModel,
-                            group: tool == .light ? .light : tool == .color ? .color : .effects,
-                            selection: Binding(
-                                get: { selectedAdjustments[tool] ?? "" },
-                                set: { selectedAdjustments[tool] = $0 }),
-                            showDetails: { detailTool = tool }
-                        ) {
-                            if viewModel.whiteBalance.isSampling {
-                                WhiteBalanceSampleBar(viewModel: viewModel)
-                            }
-                        }
-                    } else if tool == .looks {
-                        LookEditorControls(
-                            viewModel: viewModel, layout: .grid(columns: 3),
-                            showMore: { detailTool = .looks })
-                    } else if tool == .masks {
-                        MaskEditorControls(
-                            viewModel: viewModel, state: maskState, layout: .panel,
-                            offersPencilOnly: true)
-                            .id(viewModel.activeAssetID)
-                    } else if tool == .retouch {
-                        RetouchControls(
-                            viewModel: viewModel, state: retouchState, layout: .list,
-                            offersPencilOnly: true)
-                            .id(viewModel.activeAssetID)
+            let showInformation = { isInfoPresented = true }
+            return EditorSidePanel(
+                histogram: viewModel.info.histogram,
+                isHistogramLoading: viewModel.info.isHistogramLoading,
+                showInformation: showInformation
+            ) {
+                if tool == .light && curveState.tab == .curve {
+                    lightTabs(showsVisibility: false)
+                    panelCurve
+                } else if tool == .color && colorState.tab != .basic {
+                    colorTabs
+                    if colorState.tab == .mixer {
+                        ColorMixerEditor(viewModel: viewModel, state: colorState, wraps: true)
+                        ColorMixerHint()
+                    } else {
+                        ColorGradingEditor(
+                            viewModel: viewModel, state: colorState, wheelDiameter: 84,
+                            isNarrow: true)
                     }
+                } else if tool == .light || tool == .color || tool == .effects {
+                    if tool == .light { lightTabs(showsVisibility: false) }
+                    if tool == .color { colorTabs }
+                    EditorAdjustmentPanel(
+                        viewModel: viewModel,
+                        group: tool == .light ? .light : tool == .color ? .color : .effects,
+                        selection: Binding(
+                            get: { selectedAdjustments[tool] ?? "" },
+                            set: { selectedAdjustments[tool] = $0 }),
+                        showDetails: { detailTool = tool }
+                    ) {
+                        if viewModel.whiteBalance.isSampling {
+                            WhiteBalanceSampleBar(viewModel: viewModel)
+                        }
+                    }
+                } else if tool == .looks {
+                    LookEditorControls(
+                        viewModel: viewModel, layout: .grid(columns: 3),
+                        showMore: { detailTool = .looks })
+                } else if tool == .masks {
+                    MaskEditorControls(
+                        viewModel: viewModel, state: maskState, layout: .panel,
+                        offersPencilOnly: true
+                    )
+                    .id(viewModel.activeAssetID)
+                } else if tool == .retouch {
+                    RetouchControls(
+                        viewModel: viewModel, state: retouchState, layout: .list,
+                        offersPencilOnly: true
+                    )
+                    .id(viewModel.activeAssetID)
+                }
             }
         }
 
@@ -521,11 +579,13 @@
                     .accessibilityIdentifier("mobile-edit-redo")
                 Spacer(minLength: 0)
                 if showsHistogram {
-                    EditorHistogram(histogram: viewModel.info.histogram,
-                                    isLoading: viewModel.info.isHistogramLoading,
-                                    height: 34,
-                                    showInformation: { isInfoPresented = true })
-                        .frame(width: 128)
+                    EditorHistogram(
+                        histogram: viewModel.info.histogram,
+                        isLoading: viewModel.info.isHistogramLoading,
+                        height: 34,
+                        showInformation: { isInfoPresented = true }
+                    )
+                    .frame(width: 128)
                 }
                 Spacer(minLength: 0)
                 compareButton
@@ -543,8 +603,9 @@
         }
 
         private var canSplit: Bool {
-            viewportSize.width >= ReviewPaneLayout.minimumSideBySideWidth(
-                isRegularSizeClass: horizontalSizeClass == .regular)
+            viewportSize.width
+                >= ReviewPaneLayout.minimumSideBySideWidth(
+                    isRegularSizeClass: horizontalSizeClass == .regular)
         }
 
         private func headerButton(
@@ -651,7 +712,8 @@
                                     .frame(
                                         minHeight: max(
                                             0,
-                                            height - (colorState.tab == .mixer && !isSide ? 66 : 48)),
+                                            height - (colorState.tab == .mixer && !isSide ? 66 : 48)
+                                        ),
                                         alignment: alignment)
                             }
                             .scrollBounceBehavior(.basedOnSize)
@@ -668,8 +730,9 @@
                         ScrollView {
                             VStack(spacing: 4) {
                                 LookEditorControls(
-                                    viewModel: viewModel, showMore: { detailTool = .looks })
-                                    .id(viewModel.activeAssetID)
+                                    viewModel: viewModel, showMore: { detailTool = .looks }
+                                )
+                                .id(viewModel.activeAssetID)
                             }
                             .frame(minHeight: height, alignment: alignment)
                         }
@@ -679,8 +742,9 @@
                             MaskEditorControls(
                                 viewModel: viewModel, state: maskState,
                                 layout: alignment == .top ? .column : .stacked,
-                                offersPencilOnly: true)
-                                .id(viewModel.activeAssetID)
+                                offersPencilOnly: true
+                            )
+                            .id(viewModel.activeAssetID)
                         }
                     case .retouch:
                         // Scrolls only where a short window cannot hold the dial and its row.
@@ -688,8 +752,9 @@
                             VStack(spacing: 4) {
                                 RetouchControls(
                                     viewModel: viewModel, state: retouchState,
-                                    offersPencilOnly: true)
-                                    .id(viewModel.activeAssetID)
+                                    offersPencilOnly: true
+                                )
+                                .id(viewModel.activeAssetID)
                             }
                             .frame(minHeight: height, alignment: alignment)
                         }
@@ -896,34 +961,21 @@
                     holdGesture, isEnabled: holdsOriginal(in: layout)
                 )
                 .simultaneousGesture(
-                    SpatialTapGesture()
-                        .onEnded { value in
-                            // A hold that ends is not a tap on the photo.
-                            guard !arbiter.isHolding else { return }
-                            if let channel = viewModel.mixerChannel(
-                                at: layout.panePoint(for: value.location),
-                                viewportSize: layout.paneSize) {
-                                colorState.channel = channel
-                            }
-                        },
-                    isEnabled: picksMixerColor && canvasGesturesEnabled(in: layout)
-                )
-                .simultaneousGesture(
                     SpatialTapGesture(count: 2)
-                        .onEnded { value in zoomCanvas(at: value.location, in: layout) },
-                    isEnabled: !samplesMaskColor && canvasGesturesEnabled(in: layout)
+                        .onEnded { value in doubleTapCanvas(at: value.location, in: layout) },
+                    isEnabled: !takesSingleTaps && canvasGesturesEnabled(in: layout)
                 )
-                // A double tap still zooms, so it must be ruled out before a tap adds a color.
+                // A double tap must be ruled out before a tap adds or picks a color.
                 .simultaneousGesture(
                     SpatialTapGesture(count: 2)
                         .exclusively(before: SpatialTapGesture())
                         .onEnded { value in
                             switch value {
-                            case .first(let tap): zoomCanvas(at: tap.location, in: layout)
-                            case .second(let tap): sampleMaskColor(at: tap.location, in: layout)
+                            case .first(let tap): doubleTapCanvas(at: tap.location, in: layout)
+                            case .second(let tap): singleTapCanvas(at: tap.location, in: layout)
                             }
                         },
-                    isEnabled: samplesMaskColor && canvasGesturesEnabled(in: layout)
+                    isEnabled: takesSingleTaps && canvasGesturesEnabled(in: layout)
                 )
                 .onAppear {
                     viewportSize = size
@@ -946,6 +998,8 @@
             .onDisappear { finishCanvasInteraction() }
             .navigationBarBackButtonHidden(true)
             // In Crop the canvas is only a container, so VoiceOver reaches the crop frame.
+            // Without its own shape the element keeps the full screen's frame after leaving it.
+            .contentShape(.accessibility, Rectangle())
             .accessibilityElement(children: canvasState.isCropToolActive ? .contain : .ignore)
             .accessibilityIdentifier("mobile-photo-editor")
             .accessibilityLabel(
@@ -955,7 +1009,8 @@
             // Crop turns zooming and swiping off.
             .accessibilityHint(
                 canvasState.isCropToolActive
-                    ? "" : "Pinch to zoom, double tap to fit or inspect, and swipe between photos"
+                    ? ""
+                    : "Pinch to zoom, \(doubleTapHint), and swipe between photos"
             )
             .accessibilityActions {
                 if !canvasState.isCropToolActive {
@@ -963,10 +1018,16 @@
                     Button("Next Photo") { moveSelection(by: 1) }
                     // VoiceOver cannot hold, so this toggles as the compare button does.
                     if holdsOriginal(in: paneLayout(viewportSize)),
-                        viewModel.isComparisonAvailable {
+                        viewModel.isComparisonAvailable
+                    {
                         Button(showsOriginal ? "Show Edited" : "Compare with Original") {
                             comparison.toggle(in: viewModel)
                         }
+                    }
+                    if isFullScreen {
+                        Button("Exit Full Screen") { setFullScreen(false) }
+                    } else if allowsFullScreen {
+                        Button("Full Screen") { setFullScreen(true) }
                     }
                     Button("Fit Photo") { viewModel.fitCanvas() }
                     Button("Inspect Photo") {
@@ -976,6 +1037,35 @@
                             viewportSize: viewportSize)
                     }
                 }
+            }
+        }
+
+        private var doubleTapHint: String {
+            if isFullScreen { return "double tap to show the controls" }
+            return allowsFullScreen ? "double tap for full screen" : "double tap to fit or inspect"
+        }
+
+        /// Toggles full screen, except where a tool needs its controls; there it zooms.
+        private func doubleTapCanvas(at location: CGPoint, in layout: ReviewPaneLayout) {
+            if isFullScreen {
+                setFullScreen(false)
+            } else if !allowsFullScreen {
+                zoomCanvas(at: location, in: layout)
+            } else if imageExtent.width > 0, imageExtent.height > 0 {
+                setFullScreen(true)
+            }
+        }
+
+        private var takesSingleTaps: Bool { samplesMaskColor || picksMixerColor }
+
+        private func singleTapCanvas(at location: CGPoint, in layout: ReviewPaneLayout) {
+            if samplesMaskColor {
+                sampleMaskColor(at: location, in: layout)
+            } else if !arbiter.isHolding,  // A hold that ends is not a tap on the photo.
+                let channel = viewModel.mixerChannel(
+                    at: layout.panePoint(for: location), viewportSize: layout.paneSize)
+            {
+                colorState.channel = channel
             }
         }
 
@@ -1041,7 +1131,7 @@
         }
 
         private var picksMixerColor: Bool {
-            tool == .color && colorState.tab == .mixer
+            tool == .color && colorState.tab == .mixer && !isFullScreen
                 && !canvasState.isCropToolActive && !viewModel.whiteBalance.isSampling
                 && !showsOriginal
         }
@@ -1076,7 +1166,8 @@
         @ViewBuilder
         private var retouchSelection: some View {
             let workflow = viewModel.retouchWorkflow
-            let hasSelection = viewModel.retouchInteractionState.editsEyes
+            let hasSelection =
+                viewModel.retouchInteractionState.editsEyes
                 ? workflow.selectedEye != nil : workflow.selectedSpot != nil
             if hasSelection {
                 RetouchSelectionActions(viewModel: viewModel, state: retouchState)
@@ -1286,6 +1377,17 @@
                 viewModel.selectNextImage()
             } else {
                 viewModel.selectPreviousImage()
+            }
+        }
+    }
+
+    private struct LeaveFullScreen: ViewModifier {
+        let isAllowed: Bool
+        let leave: () -> Void
+
+        func body(content: Content) -> some View {
+            content.onChange(of: isAllowed) { _, isAllowed in
+                if !isAllowed { leave() }
             }
         }
     }

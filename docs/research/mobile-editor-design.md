@@ -85,7 +85,7 @@ P3-06 should extract common validated control descriptors, range/units, formatti
 | Context | Direct touch | Pencil | Pointer / keyboard |
 | --- | --- | --- | --- |
 | Fit Review | Horizontal drag moves within frozen filtered ordering | No paint | Prev/next buttons or arrows; Edit with E |
-| Zoomed Review or Light | Drag pans; double-tap fits/inspects; pinch scales about centroid | No paint | Pointer drag/scroll pans when zoomed; visible zoom/compare controls |
+| Zoomed Review or Light | Drag pans; double-tap fits/inspects (the shipped editor now toggles full screen instead, KRMA-1506); pinch scales about centroid | No paint | Pointer drag/scroll pans when zoomed; visible zoom/compare controls |
 | Mask, Pencil-only | One finger pans when zoomed; two-finger pinch navigates | One Pencil contact paints | Pointer never paints; scroll pans when zoomed |
 | Mask, Finger + Pencil | One finger paints, second touch cancels unfinished stroke; two fingers navigate; visible zoom button | Pencil paints | Pointer never paints; numeric/accessible alternative |
 | Original or side-by-side | Inspect or navigate according to stage/zoom | Painting disabled | V toggles comparison; Command-backslash toggles original; both visible canvas controls |
