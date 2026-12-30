@@ -262,128 +262,16 @@ struct InfoInspectorView: View {
     // MARK: - Histogram
 
     private var histogramSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                InspectorHeading(title: "Histogram", level: .section)
-                    .lineLimit(1)
-                    .fixedSize()
-                Spacer(minLength: 4)
-                if let histogram = viewModel.info.histogram {
-                    clippingPercentage(
-                        histogram.clippedHighlightsFraction, systemImage: "sun.max.fill", tint: .orange,
-                        meaning: "of pixels clipped to pure white (highlight clipping)")
-                    clippingPercentage(
-                        histogram.clippedShadowsFraction, systemImage: "moon.fill", tint: .cyan,
-                        meaning: "of pixels crushed to pure black (crushed shadows)")
-                }
-                // The percentages above matter more than this label, so it is what gives way when
-                // the inspector is narrow.
-                HistogramSourceBadge(viewModel: viewModel)
-            }
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
-
-            VStack(spacing: 0) {
-                histogramPlot
-                    .frame(height: 120)
-                    .frame(maxWidth: .infinity)
-
-                histogramModeSelector
-            }
-            // Keep the plot and its mode tabs on one edge-to-edge chart surface.
-            .background(KromoraTheme.analysisBackground)
-            .overlay(Rectangle().stroke(KromoraTheme.analysisBorder, lineWidth: 1))
-        }
-    }
-
-    /// A compact percentage ("0.25%") that never wraps; a nonzero share below the displayed
-    /// precision reads "<0.01%" rather than "0%". The meaning is in the tooltip and the
-    /// accessibility label.
-    private func clippingPercentage(
-        _ fraction: Double, systemImage: String, tint: Color, meaning: String
-    ) -> some View {
-        let text = Self.clippingPercentText(fraction)
-        let described = "\(text) \(meaning)"
-        return Label(text, systemImage: systemImage)
-            .lineLimit(1)
-            .fixedSize()
-            .layoutPriority(1)
-            .foregroundStyle(fraction > 0 ? tint : .secondary)
-            .help(described)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(described)
-    }
-
-    nonisolated static func clippingPercentText(_ fraction: Double) -> String {
-        HistogramPanel.clippingPercentText(fraction)
-    }
-
-    @ViewBuilder
-    private var histogramPlot: some View {
-        if let histogram = viewModel.info.histogram {
-            // Curve modes morph through `HistogramChart.animatableData`; sample-based scopes have no
-            // point correspondence between photos, so a new photo's samples crossfade in instead.
-            ZStack {
-                HistogramChart(data: histogram, channel: channel)
-                    .id(channel.isSampleBased ? histogram.sampleIdentity : 0)
-                    .transition(.opacity)
-            }
-            .animation(
-                accessibilityReduceMotion ? nil : .easeInOut(duration: 0.45),
-                value: histogram
-            )
-        } else if viewModel.info.isHistogramLoading {
-            ProgressView().controlSize(.small)
-        } else {
-            Text(viewModel.info.histogramErrorMessage ?? "Histogram unavailable")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(12)
-        }
-    }
-
-    private var histogramModeSelector: some View {
-        HStack(spacing: 0) {
-            ForEach(HistogramChart.Mode.allCases, id: \.self) { mode in
-                let isSelected = channel == mode
-                Button {
-                    channel = mode
-                } label: {
-                    Text(mode.title)
-                        .font(.system(.caption2, design: .monospaced))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                        .frame(maxWidth: .infinity, minHeight: 32)
-                        .contentShape(Rectangle())
-                        .background {
-                            if isSelected {
-                                KromoraTheme.primaryAccent.opacity(0.2)
-                            }
-                        }
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Histogram \(mode.accessibilityName)")
-                .accessibilityValue(isSelected ? "Selected" : "Not selected")
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-                .help("Show \(mode.accessibilityName) histogram")
-                .overlay(alignment: .trailing) {
-                    if mode != HistogramChart.Mode.allCases.last {
-                        Rectangle()
-                            .fill(KromoraTheme.analysisBorder)
-                            .frame(width: 1)
-                    }
-                }
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Histogram mode")
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(KromoraTheme.analysisBorder)
-                .frame(height: 1)
-        }
+        HistogramPanel(
+            style: .inspector,
+            data: viewModel.info.histogram,
+            isLoading: viewModel.info.isHistogramLoading,
+            errorMessage: viewModel.info.histogramErrorMessage ?? "Histogram unavailable",
+            modes: HistogramChart.Mode.allCases,
+            selection: $channel,
+            height: 120,
+            showsClipping: true,
+            accessory: { HistogramSourceBadge(viewModel: viewModel) })
     }
 
     @State private var channel: HistogramChart.Mode = .rgb
@@ -394,8 +282,10 @@ struct InfoInspectorView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Photo")
                 .font(InspectorStyle.sectionTitle)
-            metadataRow(ImageMetadata.Row(label: "Name", value: viewModel.currentPhotoName))
-            metadataRow(ImageMetadata.Row(label: "File Type", value: viewModel.currentPhotoFileType))
+            ForEach(
+                ImageMetadata.identityRows(
+                    name: viewModel.currentPhotoName, fileType: viewModel.currentPhotoFileType)
+            ) { PhotoMetadataRow(row: $0, layout: .columns) }
         }
         .accessibilityElement(children: .contain)
     }
@@ -416,34 +306,14 @@ struct InfoInspectorView: View {
                         section.title,
                         isExpanded: metadataExpansion(for: section.id)
                     ) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            if section.title == "Location",
-                               let coordinate = viewModel.info.metadata.gpsCoordinate {
-                                InfoLocationCard(coordinate: coordinate)
-                            } else {
-                                ForEach(section.rows) { row in
-                                    metadataRow(row)
-                                }
-                            }
-                        }
+                        PhotoMetadataSectionRows(
+                            section: section,
+                            coordinate: viewModel.info.metadata.gpsCoordinate,
+                            layout: .columns)
                         .padding(.top, InspectorStyle.sectionContentInset)
                     }
                 }
             }
-        }
-    }
-
-    private func metadataRow(_ row: ImageMetadata.Row) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(row.label)
-                .font(InspectorStyle.fieldLabel)
-                .foregroundStyle(.secondary)
-                .frame(width: 92, alignment: .leading)
-            Text(row.value)
-                .font(InspectorStyle.fieldValue)
-                .foregroundStyle(.primary)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

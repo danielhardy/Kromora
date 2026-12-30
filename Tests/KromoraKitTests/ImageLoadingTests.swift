@@ -361,7 +361,7 @@ final class GPSCoordinateTests: XCTestCase {
             XCTAssertTrue(cardSource.contains("Text(coordinate.longitudeLabel)"))
             XCTAssertTrue(cardSource.contains(".monospaced()"))
             XCTAssertTrue(cardSource.contains(".textSelection(.enabled)"))
-            XCTAssertTrue(inspector.contains("let coordinate = viewModel.info.metadata.gpsCoordinate"))
+            XCTAssertTrue(inspector.contains("coordinate: viewModel.info.metadata.gpsCoordinate"))
         }
     #endif
 }

@@ -15,6 +15,65 @@ extension ImageMetadata {
             ("Dimensions", dimensions), ("File type", fileType),
         ].compactMap { label, value in value.isEmpty ? nil : Row(label: label, value: value) }
     }
+
+    /// The photo's identity, as the information panel lists it.
+    static func identityRows(name: String, fileType: String) -> [Row] {
+        [Row(label: "Name", value: name), Row(label: "File Type", value: fileType)]
+    }
+}
+
+/// How a metadata row is laid out: the Mac's label column, or label and value at opposite edges.
+enum PhotoMetadataLayout {
+    case columns
+    case spread
+}
+
+struct PhotoMetadataRow: View {
+    let row: ImageMetadata.Row
+    let layout: PhotoMetadataLayout
+
+    var body: some View {
+        switch layout {
+        case .columns:
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(row.label)
+                    .font(InspectorStyle.fieldLabel)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 92, alignment: .leading)
+                Text(row.value)
+                    .font(InspectorStyle.fieldValue)
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        case .spread:
+            HStack(alignment: .firstTextBaseline) {
+                Text(row.label).foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Text(row.value).multilineTextAlignment(.trailing).textSelection(.enabled)
+            }
+            .font(.subheadline)
+            .accessibilityElement(children: .combine)
+        }
+    }
+}
+
+/// One metadata section's content; Location is a map when the photo has a position. The host draws
+/// the section's title and disclosure.
+struct PhotoMetadataSectionRows: View {
+    let section: ImageMetadata.Section
+    let coordinate: GPSCoordinate?
+    let layout: PhotoMetadataLayout
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if section.title == "Location", let coordinate {
+                InfoLocationCard(coordinate: coordinate)
+            } else {
+                ForEach(section.rows) { PhotoMetadataRow(row: $0, layout: layout) }
+            }
+        }
+    }
 }
 
 /// Information about the open photo: histogram, camera details, Edit History and Virtual Copies.
@@ -90,7 +149,7 @@ struct PhotoInfoView: View {
 
     private var header: some View {
         HStack {
-            Text(viewModel.collection.selectedItem?.displayName ?? "Photo")
+            Text(viewModel.currentPhotoName)
                 .font(.headline)
                 .lineLimit(2)
                 .accessibilityAddTraits(.isHeader)
@@ -118,19 +177,9 @@ struct PhotoInfoView: View {
                 .foregroundStyle(.secondary)
         } else {
             VStack(spacing: 8) {
-                ForEach(rows) { row($0) }
+                ForEach(rows) { PhotoMetadataRow(row: $0, layout: .spread) }
             }
         }
-    }
-
-    private func row(_ row: ImageMetadata.Row) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(row.label).foregroundStyle(.secondary)
-            Spacer(minLength: 8)
-            Text(row.value).multilineTextAlignment(.trailing).textSelection(.enabled)
-        }
-        .font(.subheadline)
-        .accessibilityElement(children: .combine)
     }
 
     private func details(_ metadata: ImageMetadata) -> some View {
@@ -138,11 +187,8 @@ struct PhotoInfoView: View {
             ForEach(metadata.sections) { section in
                 VStack(alignment: .leading, spacing: 6) {
                     Text(section.title).font(.subheadline.weight(.semibold))
-                    if section.title == "Location", let coordinate = metadata.gpsCoordinate {
-                        InfoLocationCard(coordinate: coordinate)
-                    } else {
-                        ForEach(section.rows) { row($0) }
-                    }
+                    PhotoMetadataSectionRows(
+                        section: section, coordinate: metadata.gpsCoordinate, layout: .spread)
                 }
             }
         }

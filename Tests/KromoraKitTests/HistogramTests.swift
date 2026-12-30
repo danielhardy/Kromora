@@ -424,10 +424,10 @@ final class HistogramTests: TempDirectoryTestCase {
 
     #if os(macOS)
         func testClippingPercentText() {
-            XCTAssertEqual(InfoInspectorView.clippingPercentText(0), "0%")
-            XCTAssertEqual(InfoInspectorView.clippingPercentText(0.00001), "<0.01%")
-            XCTAssertEqual(InfoInspectorView.clippingPercentText(0.0025), "0.25%")
-            XCTAssertEqual(InfoInspectorView.clippingPercentText(1.5), "100%")
+            XCTAssertEqual(HistogramPanelText.clippingPercent(0), "0%")
+            XCTAssertEqual(HistogramPanelText.clippingPercent(0.00001), "<0.01%")
+            XCTAssertEqual(HistogramPanelText.clippingPercent(0.0025), "0.25%")
+            XCTAssertEqual(HistogramPanelText.clippingPercent(1.5), "100%")
         }
     #endif
 }

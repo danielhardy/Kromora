@@ -19,8 +19,14 @@ final class PhotoInfoTests: XCTestCase {
     }
 
     func testHistogramPanelPlotsOnlyAnOfferedMode() {
-        XCTAssertEqual(HistogramPanel.mode(.luma, offeredIn: HistogramChart.Mode.allCases), .luma)
-        XCTAssertEqual(HistogramPanel.mode(.rgb, offeredIn: [.luma, .red]), .luma)
+        XCTAssertEqual(HistogramPanelText.mode(.luma, offeredIn: HistogramChart.Mode.allCases), .luma)
+        XCTAssertEqual(HistogramPanelText.mode(.rgb, offeredIn: [.luma, .red]), .luma)
+    }
+
+    func testIdentityRowsNameTheFileAndItsType() {
+        let rows = ImageMetadata.identityRows(name: "shot.jpg", fileType: "JPEG")
+        XCTAssertEqual(rows.map(\.label), ["Name", "File Type"])
+        XCTAssertEqual(rows.map(\.value), ["shot.jpg", "JPEG"])
     }
 
     func testSummaryRowsLeadWithCameraDetailsAndOmitAbsentFields() {

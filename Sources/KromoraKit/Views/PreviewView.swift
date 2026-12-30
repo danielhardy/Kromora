@@ -17,17 +17,20 @@ struct ComparisonBadge: View {
 /// Shared presentation chrome for synchronized comparison frames.
 struct ComparisonPanel<Content: View>: View {
     let label: String
+    var badgeAlignment = Alignment.top
+    /// `nil` names the pane after its badge.
+    var paneName: String?
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         content()
-            .overlay(alignment: .top) {
+            .overlay(alignment: badgeAlignment) {
                 ComparisonBadge(text: label)
                     .padding(12)
             }
             .clipped()
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("\(label) photo preview")
+            .accessibilityLabel(paneName ?? "\(label) photo preview")
             .accessibilityHint("Presentation only; does not change edits or export")
     }
 }
@@ -304,26 +307,22 @@ struct PreviewView: View {
         surface: PreviewSurface, label: String, accessibilityLabel: String,
         labelSide: HorizontalAlignment, width: CGFloat, showsMaskOverlay: Bool
     ) -> some View {
-        ZStack(alignment: labelSide == .leading ? .topLeading : .topTrailing) {
-            bgColor
+        let corner: Alignment = labelSide == .leading ? .topLeading : .topTrailing
+        return ComparisonPanel(label: label, badgeAlignment: corner, paneName: accessibilityLabel) {
+            ZStack(alignment: corner) {
+                bgColor
 
-            if surface.image != nil {
-                canvasSurface(surface, showsMaskOverlay: showsMaskOverlay)
-            } else {
-                ProgressView()
-                    .scaleEffect(1.2)
-                    .progressViewStyle(.circular)
-                    .accessibilityLabel("Loading Original preview")
+                if surface.image != nil {
+                    canvasSurface(surface, showsMaskOverlay: showsMaskOverlay)
+                } else {
+                    ProgressView()
+                        .scaleEffect(1.2)
+                        .progressViewStyle(.circular)
+                        .accessibilityLabel("Loading Original preview")
+                }
             }
-
-            ComparisonBadge(text: label)
-                .padding(12)
+            .frame(width: width)
         }
-        .frame(width: width)
-        .clipped()
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(accessibilityLabel)
-        .accessibilityHint("Presentation only; does not change edits or export")
     }
 
     // MARK: - Single image
