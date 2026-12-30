@@ -396,6 +396,41 @@ final class AutoAdjustmentTests: TempDirectoryTestCase {
         XCTAssertEqual(viewModel.autoLook.autoAdjustmentState, .ready)
     }
 
+    func testAutoNoticeIsShortAndOnlyResultsExpire() {
+        let applied = AutoNotice(
+            state: .completed("Auto applied — 4 coordinated controls (undo to restore)"),
+            unavailableReason: nil)
+        XCTAssertEqual(applied?.message, "Auto applied")
+        XCTAssertEqual(applied?.isTransient, true)
+        XCTAssertEqual(
+            AutoNotice(state: .completed("Already balanced."), unavailableReason: nil)?.message,
+            "No further improvement found")
+        let failed = AutoNotice(state: .failed("Auto could not analyze."), unavailableReason: nil)
+        XCTAssertEqual(failed?.message, "Auto could not analyze.")
+        XCTAssertEqual(failed?.isTransient, false)
+        XCTAssertNil(AutoNotice(state: .unavailable("Loading"), unavailableReason: nil))
+        XCTAssertEqual(
+            AutoNotice(state: .unavailable("x"), unavailableReason: "Preview failed.")?.isTransient,
+            false)
+    }
+
+    func testAutoFailureStaysUnreadThroughPreviewsAndToolChanges() {
+        let state = AutoLookStatusState()
+        state.publishAuto(.failed("No analysis"), progress: nil)
+        state.settleAutoAfterPreview()
+        state.dismissAutoResult()
+        XCTAssertEqual(state.unreadOutcome, .failed("No analysis"))
+        state.dismissAutoOutcome()
+        XCTAssertNil(state.unreadOutcome)
+
+        state.publishAuto(.completed("Auto applied"), progress: nil)
+        state.dismissAutoResult()
+        XCTAssertNil(state.unreadOutcome)
+        state.publishAuto(.completed("Auto applied"), progress: nil)
+        state.discardAutoCompletion()
+        XCTAssertNil(state.unreadOutcome)
+    }
+
     func testAppliedAutoPersistsAndReopens() async throws {
         let url = try Fixtures.writeGradientPNG(
             width: 32, height: 24, named: "auto-reopen.png", in: tempDirectory

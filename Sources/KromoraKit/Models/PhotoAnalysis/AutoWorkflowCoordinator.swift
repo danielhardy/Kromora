@@ -50,6 +50,42 @@ enum AutoAdjustmentState: Equatable, Sendable {
     }
 }
 
+/// The short notice the touch editor floats over the photo once Auto has something to report.
+struct AutoNotice: Equatable, Sendable {
+    let message: String
+    let symbol: String
+    /// Results leave on their own; failures wait to be dismissed.
+    let isTransient: Bool
+
+    /// `unavailableReason` is set only when there is a real reason to show, not the placeholder
+    /// published while a photo is still loading.
+    init?(state: AutoAdjustmentState?, unavailableReason: String?) {
+        switch state {
+        case .completed(let message):
+            self.message =
+                message.hasPrefix("Auto applied")
+                ? "Auto applied" : "No further improvement found"
+            symbol = "wand.and.stars"
+            isTransient = true
+        case .cancelled:
+            message = "Auto cancelled"
+            symbol = "xmark.circle"
+            isTransient = true
+        case .failed(let message):
+            self.message = message
+            symbol = "exclamationmark.triangle"
+            isTransient = false
+        case .unavailable:
+            guard let unavailableReason else { return nil }
+            message = unavailableReason
+            symbol = "info.circle"
+            isTransient = false
+        default:
+            return nil
+        }
+    }
+}
+
 struct AutoWorkflowRequest: Sendable {
     let source: ImageSource
     let assetID: PhotoAssetID?

@@ -73,6 +73,9 @@ final class AutoLookStatusState {
     )
     /// Determinate progress for the active Auto invocation; `nil` means Auto is settled.
     private(set) var autoAdjustmentProgress: Double?
+    /// The outcome still to be shown by the touch editor's notice. It outlives the settling of
+    /// `autoAdjustmentState`, so a failure stays readable until dismissed.
+    private(set) var unreadOutcome: AutoAdjustmentState?
     /// A missing LUT never prevents the source image from rendering. Kept separate from the
     /// transient image status so the stored `LUTID` remains visible and recoverable.
     private(set) var lutResolutionStatus: String?
@@ -80,6 +83,21 @@ final class AutoLookStatusState {
     func publishAuto(_ state: AutoAdjustmentState, progress: Double?) {
         autoAdjustmentState = state
         autoAdjustmentProgress = progress.map { min(max($0, 0), 1) }
+        switch state {
+        case .completed, .cancelled, .failed, .unavailable: unreadOutcome = state
+        case .analyzing, .renderingCandidates, .validating, .applying: unreadOutcome = nil
+        case .ready: break
+        }
+    }
+
+    func dismissAutoOutcome() { unreadOutcome = nil }
+
+    /// Moving to another tool clears a result, but not a failure that has yet to be read.
+    func dismissAutoResult() {
+        switch unreadOutcome {
+        case .completed, .cancelled: unreadOutcome = nil
+        default: break
+        }
     }
 
     /// A published preview settles Auto. A completion message outlives it, because applying Auto
@@ -91,6 +109,7 @@ final class AutoLookStatusState {
 
     /// A completion message describes one document, so a later edit, undo or redo drops it.
     func discardAutoCompletion() {
+        if case .completed = unreadOutcome { unreadOutcome = nil }
         if case .completed = autoAdjustmentState { publishAuto(.ready, progress: nil) }
     }
 

@@ -603,26 +603,22 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         XCTAssertTrue(auto.isEnabled)
         auto.tap()
 
-        let cancel = app.buttons["mobile-auto-adjustment"]
-        let cancellationAvailable = NSPredicate(
-            format: "label == %@", "Cancel Auto adjustment")
-        let cancelState = XCTNSPredicateExpectation(
-            predicate: cancellationAvailable, object: cancel)
-        if XCTWaiter.wait(for: [cancelState], timeout: 5) == .completed {
-            XCTAssertTrue(app.descendants(matching: .any)["mobile-auto-progress"].exists)
-            cancel.tap()
-            XCTAssertEqual(auto.label, "Auto photo adjustment")
-            XCTAssertTrue(
-                app.descendants(matching: .any)["mobile-auto-feedback"]
-                    .waitForExistence(timeout: 2),
-                "A cancelled Auto run must say that nothing changed.")
-        } else {
-            XCTAssertEqual(auto.label, "Auto photo adjustment")
-            XCTAssertTrue(
-                app.descendants(matching: .any)["mobile-auto-feedback"]
-                    .waitForExistence(timeout: 1),
-                "A completed Auto run must expose its outcome and restore the action label.")
+        // A fast run can finish before the Cancel label is seen, and its notice does not stay, so
+        // wait for whichever comes first.
+        let feedback = app.descendants(matching: .any)["mobile-auto-feedback"]
+        let deadline = Date(timeIntervalSinceNow: 10)
+        while auto.label != "Cancel Auto adjustment", !feedback.exists, Date() < deadline {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
         }
+        if auto.label == "Cancel Auto adjustment" {
+            XCTAssertTrue(app.descendants(matching: .any)["mobile-auto-progress"].exists)
+            auto.tap()
+        }
+        XCTAssertTrue(
+            feedback.waitForExistence(timeout: 2),
+            "A finished or cancelled Auto run must say how it ended.")
+        XCTAssertEqual(auto.label, "Auto photo adjustment")
+        XCTAssertTrue(feedback.waitForNonExistence(timeout: 10), "A result leaves on its own.")
         XCTAssertTrue(auto.isEnabled)
     }
 

@@ -141,48 +141,68 @@ struct EditorAutoAction: View {
     }
 }
 
-/// Auto's progress while it runs, and how the last run ended.
+/// Auto's progress while it runs, and how the last run ended. It floats over the photo, so showing
+/// or clearing it never moves a control.
 struct EditorAutoStatus: View {
     let viewModel: AppViewModel
-    /// For layouts where the Auto action itself is out of sight.
-    var showsCancel = false
 
-    private var outcome: (message: String, symbol: String)? {
-        let state = viewModel.autoLook.autoAdjustmentState
-        return switch state {
-        case .failed: (state.message, "exclamationmark.triangle")
-        case .completed: (state.message, "wand.and.stars")
-        case .cancelled: (state.message, "xmark.circle")
-        case .unavailable where !viewModel.canRunAutoAdjustment: (state.message, "info.circle")
-        default: nil
-        }
+    private var announcement: String? {
+        viewModel.isAutoAdjustmentInProgress
+            ? viewModel.autoLook.autoAdjustmentState.message : viewModel.autoNotice?.message
     }
 
     var body: some View {
-        if viewModel.isAutoAdjustmentInProgress {
-            HStack(spacing: 10) {
-                ProgressView(value: viewModel.autoLook.autoAdjustmentProgress)
-                    .accessibilityLabel("Auto adjustment progress")
-                Text(viewModel.autoAdjustmentHelp)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                if showsCancel {
-                    Button("Cancel") { viewModel.cancelAutoAdjustment() }
-                        .buttonStyle(.bordered)
-                        .accessibilityLabel("Cancel Auto adjustment")
-                }
+        // The stack stays when empty, so it can announce whatever arrives next.
+        VStack(spacing: 0) {
+            if viewModel.isAutoAdjustmentInProgress {
+                progress
+            } else if let notice = viewModel.autoNotice {
+                noticeButton(notice)
             }
-            .padding(.horizontal, 16)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("mobile-auto-progress")
-        } else if let outcome {
-            Label(outcome.message, systemImage: outcome.symbol)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .onChange(of: announcement) { _, message in
+            if let message { AccessibilityNotification.Announcement(message).post() }
+        }
+    }
+
+    private var progress: some View {
+        HStack(spacing: 12) {
+            ProgressView(value: viewModel.autoLook.autoAdjustmentProgress)
+                .tint(KromoraTheme.primaryAccent)
+                .frame(width: 140)
+                .accessibilityLabel("Auto adjustment progress")
+            Button("Cancel") { viewModel.cancelAutoAdjustment() }
+                .font(.subheadline)
+                .tint(KromoraTheme.primaryAccent)
+                .frame(minWidth: 44, minHeight: 44)
+                .accessibilityLabel("Cancel Auto adjustment")
+        }
+        .padding(.horizontal, 16)
+        .background(.regularMaterial, in: Capsule())
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("mobile-auto-progress")
+    }
+
+    private func noticeButton(_ notice: AutoNotice) -> some View {
+        Button {
+            viewModel.autoLook.dismissAutoOutcome()
+        } label: {
+            Label(notice.message, systemImage: notice.symbol)
+                .font(.subheadline)
+                .multilineTextAlignment(.leading)
                 .padding(.horizontal, 16)
-                .accessibilityIdentifier("mobile-auto-feedback")
+                .padding(.vertical, 8)
+                .frame(minHeight: 44)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
+                .contentShape(RoundedRectangle(cornerRadius: 22))
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Dismisses this message")
+        .accessibilityIdentifier("mobile-auto-feedback")
+        .task(id: notice) {
+            guard notice.isTransient else { return }
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled { viewModel.autoLook.dismissAutoOutcome() }
         }
     }
 }

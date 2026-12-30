@@ -19,7 +19,6 @@ struct EditorAdjustmentPanel<Sampling: View>: View {
     }
 
     var body: some View {
-        EditorAutoStatus(viewModel: viewModel)
         sampling
         EditorValueList(controls: controls, selection: $selection) {
             if group == .light { EditorAutoAction(viewModel: viewModel) }

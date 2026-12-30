@@ -215,6 +215,7 @@
                     workspace.editorIsCovered = isCovered
                 }
                 .onChange(of: tool) {
+                    viewModel.autoLook.dismissAutoResult()
                     comparison.endHold(in: viewModel)
                     viewModel.cancelWhiteBalanceSampling()
                     updateMaskingWorkspace()
@@ -225,10 +226,15 @@
                 }
                 // Crop disarms the brush, and Retouch takes it up again afterwards.
                 .onChange(of: canvasState.isCropToolActive) {
+                    viewModel.autoLook.dismissAutoResult()
                     comparison.endHold(in: viewModel)
                     updateRetouchArming()
                 }
-                .onChange(of: colorState.tab) { viewModel.cancelWhiteBalanceSampling() }
+                .onChange(of: colorState.tab) {
+                    viewModel.autoLook.dismissAutoResult()
+                    viewModel.cancelWhiteBalanceSampling()
+                }
+                .onChange(of: curveState.tab) { viewModel.autoLook.dismissAutoResult() }
                 // Sampling needs the photo, which the sheet covers.
                 .onChange(of: viewModel.whiteBalance.isSampling) { _, isSampling in
                     if isSampling { detailTool = nil }
@@ -338,6 +344,9 @@
                         CropActionBar(viewModel: viewModel)
                     }
                     canvas.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .overlay(alignment: .top) {
+                            EditorAutoStatus(viewModel: viewModel).padding(8)
+                        }
                         // Above the canvas and its gestures, so painting never moves the photo.
                         .overlay { retouchLayer }
                         .overlay(alignment: .bottom) {
@@ -434,7 +443,6 @@
                         panelCurve
                     } else if tool == .color && colorState.tab != .basic {
                         colorTabs
-                        EditorAutoStatus(viewModel: viewModel, showsCancel: true)
                         if colorState.tab == .mixer {
                             ColorMixerEditor(viewModel: viewModel, state: colorState, wraps: true)
                             ColorMixerHint()
@@ -459,18 +467,15 @@
                             }
                         }
                     } else if tool == .looks {
-                        EditorAutoStatus(viewModel: viewModel, showsCancel: true)
                         LookEditorControls(
                             viewModel: viewModel, layout: .grid(columns: 3),
                             showMore: { detailTool = .looks })
                     } else if tool == .masks {
-                        EditorAutoStatus(viewModel: viewModel, showsCancel: true)
                         MaskEditorControls(
                             viewModel: viewModel, state: maskState, layout: .panel,
                             offersPencilOnly: true)
                             .id(viewModel.activeAssetID)
                     } else if tool == .retouch {
-                        EditorAutoStatus(viewModel: viewModel, showsCancel: true)
                         RetouchControls(
                             viewModel: viewModel, state: retouchState, layout: .list,
                             offersPencilOnly: true)
@@ -603,7 +608,7 @@
         }
 
         /// Everything between the photo and the tools. Its height is fixed, and what arrives while
-        /// editing (sampling, Auto messages) shares it rather than pushing the photo.
+        /// editing (sampling) shares it rather than pushing the photo.
         @ViewBuilder
         private func editorControls(height: CGFloat, alignment: Alignment = .bottom) -> some View {
             Group {
@@ -628,10 +633,7 @@
                                     } else if isSide {
                                         panelCurve
                                     } else {
-                                        VStack(spacing: 4) {
-                                            EditorAutoStatus(viewModel: viewModel, showsCancel: true)
-                                            ToneCurveControls(viewModel: viewModel, state: curveState)
-                                        }
+                                        ToneCurveControls(viewModel: viewModel, state: curveState)
                                     }
                                 }
                                 .frame(minHeight: max(0, height - 48), alignment: alignment)
@@ -664,7 +666,6 @@
                         // Scrolls only where a short window cannot hold the dial and the strip.
                         ScrollView {
                             VStack(spacing: 4) {
-                                EditorAutoStatus(viewModel: viewModel, showsCancel: true)
                                 LookEditorControls(
                                     viewModel: viewModel, showMore: { detailTool = .looks })
                                     .id(viewModel.activeAssetID)
@@ -674,7 +675,6 @@
                         .scrollBounceBehavior(.basedOnSize)
                     case .masks:
                         VStack(spacing: 4) {
-                            EditorAutoStatus(viewModel: viewModel, showsCancel: true)
                             MaskEditorControls(
                                 viewModel: viewModel, state: maskState,
                                 layout: alignment == .top ? .column : .stacked,
@@ -685,7 +685,6 @@
                         // Scrolls only where a short window cannot hold the dial and its row.
                         ScrollView {
                             VStack(spacing: 4) {
-                                EditorAutoStatus(viewModel: viewModel, showsCancel: true)
                                 RetouchControls(
                                     viewModel: viewModel, state: retouchState,
                                     offersPencilOnly: true)
@@ -711,8 +710,6 @@
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     WhiteBalanceSampleBar(viewModel: viewModel)
-                } else {
-                    EditorAutoStatus(viewModel: viewModel)
                 }
                 EditorAdjustmentControls(
                     controls: adjustments,
@@ -760,13 +757,11 @@
                 dialControls
             case .mixer:
                 VStack(spacing: 4) {
-                    EditorAutoStatus(viewModel: viewModel, showsCancel: true)
                     ColorMixerEditor(viewModel: viewModel, state: colorState, wraps: isSide)
                     if isSide { ColorMixerHint() }
                 }
             case .grading:
                 VStack(spacing: 4) {
-                    EditorAutoStatus(viewModel: viewModel, showsCancel: true)
                     ColorGradingEditor(
                         viewModel: viewModel, state: colorState,
                         wheelDiameter: isSide ? 84 : 108, isNarrow: isSide)
@@ -786,7 +781,6 @@
         /// The curve in a side column, above its controls.
         private var panelCurve: some View {
             VStack(spacing: 4) {
-                EditorAutoStatus(viewModel: viewModel, showsCancel: true)
                 ToneCurveGraph(viewModel: viewModel, state: curveState)
                     .frame(height: 220)
                 ToneCurveControls(viewModel: viewModel, state: curveState, wraps: true)

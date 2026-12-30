@@ -1683,6 +1683,12 @@ public final class AppViewModel: LookPreviewProviding, PhotosImportDestination,
         return "Auto is available when the photo preview is ready."
     }
 
+    var autoNotice: AutoNotice? {
+        AutoNotice(
+            state: autoLook.unreadOutcome,
+            unavailableReason: previewState == .failed ? autoAdjustmentHelp : nil)
+    }
+
     private func publishAutoAdjustmentState(_ state: AutoAdjustmentState, progress: Double? = nil) {
         autoLook.publishAuto(state, progress: progress)
     }
