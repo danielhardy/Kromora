@@ -104,6 +104,58 @@ final class AdjustmentDialTests: TempDirectoryTestCase {
         }
     }
 
+    func testWheelIsOneToOneAtTheCenterCompressesTowardTheEdgesAndFillsTheWidth() {
+        let wheel = AdjustmentWheel(width: 358)
+        XCTAssertEqual(wheel.screenPosition(ofOffset: 0), 179)
+        XCTAssertEqual(wheel.screenPosition(ofOffset: 1), 180, accuracy: 1e-3)
+        XCTAssertEqual(wheel.screenPosition(ofOffset: -wheel.reach), 0, accuracy: 1e-9)
+        XCTAssertEqual(wheel.screenPosition(ofOffset: wheel.reach), 358, accuracy: 1e-9)
+        let edge = wheel.screenPosition(ofOffset: wheel.reach)
+            - wheel.screenPosition(ofOffset: wheel.reach - 8)
+        XCTAssertLessThan(edge, 6)
+        XCTAssertEqual(wheel.tickCoordinate(ofStripPosition: AdjustmentDialMapping.inset), 0)
+        XCTAssertEqual(
+            wheel.tickCoordinate(ofStripPosition: 358 - AdjustmentDialMapping.inset),
+            CGFloat(wheel.lastTick))
+    }
+
+    // 214 wide puts a tick every 8 points, which is every 8 units on a -100...100 dial.
+    func testAClickFollowsEachTickNeutralAndRangeEndTheFingerPasses() {
+        let control = dialValue(range: -100...100, neutral: 0)
+        func click(_ old: Double, _ new: Double) -> AdjustmentClick? {
+            var clicks = AdjustmentClicks()
+            return clicks.click(for: control, from: old, to: new, width: 214, at: 0)
+        }
+        // Ticks sit at 4, 12, 20 and so on.
+        XCTAssertNil(click(5, 11), "between ticks")
+        XCTAssertEqual(click(11, 13), .tick)
+        XCTAssertEqual(click(11, 12), .tick, "arriving on a tick")
+        XCTAssertNil(click(12, 13), "leaving it again")
+        XCTAssertEqual(click(13, 11), .tick)
+        XCTAssertNil(click(12, 12))
+        XCTAssertEqual(click(3, 0), .neutral)
+        XCTAssertEqual(click(-30, 30), .neutral, "jumped without snapping")
+        XCTAssertNil(click(0, 1), "leaving neutral")
+        XCTAssertEqual(click(90, 100), .end)
+        XCTAssertEqual(click(-90, -100), .end)
+        XCTAssertNil(click(100, 100), "pushing past the end")
+    }
+
+    func testFastMovementThinsTickClicksButNeverDropsNeutralOrTheEnds() {
+        let control = dialValue(range: -100...100, neutral: 0)
+        var clicks = AdjustmentClicks()
+        func click(_ old: Double, _ new: Double, at time: TimeInterval) -> AdjustmentClick? {
+            clicks.click(for: control, from: old, to: new, width: 214, at: time)
+        }
+        XCTAssertEqual(click(-60, -50, at: 0), .tick)
+        XCTAssertNil(click(-50, -40, at: 0.01))
+        XCTAssertNil(click(-40, -30, at: 0.04))
+        XCTAssertEqual(click(-30, -20, at: 0.06), .tick)
+        XCTAssertEqual(click(-20, 20, at: 0.061), .neutral)
+        XCTAssertEqual(click(20, 100, at: 0.062), .end)
+        XCTAssertNil(click(100, 80, at: 0.07), "a tick just after an end click is thinned")
+    }
+
     func testDragIsRelativeToTheStartingValueAndClampsAtBothEnds() {
         // 214 wide leaves 200 points between the insets.
         let width: CGFloat = 214

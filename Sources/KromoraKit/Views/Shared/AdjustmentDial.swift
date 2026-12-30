@@ -388,23 +388,103 @@ struct AdjustmentDial: View {
     }
 }
 
-/// The touch scale: the ticks scroll under a marker fixed at the center. It owns the drag, so it must be keyed on `AdjustmentValue.identity`.
+/// Lays the scrolling scale on the face of a wheel. "Strip" positions are those of
+/// `AdjustmentValue.markerPosition`; screen positions are on the dial, compressed toward its edges.
+struct AdjustmentWheel {
+    /// The angle the wheel has turned through at either edge of the dial.
+    static let edgeAngle: CGFloat = 0.9
+
+    let width: CGFloat
+
+    private var radius: CGFloat { width / 2 / sin(Self.edgeAngle) }
+    /// How far from the center, along the strip, is still on screen.
+    var reach: CGFloat { radius * Self.edgeAngle }
+    private var usable: CGFloat { max(width - 2 * AdjustmentDialMapping.inset, 0) }
+    /// The range ends are ticks, and the ticks between them are about 8 points apart.
+    var tickSpacing: CGFloat { usable / CGFloat(max(Int(usable / 8), 1)) }
+    /// The index of the tick at the upper end of the range. Index 0 is the lower end.
+    var lastTick: Int { max(Int(usable / 8), 1) }
+
+    /// Where a point `offset` along the strip from the center is drawn. One to one at the center.
+    func screenPosition(ofOffset offset: CGFloat) -> CGFloat {
+        width / 2 + radius * sin(min(max(offset, -reach), reach) / radius)
+    }
+
+    /// A strip position counted in ticks from the lower end of the range.
+    func tickCoordinate(ofStripPosition position: CGFloat) -> CGFloat {
+        guard tickSpacing > 0 else { return 0 }
+        let coordinate = (position - AdjustmentDialMapping.inset) / tickSpacing
+        // Rounding error must not decide whether a value sits on a tick.
+        return abs(coordinate - coordinate.rounded()) < 1e-6 ? coordinate.rounded() : coordinate
+    }
+}
+
+/// What the finger feels as the dial turns.
+enum AdjustmentClick: Equatable {
+    case tick, neutral, end
+}
+
+/// Decides which click, if any, one movement of the finger makes.
+@MainActor
+struct AdjustmentClicks {
+    /// Ticks passing faster than this would feel like a buzz.
+    static let tickInterval: TimeInterval = 0.05
+
+    private var lastClick: TimeInterval?
+
+    mutating func click(
+        for control: AdjustmentValue, from old: Double, to new: Double, width: CGFloat,
+        at time: TimeInterval
+    ) -> AdjustmentClick? {
+        guard old != new else { return nil }
+        let result: AdjustmentClick
+        if new == control.range.lowerBound || new == control.range.upperBound {
+            result = .end
+        } else if new == control.neutral || (old - control.neutral) * (new - control.neutral) < 0 {
+            // A fast drag can jump neutral without snapping onto it.
+            result = .neutral
+        } else {
+            let wheel = AdjustmentWheel(width: width)
+            let start = wheel.tickCoordinate(
+                ofStripPosition: control.markerPosition(of: old, width: width))
+            let finish = wheel.tickCoordinate(
+                ofStripPosition: control.markerPosition(of: new, width: width))
+            // Arriving on a tick passes it; leaving one does not pass it again.
+            let passes = finish > start
+                ? floor(finish) > floor(start) : ceil(finish) < ceil(start)
+            guard passes, lastClick.map({ time - $0 >= Self.tickInterval }) ?? true else {
+                return nil
+            }
+            result = .tick
+        }
+        lastClick = time
+        return result
+    }
+}
+
+/// The touch scale: a wheel of ticks turning under a marker fixed at the center. It owns the drag, so it must be keyed on `AdjustmentValue.identity`.
 struct AdjustmentScale: View {
     let control: AdjustmentValue
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var drag = AdjustmentDrag()
-    @State private var neutralSnaps = 0
+    @State private var clicks = AdjustmentClicks()
+    @State private var felt = Felt()
     // Gesture state also resets when the system cancels a drag, which reports no end.
     @GestureState private var isDragActive = false
 
     private static let height: CGFloat = 52
 
+    /// The count makes two equal clicks in a row two separate triggers.
+    private struct Felt: Equatable {
+        var click = AdjustmentClick.tick
+        var count = 0
+    }
+
     var body: some View {
         GeometryReader { geometry in
             let width = geometry.size.width
             ZStack {
-                scale(width: width)
-                    // Puts the current value under the center marker.
-                    .offset(x: width / 2 - control.markerPosition(of: control.value, width: width))
+                wheel(width: width)
                 RoundedRectangle(cornerRadius: 2)
                     .fill(KromoraTheme.primaryAccent)
                     .frame(width: 4, height: 40)
@@ -416,8 +496,12 @@ struct AdjustmentScale: View {
                 DragGesture(minimumDistance: 6)
                     .updating($isDragActive) { _, active, _ in active = true }
                     .onChanged { gesture in
-                        if drag.move(control, by: gesture.translation.width, width: width) {
-                            neutralSnaps += 1
+                        let old = control.value
+                        drag.move(control, by: gesture.translation.width, width: width)
+                        if let click = clicks.click(
+                            for: control, from: old, to: control.value, width: width,
+                            at: gesture.time.timeIntervalSinceReferenceDate) {
+                            felt = Felt(click: click, count: felt.count + 1)
                         }
                     }
                     .onEnded { _ in drag.end() }
@@ -443,43 +527,102 @@ struct AdjustmentScale: View {
             if !active { drag.cancel() }
         }
         .onDisappear { drag.cancel() }
-        .sensoryFeedback(.impact(weight: .light), trigger: neutralSnaps)
+        // Hardware without a haptic motor ignores this.
+        .sensoryFeedback(trigger: felt) { _, felt in
+            switch felt.click {
+            case .tick: .impact(weight: .light, intensity: 0.5)
+            case .neutral: .impact(weight: .medium, intensity: 0.8)
+            case .end: .impact(weight: .heavy, intensity: 1)
+            }
+        }
     }
 
-    /// The whole range laid out across `width`: ticks, the neutral mark and any gradient strip.
-    private func scale(width: CGFloat) -> some View {
-        let inset = AdjustmentDialMapping.inset
-        let tickCount = max(Int((width - 2 * inset) / 8), 1) + 1
-        return ZStack {
-            HStack(spacing: 0) {
-                ForEach(0..<tickCount, id: \.self) { tick in
-                    Capsule().fill(Color.secondary.opacity(0.65))
-                        .frame(width: 1, height: 20)
-                    if tick != tickCount - 1 { Spacer(minLength: 0) }
-                }
+    /// Ticks, the neutral mark and any gradient strip, with the current value at the center.
+    private func wheel(width: CGFloat) -> some View {
+        let increased = contrast == .increased
+        let edgeOpacity = increased ? 0.6 : 0
+        return Canvas { context, size in
+            let wheel = AdjustmentWheel(width: size.width)
+            guard wheel.tickSpacing > 0 else { return }
+            let center = control.markerPosition(of: control.value, width: size.width)
+            let visible = (center - wheel.reach)...(center + wheel.reach)
+            func screen(_ strip: CGFloat) -> CGFloat {
+                wheel.screenPosition(ofOffset: strip - center)
             }
-            .padding(.horizontal, inset)
-            Capsule().fill(Color.primary)
-                .frame(width: 2, height: 28)
-                .position(
-                    x: control.markerPosition(of: control.neutral, width: width),
-                    y: Self.height / 2)
+            func mark(at strip: CGFloat, width: CGFloat, height: CGFloat, color: Color) {
+                guard visible.contains(strip) else { return }
+                let rect = CGRect(
+                    x: screen(strip) - width / 2, y: (size.height - height) / 2,
+                    width: width, height: height)
+                context.fill(Capsule().path(in: rect), with: .color(color))
+            }
+
+            // Ticks carry on past the range, very faint, so the wheel never runs out.
+            let inRange = increased ? Color.primary.opacity(0.8) : Color.secondary.opacity(0.65)
+            let beyond = Color.secondary.opacity(increased ? 0.35 : 0.18)
+            let first = Int(wheel.tickCoordinate(ofStripPosition: visible.lowerBound).rounded(.up))
+            let last = Int(wheel.tickCoordinate(ofStripPosition: visible.upperBound).rounded(.down))
+            for tick in stride(from: first, through: last, by: 1) {
+                mark(
+                    at: AdjustmentDialMapping.inset + CGFloat(tick) * wheel.tickSpacing,
+                    width: 1, height: 20,
+                    color: (0...wheel.lastTick).contains(tick) ? inRange : beyond)
+            }
+            mark(
+                at: control.markerPosition(of: control.neutral, width: size.width),
+                width: 2, height: 28, color: .primary)
+            drawStrip(in: context, size: size, visible: visible, screen: screen)
         }
-        .frame(width: width, height: Self.height)
-        .overlay(alignment: .bottom) {
-            if control.trackStyle != .neutral {
-                let neutralFraction = control.temperatureScale?.sliderPosition(for: control.neutral)
-                    ?? (control.neutral - control.range.lowerBound)
-                    / (control.range.upperBound - control.range.lowerBound)
-                LinearGradient(
-                    stops: control.trackStyle.dialStops(neutralFraction: neutralFraction),
-                    startPoint: .leading, endPoint: .trailing
-                )
-                .clipShape(Capsule())
-                // Spans the ticks, so each color sits at the value it stands for.
-                .frame(height: 5).padding(.horizontal, inset)
-                .accessibilityHidden(true)
-            }
+        .mask(
+            LinearGradient(
+                stops: [
+                    .init(color: .black.opacity(edgeOpacity), location: 0),
+                    .init(color: .black, location: 0.22),
+                    .init(color: .black, location: 0.78),
+                    .init(color: .black.opacity(edgeOpacity), location: 1),
+                ],
+                startPoint: .leading, endPoint: .trailing)
+        )
+        .accessibilityHidden(true)
+    }
+
+    /// The color strip ends where the range ends. It is drawn in short pieces so that each color
+    /// follows the wheel's compression and stays under its value.
+    private func drawStrip(
+        in context: GraphicsContext, size: CGSize, visible: ClosedRange<CGFloat>,
+        screen: (CGFloat) -> CGFloat
+    ) {
+        guard control.trackStyle != .neutral else { return }
+        let lower = AdjustmentDialMapping.inset
+        let upper = size.width - lower
+        let from = max(lower, visible.lowerBound)
+        let to = min(upper, visible.upperBound)
+        guard from < to else { return }
+        let neutralFraction = control.temperatureScale?.sliderPosition(for: control.neutral)
+            ?? (control.neutral - control.range.lowerBound)
+            / (control.range.upperBound - control.range.lowerBound)
+        let gradient = Gradient(
+            stops: control.trackStyle.dialStops(neutralFraction: neutralFraction))
+        let height: CGFloat = 5
+        let y = size.height - height
+        var context = context
+        context.clip(to: Capsule().path(in: CGRect(
+            x: screen(from), y: y, width: screen(to) - screen(from), height: height)))
+        let pieces = 32
+        for piece in 0..<pieces {
+            let start = from + (to - from) * CGFloat(piece) / CGFloat(pieces)
+            let end = from + (to - from) * CGFloat(piece + 1) / CGFloat(pieces)
+            let left = screen(start)
+            let right = screen(end)
+            // Points per unit of gradient location within this piece.
+            let scale = (right - left) / ((end - start) / (upper - lower))
+            let origin = left - (start - lower) / (upper - lower) * scale
+            context.fill(
+                // A half point of overlap hides the seam between pieces.
+                Path(CGRect(x: left, y: y, width: right - left + 0.5, height: height)),
+                with: .linearGradient(
+                    gradient, startPoint: CGPoint(x: origin, y: y),
+                    endPoint: CGPoint(x: origin + scale, y: y)))
         }
     }
 }
