@@ -87,6 +87,31 @@ final class RetouchControlsTests: TempDirectoryTestCase {
         XCTAssertEqual(size.value(atPosition: 157, width: width), 32, accuracy: 1e-9)
     }
 
+    /// VoiceOver and typed entry both reach every whole size, not a fraction of the slider track.
+    func testSizeCanBeSetExactlyByAdjustingAndTyping() async throws {
+        let viewModel = try await openedViewModel("exact.png")
+        let state = viewModel.retouchInteractionState
+        let size = AdjustmentValue.retouch(.size, in: viewModel)
+        size.adjust(increment: true)
+        XCTAssertEqual(size.readout, "7")
+        size.adjust(increment: false)
+        size.adjust(increment: false)
+        XCTAssertEqual(size.readout, "5")
+        size.value = try size.entry.parse("93").get()
+        XCTAssertEqual(size.readout, "93")
+        XCTAssertEqual(state.radius, 93.0 / 500, accuracy: 1e-9)
+    }
+
+    /// On iPhone and iPad the editor owns the histogram gate. Retouch leaves the inspector marked
+    /// presented, which must not turn histogram work back on.
+    func testLeavingRetouchLeavesTheHistogramToItsVisibleSurface() async throws {
+        let viewModel = try await openedViewModel("histogram.png")
+        viewModel.inspectorState.isHistogramVisible = false
+        viewModel.retouchWorkflow.setArmed(false)
+        XCTAssertTrue(viewModel.isInspectorPresented)
+        XCTAssertFalse(viewModel.admissionInspectorPresented)
+    }
+
     func testTappingSelectsWithoutEditingAndNudgingMoves() async throws {
         let viewModel = try await openedViewModel("select.png")
         let workflow = viewModel.retouchWorkflow

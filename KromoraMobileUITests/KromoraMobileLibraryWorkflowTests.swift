@@ -634,6 +634,11 @@ final class KromoraMobileLibraryWorkflowTests: XCTestCase {
         let photo = gridElement(containing: ["kromora-ui-test-import"])
         XCTAssertTrue(photo.waitForExistence(timeout: 30))
         openPhotoInEditor(photo)
+        let retouch = app.buttons["mobile-tool-retouch"]
+        XCTAssertTrue(retouch.waitForExistence(timeout: 10))
+        XCTAssertTrue(
+            app.frame.contains(retouch.frame), "Every tool name shows without scrolling the row.")
+        attachScreenshot(named: "retouch-tool-strip")
         chooseTool("Retouch")
         XCTAssertTrue(app.buttons["retouch-tool-heal"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["mobile-retouch-brush"].exists)

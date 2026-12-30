@@ -25,8 +25,8 @@ enum EditorTool: String, CaseIterable, Identifiable {
     }
 }
 
-/// The tools as a row under the controls or a column at the window's edge. Both scroll where the
-/// window cannot hold every tool.
+/// The tools as a row under the controls or a column at the window's edge. A row shows every
+/// tool where it can, closing up at iPhone width; both scroll where the window cannot hold them.
 struct EditorToolStrip: View {
     let axis: Axis
     let selection: EditorTool
@@ -34,24 +34,37 @@ struct EditorToolStrip: View {
     var columnWidth: CGFloat = 72
     let onChoose: (EditorTool) -> Void
 
+    /// A row tool's least width with room to spare, and closed up so that all fit a phone.
+    private static let roomyToolWidth: CGFloat = 60
+    private static let closeToolWidth: CGFloat = 46
+
     var body: some View {
         if axis == .horizontal {
-            ScrollView(.horizontal) {
-                HStack(spacing: 2) { tools }
-                    .padding(.horizontal, 4)
+            ViewThatFits(in: .horizontal) {
+                // Centered, as in a tall iPad window.
+                row(minToolWidth: Self.roomyToolWidth)
+                // Spread across the width, so every title shows without scrolling.
+                row(minToolWidth: Self.closeToolWidth, maxToolWidth: .infinity)
+                // Larger text.
+                ScrollView(.horizontal) {
+                    row(minToolWidth: Self.roomyToolWidth)
+                }
+                .scrollIndicators(.hidden)
             }
-            .scrollIndicators(.hidden)
-            // Centered when every tool fits, as in a tall iPad window.
-            .defaultScrollAnchor(.center, for: .alignment)
         } else {
             ScrollView {
-                VStack(spacing: 2) { tools }
+                VStack(spacing: 2) { tools(minWidth: columnWidth) }
             }
             .frame(width: columnWidth)
         }
     }
 
-    private var tools: some View {
+    private func row(minToolWidth: CGFloat, maxToolWidth: CGFloat? = nil) -> some View {
+        HStack(spacing: 2) { tools(minWidth: minToolWidth, maxWidth: maxToolWidth) }
+            .padding(.horizontal, 4)
+    }
+
+    private func tools(minWidth: CGFloat, maxWidth: CGFloat? = nil) -> some View {
         ForEach(EditorTool.allCases) { tool in
             let isSelected = tool == selection
             Button {
@@ -64,7 +77,7 @@ struct EditorToolStrip: View {
                     title(tool, isSelected: isSelected)
                 }
                 .foregroundStyle(isSelected ? KromoraTheme.primaryAccent : .secondary)
-                .frame(minWidth: axis == .horizontal ? 60 : columnWidth, minHeight: 52)
+                .frame(minWidth: minWidth, maxWidth: maxWidth, minHeight: 52)
                 .contentShape(Rectangle())
                 .pointerHighlight()
             }
