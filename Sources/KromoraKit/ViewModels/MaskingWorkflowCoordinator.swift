@@ -649,7 +649,7 @@ final class MaskingWorkflowCoordinator {
         if hidesProviderReason,
             case VisionSemanticMaskError.requestFailed(let reason) = error
         {
-            log.error("Smart mask request failed: \(reason, privacy: .public)")
+            log.error("Smart mask request failed: \(reason, privacy: .private)")
             return "\(target.rawValue.capitalized) mask unavailable: "
                 + "this photo could not be analyzed. Try again."
         }
