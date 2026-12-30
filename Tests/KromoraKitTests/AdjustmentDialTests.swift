@@ -311,9 +311,16 @@ final class AdjustmentDialTests: TempDirectoryTestCase {
 
     #endif
 
+    func testRampDropsTheSideANeutralAtTheEndDoesNotHave() {
+        let style = SliderTrackStyle.temperature
+        XCTAssertEqual(style.rampStops(neutralFraction: 0).map(\.location), [0, 1])
+        XCTAssertEqual(style.rampStops(neutralFraction: 0.25).map(\.location), [0, 0.25, 1])
+        XCTAssertTrue(SliderTrackStyle.neutral.rampStops(neutralFraction: 0.5).isEmpty)
+    }
+
     func testHueRampSpansTheChannelAndWrapsRed() {
         let stops = SliderTrackStyle.localizedHue(center: 0, halfSpan: 0.1)
-            .dialStops(neutralFraction: 0.5)
+            .gradientStops(neutralFraction: 0.5)
         XCTAssertEqual(stops.map(\.location), [0, 0.25, 0.5, 0.75, 1])
         XCTAssertEqual(stops.first?.color, Color(hue: 0.9, saturation: 0.9, brightness: 0.92))
         XCTAssertEqual(stops.last?.color, Color(hue: 0.1, saturation: 0.9, brightness: 0.92))

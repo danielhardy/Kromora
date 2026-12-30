@@ -307,87 +307,31 @@ extension SliderTrackStyle {
     fileprivate var usesGradient: Bool { self != .neutral }
 
     fileprivate func gradient(neutralFraction: CGFloat) -> NSGradient? {
-        func color(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat) -> NSColor {
+        let stops = rampStops(neutralFraction: neutralFraction)
+        guard !stops.isEmpty else { return nil }
+        return NSGradient(
+            colors: stops.map { NSColor.ramp($0.color) },
+            atLocations: stops.map { CGFloat($0.location) }, colorSpace: .deviceRGB
+        )
+    }
+}
+
+extension NSColor {
+    fileprivate static func ramp(_ ramp: SliderRampColor) -> NSColor {
+        switch ramp {
+        case .rgb(let red, let green, let blue):
             NSColor(calibratedRed: red, green: green, blue: blue, alpha: 1)
-        }
-        func hueColor(_ hue: Double, saturation: CGFloat, brightness: CGFloat) -> NSColor {
-            let wrapped = hue - floor(hue)
-            return NSColor(
-                calibratedHue: CGFloat(wrapped),
-                saturation: saturation,
-                brightness: brightness,
-                alpha: 1
-            )
-        }
-        let neutral = min(max(neutralFraction, 0), 1)
-        func threePart(_ lower: NSColor, _ middle: NSColor, _ upper: NSColor) -> NSGradient {
-            if neutral <= 0 {
-                return NSGradient(colors: [middle, upper], atLocations: [0, 1], colorSpace: .deviceRGB)!
+        case .hsb(let hue, let saturation, let brightness):
+            NSColor(calibratedHue: hue, saturation: saturation, brightness: brightness, alpha: 1)
+        case .system(let system):
+            switch system {
+            case .red: .systemRed
+            case .yellow: .systemYellow
+            case .green: .systemGreen
+            case .cyan: .systemCyan
+            case .blue: .systemBlue
+            case .purple: .systemPurple
             }
-            if neutral >= 1 {
-                return NSGradient(colors: [lower, middle], atLocations: [0, 1], colorSpace: .deviceRGB)!
-            }
-            return NSGradient(
-                colors: [lower, middle, upper], atLocations: [0, neutral, 1], colorSpace: .deviceRGB
-            )!
-        }
-        func intensity(_ reduced: NSColor, _ middle: NSColor, _ vividFirst: NSColor, _ vividLast: NSColor) -> NSGradient {
-            if neutral <= 0 {
-                return NSGradient(colors: [middle, vividFirst, vividLast], atLocations: [0, 0.55, 1], colorSpace: .deviceRGB)!
-            }
-            if neutral >= 1 {
-                return NSGradient(colors: [reduced, middle], atLocations: [0, 1], colorSpace: .deviceRGB)!
-            }
-            let vividStart = neutral + (1 - neutral) * 0.55
-            return NSGradient(
-                colors: [reduced, middle, vividFirst, vividLast],
-                atLocations: [0, neutral, vividStart, 1], colorSpace: .deviceRGB
-            )!
-        }
-        switch self {
-        case .neutral:
-            return nil
-        case .temperature:
-            return threePart(
-                color(0.08, 0.38, 0.88), color(0.56, 0.65, 0.74), color(1.00, 0.50, 0.08)
-            )
-        case .tint:
-            return threePart(
-                color(0.10, 0.72, 0.30), color(0.62, 0.68, 0.64), color(0.94, 0.16, 0.62)
-            )
-        case .saturation:
-            return intensity(
-                color(0.28, 0.34, 0.40), color(0.55, 0.62, 0.66),
-                color(0.00, 0.84, 0.66), color(0.96, 0.38, 0.16)
-            )
-        case .vibrance:
-            return intensity(
-                color(0.30, 0.32, 0.40), color(0.55, 0.60, 0.68),
-                color(0.06, 0.62, 0.98), color(0.90, 0.14, 0.76)
-            )
-        case .hue:
-            return NSGradient(
-                colors: [.systemRed, .systemYellow, .systemGreen, .systemCyan, .systemBlue, .systemPurple, .systemRed],
-                atLocations: [0, 1.0 / 6, 2.0 / 6, 3.0 / 6, 4.0 / 6, 5.0 / 6, 1], colorSpace: .deviceRGB
-            )
-        case .localizedHue(let center, let halfSpan):
-            let span = max(halfSpan, 0.001)
-            let stops: [(Double, CGFloat)] = [
-                (center - span, 0),
-                (center - span * 0.5, 0.25),
-                (center, 0.5),
-                (center + span * 0.5, 0.75),
-                (center + span, 1),
-            ]
-            let colors = stops.map { hueColor($0.0, saturation: 0.9, brightness: 0.92) }
-            let locations = stops.map(\.1)
-            return NSGradient(colors: colors, atLocations: locations, colorSpace: .deviceRGB)
-        case .channelSaturation(let hue):
-            return threePart(
-                color(0.40, 0.40, 0.42),
-                hueColor(hue, saturation: 0.38, brightness: 0.78),
-                hueColor(hue, saturation: 0.95, brightness: 0.92)
-            )
         }
     }
 }
@@ -660,6 +604,12 @@ struct NeutralOriginSlider: View {
     @State private var writes = SliderWriteFilter()
     @State private var sequence = SliderEditingSequence()
     @State private var settledEnd: Task<Void, Never>?
+    @Environment(\.isEnabled) private var isEnabled
+
+    /// The system track's thickness, and half its thumb's width: the thumb's center travels that
+    /// far inside each end of the track.
+    private static let trackHeight: CGFloat = 6
+    private static let thumbInset: CGFloat = 18.5
 
     init(
         value: Binding<Double>, in range: ClosedRange<Double>, neutral: Double,
@@ -703,7 +653,9 @@ struct NeutralOriginSlider: View {
                 if sequence.endsWhenSettled { endWhenSettled() }
             }
         )
-        .tint(trackStyle == .neutral ? Color.accentColor : trackColor)
+        // The system slider ignores a gradient tint, so the ramp sits behind a clear track.
+        .tint(showsRamp ? Color.clear : Color.accentColor)
+        .background { if showsRamp { ramp } }
         .accessibilityLabel(accessibilityTitle ?? "Adjustment")
         .accessibilityValue(accessibilityReadout ?? value.formatted())
         .onTapGesture(count: 2) {
@@ -718,13 +670,30 @@ struct NeutralOriginSlider: View {
         }
     }
 
-    private var trackColor: Color {
-        switch trackStyle {
-        case .temperature: .orange
-        case .tint: .purple
-        case .saturation, .vibrance: .pink
-        default: .accentColor
+    private var showsRamp: Bool { isEnabled && trackStyle != .neutral }
+
+    /// The color ramp over the whole track, with a mark at an interior neutral. The mark stands in
+    /// for the system's neutral-origin fill, which would hide the ramp.
+    private var ramp: some View {
+        let fraction = (neutral - range.lowerBound) / (range.upperBound - range.lowerBound)
+        return GeometryReader { geometry in
+            let middle = geometry.size.height / 2
+            Capsule()
+                .fill(LinearGradient(
+                    stops: trackStyle.gradientStops(neutralFraction: fraction),
+                    startPoint: .leading, endPoint: .trailing))
+                .frame(height: Self.trackHeight)
+                .position(x: geometry.size.width / 2, y: middle)
+            if fraction > 0, fraction < 1 {
+                let travel = max(geometry.size.width - 2 * Self.thumbInset, 0)
+                Capsule()
+                    .fill(Color.primary.opacity(0.72))
+                    .frame(width: 2, height: Self.trackHeight + 4)
+                    .position(x: Self.thumbInset + travel * fraction, y: middle)
+            }
         }
+        .environment(\.layoutDirection, .leftToRight)
+        .accessibilityHidden(true)
     }
 
     private func endWhenSettled() {
